@@ -20,12 +20,14 @@
 //! "closed, but not by one of our outcomes" — still a close, never a
 //! classification.
 
+use crate::action::execute::plan_fingerprint::PlanIdentity;
+use crate::action::plan::{read_packets, reconciled};
 use crate::domain::feature::{ApprovalState, Feature, Gate, GateState, PromotionOutcome};
 use crate::domain::name::FeatureName;
 use crate::domain::plan::PlanFrontmatter;
 use crate::domain::session::rfc3339_now;
 use crate::error::Failure;
-use crate::infra::{frontmatter, fs, hash};
+use crate::infra::{frontmatter, fs};
 use crate::store::layout::Layout;
 
 /// A recorded close: the outcome string exactly as it appears in the
@@ -48,8 +50,8 @@ impl CloseRecord {
     }
 }
 
-/// Carry an approved `plan` gate across the frontmatter stamp [`write_close`]
-/// just wrote.
+/// Prepare an updated approval before [`write_close`] stamps the frontmatter.
+/// The caller carries it across the write.
 ///
 /// A gate's approval is void once its artifact's content moves — that rule is
 /// what stops an approval standing on a plan somebody rewrote. `write_close`
@@ -63,36 +65,30 @@ impl CloseRecord {
 /// fingerprint still matches the content being replaced. A plan that had
 /// already drifted before the close stays drifted — this reseals an approval,
 /// it never grants one.
-fn reseal_plan_approval(
+fn resealed_plan_approval(
     layout: &Layout,
     feature: &FeatureName,
     before: &str,
     after: &str,
-) -> Result<(), Failure> {
-    let Some(mut approvals) = ApprovalState::read(layout, feature)? else {
-        return Ok(());
+) -> Result<Option<ApprovalState>, Failure> {
+    let Some(stored) = ApprovalState::read(layout, feature)? else {
+        return Ok(None);
     };
-    approvals.normalize();
-    let normalized_before = crate::action::execute::plan_fingerprint::normalize_checkboxes(before);
-    let matches_before = approvals.record(Gate::Plan).is_some_and(|record| {
-        record.state == GateState::Approved
-            && matches!(
-                record.artifact_fingerprint.as_deref(),
-                Some(fp) if fp == hash::text(&normalized_before).as_str()
-                    || fp == hash::text(before).as_str()
-            )
-    });
-    if !matches_before {
-        return Ok(());
+    let mut approvals = reconciled(&stored, layout, feature)?;
+    let Some(approved) = approvals
+        .record(Gate::Plan)
+        .filter(|record| record.state == GateState::Approved)
+        .and_then(|record| record.artifact_fingerprint.as_deref())
+    else {
+        return Ok(None);
+    };
+    let packets = read_packets(&layout.plan_dir(feature).join("tasks"))?;
+    if !PlanIdentity::from_sources(before, &packets).matches(approved) {
+        return Ok(None);
     }
-    let normalized_after = crate::action::execute::plan_fingerprint::normalize_checkboxes(after);
-    approvals.set(
-        Gate::Plan,
-        GateState::Approved,
-        Some(hash::text(&normalized_after)),
-    );
-    approvals.write(layout, feature)?;
-    Ok(())
+    let after = PlanIdentity::from_sources(after, &packets);
+    approvals.set(Gate::Plan, GateState::Approved, Some(after.fingerprint));
+    Ok(Some(approvals))
 }
 
 /// Read the close record from `plans/<feature>/plan.md`'s frontmatter.
@@ -132,9 +128,12 @@ pub(crate) fn write_close(
     updated.outcome = Some(outcome.to_string());
     updated.closed_at = Some(closed_at.clone());
     let rendered = frontmatter::replace(&plan_source, &updated)?;
+    let approvals = resealed_plan_approval(layout, feature, &plan_source, &rendered)?;
     fs::ensure_dir(&layout.plan_dir(feature))?;
     fs::write_text(&plan_path, &rendered)?;
-    reseal_plan_approval(layout, feature, &plan_source, &rendered)?;
+    if let Some(approvals) = approvals {
+        approvals.write(layout, feature)?;
+    }
 
     Ok(CloseRecord {
         outcome: outcome.to_string(),

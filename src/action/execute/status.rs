@@ -18,6 +18,9 @@ pub struct StatusInput {
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusOutcome {
     pub receipts: Vec<RunReceipt>,
+    /// Whether the current receipt's plan and packets still match its pin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_matches: Option<bool>,
 }
 impl WriteHuman for StatusOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
@@ -28,6 +31,12 @@ impl WriteHuman for StatusOutcome {
                 "  plan: {} ({})",
                 receipt.plan_path, receipt.plan_fingerprint
             )?;
+            if self.plan_matches == Some(false) && receipt.holds_lock() {
+                writeln!(
+                    w,
+                    "  the plan or its task packets changed since this run was authorised"
+                )?;
+            }
             writeln!(w, "  provenance: {}", receipt.provenance)?;
             writeln!(w, "  mode: {}", receipt.mode)?;
             for wave in receipt.checkpoints.iter().filter_map(|c| c.wave.as_ref()) {
@@ -91,7 +100,18 @@ pub fn status(ctx: &Ctx, input: StatusInput) -> Outcome<StatusOutcome> {
             missing.fix(super::start_run_fix(&feature))
         });
     }
-    Ok(Report::new(StatusOutcome { receipts }))
+    let plan_matches = if let Some(receipt) =
+        receipts.first().filter(|receipt| receipt.holds_lock())
+    {
+        let plan = super::plan_fingerprint::PlanIdentity::read(&ctx.resolve(&receipt.plan_path))?;
+        Some(plan.is_some_and(|plan| plan.matches(&receipt.plan_fingerprint)))
+    } else {
+        None
+    };
+    Ok(Report::new(StatusOutcome {
+        receipts,
+        plan_matches,
+    }))
 }
 
 #[cfg(test)]

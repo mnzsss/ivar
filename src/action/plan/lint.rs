@@ -8,11 +8,11 @@
 
 use std::io;
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use crate::domain::name::{FeatureName, RepoName};
-use crate::domain::plan_lint::{self, Finding, PacketSource, RepoFiles};
+use crate::domain::plan_lint::{self, Finding, RepoFiles};
 use crate::error::{Failure, FixAction, Outcome, Report, Warning, WriteHuman};
 use crate::infra::fs;
 
@@ -99,7 +99,7 @@ pub fn lint(ctx: &Ctx, input: LintInput) -> Outcome<LintOutcome> {
                 format!("Scaffold the feature's plans with `ivar plan create {feature}`."),
             ))
     })?;
-    let packets = read_packets(&dir.join("tasks"))?;
+    let packets = super::read_packets(&dir.join("tasks"))?;
     if packets.is_empty() {
         return Err(Failure::blocked(
             "plan.no_packets",
@@ -143,29 +143,6 @@ fn warning(finding: &Finding) -> Warning {
         finding.subject(),
         format!("{}: {}", finding.code, finding.what),
     )
-}
-
-/// `tasks/*.md` in name order.
-fn read_packets(tasks: &Utf8Path) -> Result<Vec<PacketSource>, Failure> {
-    if !fs::is_dir(tasks)? {
-        return Ok(Vec::new());
-    }
-    let mut paths: Vec<Utf8PathBuf> = fs::read_dir(tasks)?
-        .into_iter()
-        .filter(|path| path.extension() == Some("md"))
-        .collect();
-    paths.sort();
-    let mut packets = Vec::new();
-    for path in paths {
-        let (Some(file), Some(text)) = (path.file_name(), fs::read_text(&path)?) else {
-            continue;
-        };
-        packets.push(PacketSource {
-            file: file.to_owned(),
-            text,
-        });
-    }
-    Ok(packets)
 }
 
 #[cfg(test)]

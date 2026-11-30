@@ -14,12 +14,14 @@
 //! cycle — the gates, what invalidated each, and current run evidence — so the
 //! SPDD state is visible without opening JSON.
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 
+use crate::action::execute::plan_fingerprint::{PlanIdentity, plan_bundle_fingerprint};
 use crate::action::session::base_view;
 use crate::domain::feature::{ApprovalState, Feature, Gate, GateState};
 use crate::domain::name::{FeatureName, RepoName};
 use crate::domain::plan::PlanFrontmatter;
+use crate::domain::plan_lint::PacketSource;
 use crate::error::Failure;
 use crate::infra::{frontmatter, fs, hash};
 use crate::store::layout::Layout;
@@ -57,9 +59,8 @@ pub(super) fn artifact_path(layout: &Layout, feature: &FeatureName, gate: Gate) 
 /// not exist — a vanished artifact is drift, not an error, until a human
 /// either restores it or re-approves.
 ///
-/// The `Plan` gate hashes checkbox-normalized content: `ivar execute` marks
-/// task progress directly on the plan file, and that bookkeeping must not
-/// read as drift on an approval a human already granted.
+/// The Plan gate also covers task packets. Progress markers do not change
+/// the plan identity.
 pub(super) fn artifact_fingerprint(
     layout: &Layout,
     feature: &FeatureName,
@@ -70,9 +71,27 @@ pub(super) fn artifact_fingerprint(
         return Ok(None);
     }
     Ok(Some(match gate {
-        Gate::Plan => crate::action::execute::plan_fingerprint::normalized_plan_fingerprint(&path)?,
+        Gate::Plan => plan_bundle_fingerprint(&path)?,
         Gate::Requirements | Gate::Analysis => hash::file(&path)?,
     }))
+}
+
+/// Compare against a recorded approval, including the raw fingerprint format
+/// accepted by older versions for plans with no packets.
+pub(super) fn matches_approval(
+    layout: &Layout,
+    feature: &FeatureName,
+    gate: Gate,
+    approved: Option<&str>,
+) -> Result<bool, Failure> {
+    let Some(approved) = approved else {
+        return Ok(false);
+    };
+    if gate == Gate::Plan {
+        let path = artifact_path(layout, feature, gate);
+        return Ok(PlanIdentity::read(&path)?.is_some_and(|plan| plan.matches(approved)));
+    }
+    Ok(artifact_fingerprint(layout, feature, gate)?.as_deref() == Some(approved))
 }
 
 /// Whether `gate`'s artifact exists on disk.
@@ -209,7 +228,7 @@ pub(super) fn incoherent_approvals(
 /// command that wrote it, not about the feature as it stands, which is how
 /// `deliver` came to report a gate approved while `plan status` reported the
 /// same gate as needing revision.
-pub(super) fn reconciled(
+pub(crate) fn reconciled(
     approvals: &ApprovalState,
     layout: &Layout,
     feature: &FeatureName,
@@ -222,7 +241,12 @@ pub(super) fn reconciled(
         if record.state != GateState::Approved {
             continue;
         }
-        if artifact_fingerprint(layout, feature, record.gate)? != record.artifact_fingerprint {
+        if !matches_approval(
+            layout,
+            feature,
+            record.gate,
+            record.artifact_fingerprint.as_deref(),
+        )? {
             drifted.push(record.gate);
         }
     }
@@ -265,6 +289,42 @@ pub(crate) fn effective_gate(
     Ok(reconciled(&stored, layout, feature)?
         .state(gate)
         .unwrap_or(GateState::Pending))
+}
+
+/// Recorded fingerprint only when the Plan and its upstream approvals still hold.
+pub(crate) fn effective_plan_fingerprint(
+    layout: &Layout,
+    feature: &FeatureName,
+) -> Result<Option<String>, Failure> {
+    let stored = ApprovalState::read(layout, feature)?.unwrap_or_default();
+    let effective = reconciled(&stored, layout, feature)?;
+    Ok(effective
+        .record(Gate::Plan)
+        .filter(|record| record.state == GateState::Approved)
+        .and_then(|record| record.artifact_fingerprint.clone()))
+}
+
+/// `tasks/*.md` in name order.
+pub(crate) fn read_packets(tasks: &Utf8Path) -> Result<Vec<PacketSource>, Failure> {
+    if !fs::is_dir(tasks)? {
+        return Ok(Vec::new());
+    }
+    let mut paths: Vec<Utf8PathBuf> = fs::read_dir(tasks)?
+        .into_iter()
+        .filter(|path| path.extension() == Some("md"))
+        .collect();
+    paths.sort();
+    let mut packets = Vec::new();
+    for path in paths {
+        let (Some(file), Some(text)) = (path.file_name(), fs::read_text(&path)?) else {
+            continue;
+        };
+        packets.push(PacketSource {
+            file: file.to_owned(),
+            text,
+        });
+    }
+    Ok(packets)
 }
 
 /// The repos `plan.md` declares in its `repos:` frontmatter, validated as

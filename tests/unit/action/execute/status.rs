@@ -30,6 +30,7 @@ fn human_output_includes_receipt_recovery_plan_evidence_and_provenance() {
 
     StatusOutcome {
         receipts: vec![receipt],
+        plan_matches: None,
     }
     .write_human(&mut output)
     .unwrap();
@@ -57,6 +58,7 @@ fn human_output_includes_mode() {
     let mut output = Vec::new();
     StatusOutcome {
         receipts: vec![receipt],
+        plan_matches: None,
     }
     .write_human(&mut output)
     .unwrap();

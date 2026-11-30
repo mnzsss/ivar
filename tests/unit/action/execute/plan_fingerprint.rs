@@ -64,3 +64,11 @@ fn normalize_checkboxes_preserves_trailing_newline_or_lack_thereof() {
 
     assert_eq!(normalize_checkboxes(""), "");
 }
+
+#[test]
+fn bundle_progress_normalization_does_not_change_fenced_examples() {
+    let content = "````md\r\n```\n- [x] fenced literal\n```\n````\r\n- [X] displayed progress\n";
+    let expected = "````md\r\n```\n- [x] fenced literal\n```\n````\r\n- [ ] displayed progress\n";
+
+    assert_eq!(normalize_bundle_markdown(content), expected);
+}

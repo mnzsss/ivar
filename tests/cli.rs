@@ -83,6 +83,9 @@ mod memory_review_contract;
 #[path = "cli/nested_subfeatures.rs"]
 mod nested_subfeatures;
 
+#[path = "cli/planning_approval.rs"]
+mod planning_approval;
+
 #[path = "cli/plan_lint.rs"]
 mod plan_lint;
 

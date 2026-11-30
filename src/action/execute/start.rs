@@ -6,13 +6,14 @@ use serde::Serialize;
 
 use crate::action::session::lookup;
 use crate::action::{Ctx, discover_hall};
-use crate::domain::feature::{ApprovalState, Feature, Gate, RunReceipt};
+use crate::domain::feature::{Feature, RunReceipt};
 use crate::domain::name::FeatureName;
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
-use crate::infra::hash;
 use crate::store::feature::run;
+use crate::store::layout::Layout;
 
+use super::plan_fingerprint::PlanIdentity;
 use super::snapshot;
 
 #[derive(Debug, Clone)]
@@ -73,47 +74,47 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         )
     })?;
     crate::action::feature::ensure_unrestricted_session_allowed(&layout, &feature_record)?;
-    let approvals = ApprovalState::read(&layout, &feature)?.unwrap_or_else(ApprovalState::fresh);
-    let plan_fingerprint = super::plan_fingerprint::normalized_plan_fingerprint(&plan)?;
-    let raw_fingerprint = hash::file(&plan)?;
-    if approvals.record(Gate::Plan).is_none_or(|record| {
-        !matches!(record.artifact_fingerprint.as_deref(), Some(fp) if fp == plan_fingerprint || fp == raw_fingerprint)
-    }) {
-        return Err(super::plan_not_approved(
-            &feature,
-            "the supplied plan is not the currently approved plan",
-        ));
-    }
     let now = rfc3339_now();
-    crate::infra::fs::ensure_dir(&layout.execution_dir(&feature))?;
-    let _run_lock = crate::infra::fs::lock_exclusive(
-        &layout.run_receipt(&feature).with_extension("json.lock"),
-    )?;
-    if let Some(mut receipt) = RunReceipt::read(&layout, &feature)? {
-        if input.restart && receipt.holds_lock() {
+    let _run_lock = super::lock_run(&layout, &feature)?;
+    let mut current = RunReceipt::read(&layout, &feature)?;
+    if input.resume
+        && let Some(mut receipt) = current.take()
+    {
+        let pinned_path = ctx.resolve(&receipt.plan_path);
+        super::require_run_plan(
+            &layout,
+            &mut receipt,
+            &pinned_path,
+            (session.id.clone(), state.provider),
+            None,
+        )?;
+        if input.plan.is_some() && plan != pinned_path {
+            super::require_plan_approval(&layout, &feature, &PlanIdentity::require(&plan)?)?;
+        }
+        receipt.resume(session.id.clone(), state.provider, now.clone())?;
+        if let Some(mode) = mode {
+            receipt.change_mode(mode, session.id, state.provider, now)?;
+        }
+        receipt.write(&layout)?;
+        return Ok(started(&layout, receipt));
+    }
+    if !input.restart
+        && let Some(receipt) = current.as_ref().filter(|receipt| receipt.holds_lock())
+    {
+        return Err(Failure::blocked(
+            "execute.run_active",
+            format!("run {} is {}", receipt.id, receipt.status),
+        )
+        .fix(super::finish_or_interrupt_fix(&feature)));
+    }
+    let identity = PlanIdentity::require(&plan)?;
+    super::require_plan_approval(&layout, &feature, &identity)?;
+    if let Some(mut receipt) = current {
+        if receipt.holds_lock() {
             receipt.interrupt(now.clone())?;
             receipt.write(&layout)?;
-            run::archive_current(&layout, &feature)?;
-        } else if input.resume {
-            receipt.resume(session.id.clone(), state.provider, now.clone())?;
-            if let Some(mode) = mode {
-                receipt.change_mode(mode, session.id, state.provider, now)?;
-            }
-            receipt.write(&layout)?;
-            return Ok(Report::new(StartOutcome {
-                receipt_path: run::current_path(&layout, &feature),
-                feature,
-                receipt,
-            }));
-        } else if receipt.holds_lock() {
-            return Err(Failure::blocked(
-                "execute.run_active",
-                format!("run {} is {}", receipt.id, receipt.status),
-            )
-            .fix(super::finish_or_interrupt_fix(&feature)));
-        } else {
-            run::archive_current(&layout, &feature)?;
         }
+        run::archive_current(&layout, &feature)?;
     }
     let worktrees = feature_record
         .promotions
@@ -128,9 +129,9 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     let baseline = snapshot::baseline(&worktrees)?;
     let receipt = RunReceipt::start(
         crate::domain::feature::RunId::new(uuid::Uuid::new_v4().to_string())?,
-        feature.clone(),
+        feature,
         plan,
-        plan_fingerprint,
+        identity.fingerprint,
         baseline,
         session.id,
         state.provider,
@@ -138,11 +139,15 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     )
     .with_mode(mode.unwrap_or_default());
     receipt.write(&layout)?;
-    Ok(Report::new(StartOutcome {
-        receipt_path: run::current_path(&layout, &feature),
-        feature,
+    Ok(started(&layout, receipt))
+}
+
+fn started(layout: &Layout, receipt: RunReceipt) -> Report<StartOutcome> {
+    Report::new(StartOutcome {
+        receipt_path: run::current_path(layout, &receipt.feature),
+        feature: receipt.feature.clone(),
         receipt,
-    }))
+    })
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@ use crate::domain::feature::RunId;
 use crate::domain::name::FeatureName;
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, FixAction};
+use crate::infra::fs;
 use crate::store::feature::run;
 use crate::store::layout::Layout;
 
@@ -21,7 +22,7 @@ pub mod start;
 pub mod status;
 
 use crate::action::session::lookup;
-use crate::domain::feature::RunReceipt;
+use crate::domain::feature::{CoordinatorReport, RunReceipt};
 use crate::domain::name::SessionId;
 use crate::domain::provider::Provider;
 
@@ -68,6 +69,69 @@ pub(crate) fn plan_path(
     )
 }
 
+pub(super) fn lock_run(layout: &Layout, feature: &FeatureName) -> Result<std::fs::File, Failure> {
+    fs::ensure_dir(&layout.execution_dir(feature))?;
+    Ok(fs::lock_exclusive(
+        &layout.run_receipt(feature).with_extension("json.lock"),
+    )?)
+}
+
+pub(super) fn require_plan_approval(
+    layout: &Layout,
+    feature: &FeatureName,
+    plan: &plan_fingerprint::PlanIdentity,
+) -> Result<(), Failure> {
+    let effective = crate::action::plan::effective_plan_fingerprint(layout, feature)?;
+    if effective.is_some_and(|approved| plan.matches(&approved)) {
+        return Ok(());
+    }
+    Err(plan_not_approved(
+        feature,
+        "the supplied plan and task packets are not currently approved",
+    ))
+}
+
+/// Check the receipt's pinned plan before doing more work in it. A new bundle
+/// identity is recorded without advancing the run. Changes only to upstream
+/// gates require reapproval, but leave the pinned plan identity intact.
+pub(super) fn require_run_plan(
+    layout: &Layout,
+    receipt: &mut RunReceipt,
+    path: &Utf8Path,
+    coordinator: (SessionId, Provider),
+    report: Option<&CoordinatorReport>,
+) -> Result<(), Failure> {
+    let plan = plan_fingerprint::PlanIdentity::require(path)?;
+    if plan.matches(&receipt.plan_fingerprint) {
+        return require_plan_approval(layout, &receipt.feature, &plan);
+    }
+    if receipt.status != crate::domain::feature::RunStatus::Diverged {
+        let (session_id, provider) = coordinator;
+        receipt.diverge(
+            plan.fingerprint,
+            report.cloned(),
+            session_id,
+            provider,
+            rfc3339_now(),
+        )?;
+        receipt.write(layout)?;
+    }
+    let feature = &receipt.feature;
+    let approve = format!("ivar plan approve {feature} plan");
+    let accept = format!("ivar feature execute accept-revision {feature}");
+    Err(Failure::blocked(
+        "execute.plan_diverged",
+        "the plan or its task packets changed while this run was active",
+    )
+    .fix(
+        FixAction::safe(
+            "execute.accept_revision",
+            format!("Approve the revised plan with `{approve}`, then accept it with `{accept}`."),
+        )
+        .command(approve),
+    ))
+}
+
 /// The fix every "run has no receipt yet" refusal offers.
 pub(crate) fn start_run_fix(feature: &FeatureName) -> FixAction {
     let command = format!("ivar feature execute start {feature}");
@@ -88,7 +152,9 @@ pub(crate) fn plan_not_approved(feature: &FeatureName, what: &str) -> Failure {
     Failure::blocked("execute.plan_not_approved", what.to_owned()).fix(
         FixAction::safe(
             "execute.approve_plan",
-            format!("Approve the plan with `{command}`, then run this again."),
+            format!(
+                "Run `ivar plan status {feature}`, reapprove any invalidated upstream gates, then approve the plan with `{command}`."
+            ),
         )
         .command(command),
     )

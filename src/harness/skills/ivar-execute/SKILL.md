@@ -57,7 +57,7 @@ Print evidence to the transcript: each wave's validation output and result, each
 
 ## Phase 2: Waves
 
-Process waves in plan order; never start Wave `K+1` before Wave `K` is checkpointed.
+Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Before dispatching each wave, run `ivar plan status <feature> --json`. Require the Plan gate to be approved, the receipt to be active and the receipt's `plan_matches` to be true. If a gate needs revision or a packet changed, stop the wave and use the revision workflow before dispatching more work.
 
 1. **Dispatch:** send the wave's task packets to implementation subagents, each prompt built from `references/subagent.md` with absolute paths and the packet's `**Design ref:**`. The coordinator NEVER writes or edits feature code; subagents make every edit.
    Copy the packet's `**Memory refs:**` into the prompt as well. In a run, only the coordinator writes memory: when a wave goes red and is then fixed, record the cause as a `gotcha` (or the repeatable steps as a `procedure`) with `memory_write_page`; subagents never write it, they report `Learnings` and you decide what becomes a page. Outside a session bound to the feature, pass `feature: <feature>` to `memory_write_page` and `memory_patch_page`; without it the answer carries a notice that the call was not attributed to a feature.
