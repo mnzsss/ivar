@@ -146,7 +146,7 @@ fn execute_finish_tolerates_checked_boxes_without_plan_diverged() {
     fs::write_text(&plan_path, initial_plan).unwrap();
     approve_plan(&ctx, &feature);
     let plan_fingerprint =
-        crate::action::execute::plan_fingerprint::normalized_plan_fingerprint(&plan_path).unwrap();
+        crate::action::plan::identity::normalized_plan_fingerprint(&plan_path).unwrap();
 
     let run_id = RunId::new("00000000-0000-4000-8000-000000000001").unwrap();
     let sess_id = SessionId::new("00000000-0000-4000-8000-000000000002").unwrap();
@@ -200,7 +200,7 @@ fn execute_finish_detects_semantic_plan_divergence() {
     fs::write_text(&plan_path, initial_plan).unwrap();
     approve_plan(&ctx, &feature);
     let plan_fingerprint =
-        crate::action::execute::plan_fingerprint::normalized_plan_fingerprint(&plan_path).unwrap();
+        crate::action::plan::identity::normalized_plan_fingerprint(&plan_path).unwrap();
 
     let run_id = RunId::new("00000000-0000-4000-8000-000000000001").unwrap();
     let sess_id = SessionId::new("00000000-0000-4000-8000-000000000002").unwrap();

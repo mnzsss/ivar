@@ -14,14 +14,12 @@
 //! cycle — the gates, what invalidated each, and current run evidence — so the
 //! SPDD state is visible without opening JSON.
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8PathBuf;
 
-use crate::action::execute::plan_fingerprint::{PlanIdentity, plan_bundle_fingerprint};
 use crate::action::session::base_view;
 use crate::domain::feature::{ApprovalState, Feature, Gate, GateState};
 use crate::domain::name::{FeatureName, RepoName};
 use crate::domain::plan::PlanFrontmatter;
-use crate::domain::plan_lint::PacketSource;
 use crate::error::Failure;
 use crate::infra::{frontmatter, fs, hash};
 use crate::store::layout::Layout;
@@ -29,10 +27,13 @@ use crate::store::manifest::Repo;
 
 pub mod approve;
 pub mod create;
+pub mod identity;
 pub mod lint;
 pub mod list;
 pub mod show;
 pub mod status;
+
+use identity::{PlanIdentity, plan_bundle_fingerprint};
 
 /// The feature's approval state, or a fresh one with all three gates pending
 /// if none was ever written, normalised to lifecycle order.
@@ -302,29 +303,6 @@ pub(crate) fn effective_plan_fingerprint(
         .record(Gate::Plan)
         .filter(|record| record.state == GateState::Approved)
         .and_then(|record| record.artifact_fingerprint.clone()))
-}
-
-/// `tasks/*.md` in name order.
-pub(crate) fn read_packets(tasks: &Utf8Path) -> Result<Vec<PacketSource>, Failure> {
-    if !fs::is_dir(tasks)? {
-        return Ok(Vec::new());
-    }
-    let mut paths: Vec<Utf8PathBuf> = fs::read_dir(tasks)?
-        .into_iter()
-        .filter(|path| path.extension() == Some("md"))
-        .collect();
-    paths.sort();
-    let mut packets = Vec::new();
-    for path in paths {
-        let (Some(file), Some(text)) = (path.file_name(), fs::read_text(&path)?) else {
-            continue;
-        };
-        packets.push(PacketSource {
-            file: file.to_owned(),
-            text,
-        });
-    }
-    Ok(packets)
 }
 
 /// The repos `plan.md` declares in its `repos:` frontmatter, validated as

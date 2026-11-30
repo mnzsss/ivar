@@ -149,7 +149,7 @@ fn start_run_with_plan(root: &Utf8PathBuf, plan: &str) -> (Ctx, FeatureName) {
         },
     )
     .unwrap();
-    let fingerprint = super::super::plan_fingerprint::plan_bundle_fingerprint(&plan_path).unwrap();
+    let fingerprint = crate::action::plan::identity::plan_bundle_fingerprint(&plan_path).unwrap();
     RunReceipt::start(
         RunId::new("00000000-0000-4000-8000-000000000001").unwrap(),
         feature.clone(),

@@ -10,7 +10,7 @@ use crate::domain::session::rfc3339_now;
 use crate::error::{Outcome, Report, WriteHuman};
 use crate::store::feature::run;
 
-use super::plan_fingerprint::PlanIdentity;
+use crate::action::plan::identity::PlanIdentity;
 
 #[derive(Debug, Clone)]
 pub struct AcceptRevisionInput {

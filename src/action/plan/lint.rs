@@ -99,7 +99,7 @@ pub fn lint(ctx: &Ctx, input: LintInput) -> Outcome<LintOutcome> {
                 format!("Scaffold the feature's plans with `ivar plan create {feature}`."),
             ))
     })?;
-    let packets = super::read_packets(&dir.join("tasks"))?;
+    let packets = super::identity::read_packets(&dir.join("tasks"))?;
     if packets.is_empty() {
         return Err(Failure::blocked(
             "plan.no_packets",

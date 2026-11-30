@@ -3,6 +3,7 @@
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::Ctx;
+use crate::action::plan::identity::PlanIdentity;
 
 use crate::domain::feature::RunId;
 use crate::domain::name::FeatureName;
@@ -16,7 +17,6 @@ pub mod accept_revision;
 pub mod checkpoint;
 pub mod finish;
 pub mod interrupt;
-pub mod plan_fingerprint;
 mod snapshot;
 pub mod start;
 pub mod status;
@@ -79,7 +79,7 @@ pub(super) fn lock_run(layout: &Layout, feature: &FeatureName) -> Result<std::fs
 pub(super) fn require_plan_approval(
     layout: &Layout,
     feature: &FeatureName,
-    plan: &plan_fingerprint::PlanIdentity,
+    plan: &PlanIdentity,
 ) -> Result<(), Failure> {
     let effective = crate::action::plan::effective_plan_fingerprint(layout, feature)?;
     if effective.is_some_and(|approved| plan.matches(&approved)) {
@@ -101,7 +101,7 @@ pub(super) fn require_run_plan(
     coordinator: (SessionId, Provider),
     report: Option<&CoordinatorReport>,
 ) -> Result<(), Failure> {
-    let plan = plan_fingerprint::PlanIdentity::require(path)?;
+    let plan = PlanIdentity::require(path)?;
     if plan.matches(&receipt.plan_fingerprint) {
         return require_plan_approval(layout, &receipt.feature, &plan);
     }

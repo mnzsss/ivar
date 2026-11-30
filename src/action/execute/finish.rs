@@ -11,8 +11,8 @@ use crate::error::{Failure, Outcome, Report, WriteHuman};
 use crate::infra::fs;
 use crate::store::feature::run;
 
-use super::plan_fingerprint::PlanIdentity;
 use super::snapshot;
+use crate::action::plan::identity::PlanIdentity;
 
 #[derive(Debug, Clone)]
 pub struct FinishInput {

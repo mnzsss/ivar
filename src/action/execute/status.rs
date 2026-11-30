@@ -103,7 +103,8 @@ pub fn status(ctx: &Ctx, input: StatusInput) -> Outcome<StatusOutcome> {
     let plan_matches = if let Some(receipt) =
         receipts.first().filter(|receipt| receipt.holds_lock())
     {
-        let plan = super::plan_fingerprint::PlanIdentity::read(&ctx.resolve(&receipt.plan_path))?;
+        let plan =
+            crate::action::plan::identity::PlanIdentity::read(&ctx.resolve(&receipt.plan_path))?;
         Some(plan.is_some_and(|plan| plan.matches(&receipt.plan_fingerprint)))
     } else {
         None

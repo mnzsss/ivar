@@ -52,7 +52,7 @@ use std::io;
 use camino::Utf8PathBuf;
 use serde::Serialize;
 
-use crate::action::execute::plan_fingerprint::PlanIdentity;
+use crate::action::plan::identity::PlanIdentity;
 use crate::domain::feature::{ApprovalState, Gate, GateState};
 use crate::domain::name::FeatureName;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
@@ -214,7 +214,7 @@ pub fn approve(ctx: &Ctx, input: ApproveInput) -> Outcome<ApproveOutcome> {
         require_runnable_commands(&layout, &feature, &repos)?;
 
         let plan = fs::read_text(&path)?.ok_or_else(missing_artifact)?;
-        let packets = super::read_packets(&layout.plan_dir(&feature).join("tasks"))?;
+        let packets = super::identity::read_packets(&layout.plan_dir(&feature).join("tasks"))?;
         super::lint::require_structural_packets(&plan, &packets)?;
         PlanIdentity::from_sources(&plan, &packets).fingerprint
     } else {

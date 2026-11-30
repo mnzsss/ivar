@@ -7,7 +7,7 @@
 //! other modifications (instructions, task descriptions, headings, structure)
 //! alter the fingerprint and trigger divergence detection.
 
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::domain::plan_lint::PacketSource;
 use crate::error::Failure;
@@ -136,7 +136,7 @@ impl PlanIdentity {
         let Some(content) = fs::read_text(path)? else {
             return Ok(None);
         };
-        let packets = crate::action::plan::read_packets(&path.with_file_name("tasks"))?;
+        let packets = read_packets(&path.with_file_name("tasks"))?;
         Ok(Some(Self::from_sources(&content, &packets)))
     }
 
@@ -182,6 +182,29 @@ fn append_field(framed: &mut Vec<u8>, field: &str) {
     framed.extend_from_slice(field.as_bytes());
 }
 
+/// `tasks/*.md` in name order.
+pub(crate) fn read_packets(tasks: &Utf8Path) -> Result<Vec<PacketSource>, Failure> {
+    if !fs::is_dir(tasks)? {
+        return Ok(Vec::new());
+    }
+    let mut paths: Vec<Utf8PathBuf> = fs::read_dir(tasks)?
+        .into_iter()
+        .filter(|path| path.extension() == Some("md"))
+        .collect();
+    paths.sort();
+    let mut packets = Vec::new();
+    for path in paths {
+        let (Some(file), Some(text)) = (path.file_name(), fs::read_text(&path)?) else {
+            continue;
+        };
+        packets.push(PacketSource {
+            file: file.to_owned(),
+            text,
+        });
+    }
+    Ok(packets)
+}
+
 /// Fingerprint the selected plan and its sorted Markdown packets together.
 pub(crate) fn plan_bundle_fingerprint(path: &Utf8Path) -> Result<String, Failure> {
     Ok(PlanIdentity::require(path)?.fingerprint)
@@ -200,5 +223,5 @@ pub(crate) fn normalized_plan_fingerprint(path: &Utf8Path) -> Result<String, Fai
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/action/execute/plan_fingerprint.rs"]
+#[path = "../../../tests/unit/action/plan/identity.rs"]
 mod tests;

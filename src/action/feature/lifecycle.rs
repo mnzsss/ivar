@@ -20,8 +20,8 @@
 //! "closed, but not by one of our outcomes" — still a close, never a
 //! classification.
 
-use crate::action::execute::plan_fingerprint::PlanIdentity;
-use crate::action::plan::{read_packets, reconciled};
+use crate::action::plan::identity::{PlanIdentity, read_packets};
+use crate::action::plan::reconciled;
 use crate::domain::feature::{ApprovalState, Feature, Gate, GateState, PromotionOutcome};
 use crate::domain::name::FeatureName;
 use crate::domain::plan::PlanFrontmatter;

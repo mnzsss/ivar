@@ -13,8 +13,8 @@ use crate::error::{Failure, Outcome, Report, WriteHuman};
 use crate::store::feature::run;
 use crate::store::layout::Layout;
 
-use super::plan_fingerprint::PlanIdentity;
 use super::snapshot;
+use crate::action::plan::identity::PlanIdentity;
 
 #[derive(Debug, Clone)]
 pub struct StartInput {

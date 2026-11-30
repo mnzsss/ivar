@@ -10,7 +10,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
 use crate::action::Ctx;
-use crate::action::execute::plan_fingerprint::PlanIdentity;
+use crate::action::plan::identity::PlanIdentity;
 use crate::domain::feature::{ApprovalState, Gate, GateState, RunReceipt, RunStatus};
 use crate::domain::name::FeatureName;
 use crate::domain::session::rfc3339_now;
