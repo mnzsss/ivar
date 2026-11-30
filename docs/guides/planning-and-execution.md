@@ -238,7 +238,7 @@ receipt becomes `diverged`, the command refuses with `execute.plan_diverged`
 submitted report is kept without accepting its outcome.
 `ivar plan status` prints "the plan or its task packets changed since this run
 was authorised" for the feature's Run Receipt whenever its bundle no longer
-matches; `ivar feature execute status` prints it only while that Run is active.
+matches; `ivar feature execute status` prints it only while that Run is not finished.
 
 ### Accept a changed plan
 
