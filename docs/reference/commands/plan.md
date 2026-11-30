@@ -33,7 +33,7 @@ Print one feature's SPDD artifact
 
 ## `ivar plan approve`
 
-Approve one of a feature's SPDD gates: requirements, analysis, plan. Requires every gate upstream of it to be either approved or never written — an artifact that exists still has to be approved, even though an absent one is skipped — and records a fingerprint of the artifact's content
+Approve one of a feature's SPDD gates: requirements, analysis, plan. Requires every gate upstream of it to be either approved or never written — an artifact that exists still has to be approved, even though an absent one is skipped — and records a fingerprint of the artifact's content. The plan fingerprint covers the normalized plan and its task packets (`tasks/*.md`): adding, removing, renaming or editing a packet needs a new approval, while checkbox progress does not. Approving the plan refuses packets that fail the text checks of `ivar plan lint` (`plan.invalid_packets`); the checks against repository files run only in `ivar plan lint`
 
 | argument | required | description |
 | --- | --- | --- |
