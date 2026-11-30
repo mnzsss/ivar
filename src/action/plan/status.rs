@@ -10,6 +10,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
 use crate::action::Ctx;
+use crate::action::plan::identity::PlanIdentity;
 use crate::domain::feature::{ApprovalState, Gate, GateState, RunReceipt, RunStatus};
 use crate::domain::name::FeatureName;
 use crate::domain::session::rfc3339_now;
@@ -74,7 +75,10 @@ impl WriteHuman for StatusOutcome {
         if let Some(receipt) = &self.receipt {
             writeln!(w, "Run {}: {}", receipt.id, receipt.status)?;
             if !receipt.plan_matches {
-                writeln!(w, "  plan.md changed since this run was authorised")?;
+                writeln!(
+                    w,
+                    "  the plan or its task packets changed since this run was authorised"
+                )?;
             }
             if let Some(recovery) = &receipt.recovery {
                 writeln!(w, "  {recovery}")?;
@@ -103,15 +107,19 @@ pub fn status(ctx: &Ctx, input: &StatusInput) -> Outcome<StatusOutcome> {
 
     let approvals = super::load_approvals(&layout, &feature)?;
     let gates = compute_gates(&approvals, &layout, &feature)?;
-    let current_fingerprint = super::artifact_fingerprint(&layout, &feature, Gate::Plan)?;
-    let receipt = RunReceipt::read(&layout, &feature)?.map(|receipt| ReceiptStatus {
-        id: receipt.id.to_string(),
-        status: receipt.status,
-        plan_fingerprint: receipt.plan_fingerprint.clone(),
-        plan_matches: current_fingerprint.as_deref() == Some(receipt.plan_fingerprint.as_str()),
-        evidence_available: true,
-        recovery: recovery(&receipt),
-    });
+    let receipt = if let Some(receipt) = RunReceipt::read(&layout, &feature)? {
+        let identity = PlanIdentity::read(&ctx.resolve(&receipt.plan_path))?;
+        Some(ReceiptStatus {
+            id: receipt.id.to_string(),
+            status: receipt.status,
+            plan_matches: identity.is_some_and(|plan| plan.matches(&receipt.plan_fingerprint)),
+            plan_fingerprint: receipt.plan_fingerprint.clone(),
+            evidence_available: true,
+            recovery: recovery(&receipt),
+        })
+    } else {
+        None
+    };
     let evidence_available = receipt.is_some() || !run::history(&layout, &feature)?.is_empty();
 
     Ok(Report::new(StatusOutcome {
@@ -133,9 +141,10 @@ fn recovery(receipt: &RunReceipt) -> Option<String> {
         RunStatus::Blocked => {
             Some("Run is blocked; resume it after resolving the coordinator's question.".to_owned())
         }
-        RunStatus::Diverged => {
-            Some("Run diverged from plan.md; accept the revision or interrupt the run.".to_owned())
-        }
+        RunStatus::Diverged => Some(
+            "Run diverged from the approved plan; accept the revision or interrupt the run."
+                .to_owned(),
+        ),
         RunStatus::Succeeded | RunStatus::Failed | RunStatus::Interrupted => None,
     }
 }
@@ -239,8 +248,12 @@ fn compute_gates(
     let mut drift_roots = Vec::new();
     for record in &approvals.gates {
         if record.state == GateState::Approved
-            && super::artifact_fingerprint(layout, feature, record.gate)?
-                != record.artifact_fingerprint
+            && !super::matches_approval(
+                layout,
+                feature,
+                record.gate,
+                record.artifact_fingerprint.as_deref(),
+            )?
         {
             drift_roots.push(record.gate);
         }

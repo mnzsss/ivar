@@ -8,7 +8,7 @@
 
 use std::io;
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use crate::domain::name::{FeatureName, RepoName};
@@ -99,7 +99,7 @@ pub fn lint(ctx: &Ctx, input: LintInput) -> Outcome<LintOutcome> {
                 format!("Scaffold the feature's plans with `ivar plan create {feature}`."),
             ))
     })?;
-    let packets = read_packets(&dir.join("tasks"))?;
+    let packets = super::identity::read_packets(&dir.join("tasks"))?;
     if packets.is_empty() {
         return Err(Failure::blocked(
             "plan.no_packets",
@@ -137,35 +137,44 @@ pub fn lint(ctx: &Ctx, input: LintInput) -> Outcome<LintOutcome> {
     ))
 }
 
+/// Apply the packet rules that depend only on the plan and packet text.
+/// Plans without packets can still be approved.
+pub(super) fn require_structural_packets(
+    plan: &str,
+    packets: &[PacketSource],
+) -> Result<(), Failure> {
+    if packets.is_empty() {
+        return Ok(());
+    }
+
+    let findings = plan_lint::lint(plan, packets, None)?;
+    if findings.is_empty() {
+        return Ok(());
+    }
+
+    Err(Failure::blocked(
+        "plan.invalid_packets",
+        format!("the plan has {} task packet problem(s)", findings.len()),
+    )
+    .actual(
+        findings
+            .iter()
+            .map(|finding| format!("{}: {}: {}", finding.subject(), finding.code, finding.what))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .fix(FixAction::safe(
+        "plan.fix_packets",
+        "Fix the reported packet problems, then run the plan approval again.",
+    )))
+}
+
 fn warning(finding: &Finding) -> Warning {
     Warning::new(
         finding.code,
         finding.subject(),
         format!("{}: {}", finding.code, finding.what),
     )
-}
-
-/// `tasks/*.md` in name order.
-fn read_packets(tasks: &Utf8Path) -> Result<Vec<PacketSource>, Failure> {
-    if !fs::is_dir(tasks)? {
-        return Ok(Vec::new());
-    }
-    let mut paths: Vec<Utf8PathBuf> = fs::read_dir(tasks)?
-        .into_iter()
-        .filter(|path| path.extension() == Some("md"))
-        .collect();
-    paths.sort();
-    let mut packets = Vec::new();
-    for path in paths {
-        let (Some(file), Some(text)) = (path.file_name(), fs::read_text(&path)?) else {
-            continue;
-        };
-        packets.push(PacketSource {
-            file: file.to_owned(),
-            text,
-        });
-    }
-    Ok(packets)
 }
 
 #[cfg(test)]

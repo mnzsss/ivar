@@ -6,6 +6,25 @@ artifacts, three approval gates, then provider-coordinated execution.
 This is optional. A one-repo bug fix does not need it. Reach for it when the
 change spans repos and you want the design settled before code starts.
 
+## From Discovery to Requirements
+
+When a feature comes from a Discovery Session, its confirmed brief is the source
+of the planning decisions. The brief records settled decisions and why the
+chosen options fit, `### Decisions delegated to the planner`,
+`### Decisions that change what gets built`, an owner for each open question
+with what its answer could change, and the questions that need research or a
+prototype. Work spanning sessions can link a Wayfinder map and its decision
+tickets; the map is optional. For a project spanning several repos or
+sessions, a reviewer with fresh context reads the draft before you confirm it,
+looking for decisions a planner would still have to guess. The brief is kept
+with [`ivar discovery`](../reference/commands/discovery.md).
+
+`requirements.md` links the confirmed brief. `analysis.md` records each repo's
+effective base, a `### Changes since Discovery` section for decisions that
+evidence changed, and `### Observable verification seams` naming the interfaces
+where the agreed behavior can be checked. A feature created directly uses the
+request and the available evidence instead.
+
 ## The three artifacts
 
 ```sh
@@ -33,6 +52,8 @@ standing sources rather than restating them, and record only this feature's
 delta. Its `## Changes` section organizes the implementation into sequential waves
 with a point budget (ceiling 8 points per wave). Each task in a wave is written as an explicit task packet under `.ivar/features/<feature>/tasks/NN-<semantic-name>.md` (or `../../tasks/` from within a session) following a Test-Driven Red → Green → Refactor structure. `ivar plan lint <feature>` checks the packets mechanically first (placeholders, Readers with no `git grep` output, `Create:`/`Modify:` against the repo, a consumer missing its producer in `Blocked by`) and exits `1` while any problem remains. Before the plan gate is approved, a plan-document reviewer subagent evaluates `plan.md` and all task packets for completeness, spec alignment against `requirements.md`, task decomposition, and buildability.
 
+Each packet names the **Requirement or decision** it covers and the **Observable outcome** someone can demonstrate once its dependencies are ready. Prefer vertical slices; a broad refactor can use expand, migrate and contract packets, each with its own outcome and check. The plan's `## Review Focus` maps each requirement or decision to its packet and observable check, and lists the inputs and failure modes the packet tests still miss with the packet that owns them. When a requirement has no owning packet, the reviewer should ask for one before approving; `ivar plan lint` does not check coverage.
+
 Read them back with `ivar plan show checkout requirements`, and see how far along
 every feature is with `ivar plan list`.
 
@@ -46,6 +67,21 @@ ivar plan approve checkout plan
 
 Each gate is a human decision, in order — a gate refuses until the one upstream
 of it is approved. Approving records a fingerprint of the artifact's content.
+
+The plan fingerprint covers the normalized plan and its task packets: the
+packets' sorted file names and contents are part of what you approve. Adding,
+removing, renaming or editing a packet needs a new plan approval, even when
+`plan.md` is unchanged. Progress markers (checkboxes and a `✅` on a wave
+heading) do not change the fingerprint. A plan with no packets keeps the
+fingerprint it had before, so existing approvals of packetless plans still
+hold. A plan approved with packets by an older `ivar` did not bind them and
+shows as needing revision until you approve it again.
+
+Approving the plan also runs the text checks of `ivar plan lint` on the
+packets. Any problem refuses the approval with `plan.invalid_packets`, lists
+each finding as `<file>: <code>: <what>`, and leaves the gate pending. The
+checks that read repository files (`Modify:` of a missing file, `Create:` of an
+existing one, a test in an oversized file) run only in `ivar plan lint`.
 
 That fingerprint is what makes the gates mean something: **editing an approved
 artifact invalidates it, and cascades downstream.** Change requirements after
@@ -76,6 +112,13 @@ A Run Receipt is persistent local evidence under
 `.ivar/features/<feature>/execution/`. At start, Ivar verifies the feature
 session and approved plan fingerprint, records an immutable baseline snapshot,
 and attaches the current session and provider to the receipt.
+
+Starting, resuming, checkpointing, finishing and accepting a revision each need
+the current approval of the whole chain. If an upstream gate (Requirements or Analysis) was edited or
+added after the plan was approved, these refuse with
+`execute.plan_not_approved` and tell you to run `ivar plan status <feature>`,
+reapprove the invalidated gates, then approve the plan. The Run keeps its
+pinned plan fingerprint while you do.
 
 The execution lifecycle is coordinated by the `ivar-execute` skill. The active provider acts strictly as coordinator: it reads `plan.md` and `../../tasks/`, executing the plan wave by wave without modifying code directly.
 
@@ -188,9 +231,14 @@ provider-native identifiers in it.
 `--outcome` accepts `succeeded`, `failed`, or `blocked`. A successful or failed
 finish atomically records the structured report and final snapshot evidence,
 then archives the terminal receipt. A blocked finish preserves the receipt and
-its evidence for recovery. Ivar compares the supplied plan to the pinned
-fingerprint while finishing: if it changed, the receipt becomes `diverged`
-instead of accepting the submitted outcome.
+its evidence for recovery. Ivar compares the plan and its task packets to the
+pinned fingerprint at every checkpoint, finish, and resume: if they changed, the
+receipt becomes `diverged`, the command refuses with `execute.plan_diverged`
+("the plan or its task packets changed while this run was active"), and a
+submitted report is kept without accepting its outcome.
+`ivar plan status` prints "the plan or its task packets changed since this run
+was authorised" for the feature's Run Receipt whenever its bundle no longer
+matches; `ivar feature execute status` prints it only while that Run is not finished.
 
 ### Accept a changed plan
 

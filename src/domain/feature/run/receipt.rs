@@ -13,6 +13,8 @@ use crate::domain::name::{FeatureName, SessionId};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
 
+mod pause;
+
 /// The durable record of one provider-coordinated execution of an approved
 /// plan.
 ///
@@ -35,10 +37,9 @@ pub struct RunReceipt {
     pub provenance: RunProvenance,
     /// Where the run is in its lifecycle.
     pub status: RunStatus,
-    /// The plan the run was authorised against, hall-relative as given.
+    /// The plan used at start or at the last accepted revision.
     pub plan_path: Utf8PathBuf,
-    /// SHA-256 of that plan's content at start — or at the last accepted
-    /// revision.
+    /// Fingerprint of the plan and its task packets at the last authorisation.
     pub plan_fingerprint: String,
     /// Execution mode recorded for this run.
     #[serde(default)]
@@ -229,132 +230,6 @@ impl RunReceipt {
             diff: None,
             plan_fingerprint_from: None,
             plan_fingerprint_to: None,
-            wave: None,
-            mode_from: None,
-            mode_to: None,
-        });
-        Ok(())
-    }
-
-    /// Record a blocked finish: the coordinator stopped on a question.
-    ///
-    /// Keeps the baseline, the run id, and the lock, because the run is not
-    /// over. The report and diff land on a checkpoint rather than on
-    /// `final_diff`, which only a terminal checkpoint fills.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RunTransition`] if the run is not `Active`.
-    pub fn block(
-        &mut self,
-        report: CoordinatorReport,
-        diff: RunDiff,
-        session: SessionId,
-        provider: Provider,
-        at: impl Into<String>,
-    ) -> Result<(), RunTransition> {
-        self.require(&[RunStatus::Active], "block")?;
-        let at = at.into();
-        self.status = RunStatus::Blocked;
-        self.push(RunCheckpoint {
-            at,
-            kind: CheckpointKind::Blocked,
-            status: RunStatus::Blocked,
-            session: Some(session),
-            provider: Some(provider),
-            report: Some(report),
-            diff: Some(diff),
-            plan_fingerprint_from: None,
-            plan_fingerprint_to: None,
-            wave: None,
-            mode_from: None,
-            mode_to: None,
-        });
-        Ok(())
-    }
-
-    /// Record that the approved plan changed under a run in flight.
-    ///
-    /// The submitted report is preserved — the coordinator's work is evidence
-    /// whether or not its authorisation still holds — but no outcome is
-    /// accepted and the pinned fingerprint is *not* rewritten. Both
-    /// fingerprints go on the checkpoint so the divergence is legible after
-    /// the fact.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RunTransition`] if the run is not `Active`.
-    pub fn diverge(
-        &mut self,
-        observed_fingerprint: impl Into<String>,
-        report: Option<CoordinatorReport>,
-        session: SessionId,
-        provider: Provider,
-        at: impl Into<String>,
-    ) -> Result<(), RunTransition> {
-        self.require(&[RunStatus::Active], "diverge")?;
-        let at = at.into();
-        self.status = RunStatus::Diverged;
-        self.push(RunCheckpoint {
-            at,
-            kind: CheckpointKind::Diverged,
-            status: RunStatus::Diverged,
-            session: Some(session),
-            provider: Some(provider),
-            report,
-            diff: None,
-            plan_fingerprint_from: Some(self.plan_fingerprint.clone()),
-            plan_fingerprint_to: Some(observed_fingerprint.into()),
-            wave: None,
-            mode_from: None,
-            mode_to: None,
-        });
-        Ok(())
-    }
-
-    /// Adopt a newly approved plan revision for a diverged run.
-    ///
-    /// Lands on `Blocked`, never straight on `Active`: attaching a
-    /// coordinator is `start --resume`'s job, and collapsing the two would
-    /// mean a revision could be accepted by a session that then never picks
-    /// the work up.
-    ///
-    /// A fingerprint identical to the pinned one is refused rather than
-    /// accepted as a no-op — the receipt says the plan diverged, so "nothing
-    /// changed" means the caller is looking at a different file than finish
-    /// was.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RunTransition`] if the run is not `Diverged`, or
-    /// [`RunTransition::RevisionUnchanged`] if `new_fingerprint` matches the
-    /// fingerprint already pinned.
-    pub fn accept_revision(
-        &mut self,
-        new_fingerprint: impl Into<String>,
-        session: SessionId,
-        provider: Provider,
-        at: impl Into<String>,
-    ) -> Result<(), RunTransition> {
-        self.require(&[RunStatus::Diverged], "accept-revision")?;
-        let new_fingerprint = new_fingerprint.into();
-        if new_fingerprint == self.plan_fingerprint {
-            return Err(RunTransition::RevisionUnchanged {
-                fingerprint: new_fingerprint,
-            });
-        }
-        let previous = std::mem::replace(&mut self.plan_fingerprint, new_fingerprint.clone());
-        self.status = RunStatus::Blocked;
-        self.push(RunCheckpoint {
-            at: at.into(),
-            kind: CheckpointKind::RevisionAccepted,
-            status: RunStatus::Blocked,
-            session: Some(session),
-            provider: Some(provider),
-            report: None,
-            diff: None,
-            plan_fingerprint_from: Some(previous),
-            plan_fingerprint_to: Some(new_fingerprint),
             wave: None,
             mode_from: None,
             mode_to: None,

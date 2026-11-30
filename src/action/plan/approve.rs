@@ -52,6 +52,7 @@ use std::io;
 use camino::Utf8PathBuf;
 use serde::Serialize;
 
+use crate::action::plan::identity::PlanIdentity;
 use crate::domain::feature::{ApprovalState, Gate, GateState};
 use crate::domain::name::FeatureName;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
@@ -169,8 +170,8 @@ pub fn approve(ctx: &Ctx, input: ApproveInput) -> Outcome<ApproveOutcome> {
         approvals.write(&layout, &feature)?;
     }
 
-    let fingerprint = super::artifact_fingerprint(&layout, &feature, gate)?.ok_or_else(|| {
-        let path = super::artifact_path(&layout, &feature, gate);
+    let path = super::artifact_path(&layout, &feature, gate);
+    let missing_artifact = || {
         Failure::blocked(
             "plan.artifact_missing",
             format!("`{}` does not exist", path),
@@ -183,7 +184,10 @@ pub fn approve(ctx: &Ctx, input: ApproveInput) -> Outcome<ApproveOutcome> {
                 "Write the artifact, then approve again. `ivar plan create {feature}` scaffolds it."
             ),
         ))
-    })?;
+    };
+    if !fs::is_file(&path)? {
+        return Err(missing_artifact());
+    }
 
     if let Some(blocking) = super::first_blocking_upstream(&approvals, &layout, &feature, gate)? {
         return Err(Failure::blocked(
@@ -205,10 +209,17 @@ pub fn approve(ctx: &Ctx, input: ApproveInput) -> Outcome<ApproveOutcome> {
         )));
     }
 
-    if gate == Gate::Plan {
+    let fingerprint = if gate == Gate::Plan {
         let repos = require_known_repos(&layout, &feature)?;
         require_runnable_commands(&layout, &feature, &repos)?;
-    }
+
+        let plan = fs::read_text(&path)?.ok_or_else(missing_artifact)?;
+        let packets = super::identity::read_packets(&layout.plan_dir(&feature).join("tasks"))?;
+        super::lint::require_structural_packets(&plan, &packets)?;
+        PlanIdentity::from_sources(&plan, &packets).fingerprint
+    } else {
+        super::artifact_fingerprint(&layout, &feature, gate)?.ok_or_else(missing_artifact)?
+    };
 
     approvals.set(gate, GateState::Approved, Some(fingerprint));
     approvals.write(&layout, &feature)?;

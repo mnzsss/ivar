@@ -105,10 +105,22 @@ fn ensure_wave_in_plan(plan: &camino::Utf8Path, wave: u32) -> Result<(), Failure
 pub fn checkpoint(ctx: &Ctx, input: CheckpointInput) -> Outcome<CheckpointOutcome> {
     let layout = discover_hall(ctx)?;
     let feature = FeatureName::new(input.feature)?;
+    let _run_lock = super::lock_run(&layout, &feature)?;
     let mut receipt =
         RunReceipt::read(&layout, &feature)?.ok_or_else(|| super::run_missing(&feature))?;
     let (session, provider) = super::resolve_coordinator(&layout, &feature, &receipt)?;
-    ensure_wave_in_plan(&ctx.resolve(&receipt.plan_path), input.wave)?;
+    let plan = ctx.resolve(&receipt.plan_path);
+    // Preserve state errors for a run that cannot accept a wave at all.
+    if receipt.status == crate::domain::feature::RunStatus::Active {
+        super::require_run_plan(
+            &layout,
+            &mut receipt,
+            &plan,
+            (session.clone(), provider),
+            None,
+        )?;
+    }
+    ensure_wave_in_plan(&plan, input.wave)?;
     receipt.checkpoint_wave(input.wave, input.summary, session, provider, rfc3339_now())?;
     receipt.write(&layout)?;
     Ok(Report::new(CheckpointOutcome {

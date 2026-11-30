@@ -15,6 +15,8 @@ task in `plan.md`. Name files with a two-digit order prefix (e.g.
 - Test: `tests/exact/path.rs`
 **Design ref:** [Figma node URL or id the task implements, or `none`]
 **Memory refs:** [paths of the pages in the `analysis.md` "Conhecimento prévio" section that apply to this task, or `none`]
+**Requirement or decision:** [requirement IDs, links to accepted decisions, or the agreed outcome for the short path]
+**Observable outcome:** [behavior or migration milestone, interface, and how to demonstrate the result after the listed dependencies]
 **Readers:**
 - For each symbol this packet writes, paste the output of
   `git grep -n '<symbol>'`. Run it from the repo root with no pathspec:
@@ -48,6 +50,10 @@ task in `plan.md`. Name files with a two-digit order prefix (e.g.
 - [ ] **Step 5: Commit**
 ````
 
+Use the same requirement or decision and check in the plan's Review Focus
+table. A packet should demonstrate its outcome without waiting for later
+packets. Include the input or setup needed to repeat the demonstration.
+
 Step 1 carries the test's literal source: the assertions themselves, not a
 description of them. It is the executable specification and it is short, so
 there is never a volume argument for describing it instead. Step 3 carries
@@ -77,5 +83,6 @@ before dispatching the review:
 
 | Category | What to Look For |
 |---|---|
+| Requirement Coverage | Requirement or decision links the packet to the plan's Review Focus table. Observable outcome names the interface, the expected result, and how to demonstrate it |
 | Blast Radius | Every packet has a Readers section holding real `git grep -n` output run without a pathspec; each reader's constraint is named; the Verification checks are at least as wide as those readers, and a reader no command can check is verified by reading it |
 | Literal Code | Step 1 shows the test's source, never a description of it; Step 3 shows the exact call or signature at each point that decides behaviour; every described step carries `**Sketch:**` whose reason states why literal code is inappropriate there — a marker with a generic or absent reason is an issue |

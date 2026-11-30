@@ -362,7 +362,7 @@ fn closing_a_feature_preserves_the_plan_approval_across_its_own_stamp() {
 }
 
 /// The plan gate's approval fingerprint is checkbox/marker-normalized (see
-/// `action::execute::plan_fingerprint::normalize_checkboxes`), so a plan
+/// `action::plan::identity::normalize_checkboxes`), so a plan
 /// approved with `[x]` checkboxes and wave-completion markers must still
 /// reseal across the close stamp, not just a plan with plain text.
 #[test]
@@ -415,7 +415,7 @@ fn closing_a_feature_preserves_the_plan_approval_when_the_plan_has_checkboxes_an
             .artifact_fingerprint
             .as_deref(),
         Some(
-            crate::action::execute::plan_fingerprint::normalized_plan_fingerprint(&plan_path)
+            crate::action::plan::identity::normalized_plan_fingerprint(&plan_path)
                 .unwrap()
                 .as_str()
         ),

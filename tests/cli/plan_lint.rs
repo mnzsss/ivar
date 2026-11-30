@@ -44,15 +44,7 @@ fn hall_with_packet(packet: &str) -> (tempfile::TempDir, camino::Utf8PathBuf) {
 }
 
 fn lint_json(root: &Utf8Path, expected_exit: i32) -> serde_json::Value {
-    let output = ivar()
-        .current_dir(root)
-        .args(["--json", "plan", "lint", "checkout"])
-        .assert()
-        .code(expected_exit)
-        .get_output()
-        .stdout
-        .clone();
-    serde_json::from_slice(&output).expect("valid json")
+    command_json(root, &["plan", "lint", "checkout"], expected_exit)
 }
 
 #[test]
@@ -125,4 +117,129 @@ fn a_feature_with_no_packets_is_refused() {
     .unwrap();
 
     assert_eq!(value["code"], "plan.no_packets");
+}
+
+#[test]
+fn approval_rejects_packets_without_readers_and_leaves_the_plan_pending() {
+    let (_guard, root) = hall_with_packet(&VALID.replace("**Readers:**", "**References:**"));
+    approve_upstream(&root);
+
+    let failure = approve_plan_json(&root, 2);
+
+    assert_eq!(failure["code"], "plan.invalid_packets");
+    let diagnostics = failure["actual"].as_str().unwrap();
+    assert!(diagnostics.contains("01-thing.md"));
+    assert!(diagnostics.contains("plan.lint.readers_missing"));
+
+    let status = command_json(&root, &["plan", "status", "checkout"], 0);
+    let plan = status["gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|gate| gate["gate"] == "plan")
+        .unwrap();
+    assert_eq!(plan["state"], "pending");
+}
+
+#[test]
+fn approval_rejects_a_packet_that_does_not_wait_for_its_interface_producer() {
+    let (_guard, root) = hall_with_packet(VALID);
+    let dir = root.join(".ivar/features/checkout");
+    std::fs::write(
+        dir.join("plan.md"),
+        "\
+# Plan
+
+## Interfaces
+
+| Signature | Produced by | Consumed by |
+| --- | --- | --- |
+| `fn thing() -> u32` | 1 | 2 |
+
+| Task | Points | Blocked by | Outcome |
+| --- | ---: | --- | --- |
+| `tasks/01-thing.md` | 1 | — | thing |
+| `tasks/02-user.md` | 1 | — | uses it |
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("tasks/02-user.md"),
+        VALID.replace("Task 1: Thing", "Task 2: User"),
+    )
+    .unwrap();
+    approve_upstream(&root);
+
+    let failure = approve_plan_json(&root, 2);
+
+    assert_eq!(failure["code"], "plan.invalid_packets");
+    let diagnostics = failure["actual"].as_str().unwrap();
+    assert!(diagnostics.contains("02-user.md"));
+    assert!(diagnostics.contains("plan.lint.missing_dependency"));
+}
+
+#[test]
+fn approval_accepts_valid_packets_and_plans_without_packets() {
+    let (_guard, root) = hall_with_packet(VALID);
+    approve_upstream(&root);
+
+    assert_eq!(approve_plan_json(&root, 0)["gate"], "plan");
+
+    std::fs::remove_file(root.join(".ivar/features/checkout/tasks/01-thing.md")).unwrap();
+
+    assert_eq!(approve_plan_json(&root, 0)["gate"], "plan");
+}
+
+#[test]
+fn only_explicit_lint_reports_missing_files_in_a_repo() {
+    let packet = VALID.replace("Create: `src/new.rs`", "Modify: `src/missing.rs`");
+    let (_guard, root) = hall_with_packet(&packet);
+    let manifest_path = root.join("ivar.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["repos"] = serde_json::json!([
+        {"name": "api", "url": "https://example.invalid/api.git", "default_branch": "main"}
+    ]);
+    std::fs::write(manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    std::fs::create_dir_all(root.join(".ivar/repos/api/main/src")).unwrap();
+    std::fs::write(
+        root.join(".ivar/features/checkout/plan.md"),
+        "---\nrepos: [api]\n---\n# Plan\n",
+    )
+    .unwrap();
+    approve_upstream(&root);
+
+    assert_eq!(approve_plan_json(&root, 0)["gate"], "plan");
+    assert_eq!(
+        lint_json(&root, 1)["warnings"][0]["code"],
+        "plan.lint.modify_missing"
+    );
+}
+
+fn approve_upstream(root: &Utf8Path) {
+    for gate in ["requirements", "analysis"] {
+        ivar()
+            .current_dir(root)
+            .args(["plan", "approve", "checkout", gate])
+            .assert()
+            .code(0);
+    }
+}
+
+fn approve_plan_json(root: &Utf8Path, expected_exit: i32) -> serde_json::Value {
+    command_json(
+        root,
+        &["plan", "approve", "checkout", "plan"],
+        expected_exit,
+    )
+}
+
+fn command_json(root: &Utf8Path, args: &[&str], expected_exit: i32) -> serde_json::Value {
+    let assert = ivar()
+        .current_dir(root)
+        .arg("--json")
+        .args(args)
+        .assert()
+        .code(expected_exit);
+    serde_json::from_slice(&assert.get_output().stdout).expect("valid json")
 }

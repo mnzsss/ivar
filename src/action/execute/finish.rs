@@ -7,11 +7,12 @@ use crate::action::{Ctx, discover_hall};
 use crate::domain::feature::{CoordinatorReport, RunOutcome, RunReceipt};
 use crate::domain::name::FeatureName;
 use crate::domain::session::rfc3339_now;
-use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
+use crate::error::{Failure, Outcome, Report, WriteHuman};
 use crate::infra::fs;
 use crate::store::feature::run;
 
 use super::snapshot;
+use crate::action::plan::identity::PlanIdentity;
 
 #[derive(Debug, Clone)]
 pub struct FinishInput {
@@ -68,6 +69,7 @@ pub fn finish(ctx: &Ctx, input: FinishInput) -> Outcome<FinishOutcome> {
     let feature = FeatureName::new(input.feature)?;
     let plan = super::plan_path(ctx, &layout, &feature, input.plan.as_deref());
     super::import_legacy(&layout, &feature, plan.clone())?;
+    let _run_lock = super::lock_run(&layout, &feature)?;
     let mut receipt =
         RunReceipt::read(&layout, &feature)?.ok_or_else(|| super::run_missing(&feature))?;
     let (session_id, provider) = super::resolve_coordinator(&layout, &feature, &receipt)?;
@@ -80,28 +82,19 @@ pub fn finish(ctx: &Ctx, input: FinishInput) -> Outcome<FinishOutcome> {
     report.validate()?;
     let outcome = RunOutcome::parse(&input.outcome)?;
 
-    let plan_fingerprint = super::plan_fingerprint::normalized_plan_fingerprint(&plan)?;
+    let pinned_path = ctx.resolve(&receipt.plan_path);
+    super::require_run_plan(
+        &layout,
+        &mut receipt,
+        &pinned_path,
+        (session_id.clone(), provider),
+        Some(&report),
+    )?;
+    if input.plan.is_some() && plan != pinned_path {
+        super::require_plan_approval(&layout, &feature, &PlanIdentity::require(&plan)?)?;
+    }
     let diff = snapshot::diff(&receipt.baseline)?;
     let now = rfc3339_now();
-    if plan_fingerprint != receipt.plan_fingerprint {
-        receipt.diverge(plan_fingerprint, Some(report), session_id, provider, now)?;
-        receipt.write(&layout)?;
-        let command = format!("ivar plan approve {feature} plan");
-        return Err(Failure::blocked(
-            "execute.plan_diverged",
-            "the approved plan changed while this run was active",
-        )
-        .fix(
-            FixAction::safe(
-                "execute.accept_revision",
-                format!(
-                    "Approve the revised plan with `{command}`, then accept it with \
-                     `ivar feature execute accept-revision {feature}`."
-                ),
-            )
-            .command(command),
-        ));
-    }
     if outcome == RunOutcome::Blocked {
         receipt.block(report, diff, session_id, provider, now)?;
         receipt.write(&layout)?;

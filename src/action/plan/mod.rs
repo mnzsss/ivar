@@ -27,10 +27,13 @@ use crate::store::manifest::Repo;
 
 pub mod approve;
 pub mod create;
+pub mod identity;
 pub mod lint;
 pub mod list;
 pub mod show;
 pub mod status;
+
+use identity::{PlanIdentity, plan_bundle_fingerprint};
 
 /// The feature's approval state, or a fresh one with all three gates pending
 /// if none was ever written, normalised to lifecycle order.
@@ -57,9 +60,8 @@ pub(super) fn artifact_path(layout: &Layout, feature: &FeatureName, gate: Gate) 
 /// not exist — a vanished artifact is drift, not an error, until a human
 /// either restores it or re-approves.
 ///
-/// The `Plan` gate hashes checkbox-normalized content: `ivar execute` marks
-/// task progress directly on the plan file, and that bookkeeping must not
-/// read as drift on an approval a human already granted.
+/// The Plan gate also covers task packets. Progress markers do not change
+/// the plan identity.
 pub(super) fn artifact_fingerprint(
     layout: &Layout,
     feature: &FeatureName,
@@ -70,9 +72,27 @@ pub(super) fn artifact_fingerprint(
         return Ok(None);
     }
     Ok(Some(match gate {
-        Gate::Plan => crate::action::execute::plan_fingerprint::normalized_plan_fingerprint(&path)?,
+        Gate::Plan => plan_bundle_fingerprint(&path)?,
         Gate::Requirements | Gate::Analysis => hash::file(&path)?,
     }))
+}
+
+/// Compare against a recorded approval, including the raw fingerprint format
+/// accepted by older versions for plans with no packets.
+pub(super) fn matches_approval(
+    layout: &Layout,
+    feature: &FeatureName,
+    gate: Gate,
+    approved: Option<&str>,
+) -> Result<bool, Failure> {
+    let Some(approved) = approved else {
+        return Ok(false);
+    };
+    if gate == Gate::Plan {
+        let path = artifact_path(layout, feature, gate);
+        return Ok(PlanIdentity::read(&path)?.is_some_and(|plan| plan.matches(approved)));
+    }
+    Ok(artifact_fingerprint(layout, feature, gate)?.as_deref() == Some(approved))
 }
 
 /// Whether `gate`'s artifact exists on disk.
@@ -209,7 +229,7 @@ pub(super) fn incoherent_approvals(
 /// command that wrote it, not about the feature as it stands, which is how
 /// `deliver` came to report a gate approved while `plan status` reported the
 /// same gate as needing revision.
-pub(super) fn reconciled(
+pub(crate) fn reconciled(
     approvals: &ApprovalState,
     layout: &Layout,
     feature: &FeatureName,
@@ -222,7 +242,12 @@ pub(super) fn reconciled(
         if record.state != GateState::Approved {
             continue;
         }
-        if artifact_fingerprint(layout, feature, record.gate)? != record.artifact_fingerprint {
+        if !matches_approval(
+            layout,
+            feature,
+            record.gate,
+            record.artifact_fingerprint.as_deref(),
+        )? {
             drifted.push(record.gate);
         }
     }
@@ -265,6 +290,19 @@ pub(crate) fn effective_gate(
     Ok(reconciled(&stored, layout, feature)?
         .state(gate)
         .unwrap_or(GateState::Pending))
+}
+
+/// Recorded fingerprint only when the Plan and its upstream approvals still hold.
+pub(crate) fn effective_plan_fingerprint(
+    layout: &Layout,
+    feature: &FeatureName,
+) -> Result<Option<String>, Failure> {
+    let stored = ApprovalState::read(layout, feature)?.unwrap_or_default();
+    let effective = reconciled(&stored, layout, feature)?;
+    Ok(effective
+        .record(Gate::Plan)
+        .filter(|record| record.state == GateState::Approved)
+        .and_then(|record| record.artifact_fingerprint.clone()))
 }
 
 /// The repos `plan.md` declares in its `repos:` frontmatter, validated as

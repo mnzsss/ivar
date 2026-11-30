@@ -8,6 +8,7 @@
 use super::*;
 use crate::action::feature::create::{self as feature_create, CreateInput as FeatureCreateInput};
 use crate::action::hall::{self, InitInput};
+use crate::action::plan::approve::{self, ApproveInput};
 use crate::domain::feature::{
     CheckStatus, CoordinatorReport, RunBaseline, RunId, RunOutcome, RunProvenance, RunStatus,
     TaskResult, TaskStatus, VerificationCheck,
@@ -46,6 +47,17 @@ fn seeded_hall() -> (tempfile::TempDir, Utf8PathBuf) {
     (guard, root)
 }
 
+fn approve_plan(ctx: &Ctx, feature: &FeatureName) {
+    approve::approve(
+        ctx,
+        ApproveInput {
+            feature: feature.to_string(),
+            gate: "plan".to_owned(),
+        },
+    )
+    .unwrap();
+}
+
 fn valid_report() -> CoordinatorReport {
     CoordinatorReport {
         summary: "done".to_owned(),
@@ -75,6 +87,7 @@ fn execute_finish_succeeds_without_live_session_view_dir() {
 
     let plan_path = layout.plan_dir(&feature).join("plan.md");
     fs::write_text(&plan_path, "# Plan\nContent\n").unwrap();
+    approve_plan(&ctx, &feature);
     let plan_fingerprint = hash::file(&plan_path).unwrap();
 
     let run_id = RunId::new("00000000-0000-4000-8000-000000000001").unwrap();
@@ -131,8 +144,9 @@ fn execute_finish_tolerates_checked_boxes_without_plan_diverged() {
     let plan_path = layout.plan_dir(&feature).join("plan.md");
     let initial_plan = "# Plan\n\n### Wave 1\n- [ ] Task 1\n  - [ ] Subtask 1\n* [ ] Star task 2\n| [ ] | Table Task |\n";
     fs::write_text(&plan_path, initial_plan).unwrap();
+    approve_plan(&ctx, &feature);
     let plan_fingerprint =
-        crate::action::execute::plan_fingerprint::normalized_plan_fingerprint(&plan_path).unwrap();
+        crate::action::plan::identity::normalized_plan_fingerprint(&plan_path).unwrap();
 
     let run_id = RunId::new("00000000-0000-4000-8000-000000000001").unwrap();
     let sess_id = SessionId::new("00000000-0000-4000-8000-000000000002").unwrap();
@@ -184,8 +198,9 @@ fn execute_finish_detects_semantic_plan_divergence() {
     let plan_path = layout.plan_dir(&feature).join("plan.md");
     let initial_plan = "# Plan\n\n- [ ] Original Task Description\n";
     fs::write_text(&plan_path, initial_plan).unwrap();
+    approve_plan(&ctx, &feature);
     let plan_fingerprint =
-        crate::action::execute::plan_fingerprint::normalized_plan_fingerprint(&plan_path).unwrap();
+        crate::action::plan::identity::normalized_plan_fingerprint(&plan_path).unwrap();
 
     let run_id = RunId::new("00000000-0000-4000-8000-000000000001").unwrap();
     let sess_id = SessionId::new("00000000-0000-4000-8000-000000000002").unwrap();
@@ -274,6 +289,7 @@ fn status_without_flags_shows_a_run_finished_as_failed() {
 
     let plan_path = layout.plan_dir(&feature).join("plan.md");
     fs::write_text(&plan_path, "# Plan\nContent\n").unwrap();
+    approve_plan(&ctx, &feature);
     let run_id = RunId::new("00000000-0000-4000-8000-000000000001").unwrap();
     RunReceipt::start(
         run_id.clone(),

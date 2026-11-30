@@ -4,12 +4,13 @@ use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use crate::action::{Ctx, discover_hall};
-use crate::domain::feature::{ApprovalState, Gate, RunReceipt};
+use crate::domain::feature::RunReceipt;
 use crate::domain::name::FeatureName;
 use crate::domain::session::rfc3339_now;
 use crate::error::{Outcome, Report, WriteHuman};
-use crate::infra::hash;
 use crate::store::feature::run;
+
+use crate::action::plan::identity::PlanIdentity;
 
 #[derive(Debug, Clone)]
 pub struct AcceptRevisionInput {
@@ -34,21 +35,14 @@ pub fn accept_revision(ctx: &Ctx, input: AcceptRevisionInput) -> Outcome<AcceptR
     let plan = super::plan_path(ctx, &layout, &feature, input.plan.as_deref());
     super::import_legacy(&layout, &feature, plan.clone())?;
 
-    let approvals = ApprovalState::read(&layout, &feature)?.unwrap_or_else(ApprovalState::fresh);
-    let plan_fingerprint = super::plan_fingerprint::normalized_plan_fingerprint(&plan)?;
-    let raw_fingerprint = hash::file(&plan)?;
-    if approvals.record(Gate::Plan).is_none_or(|record| {
-        !matches!(record.artifact_fingerprint.as_deref(), Some(fp) if fp == plan_fingerprint || fp == raw_fingerprint)
-    }) {
-        return Err(super::plan_not_approved(
-            &feature,
-            "the supplied plan is not currently approved",
-        ));
-    }
+    let _run_lock = super::lock_run(&layout, &feature)?;
+    let identity = PlanIdentity::require(&plan)?;
+    super::require_plan_approval(&layout, &feature, &identity)?;
     let mut receipt =
         RunReceipt::read(&layout, &feature)?.ok_or_else(|| super::run_missing(&feature))?;
     let (session_id, provider) = super::resolve_coordinator(&layout, &feature, &receipt)?;
-    receipt.accept_revision(plan_fingerprint, session_id, provider, rfc3339_now())?;
+    receipt.accept_revision(identity.fingerprint, session_id, provider, rfc3339_now())?;
+    receipt.plan_path = plan;
     receipt.write(&layout)?;
     Ok(Report::new(AcceptRevisionOutcome {
         receipt_path: run::current_path(&layout, &feature),

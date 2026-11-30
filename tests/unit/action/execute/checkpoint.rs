@@ -9,6 +9,7 @@ use super::*;
 use crate::action::discover_hall;
 use crate::action::feature::create::{self as feature_create, CreateInput as FeatureCreateInput};
 use crate::action::hall::{self, InitInput};
+use crate::action::plan::approve::{self, ApproveInput};
 use crate::domain::feature::{CheckpointKind, RunBaseline, RunId, RunStatus, WaveProgress};
 use crate::domain::name::SessionId;
 use crate::domain::provider::Provider;
@@ -46,21 +47,12 @@ fn seeded_hall() -> (tempfile::TempDir, Utf8PathBuf) {
 #[test]
 fn execute_checkpoint_appends_a_wave_to_the_active_receipt() {
     let (_guard, root) = seeded_hall();
-    let ctx = Ctx::new(root);
+    let (ctx, feature) = start_run_with_plan(&root, "### Wave 1 — Checkout\n");
     let layout = discover_hall(&ctx).unwrap();
-    let feature = FeatureName::new("child-feature").unwrap();
-    RunReceipt::start(
-        RunId::new("00000000-0000-4000-8000-000000000001").unwrap(),
-        feature.clone(),
-        "plans/child-feature/plan.md",
-        "hash123",
-        RunBaseline::empty(),
-        SessionId::new("00000000-0000-4000-8000-000000000002").unwrap(),
-        Provider::ClaudeCode,
-        rfc3339_now(),
-    )
-    .write(&layout)
-    .unwrap();
+    let pinned = RunReceipt::read(&layout, &feature)
+        .unwrap()
+        .unwrap()
+        .plan_fingerprint;
 
     let outcome = checkpoint(
         &ctx,
@@ -75,7 +67,7 @@ fn execute_checkpoint_appends_a_wave_to_the_active_receipt() {
     let stored = RunReceipt::read(&layout, &feature).unwrap().unwrap();
     assert_eq!(stored, outcome.value.receipt);
     assert_eq!(stored.status, RunStatus::Active);
-    assert_eq!(stored.plan_fingerprint, "hash123");
+    assert_eq!(stored.plan_fingerprint, pinned);
     let last = stored.checkpoints.last().unwrap();
     assert_eq!(last.kind, CheckpointKind::Wave);
     assert_eq!(
@@ -147,13 +139,22 @@ fn start_run_with_plan(root: &Utf8PathBuf, plan: &str) -> (Ctx, FeatureName) {
     let ctx = Ctx::new(root.clone());
     let layout = discover_hall(&ctx).unwrap();
     let feature = FeatureName::new("child-feature").unwrap();
-    let plan_path = root.join("plan.md");
+    let plan_path = layout.plan_dir(&feature).join("plan.md");
     std::fs::write(&plan_path, plan).unwrap();
+    approve::approve(
+        &ctx,
+        ApproveInput {
+            feature: feature.to_string(),
+            gate: "plan".to_owned(),
+        },
+    )
+    .unwrap();
+    let fingerprint = crate::action::plan::identity::plan_bundle_fingerprint(&plan_path).unwrap();
     RunReceipt::start(
         RunId::new("00000000-0000-4000-8000-000000000001").unwrap(),
         feature.clone(),
         plan_path,
-        "hash123",
+        fingerprint,
         RunBaseline::empty(),
         SessionId::new("00000000-0000-4000-8000-000000000002").unwrap(),
         Provider::ClaudeCode,
