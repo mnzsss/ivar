@@ -17,7 +17,14 @@ scaffolds in `plan.md`:
   When the work splits into parallel subfeatures, Wave 0 lands everything two
   children would both edit (dependency manifests, routes, theme, shared registries)
   on the parent first.
+  Prefer vertical slices that each demonstrate an outcome through an observable
+  interface. For a broad refactor that needs a transition, expand to add the
+  compatible path, migrate its readers, and contract after verifying the old
+  path has no remaining readers. Give each stage its own outcome and check.
 - **Lightweight validation** — per-wave executable commands verifying observable contracts.
+- **Review Focus** maps requirements and decisions to their packets and checks.
+  List plausible inputs and failure modes that the packet tests still miss.
+  Name the owning packet and the interface that can show the expected outcome.
 - **Verification** — the checks that demonstrate the change is complete.
   Each build or test check must be at least as wide as the readers the
   packets declare: a check narrower than its blast radius reports green
@@ -86,6 +93,25 @@ The implementation, split into sequential waves.
 
 - Lightweight validation passes.
 - Executed points ≤ 8.
+
+## Review Focus
+
+Map each in-scope requirement to the packets and checks that cover it. Use a
+decision link for work driven by an accepted decision, or the agreed outcome
+from the request when the short path has neither artifact.
+
+| Requirement or decision | Packet | Observable verification |
+| --- | --- | --- |
+| R-EXPORT | `tasks/01-export.md` | Run the export command against a populated fixture and open the generated CSV. |
+
+List the relevant inputs or failure modes the packet tests still miss:
+
+| Input or failure | Expected outcome | Owning packet | Observable interface |
+| --- | --- | --- | --- |
+| Export with no records | A CSV with headers and no data rows | `tasks/01-export.md` | The generated file after running the export command |
+
+During review, add missing checks to their packets and reference them here.
+An uncovered requirement with no owning packet needs a packet before approval.
 
 ## Verification
 

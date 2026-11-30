@@ -10,6 +10,17 @@
 use crate::shipped::shipped;
 
 #[test]
+fn packet_contract_links_a_requirement_to_an_observable_outcome() {
+    let task = shipped("skills/ivar-plan/references/task-template.md");
+    let brief = shipped("skills/ivar-plan/references/packet-brief.md");
+    let plan = shipped("skills/ivar-plan/references/plan-template.md");
+    assert!(task.contains("**Requirement or decision:**"));
+    assert!(task.contains("**Observable outcome:**"));
+    assert!(brief.contains("Observable outcome"));
+    assert!(plan.contains("## Review Focus"));
+}
+
+#[test]
 fn discovery_handoff_preserves_the_source_of_decisions() {
     let explore = shipped("skills/ivar-explore/SKILL.md");
     let plan = shipped("skills/ivar-plan/SKILL.md");

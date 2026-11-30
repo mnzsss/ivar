@@ -156,6 +156,14 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
 
 3. Generate task packets into `../../tasks/NN-<semantic-task-name>.md` following `references/task-template.md`.
 
+   Prefer vertical slices. Each packet names the **Requirement or decision**
+   it covers and the **Observable outcome** someone can demonstrate once its
+   dependencies are ready. For a broad refactor that needs a transition, use
+   expand, migrate, and contract packets with observable exit criteria for
+   each stage. Draft the `## Review Focus` coverage table before generating
+   packets. Before review, add plausible inputs and failure modes the packet
+   tests still miss.
+
    Before delegating any packet to a child agent, lock the **Interfaces** table
    in `plan.md` (every signature a packet produces or consumes, with its
    producer and consumers; see `references/plan-template.md`). When you
@@ -183,10 +191,18 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
    |---|---|
    | Completeness | TODOs, placeholders, incomplete tasks, missing steps |
    | Spec Alignment | Plan covers `requirements.md` (the spec), no major scope creep |
+   | Requirement Coverage | Trace each in-scope requirement or accepted decision through the Review Focus table to a packet and its observable check |
+   | Observable Outcome | Given its listed dependencies, each packet can demonstrate the stated behavior or migration milestone on its own |
    | Task Decomposition | Tasks have clear boundaries, steps are actionable |
    | Buildability | Could an engineer follow this plan without getting stuck? |
    | Blast Radius | Every packet has a Readers section holding real `git grep -n` output run without a pathspec; each reader's constraint is named; the Verification checks are at least as wide as those readers, and a reader no command can check is verified by reading it |
    | Literal Code | Step 1 shows the test's source, never a description of it; Step 3 shows the exact call or signature at each point that decides behaviour; every described step carries `**Sketch:**` whose reason states why literal code is inappropriate there — a marker with a generic or absent reason is an issue |
+
+   Check Review Focus against the packet tests. For each relevant uncovered
+   input or failure, name the affected requirement or decision, the scenario,
+   the expected outcome, the owning packet, and the interface where a check
+   can observe it. Report a missing packet as a coverage issue. When revising,
+   put the new check in the owning packet and reference it in Review Focus.
 
    Reviewer output format:
 
@@ -194,7 +210,7 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
    ## Plan Review
    **Status:** Approved | Issues Found
    **Issues (if any):**
-   - [Task X, Step Y]: [specific issue] - [why it matters]
+   - [Task X, Step Y or Review Focus, requirement ID]: [specific issue] - [why it matters]
    **Recommendations (advisory, do not block approval):**
    - [suggestions]
    ```

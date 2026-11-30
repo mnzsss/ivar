@@ -9,6 +9,8 @@ prompt, filled in; the coordinator keeps ownership of `plan.md` and runs
 ## Inputs the child receives
 
 - `../../requirements.md` and `../../analysis.md` — what the packets must cover.
+- **Review Focus** in `../../plan.md` maps each requirement or decision to its
+  packet and observable check. Read any uncovered cases assigned to this packet.
 - The **Interfaces** section of `../../plan.md`: the table of signatures each
   packet produces or consumes, locked before any packet is written. A
   packet's `Produces`/`Consumes` copy rows from it; they never invent new ones.
@@ -47,6 +49,11 @@ prompt, filled in; the coordinator keeps ownership of `plan.md` and runs
    signature, the command.
 8. **Dependencies are explicit.** A packet that consumes a signature lists the
    packet that produces it in its wave table's `Blocked by`.
+9. **Requirement or decision** names the requirement IDs, links to accepted
+   decisions, or the agreed outcome for the short path. **Observable outcome**
+   names the interface, the expected result, and how to demonstrate it after
+   the listed dependencies. Use the Review Focus assignments and include
+   checks for the inputs and failures assigned to this packet.
 
 ## What the child returns
 
