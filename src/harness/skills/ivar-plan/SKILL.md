@@ -79,11 +79,15 @@ default is the only guard, and the rest is on you.
 ## Phase 1: Requirements
 
 1. Research the feature and its context (repos, existing code, user needs).
+   Read the confirmed `../../discovery.md` when present. Follow its links to
+   decisions relevant to this feature.
 
 2. Write the Requirements artifact to `../../requirements.md` (relative to `$IVAR_SESSION_PATH`). Include:
    - Functional requirements (R-* IDs: R-LOGIN, R-AUTH, etc.)
    - Non-functional requirements (performance, security)
    - Constraints
+   - A link to the confirmed Discovery brief when present. For a feature
+     created directly, use the request and available evidence as context.
 
 3. **Gate.** Show the requirements and ask: **(a) Approve and continue** to
    Analysis, **(b) Revise**. On (a), call `ivar plan approve <feature> requirements`
@@ -127,6 +131,17 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
    the session warned `session.base_absent`, the base branch was not found
    and the view fell back to the default branch — say so in `analysis.md`.
 3. Write the Analysis artifact to `../../analysis.md` (relative to `$IVAR_SESSION_PATH`).
+   Record each repo's effective base. If a confirmed brief exists, add
+   `### Changes since Discovery` and link the decisions that changed. For
+   each change, state what evidence changed the decision and which requirements
+   it affects. For a feature created directly, compare with the approved
+   Requirements. If the finding changes scope, behavior, or acceptance, return
+   to the Requirements gate before proposing Analysis approval. Carry other
+   unresolved questions into the phase that can answer them.
+
+   Under `### Observable verification seams`, name the interfaces where the
+   project can verify the agreed behavior. Prefer an existing interface and
+   identify the outcome a check there can observe.
 
 4. **Gate.** Show the analysis and ask: **(a) Approve and continue** to the
    Plan, **(b) Revise**. On (a), call `ivar plan approve <feature> analysis` and

@@ -56,6 +56,8 @@ directly and open no session for it.
      - Initial scope boundaries
      - Likely affected repos
      - Risks and blocking open questions
+   - When a choice can change the outcome, compare the viable alternatives
+     and explain their trade-offs before asking the user to decide.
 
 4. **Conversion readiness check**
    Once you have identified all of the following, you may offer conversion:
@@ -65,8 +67,9 @@ directly and open no session for it.
    - Likely affected repos
    - Risks and blocking open questions
 
-   Open questions may remain if recorded, and the user explicitly confirms they
-   want to proceed.
+   Open questions may remain if the brief names who will resolve them and the
+   user explicitly agrees to carry them into planning. Resolve any decision
+   that would change a proposal before asking the user to approve that proposal.
 
    **Never convert automatically** — always ask the user explicitly.
 
@@ -87,10 +90,23 @@ directly and open no session for it.
           `ivar discovery amend <name> --file <path>`.
           `--file -` reads stdin. Append is the default and records the
           session in `sessions`, which is what conversion looks for.
+        - Record settled decisions and why the chosen options fit. Use
+          `### Decisions delegated to the planner` for choices the user leaves
+          to planning and `### Decisions that change what gets built` for
+          unresolved choices about scope, behavior, or acceptance. Assign an
+          owner to each unresolved question and state what the answer could
+          change. Mark questions that need research or a prototype and what
+          evidence would settle them. For work spanning sessions, link the
+          relevant Wayfinder map and decision tickets when available.
         - Use `--merge` only to replace the whole document; it requires
           `--expected-hash <sha256>`, the hash `ivar discovery show` reports.
           Show the proposed document and get confirmation first.
-     2. Confirm the brief with the user.
+     2. For a project spanning several repos or sessions, give the draft to a
+        reviewer with fresh context before confirming it. Ask which decisions
+        a planner would still have to guess. If the provider cannot offer a
+        fresh reviewer, make that pass using the draft and its linked sources.
+        Bring back any choice that would change the proposal, then confirm the
+        brief with the user.
      3. Run `ivar session convert <session-id>` to bind the session. The
         command moves `discovery.md` into `.ivar/features/<name>/discovery.md`
         and creates the feature when it does not exist yet. Do not ask the user

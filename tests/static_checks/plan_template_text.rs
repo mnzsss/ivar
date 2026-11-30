@@ -10,6 +10,16 @@
 use crate::shipped::shipped;
 
 #[test]
+fn discovery_handoff_preserves_the_source_of_decisions() {
+    let explore = shipped("skills/ivar-explore/SKILL.md");
+    let plan = shipped("skills/ivar-plan/SKILL.md");
+    assert!(explore.contains("Decisions delegated to the planner"));
+    assert!(explore.contains("Decisions that change what gets built"));
+    assert!(plan.contains("Changes since Discovery"));
+    assert!(plan.contains("Observable verification seams"));
+}
+
+#[test]
 fn phase_transitions_offer_approve_and_continue_and_templates_match_execute() {
     for path in ["skills/ivar-plan/SKILL.md", "skills/ivar-execute/SKILL.md"] {
         assert!(
