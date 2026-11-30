@@ -12,7 +12,7 @@ use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use crate::domain::name::{FeatureName, RepoName};
-use crate::domain::plan_lint::{self, Finding, RepoFiles};
+use crate::domain::plan_lint::{self, Finding, PacketSource, RepoFiles};
 use crate::error::{Failure, FixAction, Outcome, Report, Warning, WriteHuman};
 use crate::infra::fs;
 
@@ -135,6 +135,38 @@ pub fn lint(ctx: &Ctx, input: LintInput) -> Outcome<LintOutcome> {
         outcome,
         findings.iter().map(warning).collect(),
     ))
+}
+
+/// Apply the packet rules that depend only on the plan and packet text.
+/// Plans without packets can still be approved.
+pub(super) fn require_structural_packets(
+    plan: &str,
+    packets: &[PacketSource],
+) -> Result<(), Failure> {
+    if packets.is_empty() {
+        return Ok(());
+    }
+
+    let findings = plan_lint::lint(plan, packets, None)?;
+    if findings.is_empty() {
+        return Ok(());
+    }
+
+    Err(Failure::blocked(
+        "plan.invalid_packets",
+        format!("the plan has {} task packet problem(s)", findings.len()),
+    )
+    .actual(
+        findings
+            .iter()
+            .map(|finding| format!("{}: {}: {}", finding.subject(), finding.code, finding.what))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .fix(FixAction::safe(
+        "plan.fix_packets",
+        "Fix the reported packet problems, then run the plan approval again.",
+    )))
 }
 
 fn warning(finding: &Finding) -> Warning {
