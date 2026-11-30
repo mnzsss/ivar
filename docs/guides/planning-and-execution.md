@@ -52,7 +52,7 @@ standing sources rather than restating them, and record only this feature's
 delta. Its `## Changes` section organizes the implementation into sequential waves
 with a point budget (ceiling 8 points per wave). Each task in a wave is written as an explicit task packet under `.ivar/features/<feature>/tasks/NN-<semantic-name>.md` (or `../../tasks/` from within a session) following a Test-Driven Red → Green → Refactor structure. `ivar plan lint <feature>` checks the packets mechanically first (placeholders, Readers with no `git grep` output, `Create:`/`Modify:` against the repo, a consumer missing its producer in `Blocked by`) and exits `1` while any problem remains. Before the plan gate is approved, a plan-document reviewer subagent evaluates `plan.md` and all task packets for completeness, spec alignment against `requirements.md`, task decomposition, and buildability.
 
-Each packet names the **Requirement or decision** it covers and the **Observable outcome** someone can demonstrate once its dependencies are ready. Prefer vertical slices; a broad refactor can use expand, migrate and contract packets, each with its own outcome and check. The plan's `## Review Focus` maps each requirement or decision to its packet and observable check, and lists the inputs and failure modes the packet tests still miss with the packet that owns them. An uncovered requirement with no owning packet needs a packet before approval.
+Each packet names the **Requirement or decision** it covers and the **Observable outcome** someone can demonstrate once its dependencies are ready. Prefer vertical slices; a broad refactor can use expand, migrate and contract packets, each with its own outcome and check. The plan's `## Review Focus` maps each requirement or decision to its packet and observable check, and lists the inputs and failure modes the packet tests still miss with the packet that owns them. When a requirement has no owning packet, the reviewer should ask for one before approving; `ivar plan lint` does not check coverage.
 
 Read them back with `ivar plan show checkout requirements`, and see how far along
 every feature is with `ivar plan list`.
@@ -113,8 +113,8 @@ A Run Receipt is persistent local evidence under
 session and approved plan fingerprint, records an immutable baseline snapshot,
 and attaches the current session and provider to the receipt.
 
-Starting, resuming, and accepting a revision each need the current approval of
-the whole chain. If an upstream gate (Requirements or Analysis) was edited or
+Starting, resuming, checkpointing, finishing and accepting a revision each need
+the current approval of the whole chain. If an upstream gate (Requirements or Analysis) was edited or
 added after the plan was approved, these refuse with
 `execute.plan_not_approved` and tell you to run `ivar plan status <feature>`,
 reapprove the invalidated gates, then approve the plan. The Run keeps its
@@ -236,9 +236,9 @@ pinned fingerprint at every checkpoint, finish, and resume: if they changed, the
 receipt becomes `diverged`, the command refuses with `execute.plan_diverged`
 ("the plan or its task packets changed while this run was active"), and a
 submitted report is kept without accepting its outcome.
-`ivar plan status` and `ivar feature execute status` print "the plan or its
-task packets changed since this run was authorised" for an active Run whose
-bundle no longer matches.
+`ivar plan status` prints "the plan or its task packets changed since this run
+was authorised" for the feature's Run Receipt whenever its bundle no longer
+matches; `ivar feature execute status` prints it only while that Run is active.
 
 ### Accept a changed plan
 
