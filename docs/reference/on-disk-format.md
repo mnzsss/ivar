@@ -48,6 +48,7 @@ half-understood state file is worse than no state file.
   .ivar/spool/memory/           local        capture spool: <key>.jsonl (key `delivery` for delivery events), <key>.<nanos>.draining, <key>.dropped, _drain.json, _sweep.json, _consolidate.json
   .ivar/repos/                  local        bare clones and worktrees
   .ivar/features/               local        promotion records, Run Receipts, working docs
+  .ivar/features/<f>/remote.json local      snapshot and branch tips this machine last pushed or pulled
   .ivar/sessions/               local        discovery-session view dirs
   .claude/commands/ivar-*.md    local        derived workflow commands (Claude Code)
   .opencode/commands/ivar-*.md  local        derived workflow commands (OpenCode)
@@ -153,6 +154,20 @@ legacy record under `archive/boards/` and creates a provider-neutral receipt. A
 legacy completed record retains its known outcome; a legacy non-terminal record
 becomes `interrupted`, because its prior coordination state cannot be resumed.
 The migration is local, restartable, and never changes a repository or remote.
+
+## Feature snapshots
+
+`ivar feature push <feature>` commits a feature's portable files to
+`refs/ivar/features/<feature>` on the hall's remote, never to the hall's `main`
+([ADR-0013](../adr/0013-feature-snapshots-travel-on-a-hall-ref.md)). The files
+are `feature.json`, `discovery.md`, `requirements.md`, `analysis.md`,
+`plan.md`, `tasks/`, `planning/approvals.json`, `execution/` and
+`review/comments.json`, with no `*.lock` file. Each push of changed files adds
+a commit on top of the last one. `remote.json` (version 1, local, never in the
+snapshot) records the snapshot, its tree and each repo branch tip this machine
+last pushed or pulled, and push and pull lease on it.
+`ivar feature pull <feature>` rewrites the Run Receipt's `plan_path` and
+baseline worktrees for the hall it runs in.
 
 ## Agent run receipts (`.ivar/agents/runs/<agent>/<run-id>.json`)
 

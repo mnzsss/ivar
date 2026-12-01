@@ -187,9 +187,9 @@ impl Layout {
     }
 
     /// `<hall>/.ivar/features/<feature>/planning/` — the feature's approval
-    /// gate state (`approvals.json`). Local derived state: approvals are
-    /// per-machine records of what this machine's human has reviewed, and
-    /// belong in no teammate's clone.
+    /// gate state (`approvals.json`). Gitignored; it reaches the same human's
+    /// other machines only inside the feature's snapshot (ADR-0013), and each
+    /// gate still checks its artifact's fingerprint there.
     #[must_use]
     pub fn planning_dir(&self, feature: &FeatureName) -> Utf8PathBuf {
         self.feature_dir(feature).join("planning")
