@@ -1,7 +1,7 @@
 use std::io;
 use std::process::ExitCode;
 
-use super::feature_remote_dispatch::{dispatch_pause, dispatch_pull, dispatch_push};
+use super::feature_remote_dispatch::{dispatch_list, dispatch_pause, dispatch_pull, dispatch_push};
 use super::respond::{respond, respond_batch, respond_failure};
 use crate::action::Ctx;
 use crate::action::batch::run_feature_batch;
@@ -10,8 +10,8 @@ use crate::action::execute::{
 };
 use crate::action::feature::select::{resolve_multi_features, resolve_single_feature};
 use crate::action::feature::{
-    cleanup, close, create, delete, deliver, demote, integrate, list as feature_list, promote,
-    prune as feature_prune, rebase, rename, reparent, status, view, workspace,
+    cleanup, close, create, delete, deliver, demote, integrate, promote, prune as feature_prune,
+    rebase, rename, reparent, status, view, workspace,
 };
 use crate::cli::root::{ExecuteCommand, FeatureCommand};
 use crate::error::Report;
@@ -33,7 +33,7 @@ pub(super) fn dispatch_feature(
         FeatureCommand::Create(args) => {
             respond(create::create(ctx, args.into()), json, stdout, stderr)
         }
-        FeatureCommand::List => respond(feature_list::list(ctx), json, stdout, stderr),
+        FeatureCommand::List(args) => dispatch_list(args.remote, ctx, json, stdout, stderr),
         FeatureCommand::Promote(args) => {
             match resolve_single_feature(ctx, args.feature, "Select a feature to promote into") {
                 Ok(feature) => respond(

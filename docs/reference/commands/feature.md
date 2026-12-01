@@ -25,7 +25,11 @@ Create a feature: name, branch, no repos promoted yet. A subfeature is created w
 
 ## `ivar feature list`
 
-List features and how far each got
+List features and how far each got; `--remote`, the features pushed to the hall remote
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--remote` |  |  | List the features whose snapshot is on the hall remote instead: each one's last push time, and whether this hall has it or is behind it. Reads the remote; pulls nothing |
 
 
 ## `ivar feature promote`

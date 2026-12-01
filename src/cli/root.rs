@@ -261,9 +261,9 @@ pub use feature::{
     ExecuteAcceptRevisionArgs, ExecuteCheckpointArgs, ExecuteCommand, ExecuteFinishArgs,
     ExecuteInterruptArgs, ExecutePauseArgs, ExecuteStartArgs, ExecuteStatusArgs,
     FeatureCleanupArgs, FeatureCloseArgs, FeatureCommand, FeatureCreateArgs, FeatureDeleteArgs,
-    FeatureDeliverArgs, FeatureDemoteArgs, FeatureIntegrateArgs, FeaturePromoteArgs,
-    FeaturePullArgs, FeaturePushArgs, FeatureRebaseArgs, FeatureRenameArgs, FeatureReparentArgs,
-    FeatureStatusArgs, FeatureViewArgs, FeatureWorkspaceArgs,
+    FeatureDeliverArgs, FeatureDemoteArgs, FeatureIntegrateArgs, FeatureListArgs,
+    FeaturePromoteArgs, FeaturePullArgs, FeaturePushArgs, FeatureRebaseArgs, FeatureRenameArgs,
+    FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs, FeatureWorkspaceArgs,
 };
 pub use hall::HallCommand;
 pub use mcp::{McpAddArgs, McpAuthArgs, McpCommand, McpEditArgs, McpRemoveArgs, McpStatusArgs};

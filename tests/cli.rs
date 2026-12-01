@@ -38,6 +38,9 @@ mod execute_pause;
 #[path = "cli/feature_cleanup.rs"]
 mod feature_cleanup;
 
+#[path = "cli/feature_list_remote.rs"]
+mod feature_list_remote;
+
 #[path = "cli/feature_promote_fetch.rs"]
 mod feature_promote_fetch;
 

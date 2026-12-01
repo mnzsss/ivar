@@ -23,3 +23,13 @@ pub struct FeaturePullArgs {
     #[arg(long)]
     pub force: bool,
 }
+
+/// Arguments for `ivar feature list`.
+#[derive(Debug, Args)]
+pub struct FeatureListArgs {
+    /// List the features whose snapshot is on the hall remote instead: each
+    /// one's last push time, and whether this hall has it or is behind it.
+    /// Reads the remote; pulls nothing.
+    #[arg(long)]
+    pub remote: bool,
+}

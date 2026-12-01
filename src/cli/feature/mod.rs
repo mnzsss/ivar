@@ -15,7 +15,7 @@ pub use lifecycle::{
     FeatureIntegrateArgs, FeaturePromoteArgs, FeatureRebaseArgs, FeatureRenameArgs,
     FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs, FeatureWorkspaceArgs,
 };
-pub use remote::{FeaturePullArgs, FeaturePushArgs};
+pub use remote::{FeatureListArgs, FeaturePullArgs, FeaturePushArgs};
 
 /// The `ivar feature` surface: one branch across the repos it has promoted.
 #[derive(Debug, Subcommand)]
@@ -25,8 +25,9 @@ pub enum FeatureCommand {
     /// parent's branch; `--via`/`--strategy` persist the feature's own
     /// integration-policy override.
     Create(FeatureCreateArgs),
-    /// List features and how far each got.
-    List,
+    /// List features and how far each got; `--remote`, the features pushed
+    /// to the hall remote.
+    List(FeatureListArgs),
     /// Promote a repo onto a feature's branch and materialise its worktree.
     /// A branch that already exists is adopted as-is; one that does not is
     /// created off the repo's effective base.

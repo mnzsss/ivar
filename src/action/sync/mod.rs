@@ -36,8 +36,13 @@
 //!
 //! **It does not fetch.** A hall with eight repos would make `sync` a
 //! network-bound command that people learn to avoid, and there is already a
-//! verb for it: `ivar repo pull`. `sync` reaches the network exactly once per
-//! repo, the first time, to clone.
+//! verb for it: `ivar repo pull`. `sync` reaches the network once per repo,
+//! the first time, to clone, and once more to list the feature snapshots on
+//! the hall remote (`refs/ivar/features/*`), so it can report the features
+//! this hall lacks or is behind on. It never pulls them; a snapshot this hall
+//! has never seen is fetched only to read its push time. A hall with no
+//! upstream skips that report, and an unreachable remote makes it one
+//! advisory warning, so an offline sync exits as it did before.
 //!
 //! **It does not remove repos dropped from `ivar.json`.** Deleting a worktree
 //! can destroy uncommitted work, and a verb that runs on every `git pull` must
@@ -68,6 +73,9 @@ use crate::store::manifest::Manifest;
 use super::Ctx;
 use super::discover_hall;
 use super::read_manifest;
+
+use super::feature::remote::hall_remote;
+use super::feature::remote::list::list_remote;
 
 mod mcp_rename;
 mod providers;
@@ -361,6 +369,7 @@ pub fn sync(ctx: &Ctx, input: &SyncInput) -> Outcome<SyncOutcome> {
     // same bytes, and `Provider::ALL` will only grow.
     sync_providers(&layout, &manifest, &mut entries, &mut warnings);
     refresh_graph(ctx, &layout, &manifest, &mut warnings);
+    report_remote_features(&git, &layout, &mut entries, &mut warnings);
     let _ = crate::action::memory::reindex::refresh_if_free(&layout);
 
     Ok(Report::with_warnings(
@@ -400,6 +409,50 @@ fn refresh_graph(ctx: &Ctx, layout: &Layout, manifest: &Manifest, warnings: &mut
             "graph",
             failure.what,
         )),
+    }
+}
+
+/// Report the remote features this hall lacks or is behind on
+/// (R-SYNC-MATERIALISE), never pulling them. A hall whose branch has no
+/// upstream has no remote to ask and stays silent; a remote that cannot be
+/// read is one advisory warning, so the exit code stays what it was
+/// (R-NF-OFFLINE).
+fn report_remote_features(
+    git: &git::System,
+    layout: &Layout,
+    entries: &mut Vec<Entry>,
+    warnings: &mut Vec<Warning>,
+) {
+    if hall_remote(layout, git).is_err() {
+        return;
+    }
+    let features = match list_remote(layout, git) {
+        Ok(features) => features,
+        Err(failure) => {
+            warnings.push(
+                Warning::new(
+                    "sync.remote_features_unchecked",
+                    "hall remote",
+                    format!("remote features were not checked: {}", failure.what),
+                )
+                .advisory(),
+            );
+            return;
+        }
+    };
+    for feature in features {
+        let state = if !feature.local {
+            "on the hall remote, not in this hall"
+        } else if feature.ahead_of_local {
+            "the hall remote holds a newer snapshot"
+        } else {
+            continue;
+        };
+        entries.push(
+            Entry::new("remote features", feature.name.as_str(), Change::Unchanged).detail(
+                format!("{state}: `ivar feature pull {}` brings it", feature.name),
+            ),
+        );
     }
 }
 

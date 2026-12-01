@@ -11,6 +11,7 @@ use crate::error::{Failure, FixAction};
 use crate::git::{self, RepoState};
 use crate::store::layout::Layout;
 
+pub mod list;
 pub mod pull;
 pub mod push;
 
