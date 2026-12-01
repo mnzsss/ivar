@@ -13,3 +13,13 @@ pub struct FeaturePushArgs {
     #[arg(long)]
     pub force: bool,
 }
+
+/// Arguments for `ivar feature pull`.
+#[derive(Debug, Args)]
+pub struct FeaturePullArgs {
+    /// The feature to pull. It need not exist on this machine yet.
+    pub feature: String,
+    /// Discard local changes to the feature that were never pushed.
+    #[arg(long)]
+    pub force: bool,
+}

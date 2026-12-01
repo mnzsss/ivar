@@ -38,6 +38,9 @@ mod feature_promote_fetch;
 #[path = "cli/feature_remote.rs"]
 mod feature_remote;
 
+#[path = "cli/feature_remote_pull.rs"]
+mod feature_remote_pull;
+
 #[path = "cli/hall_sync.rs"]
 mod hall_sync;
 

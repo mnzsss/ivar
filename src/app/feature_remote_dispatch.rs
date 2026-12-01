@@ -6,9 +6,9 @@ use std::process::ExitCode;
 
 use super::respond::{respond, respond_failure};
 use crate::action::Ctx;
-use crate::action::feature::remote::push;
+use crate::action::feature::remote::{pull, push};
 use crate::action::feature::select::resolve_single_feature;
-use crate::cli::root::FeaturePushArgs;
+use crate::cli::root::{FeaturePullArgs, FeaturePushArgs};
 
 pub(super) fn dispatch_push(
     args: FeaturePushArgs,
@@ -27,4 +27,18 @@ pub(super) fn dispatch_push(
         }
         Err(failure) => respond_failure(&failure, json, stdout, stderr),
     }
+}
+
+pub(super) fn dispatch_pull(
+    args: FeaturePullArgs,
+    ctx: &Ctx,
+    json: bool,
+    stdout: &mut impl io::Write,
+    stderr: &mut impl io::Write,
+) -> ExitCode {
+    let input = pull::PullInput {
+        feature: args.feature,
+        force: args.force,
+    };
+    respond(pull::pull(ctx, input), json, stdout, stderr)
 }

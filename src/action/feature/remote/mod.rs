@@ -11,6 +11,7 @@ use crate::error::{Failure, FixAction};
 use crate::git::{self, RepoState};
 use crate::store::layout::Layout;
 
+pub mod pull;
 pub mod push;
 
 /// The name of the hall remote: the remote of the hall branch's upstream.

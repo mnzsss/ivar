@@ -261,7 +261,7 @@ pub use feature::{
     ExecuteAcceptRevisionArgs, ExecuteCheckpointArgs, ExecuteCommand, ExecuteFinishArgs,
     ExecuteInterruptArgs, ExecuteStartArgs, ExecuteStatusArgs, FeatureCleanupArgs,
     FeatureCloseArgs, FeatureCommand, FeatureCreateArgs, FeatureDeleteArgs, FeatureDeliverArgs,
-    FeatureDemoteArgs, FeatureIntegrateArgs, FeaturePromoteArgs, FeaturePushArgs,
+    FeatureDemoteArgs, FeatureIntegrateArgs, FeaturePromoteArgs, FeaturePullArgs, FeaturePushArgs,
     FeatureRebaseArgs, FeatureRenameArgs, FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs,
     FeatureWorkspaceArgs,
 };

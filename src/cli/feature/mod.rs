@@ -15,7 +15,7 @@ pub use lifecycle::{
     FeatureIntegrateArgs, FeaturePromoteArgs, FeatureRebaseArgs, FeatureRenameArgs,
     FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs, FeatureWorkspaceArgs,
 };
-pub use remote::FeaturePushArgs;
+pub use remote::{FeaturePullArgs, FeaturePushArgs};
 
 /// The `ivar feature` surface: one branch across the repos it has promoted.
 #[derive(Debug, Subcommand)]
@@ -75,6 +75,14 @@ pub enum FeatureCommand {
     /// holds, leased on the remote tip read in this run (the tip this
     /// machine last saw).
     Push(FeaturePushArgs),
+    /// Bring a feature here as the hall remote holds it: its working
+    /// documents, approvals and Run Receipt, with every promoted repo on the
+    /// pushed branch tip. Creates the feature when this machine does not
+    /// have it. Refused when the feature here has changes that were never
+    /// pushed (`--force` discards them), or when its parent is not here.
+    /// Sessions never travel: an active run resumes with
+    /// `ivar feature execute start --resume` from a session on this machine.
+    Pull(FeaturePullArgs),
     /// Close a feature: stop its executor sessions, remove its execution
     /// state, and record the outcome on plan.md's frontmatter. Idempotent —
     /// closing an already-closed feature is a no-op.
