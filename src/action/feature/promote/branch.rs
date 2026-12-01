@@ -128,3 +128,70 @@ pub(crate) fn setup_or_adopt_branch(
     }
     Ok(())
 }
+
+/// The tip of `origin/<branch>` when the remote has `branch` and this bare
+/// does not, read after fetching the bare; `None` when the bare already has
+/// the branch or neither side does.
+///
+/// The fetch is the point. Nothing else in `promote` reaches the network,
+/// and a branch another machine pushed reaches the bare only through one:
+/// without it, promotion would create the branch off the base next to the
+/// work it was meant to continue.
+///
+/// # Errors
+///
+/// Returns [`Failure`] when the fetch or a read of the bare fails.
+pub(crate) fn remote_branch_to_adopt(
+    git: &impl git::Git,
+    bare: &camino::Utf8Path,
+    branch: &BranchName,
+) -> Result<Option<String>, Failure> {
+    git.fetch(bare)?;
+    if git
+        .list_branches(bare)?
+        .iter()
+        .any(|local| local == branch.as_str())
+    {
+        return Ok(None);
+    }
+    // An absent tracking ref is `Err`, the same reading `hall doctor` uses.
+    Ok(git
+        .revision_commit(bare, &format!("refs/remotes/origin/{branch}"))
+        .ok())
+}
+
+/// Create `branch` in the bare at its remote tip when only the remote has
+/// it, so the adopt path checks it out as it stands. A fetch that fails
+/// (offline, the remote gone) is a warning and promotion goes on as before,
+/// off the base: a local verb must keep working without the network.
+pub(super) fn adopt_remote_branch(
+    git: &impl git::Git,
+    bare: &camino::Utf8Path,
+    branch: &BranchName,
+    repo: &RepoName,
+    warnings: &mut Vec<Warning>,
+) -> Result<bool, Failure> {
+    match remote_branch_to_adopt(git, bare, branch) {
+        Ok(Some(tip)) => {
+            git.create_branch(bare, branch.as_str(), &tip)?;
+            Ok(true)
+        }
+        Ok(None) => Ok(false),
+        Err(failure) => {
+            warnings.push(Warning::new(
+                "feature.remote_fetch_failed",
+                repo.as_str(),
+                format!(
+                    "could not fetch `{repo}` to look for `{branch}` on its remote, so the \
+                     branch was created off its base: {}",
+                    failure.what
+                ),
+            ));
+            Ok(false)
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/feature/promote_remote.rs"]
+mod tests;

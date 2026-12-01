@@ -32,6 +32,9 @@ mod compact_flag;
 #[path = "cli/feature_cleanup.rs"]
 mod feature_cleanup;
 
+#[path = "cli/feature_promote_fetch.rs"]
+mod feature_promote_fetch;
+
 #[path = "cli/feature_remote.rs"]
 mod feature_remote;
 

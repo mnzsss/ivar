@@ -46,7 +46,7 @@
 //! still repointed. A session whose agent is running warns
 //! `session.restart_required`: its sandbox was fixed when the agent launched.
 
-mod branch;
+pub(crate) mod branch;
 
 use std::io;
 
@@ -68,7 +68,9 @@ use super::{mutation, parent_promotion, relations};
 use crate::action::session::{lookup, view};
 use crate::action::{Ctx, SETUP_INTERPRETER, worktree_env};
 
-use self::branch::{ensure_repo_cloned, resolve_base_and_warn, setup_or_adopt_branch};
+use self::branch::{
+    adopt_remote_branch, ensure_repo_cloned, resolve_base_and_warn, setup_or_adopt_branch,
+};
 
 /// What `ivar feature promote` needs.
 #[derive(Debug, Clone)]
@@ -199,7 +201,9 @@ pub fn promote(ctx: &Ctx, input: PromoteInput) -> Outcome<PromoteOutcome> {
     let existing_branches = git.list_branches(&bare)?;
     let adopted_branch = existing_branches
         .iter()
-        .any(|existing| existing == feature.branch.as_str());
+        .any(|existing| existing == feature.branch.as_str())
+        || (!worktree_present
+            && adopt_remote_branch(&git, &bare, &feature.branch, &repo_name, &mut warnings)?);
 
     let base = match existing
         .as_ref()
