@@ -190,6 +190,19 @@ Record an approved wave on the active run without editing the plan
 | `--summary` | `<SUMMARY>` |  | Completed tasks, satisfied exit criteria, and deferred validation failures |
 
 
+### `ivar feature execute pause`
+
+Stop the active run mid-wave and say where it stopped. The run becomes blocked, resumable with `start --resume` here or on another machine, and the feature is pushed like after a checkpoint
+
+| argument | required | description |
+| --- | --- | --- |
+| `feature` | no |  |
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--summary` | `<SUMMARY>` |  | Done tasks, pending tasks, and the next step, for whoever resumes the run |
+
+
 ### `ivar feature execute interrupt`
 
 Abandon an active or blocked run, transitioning it to interrupted

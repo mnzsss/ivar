@@ -440,3 +440,6 @@ mod persistence;
 
 #[path = "run/coordinator_progress.rs"]
 mod coordinator_progress;
+
+#[path = "run/pause.rs"]
+mod pause;

@@ -29,6 +29,9 @@ mod chdir_flag;
 #[path = "cli/compact_flag.rs"]
 mod compact_flag;
 
+#[path = "cli/execute_pause.rs"]
+mod execute_pause;
+
 #[path = "cli/feature_cleanup.rs"]
 mod feature_cleanup;
 

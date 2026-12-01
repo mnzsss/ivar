@@ -1,7 +1,7 @@
 use std::io;
 use std::process::ExitCode;
 
-use super::feature_remote_dispatch::{dispatch_pull, dispatch_push};
+use super::feature_remote_dispatch::{dispatch_pause, dispatch_pull, dispatch_push};
 use super::respond::{respond, respond_batch, respond_failure};
 use crate::action::Ctx;
 use crate::action::batch::run_feature_batch;
@@ -254,6 +254,7 @@ pub(super) fn dispatch_feature(
                     Err(failure) => respond_failure(&failure, json, stdout, stderr),
                 }
             }
+            ExecuteCommand::Pause(args) => dispatch_pause(args, ctx, json, stdout, stderr),
             ExecuteCommand::Interrupt(args) => {
                 match resolve_single_feature(
                     ctx,

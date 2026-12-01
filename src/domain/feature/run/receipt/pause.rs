@@ -39,6 +39,7 @@ impl RunReceipt {
             wave: None,
             mode_from: None,
             mode_to: None,
+            summary: None,
         });
         Ok(())
     }
@@ -78,6 +79,7 @@ impl RunReceipt {
             wave: None,
             mode_from: None,
             mode_to: None,
+            summary: None,
         });
         Ok(())
     }
@@ -128,6 +130,44 @@ impl RunReceipt {
             wave: None,
             mode_from: None,
             mode_to: None,
+            summary: None,
+        });
+        Ok(())
+    }
+
+    /// Record a mid-wave stop: the coordinator stops before the wave is done
+    /// (a usage limit, the end of the day, a switch of machine) and says where
+    /// it left off.
+    ///
+    /// Lands on `Blocked`, the status `start --resume` re-attaches from, and
+    /// keeps the lock, because the run is not over.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RunTransition`] if the run is not `Active`.
+    pub fn pause(
+        &mut self,
+        session: SessionId,
+        provider: Provider,
+        summary: String,
+        at: impl Into<String>,
+    ) -> Result<(), RunTransition> {
+        self.require(&[RunStatus::Active], "pause")?;
+        self.status = RunStatus::Blocked;
+        self.push(RunCheckpoint {
+            at: at.into(),
+            kind: CheckpointKind::Paused,
+            status: RunStatus::Blocked,
+            session: Some(session),
+            provider: Some(provider),
+            report: None,
+            diff: None,
+            plan_fingerprint_from: None,
+            plan_fingerprint_to: None,
+            wave: None,
+            mode_from: None,
+            mode_to: None,
+            summary: Some(summary),
         });
         Ok(())
     }

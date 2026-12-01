@@ -6,9 +6,10 @@ use std::process::ExitCode;
 
 use super::respond::{respond, respond_failure};
 use crate::action::Ctx;
+use crate::action::execute::pause;
 use crate::action::feature::remote::{pull, push};
 use crate::action::feature::select::resolve_single_feature;
-use crate::cli::root::{FeaturePullArgs, FeaturePushArgs};
+use crate::cli::root::{ExecutePauseArgs, FeaturePullArgs, FeaturePushArgs};
 
 pub(super) fn dispatch_push(
     args: FeaturePushArgs,
@@ -41,4 +42,23 @@ pub(super) fn dispatch_pull(
         force: args.force,
     };
     respond(pull::pull(ctx, input), json, stdout, stderr)
+}
+
+pub(super) fn dispatch_pause(
+    args: ExecutePauseArgs,
+    ctx: &Ctx,
+    json: bool,
+    stdout: &mut impl io::Write,
+    stderr: &mut impl io::Write,
+) -> ExitCode {
+    match resolve_single_feature(ctx, args.feature, "Select a feature to pause execution") {
+        Ok(feature) => {
+            let input = pause::PauseInput {
+                feature,
+                summary: args.summary,
+            };
+            respond(pause::pause(ctx, input), json, stdout, stderr)
+        }
+        Err(failure) => respond_failure(&failure, json, stdout, stderr),
+    }
 }

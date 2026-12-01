@@ -259,11 +259,11 @@ pub use discovery::{
 };
 pub use feature::{
     ExecuteAcceptRevisionArgs, ExecuteCheckpointArgs, ExecuteCommand, ExecuteFinishArgs,
-    ExecuteInterruptArgs, ExecuteStartArgs, ExecuteStatusArgs, FeatureCleanupArgs,
-    FeatureCloseArgs, FeatureCommand, FeatureCreateArgs, FeatureDeleteArgs, FeatureDeliverArgs,
-    FeatureDemoteArgs, FeatureIntegrateArgs, FeaturePromoteArgs, FeaturePullArgs, FeaturePushArgs,
-    FeatureRebaseArgs, FeatureRenameArgs, FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs,
-    FeatureWorkspaceArgs,
+    ExecuteInterruptArgs, ExecutePauseArgs, ExecuteStartArgs, ExecuteStatusArgs,
+    FeatureCleanupArgs, FeatureCloseArgs, FeatureCommand, FeatureCreateArgs, FeatureDeleteArgs,
+    FeatureDeliverArgs, FeatureDemoteArgs, FeatureIntegrateArgs, FeaturePromoteArgs,
+    FeaturePullArgs, FeaturePushArgs, FeatureRebaseArgs, FeatureRenameArgs, FeatureReparentArgs,
+    FeatureStatusArgs, FeatureViewArgs, FeatureWorkspaceArgs,
 };
 pub use hall::HallCommand;
 pub use mcp::{McpAddArgs, McpAuthArgs, McpCommand, McpEditArgs, McpRemoveArgs, McpStatusArgs};

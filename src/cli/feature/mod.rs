@@ -8,7 +8,7 @@ mod remote;
 pub use delivery::FeatureDeliverArgs;
 pub use execution::{
     ExecuteAcceptRevisionArgs, ExecuteCheckpointArgs, ExecuteCommand, ExecuteFinishArgs,
-    ExecuteInterruptArgs, ExecuteStartArgs, ExecuteStatusArgs,
+    ExecuteInterruptArgs, ExecutePauseArgs, ExecuteStartArgs, ExecuteStatusArgs,
 };
 pub use lifecycle::{
     FeatureCleanupArgs, FeatureCloseArgs, FeatureCreateArgs, FeatureDeleteArgs, FeatureDemoteArgs,
