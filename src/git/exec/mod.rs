@@ -31,16 +31,6 @@ mod clone;
 mod commit;
 mod conflict;
 mod remote;
-// Not every method has a production caller yet (`fetch_ref`,
-// `restore_snapshot`, `delete_remote_ref`, `commit_time`); the packet that
-// calls the last of them removes this.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "some FeatureRefs methods have no production caller yet"
-    )
-)]
 mod snapshot;
 mod status;
 mod worktree;

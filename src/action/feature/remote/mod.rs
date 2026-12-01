@@ -15,6 +15,8 @@ pub mod list;
 pub mod pull;
 pub mod push;
 
+pub(crate) mod lifecycle;
+
 /// The name of the hall remote: the remote of the hall branch's upstream.
 ///
 /// # Errors

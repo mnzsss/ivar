@@ -50,6 +50,9 @@ mod feature_remote;
 #[path = "cli/feature_remote_pull.rs"]
 mod feature_remote_pull;
 
+#[path = "cli/feature_rename_snapshot.rs"]
+mod feature_rename_snapshot;
+
 #[path = "cli/hall_sync.rs"]
 mod hall_sync;
 
