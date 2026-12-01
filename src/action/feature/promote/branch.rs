@@ -1,0 +1,130 @@
+//! Where a promoted branch starts, and when one that already exists is adopted.
+//!
+//! # The branch-from-base rule
+//!
+//! A feature's branch that does not yet exist is always created from the
+//! **base** — the feature's declared `base` (or a `--base` override for this
+//! one repo), and, absent either, the repo's `default_branch` from
+//! `ivar.json`. Not from whatever the default worktree happens to be on:
+//! `ivar.json` (or the feature's own declaration) is the one team-shared
+//! statement of where a repo's work begins, so promotion never depends on the
+//! local state of a worktree that a teammate may not have.
+//!
+//! The base is recorded on the promotion (`Promotion::base`) as a plain fact
+//! about where the branch started, never re-derived by probing ancestry —
+//! base is a statement about the future, not a measurement of the past. When
+//! the declared base names a branch this repo does not have, promotion still
+//! proceeds: it falls back to `default_branch`, records that as the fact, and
+//! warns (`feature.base_absent`) naming the repo, the base that was asked
+//! for, and the one that was used instead. A child with no `--base` whose
+//! parent does not promote the repo first asks to promote the parent
+//! (non-interactive runs refuse with `feature.parent_promotion_required`), so
+//! the fallback applies only to an explicit base.
+//!
+//! # Adopting a branch that already exists
+//!
+//! The rule above says where a branch *starts*. It has nothing to say about a
+//! branch that is already there, and promotion used to fail on one: it always
+//! ran `git worktree add -b`, which refuses a name git already knows.
+//!
+//! That made three ordinary situations impossible. A teammate pushes a feature
+//! branch and you promote the same feature. You delete a feature and recreate
+//! it. You arrive at `ivar` with branches from whatever you used before. In
+//! each, the branch is the work, and refusing to check it out is refusing the
+//! work.
+//!
+//! So promotion looks first: a branch git already has is **adopted**, checked
+//! out as-is with no rebase and no reset, and a branch it does not have is
+//! created off `default_branch` as before. Adoption never moves a ref — the
+//! commits on that branch are someone's work, and `promote` is not the verb
+//! that rewrites it. `ivar feature rebase` is.
+
+use crate::domain::feature::Feature;
+use crate::domain::name::{BranchName, RepoName};
+use crate::error::{Failure, FixAction, Warning};
+use crate::git::{self, Git, TargetState};
+
+/// Promotion works on the bare clone `ivar sync` materialised; it never
+/// clones on its own (that would be network access inside a local verb). A
+/// missing clone is therefore a "sync first" refusal, not a raw git error
+/// from the worktree-add below.
+pub(super) fn ensure_repo_cloned(
+    git: &impl Git,
+    bare: &camino::Utf8Path,
+    repo_name: &RepoName,
+) -> Result<(), Failure> {
+    match git.target_state(bare)? {
+        TargetState::Repository => Ok(()),
+        TargetState::Occupied => Err(Failure::blocked(
+            "repo.bare_not_cloned",
+            format!("`{bare}` exists but is not a git repository"),
+        )
+        .expected("a bare clone, produced by `ivar sync`")
+        .actual("a directory git does not recognise")
+        .fix(FixAction::safe(
+            "repo.sync_first",
+            "Run `ivar sync` to rebuild what is missing under `.ivar/`.",
+        ))),
+        TargetState::Absent => Err(Failure::blocked(
+            "repo.bare_not_cloned",
+            format!("`{repo_name}` has no bare clone yet"),
+        )
+        .expected("the repo to have been cloned by `ivar sync`")
+        .actual(format!("`{bare}` does not exist"))
+        .fix(FixAction::safe(
+            "repo.sync_first",
+            "Run `ivar sync` to clone the repo, then promote again.",
+        ))),
+    }
+}
+
+/// The base is recorded as a fact about where the branch starts, never
+/// re-derived by probing ancestry. When it was declared explicitly but names
+/// a branch this repo does not have, promotion still proceeds — falling back
+/// to `default_branch` and warning, rather than refusing — because the
+/// declaration is usually right about *some* repo in the hall and simply does
+/// not apply to this one.
+pub(super) fn resolve_base_and_warn(
+    existing_branches: &[String],
+    declared_base: Option<&BranchName>,
+    candidate_base: BranchName,
+    default_branch: &BranchName,
+    repo_name: &RepoName,
+) -> (BranchName, Option<Warning>) {
+    if declared_base.is_some()
+        && !existing_branches
+            .iter()
+            .any(|existing| existing == candidate_base.as_str())
+    {
+        let warning = Warning::new(
+            "feature.base_absent",
+            repo_name.as_str(),
+            format!(
+                "declared base `{candidate_base}` does not exist in `{repo_name}`; used `{default_branch}` instead"
+            ),
+        );
+        (default_branch.clone(), Some(warning))
+    } else {
+        (candidate_base, None)
+    }
+}
+
+/// Check out `feature.branch` in `worktree` — adopted as-is when it already
+/// exists, or created off `base` otherwise.
+pub(crate) fn setup_or_adopt_branch(
+    git: &impl git::Git,
+    bare: &camino::Utf8Path,
+    worktree: &camino::Utf8Path,
+    feature: &Feature,
+    adopted_branch: bool,
+    base: &BranchName,
+) -> Result<(), Failure> {
+    if adopted_branch {
+        // Checked out as-is. No rebase, no reset: those commits are someone's
+        // work, and `ivar feature rebase` is the verb that moves them.
+        git.add_worktree(bare, worktree, feature.branch.as_str())?;
+    } else {
+        git.create_branch_and_worktree(bare, feature.branch.as_str(), base.as_str(), worktree)?;
+    }
+    Ok(())
+}

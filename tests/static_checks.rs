@@ -35,6 +35,9 @@ mod memory_mcp_docs;
 #[path = "static_checks/plan_template_text.rs"]
 mod plan_template_text;
 
+#[path = "static_checks/promote_module_size.rs"]
+mod promote_module_size;
+
 #[path = "static_checks/shipped.rs"]
 mod shipped;
 

@@ -125,8 +125,8 @@ exceptions:
   without freezing more than the receipt actually froze.
 - `action/plan/status.rs`, `action/repo/remove.rs`,
   `action/session/conversion.rs`, `action/feature/delete.rs`, and
-  `action/feature/promote.rs` — coherent command-level behaviors only modestly
-  over the trigger.
+  `action/feature/promote/mod.rs` — coherent command-level behaviors only
+  modestly over the trigger.
 - `action/plan/approve.rs` — no longer "modestly over": one gate verb that must
   hold the whole refusal surface in view. Approving a plan validates the
   frontmatter's declared repos against the manifest and resolves every shell
