@@ -17,6 +17,9 @@ mod agent;
 #[path = "cli/cli_styling.rs"]
 mod cli_styling;
 
+#[path = "cli/checkpoint_skill_sync.rs"]
+mod checkpoint_skill_sync;
+
 #[path = "cli/automation_decisions.rs"]
 mod automation_decisions;
 
