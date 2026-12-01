@@ -1,5 +1,22 @@
 use super::*;
 
+/// The files and directories of a feature dir that travel between machines
+/// in its snapshot, relative to `.ivar/features/<feature>/`. Anything not
+/// listed (`sessions/`, `integration/`, locks, logs, the `.code-workspace`
+/// file, `remote.json`, `.pull-staging/`) stays on this machine: a snapshot
+/// is built from this list and nothing else.
+pub const PORTABLE_PATHS: &[&str] = &[
+    "feature.json",
+    "discovery.md",
+    "requirements.md",
+    "analysis.md",
+    "plan.md",
+    "tasks",
+    "planning/approvals.json",
+    "execution",
+    "review/comments.json",
+];
+
 impl Layout {
     /// `<hall>/ivar.json` — the manifest. Committed, and outside `.ivar/` on
     /// purpose: it is the identity file and has to be visible in review.
@@ -62,6 +79,22 @@ impl Layout {
     pub fn feature_workspace(&self, feature: &FeatureName) -> Utf8PathBuf {
         self.feature_dir(feature)
             .join(format!("{feature}.code-workspace"))
+    }
+
+    /// `<hall>/.ivar/features/<feature>/remote.json` — the snapshot tip and
+    /// per-repo branch tips this machine last pushed or pulled. Local: the
+    /// lease source for `feature push`, never part of the snapshot.
+    #[must_use]
+    pub fn remote_record(&self, feature: &FeatureName) -> Utf8PathBuf {
+        self.feature_dir(feature).join("remote.json")
+    }
+
+    /// `<hall>/.ivar/features/<feature>/.pull-staging/` — where `feature pull`
+    /// restores a snapshot before moving its files into place. Left behind
+    /// only by an interrupted pull, which the next pull finishes.
+    #[must_use]
+    pub fn pull_staging_dir(&self, feature: &FeatureName) -> Utf8PathBuf {
+        self.feature_dir(feature).join(".pull-staging")
     }
 
     /// `<hall>/.ivar/features/<feature>/execution/` — the feature's current

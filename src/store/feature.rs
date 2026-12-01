@@ -20,6 +20,7 @@
 //! the private legacy-board import that turns a pre-receipt
 //! `execution/board.json` into a terminal imported receipt.
 //!
+pub mod remote;
 pub mod run;
 
 use crate::domain::feature::{ApprovalState, Feature};
