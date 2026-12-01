@@ -221,6 +221,19 @@ Preview, then push, a feature's promoted repos. `--preview` prints the side-effe
 | `--no-plan` | `<REASON>` |  | Apply a feature that never wrote a plan without approving one, and record `delivery.plan_skipped` with REASON. A human decision: never pass it on your own. Refused when any of `requirements.md`, `analysis.md` or `plan.md` exists. Apply only: it lifts no other blocker and is not part of the fingerprint. |
 
 
+## `ivar feature push`
+
+Push a feature so another machine can pull it: every promoted repo's branch, then the feature's snapshot on `refs/ivar/features/<feature>` of the hall remote. Opens no pull request. Refused when a promoted worktree has uncommitted changes, or when the remote moved since this machine last pushed or pulled; `--force` replaces what the remote holds, leased on the remote tip read in this run (the tip this machine last saw)
+
+| argument | required | description |
+| --- | --- | --- |
+| `feature` | no | The feature to push |
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--force` |  |  | Replace a remote tip another machine pushed. Leased on the remote tip read in this run (the tip this machine last saw), so nothing newer than what this run read is ever overwritten |
+
+
 ## `ivar feature close`
 
 Close a feature: stop its executor sessions, remove its execution state, and record the outcome on plan.md's frontmatter. Idempotent — closing an already-closed feature is a no-op

@@ -3,6 +3,7 @@ use clap::Subcommand;
 mod delivery;
 mod execution;
 mod lifecycle;
+mod remote;
 
 pub use delivery::FeatureDeliverArgs;
 pub use execution::{
@@ -14,6 +15,7 @@ pub use lifecycle::{
     FeatureIntegrateArgs, FeaturePromoteArgs, FeatureRebaseArgs, FeatureRenameArgs,
     FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs, FeatureWorkspaceArgs,
 };
+pub use remote::FeaturePushArgs;
 
 /// The `ivar feature` surface: one branch across the repos it has promoted.
 #[derive(Debug, Subcommand)]
@@ -65,6 +67,14 @@ pub enum FeatureCommand {
     /// PR re-sending the merged commits. A branch rebased since the last delivery is replaced with
     /// `--force-with-lease` over the tip that delivery pushed, and only over it.
     Deliver(FeatureDeliverArgs),
+    /// Push a feature so another machine can pull it: every promoted repo's
+    /// branch, then the feature's snapshot on `refs/ivar/features/<feature>`
+    /// of the hall remote. Opens no pull request. Refused when a promoted
+    /// worktree has uncommitted changes, or when the remote moved since this
+    /// machine last pushed or pulled; `--force` replaces what the remote
+    /// holds, leased on the remote tip read in this run (the tip this
+    /// machine last saw).
+    Push(FeaturePushArgs),
     /// Close a feature: stop its executor sessions, remove its execution
     /// state, and record the outcome on plan.md's frontmatter. Idempotent —
     /// closing an already-closed feature is a no-op.

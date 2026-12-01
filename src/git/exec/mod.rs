@@ -31,8 +31,9 @@ mod clone;
 mod commit;
 mod conflict;
 mod remote;
-// Methods gain production callers in Tasks 04, 06, 09 and 11; Task 11, the
-// last, removes this.
+// Not every method has a production caller yet (`fetch_ref`,
+// `restore_snapshot`, `delete_remote_ref`, `commit_time`); the packet that
+// calls the last of them removes this.
 #[cfg_attr(
     not(test),
     expect(
@@ -58,11 +59,6 @@ pub(crate) use self::remote::{
     delete_remote_branch, fetch, publish_remote_branch, pull_rebase, push, push_upstream,
     push_with_lease, remote_branch_tip,
 };
-// Task 04, the first importer, removes this.
-#[expect(
-    unused_imports,
-    reason = "first production caller lands with feature push"
-)]
 pub(crate) use self::snapshot::FeatureRefs;
 pub(crate) use self::status::{
     changed_paths, commit_patch_id, diff_patch_id, diff_worktree, head_commit,

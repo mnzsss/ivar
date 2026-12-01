@@ -261,8 +261,8 @@ pub use feature::{
     ExecuteAcceptRevisionArgs, ExecuteCheckpointArgs, ExecuteCommand, ExecuteFinishArgs,
     ExecuteInterruptArgs, ExecuteStartArgs, ExecuteStatusArgs, FeatureCleanupArgs,
     FeatureCloseArgs, FeatureCommand, FeatureCreateArgs, FeatureDeleteArgs, FeatureDeliverArgs,
-    FeatureDemoteArgs, FeatureIntegrateArgs, FeaturePromoteArgs, FeatureRebaseArgs,
-    FeatureRenameArgs, FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs,
+    FeatureDemoteArgs, FeatureIntegrateArgs, FeaturePromoteArgs, FeaturePushArgs,
+    FeatureRebaseArgs, FeatureRenameArgs, FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs,
     FeatureWorkspaceArgs,
 };
 pub use hall::HallCommand;

@@ -1,6 +1,7 @@
 use std::io;
 use std::process::ExitCode;
 
+use super::feature_remote_dispatch::dispatch_push;
 use super::respond::{respond, respond_batch, respond_failure};
 use crate::action::Ctx;
 use crate::action::batch::run_feature_batch;
@@ -269,6 +270,7 @@ pub(super) fn dispatch_feature(
                 }
             }
         },
+        FeatureCommand::Push(args) => dispatch_push(args, ctx, json, stdout, stderr),
         FeatureCommand::Deliver(args) => {
             match resolve_single_feature(ctx, args.feature, "Select a feature to deliver") {
                 Ok(feature) => respond(
