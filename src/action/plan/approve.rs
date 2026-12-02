@@ -43,7 +43,8 @@
 //! # Persistence
 //!
 //! The state lives at `features/<feature>/planning/approvals.json` (schema
-//! v2, `Policy::Local` — gitignored, per-machine). An absent file means no
+//! v2, `Policy::Local` — gitignored, and carried to the same human's other
+//! machines only by the feature's snapshot, ADR-0013). An absent file means no
 //! gate has ever been crossed. v2 is what dropped the retired fourth record;
 //! `store::feature` migrates a v1 file before this module sees it.
 

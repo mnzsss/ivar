@@ -50,6 +50,7 @@ use super::super::{discover_hall, read_manifest};
 use super::relations;
 
 mod plan;
+mod snapshot;
 mod steps;
 
 /// What `ivar feature rename` needs.
@@ -161,7 +162,9 @@ pub fn rename(ctx: &Ctx, input: RenameInput) -> Outcome<RenameOutcome> {
     // previous attempt got, so both are checked before ordinary validation
     // runs (which would otherwise misjudge a feature already mid-move).
     if let Some((anchor, transition)) = steps::find_transition(&layout, &feature_name)? {
-        return steps::resume(&layout, &manifest, &git, &anchor, transition);
+        let moved = transition.plan.snapshot.is_some();
+        return steps::resume(&layout, &manifest, &git, &anchor, transition)
+            .map(|report| snapshot::publish_renamed(&layout, report, moved));
     }
 
     let renamed_name = input
@@ -206,7 +209,9 @@ pub fn rename(ctx: &Ctx, input: RenameInput) -> Outcome<RenameOutcome> {
         .details(serde_json::to_value(&plan.1).unwrap_or(serde_json::Value::Null)));
     }
 
+    let moved = plan.0.snapshot.is_some();
     steps::run(&layout, &manifest, &git, &plan.0)
+        .map(|report| snapshot::publish_renamed(&layout, report, moved))
 }
 
 #[cfg(test)]

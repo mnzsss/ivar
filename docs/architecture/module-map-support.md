@@ -69,16 +69,26 @@ The first part of the map is in [module-map.md](module-map.md).
     render.rs      materialising a skill: symlink or copy, and verify
 
   git/             the only module that knows git exists
-    mod.rs         the Git trait, and the real implementation over the two below
+    mod.rs         the Git trait and System, the real implementation over
+                   read/ and exec/; the methods are spliced in from ops/
+    ops/           Git's methods and System's impl of them by concern
+                   (status, history, write, remote), one macro pair per file,
+                   so the trait stays one trait and no caller imports more
+    types.rs       the values Git takes and returns (RepoState, Upstream, ...)
     error.rs       git::Error and its Failure conversion
-    read.rs        git2: refs, HEAD, worktree list, ahead/behind, status, blobs,
+    read/          git2: refs, HEAD, worktree list, ahead/behind, status, blobs,
                    and `repo_state` — branch, upstream, ahead/behind and any
-                   merge, rebase or cherry-pick left unfinished
-    exec.rs        the git binary: clone --bare, worktree add/rm, branch, fetch,
-                   push, rebase, checkout — plus six pure local reads
+                   merge, rebase or cherry-pick left unfinished. state.rs
+                   (target, HEAD, git dir, upstream, repo_state), history.rs
+                   (branches, ancestry, divergence, blobs at a commit),
+                   worktree.rs (ignore rules, worktree diff, index); mod.rs
+                   holds the shared open/resolve and re-exports the rest
+    exec/          the git binary, one file per concern: clone --bare,
+                   worktree add/rm, branch, fetch, push, rebase, checkout —
+                   plus six pure local reads
                    (worktree_dirty, changed_paths, head_commit,
                    paths_committed_since, diff_worktree, commits_ahead) that
-                   stay here rather than in read.rs. The ADR-0001 §3 split
+                   stay here rather than in read/. The ADR-0001 §3 split
                    ("reads go through git2, writes and network go through the
                    binary") is a rule with this one named exception: each of
                    these six parses `git`'s porcelain -z output, which is far
@@ -86,10 +96,13 @@ The first part of the map is in [module-map.md](module-map.md).
                    read, and none of them touches a remote. The hall sync's
                    calls live in its commit.rs (the two commit shapes),
                    conflict.rs (unmerged paths) and remote.rs (push and pull,
-                   each with a deadline).
+                   each with a deadline). snapshot.rs holds FeatureRefs: a
+                   feature's snapshot commit built through a temporary index,
+                   and its ref pushed, fetched, listed and deleted with
+                   leases. Implemented for every Git, since it only shells out.
     protect.rs     the pre-commit hook that refuses a commit on a default
                    branch, and the worktree-local config that selects it. Apart
-                   from exec.rs because it configures a repository rather than
+                   from exec/ because it configures a repository rather than
                    operating on one.
     credential.rs  git credential-helper protocol, for the token fallback
 

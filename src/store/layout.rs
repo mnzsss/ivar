@@ -195,6 +195,8 @@ impl Layout {
 mod features;
 mod hall;
 
+pub use self::features::PORTABLE_PATHS;
+
 /// Why [`Layout::discover`] could not even start walking. This is the only
 /// fallible operation in this module — everything else is pure path
 /// arithmetic.

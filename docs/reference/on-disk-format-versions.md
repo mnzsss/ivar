@@ -10,6 +10,7 @@ carries today and what changed at each version.
 | `ivar.json` | 5 |
 | `.ivar/features/<feature>/feature.json` | 3 |
 | `.ivar/features/<feature>/execution/run.json` | 2 |
+| `.ivar/features/<feature>/remote.json` | 1 |
 | `<view dir>/state.json` | 1 |
 | `.ivar/agents/runs/<agent>/<run-id>.json` | 1 |
 | cleanup record | 2 |
@@ -20,6 +21,9 @@ itself has no state file of its own. The cleanup record is the file
 `ivar feature cleanup <feature> --record <path>` takes. Schema 1 records,
 which carry `approvals.documentation`, are still accepted. A test fails the
 build when this table and the version constants in the code disagree.
+`remote.json` is a feature's local record of what this machine last pushed
+or pulled ([on-disk format](on-disk-format.md), "Feature snapshots"); it never
+enters the snapshot.
 
 `ivar.json` starts at 1. There is no version 0 to migrate from: a file with no
 `version` field is not an `ivar.json`, and is rejected rather than adopted. A

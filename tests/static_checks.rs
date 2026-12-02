@@ -11,6 +11,9 @@ mod architecture;
 #[path = "static_checks/automate_skill_text.rs"]
 mod automate_skill_text;
 
+#[path = "static_checks/checkpoint_skill_text.rs"]
+mod checkpoint_skill_text;
+
 #[path = "static_checks/cited_invocations.rs"]
 mod cited_invocations;
 
@@ -19,6 +22,9 @@ mod cleanup_command_text;
 
 #[path = "static_checks/command_text.rs"]
 mod command_text;
+
+#[path = "static_checks/cross_machine_docs.rs"]
+mod cross_machine_docs;
 
 #[path = "static_checks/deliver_skill_text.rs"]
 mod deliver_skill_text;
@@ -34,6 +40,9 @@ mod memory_mcp_docs;
 
 #[path = "static_checks/plan_template_text.rs"]
 mod plan_template_text;
+
+#[path = "static_checks/promote_module_size.rs"]
+mod promote_module_size;
 
 #[path = "static_checks/shipped.rs"]
 mod shipped;
