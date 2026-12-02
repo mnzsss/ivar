@@ -185,6 +185,10 @@ fn push_feature<G: Git + FeatureRefs>(
 
     record.snapshot = Some(snapshot.sha.clone());
     record.tree = Some(snapshot.tree);
+    // A demoted repo stops leasing; a snapshot-only push keeps the others.
+    record
+        .branches
+        .retain(|repo, _| feature.promotions.keys().any(|p| p.as_str() == repo));
     for branch in &branches {
         record
             .branches

@@ -1,8 +1,9 @@
 //! `ivar feature pull` against what it must not break: the run and
 //! `feature.json` locks of this machine, a snapshot newer than this binary, a
 //! Run Receipt whose plan path names the other machine, a repo promoted only
-//! here, and a promotion the pulled snapshot dropped. The snapshot is rewritten in place on the
-//! hall remote, as another machine's push would leave it.
+//! here, a promotion the pulled snapshot dropped, and a repo demoted after it
+//! was pushed. The snapshot is rewritten in place on the hall remote, as
+//! another machine's push would leave it.
 
 #![allow(
     clippy::unwrap_used,
@@ -232,4 +233,20 @@ fn pull_refuses_unpushed_work_in_a_repo_promoted_only_here() {
     let what = refused["what"].as_str().unwrap();
     assert!(what.contains("`api`"), "{refused}");
     assert!(what.contains(&tip), "{refused}");
+}
+
+#[test]
+fn pull_ignores_a_repo_demoted_after_it_was_pushed() {
+    let (a, b) = pulled_run();
+    ok(&b, &["feature", "demote", "checkout", "api"]);
+    json(&b, &["feature", "push", "checkout"], 0);
+    let worktree = b.join(WORKTREE);
+    std::fs::write(worktree.join("after-demote.md"), "work\n").unwrap();
+    git(&worktree, &["add", "after-demote.md"]);
+    git(&worktree, &["commit", "-m", "after demote"]);
+    rewrite_snapshot(&a, "plan.md", |text| format!("{text}\nnewer from A\n"));
+
+    json(&b, &["feature", "pull", "checkout"], 0);
+
+    assert!(read(&b, &format!("{FEATURE}/plan.md")).contains("newer from A"));
 }

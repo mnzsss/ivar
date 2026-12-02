@@ -44,7 +44,9 @@ pub(super) fn local_changes(
     for (repo, recorded) in &record.branches {
         let repo = RepoName::new(repo.clone())?;
         let bare = layout.repo_bare(&repo);
-        if git.target_state(&bare)? != TargetState::Repository
+        // A repo demoted since the record was written is no longer the feature's.
+        if !feature.promotions.contains_key(&repo)
+            || git.target_state(&bare)? != TargetState::Repository
             || !git.list_branches(&bare)?.contains(&branch)
         {
             continue;
