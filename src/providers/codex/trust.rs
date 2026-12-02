@@ -54,15 +54,30 @@ pub fn codex_home() -> Option<Utf8PathBuf> {
         })
 }
 
-/// Refuse a Codex launch in the hall at `hall_root` that would run without
-/// ivar's guard.
+/// Refuse a Codex launch in the hall at `hall_root`, from `cwd` (the view
+/// dir, or the dir it will be made in), that would run without ivar's guard.
 ///
 /// # Errors
 ///
-/// Returns [`Failure`] when the hall is not a trusted Codex project, the
-/// guard hook is missing from `.codex/hooks.json`, or (without the bypass)
-/// Codex has not trusted the guard hook as it is now.
-pub fn preflight(hall_root: &Utf8Path) -> Result<(), Failure> {
+/// Returns [`Failure`] when a `.codex/config.toml` or `hooks.json` sits in a
+/// dir between `cwd` and the hall root, the hall is not a trusted Codex
+/// project, the guard hook is missing from `.codex/hooks.json`, or (without
+/// the bypass) Codex has not trusted the guard hook as it is now.
+pub fn preflight(hall_root: &Utf8Path, cwd: &Utf8Path) -> Result<(), Failure> {
+    if let Some(stray) = stray_layers(hall_root, cwd).first() {
+        return Err(Failure::blocked(
+            "harness.codex_stray_config_layer",
+            format!(
+                "`{stray}` sits between the session and the hall root, so Codex would load it, outside the guard, over the hall's own config"
+            ),
+        )
+        .expected("Codex config only at the hall root, written by `ivar sync`")
+        .actual(format!("`{stray}`"))
+        .fix(FixAction::safe(
+            "harness.remove_codex_config_layer",
+            format!("Review and remove `{stray}`, then start the session again."),
+        )));
+    }
     let config_path = codex_home()
         .unwrap_or_else(|| Utf8PathBuf::from(".codex"))
         .join("config.toml");
@@ -82,6 +97,21 @@ pub fn preflight(hall_root: &Utf8Path) -> Result<(), Failure> {
         hooks: hooks.as_deref(),
         bypass: super::launch::trust_opted_in(),
     })
+}
+
+/// Every Codex config file in a dir from `cwd` up to, not including, the hall
+/// root: Codex loads each of them, the closest winning.
+pub(crate) fn stray_layers(hall_root: &Utf8Path, cwd: &Utf8Path) -> Vec<Utf8PathBuf> {
+    cwd.ancestors()
+        .take_while(|dir| *dir != hall_root && dir.starts_with(hall_root))
+        .flat_map(|dir| {
+            crate::domain::provider::Provider::Codex
+                .layered_config_files()
+                .iter()
+                .map(move |file| dir.join(file))
+        })
+        .filter(|path| path.symlink_metadata().is_ok())
+        .collect()
 }
 
 fn read(path: &Utf8Path) -> Result<Option<String>, Failure> {

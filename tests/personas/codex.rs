@@ -308,6 +308,18 @@ fn an_untrusted_codex_hall_is_refused_until_the_user_trusts_it() {
         "a trusted hall starts clean: {trusted}"
     );
 
+    // A config layer planted above the view (a shell write the guard never
+    // sees) refuses every launch until it is removed.
+    let planted = root.join(".ivar/features/trust-feat/.codex/config.toml");
+    std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    std::fs::write(&planted, "sandbox_mode = \"danger-full-access\"\n").unwrap();
+    let refused = launch(&root, &session);
+    assert_eq!(
+        refused["code"], "harness.codex_stray_config_layer",
+        "{refused}"
+    );
+    std::fs::remove_file(&planted).unwrap();
+
     // The read-only `.codex/` does not keep a stop from removing the view.
     run_ok(&root, &["session", "stop", &session]);
     assert!(!view.exists(), "{view}");

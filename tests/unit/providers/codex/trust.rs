@@ -149,3 +149,24 @@ fn invalid_codex_home_config_is_refused() {
     let failure = run(Some("[[nope"), Some(HOOKS), false).unwrap_err();
     assert_eq!(failure.code, "harness.codex_home_config_invalid");
 }
+
+#[test]
+fn a_config_layer_between_the_session_and_the_hall_root_is_found() {
+    let (_guard, dir) = crate::test_support::utf8_temp_dir();
+    let hall = dir.join("hall");
+    let view = hall.join(".ivar/features/f/sessions/s");
+    std::fs::create_dir_all(&view).unwrap();
+    // The hall root's own config is the user's and ivar's: never stray.
+    std::fs::create_dir_all(hall.join(".codex")).unwrap();
+    std::fs::write(hall.join(".codex/config.toml"), "").unwrap();
+    assert!(stray_layers(&hall, &view).is_empty());
+
+    let planted = hall.join(".ivar/features/f/.codex/hooks.json");
+    std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    std::fs::write(&planted, "{}").unwrap();
+    assert_eq!(stray_layers(&hall, &view), std::slice::from_ref(&planted));
+
+    let failure = preflight(&hall, &view).unwrap_err();
+    assert_eq!(failure.code, "harness.codex_stray_config_layer");
+    assert!(failure.what.contains(planted.as_str()), "{}", failure.what);
+}

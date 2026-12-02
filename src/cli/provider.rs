@@ -16,7 +16,10 @@ pub enum ProviderCommand {
     /// a change to ivar's guard hook needs review again. Until both are trusted
     /// the guard would not run, so `ivar session start --provider codex` refuses
     /// with `harness.codex_project_untrusted` or `harness.codex_guard_untrusted`:
-    /// run `codex` in the hall once and accept its prompts.
+    /// run `codex` in the hall once and accept its prompts. A `.codex/config.toml`
+    /// or `hooks.json` anywhere between the session and the hall root, which
+    /// Codex would load over the hall's, refuses it too
+    /// (`harness.codex_stray_config_layer`).
     /// `IVAR_CODEX_BYPASS_HOOK_TRUST=1` makes `ivar session start` launch Codex
     /// with `--dangerously-bypass-hook-trust` instead, which skips the trust check
     /// for every project hook, including your own and any that arrive with a

@@ -196,7 +196,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     }
     // A Codex session that would run unguarded is refused here, before the
     // view dir exists.
-    let codex_warning = codex_trust(&layout, provider, input.detached)?;
+    let codex_warning = codex_trust(&layout, feature.as_ref(), provider, input.detached)?;
 
     // 1. Smart Fetch, before the view dir exists: refresh every registered
     //    repo's default branch, best-effort per repo (valhalla's Smart Fetch).
@@ -303,6 +303,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
 /// (`session::launch::provider_command`) when it is run.
 fn codex_trust(
     layout: &Layout,
+    feature: Option<&Feature>,
     provider: Provider,
     detached: bool,
 ) -> Result<Option<Warning>, Failure> {
@@ -310,7 +311,12 @@ fn codex_trust(
         return Ok(None);
     }
     let detached = detached || !crate::infra::term::is_tty(crate::infra::term::Stream::Stdout);
-    match providers::codex::trust::preflight(layout.root()) {
+    // The view dir does not exist yet; every layer above it does.
+    let sessions_dir = match feature {
+        Some(feature) => layout.feature_sessions_dir(&feature.name),
+        None => layout.discovery_sessions_dir(),
+    };
+    match providers::codex::trust::preflight(layout.root(), &sessions_dir) {
         Ok(()) => Ok(None),
         Err(failure) if detached => Ok(Some(Warning::new(
             failure.code,
