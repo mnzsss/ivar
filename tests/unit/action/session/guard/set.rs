@@ -748,3 +748,32 @@ fn a_denied_codex_config_layer_names_why() {
     let reason = denial_guidance(Some(&set), Some(&target), None);
     assert!(reason.contains("provider config layer"), "{reason}");
 }
+
+/// Claude Code reads `.claude/settings.local.json` (hooks, permissions) from
+/// its cwd, the view dir: a session writing one there would load it outside
+/// the guard on its next resume.
+#[test]
+fn claude_settings_in_the_view_dir_are_denied() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let layout = Layout::at(root.clone());
+    let feature = Feature::read(&layout, &FeatureName::new("checkout").unwrap())
+        .unwrap()
+        .unwrap();
+    let session_id = SessionId::new("6f0c9d5f-0000-4000-8000-000000000000").unwrap();
+    let view_dir = layout.feature_session(&feature.name, &session_id);
+    crate::infra::fs::ensure_dir(&view_dir.join(".claude")).unwrap();
+    let set = WritableSet::from_session(&layout, &feature, &view_dir).unwrap();
+
+    for denied in [
+        view_dir.join(".claude/settings.local.json"),
+        view_dir.join(".claude/settings.json"),
+        layout
+            .feature_dir(&feature.name)
+            .join(".claude/settings.local.json"),
+    ] {
+        assert!(!set.allows(&denied), "{denied} must be denied");
+    }
+    assert!(set.allows(&view_dir.join(".claude/notes.md")));
+    let api_worktree = layout.repo_worktree(&RepoName::new("api").unwrap(), &feature.branch);
+    assert!(set.allows(&api_worktree.join(".claude/settings.json")));
+}

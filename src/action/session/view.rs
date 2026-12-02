@@ -191,7 +191,7 @@ pub(crate) fn materialise(
     // hall root's, the closest winning, and nothing is projected into it, so
     // it stays empty and read-only: the guard denies those names here too,
     // and this keeps a shell write out as well.
-    if !provider.layered_config_files().is_empty() {
+    if provider == Provider::Codex {
         fs::clear_write_bits(&config_dir)?;
     }
 

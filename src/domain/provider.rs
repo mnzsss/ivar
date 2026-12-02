@@ -267,18 +267,22 @@ impl Provider {
         !matches!(self, Self::Codex)
     }
 
-    /// Config files this harness loads from *every* config dir between its
-    /// cwd and the project root, the closest winning, not only from the hall
-    /// root. Each can carry hooks, MCP servers or a sandbox mode, so a copy
-    /// anywhere a session can write (its view dir, its feature dir) would be
-    /// loaded outside the guard: the guard denies these names at any depth,
+    /// Config files this harness loads from a session's own dirs, not only
+    /// from the hall root: Codex from *every* config dir between its cwd and
+    /// the project root, the closest winning (measured against codex-cli
+    /// 0.173.0); Claude Code from `<cwd>/.claude/`, which is the view dir.
+    /// Each can carry hooks, MCP servers, permissions or a sandbox mode, so a
+    /// copy anywhere a session can write (its view dir, its feature dir) would
+    /// be loaded outside the guard: the guard denies these names at any depth,
     /// except inside a promoted worktree, which is never between a session's
-    /// cwd and the hall root. Codex measured against codex-cli 0.173.0.
+    /// cwd and the hall root. The view's `.claude/settings.json` is ivar's
+    /// link to the hall file, which stays protected through it.
     #[must_use]
     pub const fn layered_config_files(&self) -> &'static [&'static str] {
         match self {
             Self::Codex => &[Self::CODEX_HOOKS, Self::CODEX_CONFIG],
-            Self::ClaudeCode | Self::T3 | Self::OpenCode | Self::Omp => &[],
+            Self::ClaudeCode | Self::T3 => &[Self::CLAUDE_SETTINGS, Self::CLAUDE_LOCAL_SETTINGS],
+            Self::OpenCode | Self::Omp => &[],
         }
     }
 
