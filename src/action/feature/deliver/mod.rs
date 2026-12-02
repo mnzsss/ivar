@@ -378,12 +378,12 @@ fn check_fingerprint(
     if expected != current {
         return Err(Failure::blocked(
             "deliver.fingerprint_mismatch",
-            format!("this fingerprint does not match the current state of feature `{feature_name}`"),
+            format!("this fingerprint does not match the current state of feature `{feature_name}`; the state may have drifted since the preview"),
         )
         .expected(format!("the preview fingerprint `{expected}`"))
         // Printing `current` would let an apply with a placeholder fingerprint
         // read a valid one back, skipping the preview the human must review.
-        .actual("the current fingerprint is never revealed in this refusal")
+        .actual("the presented fingerprint differs from the current one")
         .fix(FixAction::safe(
             "deliver.re_preview",
             format!(
