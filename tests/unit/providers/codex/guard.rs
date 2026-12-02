@@ -5,6 +5,27 @@ use super::*;
 /// A `PreToolUse` payload as a real `codex exec` sent it (codex-cli 0.172.0).
 const BASH_PAYLOAD: &str = r#"{"session_id":"s-1","turn_id":"t-1","transcript_path":"/h/x.jsonl","cwd":"/tmp/mock/proj","hook_event_name":"PreToolUse","model":"mock","permission_mode":"bypassPermissions","tool_name":"Bash","tool_input":{"command":"echo hi > /tmp/mock/out/x.txt"},"tool_use_id":"call_2"}"#;
 
+/// `apply_patch` payloads a real `codex exec` sent (codex-cli 0.173.0, a live
+/// model asked to create then edit `notes/new.txt`; ids and paths shortened).
+/// The patch is in `tool_input.command`, and its paths are relative to `cwd`.
+const APPLY_PATCH_ADD_PAYLOAD: &str = r#"{"session_id":"01a23636-cf7c","turn_id":"01a23636-d360","transcript_path":"/h/.codex/sessions/rollout.jsonl","cwd":"/tmp/probe/proj","hook_event_name":"PreToolUse","model":"gpt-6.2-sol","permission_mode":"bypassPermissions","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Add File: notes/new.txt\n+hello\n*** End Patch"},"tool_use_id":"exec-9838ccf2"}"#;
+const APPLY_PATCH_UPDATE_PAYLOAD: &str = r#"{"session_id":"01a23636-cf7c","turn_id":"01a23636-d360","transcript_path":"/h/.codex/sessions/rollout.jsonl","cwd":"/tmp/probe/proj","hook_event_name":"PreToolUse","model":"gpt-6.2-sol","permission_mode":"bypassPermissions","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: notes/new.txt\n@@\n-hello\n+bye\n*** End Patch"},"tool_use_id":"exec-24a39511"}"#;
+
+#[test]
+fn a_real_apply_patch_is_a_write_to_its_relative_targets() {
+    for payload in [APPLY_PATCH_ADD_PAYLOAD, APPLY_PATCH_UPDATE_PAYLOAD] {
+        let (req, cwd) = parse_tool_request(payload).unwrap();
+        assert_eq!(req.tool, "apply_patch");
+        assert!(req.writes);
+        assert_eq!(req.targets, [Utf8PathBuf::from("notes/new.txt")]);
+        assert_eq!(req.agent.as_deref(), Some("01a23636-cf7c"));
+        assert_eq!(
+            cwd.as_deref().map(camino::Utf8Path::as_str),
+            Some("/tmp/probe/proj")
+        );
+    }
+}
+
 #[test]
 fn a_shell_call_keeps_input_session_and_call_id() {
     let (req, cwd) = parse_tool_request(BASH_PAYLOAD).unwrap();

@@ -55,8 +55,10 @@ pub(crate) fn parse_tool_request(
 }
 
 /// Every file a Codex `apply_patch` call names. The patch text is the call's
-/// `command` (the field the shell tool uses too); `input` and `patch` are read
-/// as well, and a bare string input is the patch itself. A write whose
+/// `command` (the field the shell tool uses too), with paths relative to the
+/// hook's `cwd` (measured against codex-cli 0.173.0 with a live model);
+/// `input` and `patch` are read as well, and a bare string input is the
+/// patch itself. A write whose
 /// targets cannot be found has none, and the guard then decides on the tool
 /// alone.
 fn patch_targets(tool_input: &serde_json::Value) -> Vec<Utf8PathBuf> {
