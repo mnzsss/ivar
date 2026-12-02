@@ -80,6 +80,24 @@ fn a_placeholder_fingerprint_does_not_reveal_the_current_one() {
         !surface.contains(&current),
         "the refusal must not hand out a fingerprint no human reviewed: {surface}"
     );
+    assert!(
+        !surface.contains("since the preview was approved"),
+        "the refusal must not claim a preview was approved: {surface}"
+    );
+    assert!(surface.contains("deliver.re_preview"));
+}
+
+#[test]
+fn an_empty_or_blank_fingerprint_is_preview_required() {
+    let (_guard, root) = hall_with_promoted(&["api"]);
+    approve_through_plan(&root);
+    let ctx = Ctx::new(root.clone());
+
+    for blank in ["", "   "] {
+        let failure = deliver(&ctx, apply_input("checkout", blank)).unwrap_err();
+        assert_eq!(failure.status, Status::Blocked);
+        assert_eq!(failure.code, "deliver.preview_required", "{blank:?}");
+    }
 }
 
 // -- apply: pushing -------------------------------------------------------
@@ -328,5 +346,5 @@ fn approving_the_plan_after_a_preview_drifts_the_fingerprint() {
     // is drift like any other — the preview has to be taken again.
     let failure = deliver(&Ctx::new(root.clone()), apply_input("checkout", &stale)).unwrap_err();
     let text = failure_text(&failure);
-    assert!(text.contains("drifted"), "{text}");
+    assert!(text.contains("does not match the current state"), "{text}");
 }

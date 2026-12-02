@@ -383,7 +383,7 @@ fn remote_draft_state_change_invalidates_fingerprint() {
     .unwrap_err();
     let text = failure_text(&failure);
     assert!(
-        text.contains("drifted"),
+        text.contains("does not match the current state"),
         "stale fingerprint should be rejected: {text}"
     );
 }

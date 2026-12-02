@@ -237,7 +237,7 @@ fn body_file_change_invalidates_fingerprint() {
     )
     .unwrap_err();
     let text = failure_text(&failure);
-    assert!(text.contains("drifted"), "{text}");
+    assert!(text.contains("does not match the current state"), "{text}");
 }
 
 /// Metadata plus land rejection: passing metadata flags with --land is rejected.
