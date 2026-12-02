@@ -168,7 +168,9 @@ fn the_preview_has_a_stable_content_fingerprint() {
     let second = deliver(&ctx, preview_input("checkout")).unwrap();
 
     let fingerprint = &first.value.preview.fingerprint;
-    assert_eq!(fingerprint.len(), 64, "a sha-256 hex digest");
+    let (state, options) = fingerprint.split_once('.').expect("<state>.<options>");
+    assert_eq!(state.len(), 64, "a sha-256 hex digest");
+    assert_eq!(options.len(), 64, "a sha-256 hex digest");
     assert_eq!(fingerprint, &second.value.preview.fingerprint);
 }
 
@@ -180,7 +182,7 @@ fn a_feature_with_no_promoted_repos_previews_empty() {
     let report = deliver(&ctx, preview_input("checkout")).unwrap();
 
     assert!(report.value.preview.repos.is_empty());
-    assert_eq!(report.value.preview.fingerprint.len(), 64);
+    assert_eq!(report.value.preview.fingerprint.len(), 129);
 }
 
 #[test]
@@ -468,7 +470,9 @@ fn a_different_selection_fingerprints_differently() {
 
     assert_ne!(fingerprint(&["api"]), fingerprint(&["web"]));
     assert_ne!(fingerprint(&["api"]), fingerprint(&[]));
-    assert_eq!(fingerprint(&["api", "web"]), fingerprint(&[]));
+    // Same state; only the options part differs.
+    let state = |f: String| f.split_once('.').unwrap().0.to_owned();
+    assert_eq!(state(fingerprint(&["api", "web"])), state(fingerprint(&[])));
 }
 
 #[test]

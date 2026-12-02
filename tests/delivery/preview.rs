@@ -45,8 +45,12 @@ fn preview_lists_every_promoted_repo_with_its_delivery_facts() {
     // No pr_url in preview (nothing created yet).
     assert!(repo["pr_url"].is_null());
     // Fingerprint is present and non-empty.
+    let fingerprint = preview["fingerprint"].as_str().unwrap();
+    let (state, options) = fingerprint
+        .split_once('.')
+        .expect("fingerprint is <state>.<options>");
     assert!(
-        preview["fingerprint"].as_str().unwrap().len() == 64,
-        "fingerprint must be a sha-256 hex digest"
+        state.len() == 64 && options.len() == 64,
+        "each fingerprint part must be a sha-256 hex digest"
     );
 }

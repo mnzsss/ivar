@@ -90,14 +90,14 @@ fn a_refused_apply_emits_one_refused_event_with_the_presented_fingerprint() {
 
     let failure = deliver(&ctx, apply_input("checkout", "stale-fingerprint")).unwrap_err();
 
-    assert_eq!(failure.code, "deliver.fingerprint_mismatch");
+    assert_eq!(failure.code, "deliver.fingerprint_malformed");
     let records = sink.records();
     assert_eq!(records.len(), 1);
     match &records[0].event {
         DeliveryEvent::Refused {
             code, fingerprint, ..
         } => {
-            assert_eq!(code, "deliver.fingerprint_mismatch");
+            assert_eq!(code, "deliver.fingerprint_malformed");
             assert_eq!(fingerprint, "stale-fingerprint");
         }
         other => panic!("expected refused, got {other:?}"),

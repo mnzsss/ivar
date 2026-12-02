@@ -78,7 +78,10 @@ pub struct DeliveryPreview {
     /// as drift; apply refuses `Missing`.
     #[serde(default)]
     pub memory_review: MemoryReviewGate,
-    /// Content hash of the preview summary, for apply gating.
+    /// Composite gate for apply: `<preview_hash>.<options_hash>`. The preview
+    /// hash covers this summary; the options hash covers the flags typed
+    /// (`--name`, `--body`, `--draft`, `--repo`, `--only`, `--land`), so apply
+    /// can tell changed options from drifted state.
     pub fingerprint: String,
 }
 
