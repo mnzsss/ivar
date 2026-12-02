@@ -155,3 +155,73 @@ fn sync_feature_snapshot_only_pushes_the_ref_and_records_it() {
     assert!(tree.lines().any(|path| path == "feature.json"), "{tree}");
     assert!(!tree.lines().any(|path| path.ends_with(".lock")), "{tree}");
 }
+
+#[test]
+fn recode_renames_refused_and_every_other_sync_warning() {
+    let warnings = recode(
+        vec![
+            Warning::new("feature.sync_refused", "checkout", "moved"),
+            Warning::new("feature.sync_failed", "checkout", "offline"),
+        ],
+        "hall.feature_push_refused",
+        "hall.feature_push_failed",
+    );
+
+    assert_eq!(warnings[0].code, "hall.feature_push_refused");
+    assert_eq!(warnings[0].subject, "checkout");
+    assert_eq!(warnings[0].what, "moved");
+    assert_eq!(warnings[1].code, "hall.feature_push_failed");
+    assert_eq!(warnings[1].what, "offline");
+}
+
+#[test]
+fn a_moved_snapshot_this_hall_lacks_is_refused_with_the_git_error() {
+    let (_guard, root, remote) = hall(true);
+    let layout = Layout::at(root.clone());
+    let warnings = sync_feature(&layout, &checkout(), SyncScope::SnapshotOnly);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    // Another machine's snapshot: a commit only the remote holds.
+    let tree = git(&root, &["--git-dir", remote.as_str(), "mktree"]);
+    let other = git(
+        &root,
+        &[
+            "-c",
+            "user.name=other machine",
+            "-c",
+            "user.email=other@ivar.invalid",
+            "--git-dir",
+            remote.as_str(),
+            "commit-tree",
+            &tree,
+            "-m",
+            "other",
+        ],
+    );
+    git(
+        &root,
+        &[
+            "--git-dir",
+            remote.as_str(),
+            "update-ref",
+            "refs/ivar/features/checkout",
+            &other,
+        ],
+    );
+
+    let refused = push_feature(
+        &layout,
+        &git::System,
+        &checkout(),
+        false,
+        SyncScope::SnapshotOnly,
+    )
+    .unwrap_err();
+
+    assert_eq!(refused.code, "feature.push_remote_moved");
+    assert!(
+        refused.what.contains("could not compare"),
+        "{}",
+        refused.what
+    );
+    assert!(refused.what.contains(&other), "{}", refused.what);
+}

@@ -132,6 +132,26 @@ pub fn sync_feature(layout: &Layout, feature: &FeatureName, scope: SyncScope) ->
     }
 }
 
+/// `sync_feature`'s warnings in a caller's words: `feature.sync_refused`
+/// becomes `refused`, any other code `failed`.
+pub(crate) fn recode(
+    warnings: Vec<Warning>,
+    refused: &'static str,
+    failed: &'static str,
+) -> Vec<Warning> {
+    warnings
+        .into_iter()
+        .map(|warning| {
+            let code = if warning.code == "feature.sync_refused" {
+                refused
+            } else {
+                failed
+            };
+            Warning::new(code, warning.subject, warning.what)
+        })
+        .collect()
+}
+
 fn sync_warning(feature: &FeatureName, failure: &Failure) -> Warning {
     let code = if failure.status == Status::Blocked {
         "feature.sync_refused"
@@ -257,18 +277,21 @@ fn plan_branches(
             && *now != local
             && !force
         {
+            // Never recorded on this machine: the remote tip counts as moved
+            // unless the local tip already contains it. A commit this bare
+            // does not hold is a git error, which counts as moved too (never
+            // a raw non-fast-forward from git), with git's sentence shown.
             let moved_here = match seen {
-                Some(seen) => now != seen,
-                // Never recorded on this machine: the remote tip counts as
-                // moved unless the local tip already contains it. A commit
-                // this bare does not hold is an error here, so it counts as
-                // moved too — never a raw non-fast-forward from git.
-                None => !git.is_ancestor(&bare, now, &local).unwrap_or(false),
+                Some(seen) => (now != seen).then(String::new),
+                None => match git.is_ancestor(&bare, now, &local) {
+                    Ok(contained) => (!contained).then(String::new),
+                    Err(error) => Some(format!(" (could not compare with the local tip: {error})")),
+                },
             };
-            if moved_here {
+            if let Some(cause) = moved_here {
                 let last = seen.map_or("nothing", String::as_str);
                 moved.push(format!(
-                    "`{repo}` branch `{branch}`: last seen at {last}, now at {now}"
+                    "`{repo}` branch `{branch}`: last seen at {last}, now at {now}{cause}"
                 ));
             }
         }
@@ -367,26 +390,28 @@ fn plan_snapshot(
     {
         // A snapshot this machine pushed before an interruption kept it out
         // of the record holds exactly these files: nothing to send. One this
-        // machine does not have errors here, which counts as moved.
-        if git
-            .snapshot_tree_matches(hall, &source, PORTABLE_PATHS, now)
-            .unwrap_or(false)
-        {
-            let sha = now.to_owned();
-            return Ok(SnapshotPlan {
-                sha,
-                tree,
-                observed,
-                send: false,
-                created: false,
-            });
-        }
+        // machine does not have is a git error, which counts as moved, with
+        // git's sentence shown.
+        let cause = match git.snapshot_tree_matches(hall, &source, PORTABLE_PATHS, now) {
+            Ok(true) => {
+                let sha = now.to_owned();
+                return Ok(SnapshotPlan {
+                    sha,
+                    tree,
+                    observed,
+                    send: false,
+                    created: false,
+                });
+            }
+            Ok(false) => String::new(),
+            Err(error) => format!(" (could not compare with the files here: {error})"),
+        };
         if !force {
             let last = parent.unwrap_or("nothing");
             return Err(remote_moved(
                 name,
                 &[format!(
-                    "snapshot `{refname}`: last seen at {last}, now at {now}"
+                    "snapshot `{refname}`: last seen at {last}, now at {now}{cause}"
                 )],
             ));
         }

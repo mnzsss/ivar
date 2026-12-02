@@ -439,7 +439,17 @@ fn report_remote_features(
         Ok(_) => {}
     }
     let features = match list_remote(layout, git) {
-        Ok(features) => features,
+        Ok((features, unreadable)) => {
+            warnings.extend(unreadable.into_iter().map(|warning| {
+                Warning::new(
+                    "sync.remote_features_unchecked",
+                    warning.subject,
+                    warning.what,
+                )
+                .advisory()
+            }));
+            features
+        }
         Err(failure) => {
             warnings.push(
                 Warning::new(

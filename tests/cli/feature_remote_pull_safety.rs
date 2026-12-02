@@ -1,6 +1,7 @@
-//! `ivar feature pull` against what it must not break: the run lock of this
-//! machine, a snapshot newer than this binary, and a Run Receipt whose plan
-//! path names the other machine. The snapshot is rewritten in place on the
+//! `ivar feature pull` against what it must not break: the run and
+//! `feature.json` locks of this machine, a snapshot newer than this binary, a
+//! Run Receipt whose plan path names the other machine, a repo promoted only
+//! here, and a promotion the pulled snapshot dropped. The snapshot is rewritten in place on the
 //! hall remote, as another machine's push would leave it.
 
 #![allow(
@@ -17,7 +18,7 @@ use camino::Utf8PathBuf;
 use serde_json::Value;
 
 use crate::common::git;
-use crate::feature_remote::{Hall, hall_a, json, start_run};
+use crate::feature_remote::{Hall, WORKTREE, hall_a, json, ok, out, start_run};
 use crate::feature_remote_pull::{FEATURE, hall_b, read};
 
 const REF: &str = "refs/ivar/features/checkout";
@@ -69,22 +70,21 @@ fn pull_keeps_the_run_lock_file_of_this_machine() {
     assert_eq!(std::fs::metadata(&lock).unwrap().ino(), inode);
 }
 
-#[test]
-fn pull_waits_while_the_run_lock_is_held() {
-    let (a, b) = pulled_run();
-    rewrite_snapshot(&a, "plan.md", |plan| format!("{plan}\nEdited on A.\n"));
+/// Hold `lock`, start a pull of `checkout` in `b`, and check that it
+/// changes nothing while the lock is held, then finishes once released.
+fn pull_waits_on(b: &Utf8PathBuf, lock: &Utf8PathBuf) {
     let plan = format!("{FEATURE}/plan.md");
-    let before = read(&b, &plan);
+    let before = read(b, &plan);
     let held = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(false)
-        .open(lock_path(&b))
+        .open(lock)
         .unwrap();
     held.lock().unwrap();
 
     let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("ivar"))
-        .current_dir(&b)
+        .current_dir(b)
         .env("IVAR_NO_UPDATE_CHECK", "1")
         .env_remove("IVAR_FEATURE")
         .env_remove("IVAR_SESSION_ID")
@@ -96,15 +96,29 @@ fn pull_waits_while_the_run_lock_is_held() {
     while Instant::now() < deadline {
         assert!(
             child.try_wait().unwrap().is_none(),
-            "pull finished while the run lock was held"
+            "pull finished while `{lock}` was held"
         );
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert_eq!(read(&b, &plan), before);
+    assert_eq!(read(b, &plan), before);
 
     drop(held);
     assert!(child.wait().unwrap().success());
-    assert!(read(&b, &plan).contains("Edited on A."));
+    assert!(read(b, &plan).contains("Edited on A."));
+}
+
+#[test]
+fn pull_waits_while_the_run_lock_is_held() {
+    let (a, b) = pulled_run();
+    rewrite_snapshot(&a, "plan.md", |plan| format!("{plan}\nEdited on A.\n"));
+    pull_waits_on(&b, &lock_path(&b));
+}
+
+#[test]
+fn pull_waits_while_the_feature_lock_is_held() {
+    let (a, b) = pulled_run();
+    rewrite_snapshot(&a, "plan.md", |plan| format!("{plan}\nEdited on A.\n"));
+    pull_waits_on(&b, &b.join(FEATURE).join("feature.json.lock"));
 }
 
 #[test]
@@ -167,4 +181,55 @@ fn pull_moves_a_plan_path_under_the_other_feature_dir_and_warns_on_any_other() {
         "{warned}"
     );
     assert_eq!(receipt_plan_path(&b), "/elsewhere/plan.md");
+}
+
+#[test]
+fn pull_warns_when_the_snapshot_drops_a_promotion_this_machine_has() {
+    let (a, b) = pulled_run();
+    rewrite_snapshot(&a, "feature.json", |text| {
+        let mut feature: Value = serde_json::from_str(&text).unwrap();
+        feature["promotions"].as_object_mut().unwrap().remove("api");
+        serde_json::to_string_pretty(&feature).unwrap()
+    });
+
+    let pulled = json(&b, &["feature", "pull", "checkout"], 1);
+
+    assert_eq!(pulled["promoted"], serde_json::json!([]), "{pulled}");
+    let warning = &pulled["warnings"][0];
+    assert_eq!(
+        warning["code"], "feature.pull_promotion_dropped",
+        "{pulled}"
+    );
+    assert_eq!(warning["subject"], "api");
+    let worktree = b.join(WORKTREE);
+    assert!(
+        warning["what"]
+            .as_str()
+            .unwrap()
+            .contains(worktree.as_str()),
+        "{pulled}"
+    );
+    assert!(worktree.exists(), "the worktree stays on disk");
+}
+
+#[test]
+fn pull_refuses_unpushed_work_in_a_repo_promoted_only_here() {
+    let a = hall_a();
+    ok(&a.root, &["feature", "create", "billing"]);
+    json(&a.root, &["feature", "push", "billing"], 0);
+    let b = hall_b(&a);
+    json(&b, &["feature", "pull", "billing"], 0);
+    ok(&b, &["feature", "promote", "billing", "api"]);
+    let worktree = b.join(".ivar/repos/api/billing");
+    std::fs::write(worktree.join("b-only.md"), "work\n").unwrap();
+    git(&worktree, &["add", "b-only.md"]);
+    git(&worktree, &["commit", "-m", "b only"]);
+    let tip = out(&worktree, &["rev-parse", "HEAD"]);
+
+    let refused = json(&b, &["feature", "pull", "billing"], 2);
+
+    assert_eq!(refused["code"], "feature.pull_local_changes");
+    let what = refused["what"].as_str().unwrap();
+    assert!(what.contains("`api`"), "{refused}");
+    assert!(what.contains(&tip), "{refused}");
 }

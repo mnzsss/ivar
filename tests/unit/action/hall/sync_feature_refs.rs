@@ -97,17 +97,6 @@ fn remote_snapshot(root: &Utf8Path, remote: &Utf8Path) -> Option<String> {
     listed.split_whitespace().next().map(str::to_owned)
 }
 
-#[test]
-fn hall_sync_recodes_the_feature_sync_warnings() {
-    let refused = hall_warning(Warning::new("feature.sync_refused", "checkout", "moved"));
-    assert_eq!(refused.code, "hall.feature_push_refused");
-    assert_eq!(refused.subject, "checkout");
-    assert_eq!(refused.what, "moved");
-
-    let failed = hall_warning(Warning::new("feature.sync_failed", "checkout", "offline"));
-    assert_eq!(failed.code, "hall.feature_push_failed");
-}
-
 /// Publish `checkout` explicitly, as `feature push` would, then change it.
 fn published_and_edited(layout: &Layout) -> String {
     let warnings = sync_feature(layout, &checkout(), SyncScope::SnapshotOnly);
@@ -129,7 +118,7 @@ fn hall_sync_never_publishes_a_feature_for_the_first_time() {
     let (_guard, root, remote) = hall();
     let layout = Layout::at(root.clone());
 
-    assert!(changed_features(&layout).is_empty());
+    assert!(changed_features(&layout).unwrap().is_empty());
     let sync = sync_hall(&layout, &git::System, &SyncRequest::manual());
 
     assert!(sync.warnings.is_empty(), "{:?}", sync.warnings);
@@ -141,7 +130,7 @@ fn hall_sync_pushes_a_changed_snapshot_and_then_leaves_it_alone() {
     let (_guard, root, remote) = hall();
     let layout = Layout::at(root.clone());
     let published = published_and_edited(&layout);
-    assert_eq!(changed_features(&layout), vec![checkout()]);
+    assert_eq!(changed_features(&layout).unwrap(), vec![checkout()]);
 
     let sync = sync_hall(&layout, &git::System, &SyncRequest::manual());
 
@@ -150,7 +139,7 @@ fn hall_sync_pushes_a_changed_snapshot_and_then_leaves_it_alone() {
     assert_ne!(sha, published);
     let record = RemoteRecord::read(&layout, &checkout()).unwrap();
     assert_eq!(record.snapshot.as_deref(), Some(sha.as_str()));
-    assert!(changed_features(&layout).is_empty());
+    assert!(changed_features(&layout).unwrap().is_empty());
 
     // Unchanged: no remote is asked, so an unreachable one costs nothing.
     git(
@@ -179,4 +168,32 @@ fn hall_sync_run_by_ivar_pushes_no_snapshot_when_auto_push_is_off() {
 
     assert!(sync.warnings.is_empty(), "{:?}", sync.warnings);
     assert_eq!(remote_snapshot(&root, &remote), Some(published));
+}
+
+#[test]
+fn hall_sync_warns_when_the_features_dir_cannot_be_listed() {
+    let (_guard, root, _remote) = hall();
+    let layout = Layout::at(root.clone());
+    let dir = layout.features_dir();
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::write(&dir, "not a directory").unwrap();
+
+    let sync = sync_hall(&layout, &git::System, &SyncRequest::manual());
+
+    let codes: Vec<&str> = sync.warnings.iter().map(|warning| warning.code).collect();
+    assert_eq!(
+        codes,
+        vec!["hall.feature_push_failed"],
+        "{:?}",
+        sync.warnings
+    );
+}
+
+#[test]
+fn hall_sync_is_silent_without_a_features_dir() {
+    let (_guard, root, _remote) = hall();
+    let layout = Layout::at(root.clone());
+    std::fs::remove_dir_all(layout.features_dir()).unwrap();
+
+    assert!(changed_features(&layout).unwrap().is_empty());
 }

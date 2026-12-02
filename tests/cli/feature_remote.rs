@@ -335,10 +335,11 @@ fn an_unrecorded_remote_branch_that_is_not_an_ancestor_is_refused_as_moved() {
 
     let refused = json(&a.root, &["feature", "push", "checkout"], 2);
     assert_eq!(refused["code"], "feature.push_remote_moved");
-    assert!(
-        refused["what"].as_str().unwrap().contains("api"),
-        "{refused}"
-    );
+    let what = refused["what"].as_str().unwrap();
+    assert!(what.contains("api"), "{refused}");
+    // The bare lacks `other`, so git could not compare: its sentence shows.
+    assert!(what.contains("could not compare"), "{refused}");
+    assert!(what.contains(&other), "{refused}");
     assert_eq!(refused["fix_actions"][0]["code"], "feature.pull_first");
     assert_eq!(remote_ref(&a.api, "refs/heads/checkout"), Some(other));
     assert_eq!(remote_ref(&a.remote, "refs/ivar/features/checkout"), None);

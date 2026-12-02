@@ -6,7 +6,7 @@ use crate::action::Ctx;
 use crate::action::plan::identity::PlanIdentity;
 
 use crate::action::feature::remote::hall_remote;
-use crate::action::feature::remote::push::{SyncScope, sync_feature};
+use crate::action::feature::remote::push::{SyncScope, recode, sync_feature};
 use crate::domain::feature::RunId;
 use crate::domain::name::FeatureName;
 use crate::domain::session::rfc3339_now;
@@ -98,17 +98,11 @@ pub(super) fn sync_run(layout: &Layout, feature: &FeatureName) -> Vec<Warning> {
         }
         Ok(_) => {}
     }
-    sync_feature(layout, feature, SyncScope::SnapshotAndBranches)
-        .into_iter()
-        .map(|warning| {
-            let code = if warning.code == "feature.sync_refused" {
-                "execute.sync_refused"
-            } else {
-                "execute.sync_failed"
-            };
-            Warning::new(code, warning.subject, warning.what)
-        })
-        .collect()
+    recode(
+        sync_feature(layout, feature, SyncScope::SnapshotAndBranches),
+        "execute.sync_refused",
+        "execute.sync_failed",
+    )
 }
 
 pub(super) fn require_plan_approval(

@@ -119,6 +119,19 @@ impl Feature {
         store(layout, &self.name).write(self).map_err(Failure::from)
     }
 
+    /// Take the lock every [`Feature::update`] of `name` serialises on,
+    /// held until the returned file drops. For a writer that replaces
+    /// `feature.json` without `update`, such as `feature pull`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Failure`] if the lock file cannot be created or locked.
+    pub(crate) fn lock(layout: &Layout, name: &FeatureName) -> Result<std::fs::File, Failure> {
+        let dir = layout.feature_dir(name);
+        crate::infra::fs::ensure_dir(&dir)?;
+        Ok(crate::infra::fs::lock_exclusive(&dir.join(LOCK_FILE))?)
+    }
+
     /// Read `features/<name>/feature.json`, apply `f`, and write the result,
     /// holding an exclusive lock on `feature.json.lock` throughout — the one
     /// way to change an existing feature record. Two writers that each read,
@@ -140,7 +153,7 @@ impl Feature {
         if !crate::infra::fs::is_dir(&dir)? {
             return Err(feature_not_found(name));
         }
-        let _lock = crate::infra::fs::lock_exclusive(&dir.join(LOCK_FILE))?;
+        let _lock = Self::lock(layout, name)?;
         let mut feature = Self::read_or_not_found(layout, name)?;
         let out = f(&mut feature)?;
         feature.write(layout)?;

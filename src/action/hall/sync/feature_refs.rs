@@ -10,10 +10,10 @@
 //! a pull rewrites this machine's paths into the files, so a feature pulled
 //! and left alone must not be pushed back.
 
-use crate::action::feature::remote::push::{SyncScope, sync_feature};
+use crate::action::feature::remote::push::{SyncScope, recode, sync_feature};
 use crate::domain::feature::Feature;
 use crate::domain::name::FeatureName;
-use crate::error::Warning;
+use crate::error::{Failure, Warning};
 use crate::git::exec::FeatureRefs;
 use crate::git::{self, Git};
 use crate::infra::fs;
@@ -26,11 +26,24 @@ impl<G: Git> Run<'_, G> {
     /// Push the snapshot of every changed feature, in name order. Each
     /// refusal or failure is one warning, and none stops the next feature.
     pub(super) fn push_feature_snapshots(&mut self) {
-        for feature in changed_features(self.layout) {
+        let features = match changed_features(self.layout) {
+            Ok(features) => features,
+            Err(failure) => {
+                self.out.warnings.push(Warning::new(
+                    "hall.feature_push_failed",
+                    self.subject.clone(),
+                    format!("no feature snapshot pushed: {}", failure.what),
+                ));
+                return;
+            }
+        };
+        for feature in features {
             let warnings = sync_feature(self.layout, &feature, SyncScope::SnapshotOnly);
-            self.out
-                .warnings
-                .extend(warnings.into_iter().map(hall_warning));
+            self.out.warnings.extend(recode(
+                warnings,
+                "hall.feature_push_refused",
+                "hall.feature_push_failed",
+            ));
         }
     }
 }
@@ -40,12 +53,17 @@ impl<G: Git> Run<'_, G> {
 /// pushed or pulled is skipped: hall sync never publishes a feature for the
 /// first time, `feature push` and the execution checkpoints do. A record or
 /// tree that cannot be read counts as changed, so that `sync_feature` says
-/// why.
-fn changed_features(layout: &Layout) -> Vec<FeatureName> {
-    let Ok(entries) = fs::read_dir(&layout.features_dir()) else {
-        return Vec::new();
-    };
-    let mut changed: Vec<FeatureName> = entries
+/// why. A hall without `.ivar/features/` has none.
+///
+/// # Errors
+///
+/// Returns [`Failure`] when `.ivar/features/` exists but cannot be listed.
+fn changed_features(layout: &Layout) -> Result<Vec<FeatureName>, Failure> {
+    let dir = layout.features_dir();
+    if !fs::exists(&dir)? {
+        return Ok(Vec::new());
+    }
+    let mut changed: Vec<FeatureName> = fs::read_dir(&dir)?
         .iter()
         // A rename leaves a symlink at the old name until it finishes.
         .filter(|entry| !matches!(fs::read_symlink(entry), Ok(fs::SymlinkTarget::Target(_))))
@@ -56,7 +74,7 @@ fn changed_features(layout: &Layout) -> Vec<FeatureName> {
         .filter(|name| tree_changed(layout, name))
         .collect();
     changed.sort();
-    changed
+    Ok(changed)
 }
 
 fn tree_changed(layout: &Layout, name: &FeatureName) -> bool {
@@ -69,16 +87,6 @@ fn tree_changed(layout: &Layout, name: &FeatureName) -> bool {
     let source = layout.feature_dir(name);
     let tree = git::System.portable_tree(layout.root(), &source, PORTABLE_PATHS);
     !tree.is_ok_and(|tree| record.tree.as_deref() == Some(tree.as_str()))
-}
-
-/// `sync_feature`'s warning, in hall sync's words.
-fn hall_warning(warning: Warning) -> Warning {
-    let code = if warning.code == "feature.sync_refused" {
-        "hall.feature_push_refused"
-    } else {
-        "hall.feature_push_failed"
-    };
-    Warning::new(code, warning.subject, warning.what)
 }
 
 #[cfg(test)]

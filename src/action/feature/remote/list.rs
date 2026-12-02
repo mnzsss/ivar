@@ -4,7 +4,10 @@
 //! One `ls-remote` of `refs/ivar/features/*`. A snapshot's push time is its
 //! committer time, read from the hall's object store; a snapshot this hall
 //! never pushed or pulled is not there, so that one ref is fetched into the
-//! local-only `refs/ivar/remote/features/` first. Nothing is pulled.
+//! local-only `refs/ivar/remote/features/` first. Nothing is pulled. A
+//! snapshot whose fetch or push time fails is left out of the listing with a
+//! `feature.remote_snapshot_unreadable` warning naming it; the others still
+//! list.
 
 use std::io;
 
@@ -14,7 +17,7 @@ use super::hall_remote;
 use crate::action::{Ctx, discover_hall};
 use crate::domain::name::FeatureName;
 use crate::domain::session::rfc3339_from_epoch_secs;
-use crate::error::{Failure, Outcome, Report, WriteHuman};
+use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::git::{self, exec::FeatureRefs};
 use crate::infra::fs;
 use crate::store::feature::remote::RemoteRecord;
@@ -79,24 +82,28 @@ pub fn list(ctx: &Ctx) -> Outcome<RemoteListOutcome> {
     let layout = discover_hall(ctx)?;
     let git = git::System;
     let remote = hall_remote(&layout, &git)?;
-    let features = list_remote(&layout, &git)?;
-    Ok(Report::new(RemoteListOutcome { remote, features }))
+    let (features, warnings) = list_remote(&layout, &git)?;
+    Ok(Report::with_warnings(
+        RemoteListOutcome { remote, features },
+        warnings,
+    ))
 }
 
-/// Every feature snapshot on the hall remote, in name order.
+/// Every feature snapshot on the hall remote, in name order, and one
+/// `feature.remote_snapshot_unreadable` warning per snapshot left out
+/// because its fetch or push time failed.
 ///
 /// # Errors
 ///
 /// Refuses with `feature.remote_absent` when the hall branch has no
-/// upstream; fails when `ls-remote`, the fetch of an unseen snapshot or a
-/// read of this hall's records fails.
+/// upstream; fails when `ls-remote` or a read of this hall's records fails.
 pub(crate) fn list_remote(
     layout: &Layout,
     git: &(impl git::Git + FeatureRefs),
-) -> Result<Vec<RemoteFeature>, Failure> {
+) -> Result<(Vec<RemoteFeature>, Vec<Warning>), Failure> {
     let hall = layout.root();
     let remote = hall_remote(layout, git)?;
-    let mut features = Vec::new();
+    let (mut features, mut warnings) = (Vec::new(), Vec::new());
     for (refname, sha) in git.list_remote_refs(hall, &remote, &format!("{PREFIX}*"))? {
         let Some(name) = refname
             .strip_prefix(PREFIX)
@@ -106,10 +113,20 @@ pub(crate) fn list_remote(
         };
         let pushed_at = match git.commit_time(hall, &sha) {
             Ok(time) => time,
-            Err(_) => {
-                git.fetch_ref(hall, &remote, &refname)?;
-                git.commit_time(hall, &sha)?
-            }
+            Err(_) => match git
+                .fetch_ref(hall, &remote, &refname)
+                .and_then(|_| git.commit_time(hall, &sha))
+            {
+                Ok(time) => time,
+                Err(error) => {
+                    warnings.push(Warning::new(
+                        "feature.remote_snapshot_unreadable",
+                        name.as_str(),
+                        format!("snapshot {sha} left out of the listing: {error}"),
+                    ));
+                    continue;
+                }
+            },
         };
         let local = fs::is_dir(&layout.feature_dir(&name))?;
         let ahead_of_local =
@@ -123,5 +140,5 @@ pub(crate) fn list_remote(
         });
     }
     features.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(features)
+    Ok((features, warnings))
 }

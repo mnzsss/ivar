@@ -206,3 +206,47 @@ fn list_remote_in_sync_is_silent_without_upstream() {
     assert!(synced.get("warnings").is_none(), "{synced}");
     assert!(remote_entries(&synced).is_empty(), "{synced}");
 }
+
+/// A snapshot ref on the hall remote naming an object it lacks: listed by
+/// `ls-remote`, but no fetch can bring it.
+fn plant_unfetchable_snapshot(a: &Hall) {
+    let dir = a.remote.join("refs/ivar/features");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ghost"), format!("{}\n", "1".repeat(40))).unwrap();
+}
+
+#[test]
+fn list_remote_skips_a_snapshot_it_cannot_fetch_with_a_warning_and_lists_the_rest() {
+    let a = hall_a();
+    json(&a.root, &["feature", "push", "checkout"], 0);
+    plant_unfetchable_snapshot(&a);
+    let b = hall_b(&a);
+
+    let listed = json(&b, &["feature", "list", "--remote"], 1);
+
+    let features = listed["features"].as_array().unwrap();
+    assert_eq!(features.len(), 1, "{listed}");
+    assert_eq!(features[0]["name"], "checkout");
+    let warnings = listed["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{listed}");
+    assert_eq!(warnings[0]["code"], "feature.remote_snapshot_unreadable");
+    assert_eq!(warnings[0]["subject"], "ghost");
+}
+
+#[test]
+fn list_remote_in_sync_reports_the_rest_when_one_snapshot_cannot_be_fetched() {
+    let a = hall_a();
+    json(&a.root, &["feature", "push", "checkout"], 0);
+    plant_unfetchable_snapshot(&a);
+    let b = hall_b(&a);
+
+    let synced = json(&b, &["sync"], 0);
+
+    let entries = remote_entries(&synced);
+    assert_eq!(entries.len(), 1, "{synced}");
+    assert_eq!(entries[0]["label"], "checkout");
+    let warnings = synced["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{synced}");
+    assert_eq!(warnings[0]["code"], "sync.remote_features_unchecked");
+    assert_eq!(warnings[0]["subject"], "ghost");
+}

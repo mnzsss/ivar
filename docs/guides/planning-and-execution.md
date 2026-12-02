@@ -289,8 +289,11 @@ ivar session start checkout
 `ivar feature pull <feature>` writes the snapshot into
 `.ivar/features/<feature>/`, rewrites the Run Receipt's paths for this hall,
 and promotes every repo onto the feature branch. It refuses local changes not
-yet pushed (`feature.pull_local_changes`) unless you pass `--force`, and it
+yet pushed (`feature.pull_local_changes`), including commits or edits in a
+repo promoted only on this machine, unless you pass `--force`, and it
 refuses a child feature whose parent is not here (`feature.pull_parent_absent`).
+A repo promoted here that the pulled feature no longer promotes is a
+`feature.pull_promotion_dropped` warning; its worktree stays on disk.
 An active or paused Run continues from its next wave through `/ivar-execute`,
 which runs `ivar feature execute start <feature> --resume`. The other
 machine's sessions are not resumed. Approvals travel with the snapshot, and
@@ -303,7 +306,8 @@ feature already pushed that changed, never a branch and never a feature's
 first snapshot. `"auto_push": false` in `ivar.json`
 turns both off. `ivar feature list --remote` lists what the hall's remote
 holds, and `ivar sync` reports features there that this machine lacks or that
-moved ahead. Cleaning up or deleting a feature removes its ref from the hall's
+moved ahead. A snapshot that cannot be fetched is left out with a
+`feature.remote_snapshot_unreadable` warning, and the others still list. Cleaning up or deleting a feature removes its ref from the hall's
 remote, even one another machine pushed and this one never pulled; when the
 remote cannot be reached the feature is still removed, with a
 `feature.ref_delete_failed` warning. Renaming a feature moves its ref.
