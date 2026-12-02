@@ -293,7 +293,7 @@ fn check_and_push_one(
         }
         Err(failure) => {
             let (detail, fix) =
-                if rejected_as_non_fast_forward(&failure) || repo.replaces_remote_tip.is_some() {
+                if rejected_as_non_fast_forward(&failure) || rejected_lease(&failure) {
                     (
                         "push rejected: the remote branch carries commits this branch does not"
                             .to_owned(),
@@ -435,6 +435,13 @@ fn open_or_update_pr(
 ///
 /// Matched on git's own wording: there is no exit code or porcelain that says
 /// this, and the sentence is what an operator would otherwise have to read.
+/// A `--force-with-lease` push refused because the remote tip is not the one
+/// the lease named.
+fn rejected_lease(failure: &Failure) -> bool {
+    let text = failure.actual.as_deref().unwrap_or(&failure.what);
+    text.contains("stale info") || text.contains("force-with-lease")
+}
+
 fn rejected_as_non_fast_forward(failure: &Failure) -> bool {
     let text = failure.actual.as_deref().unwrap_or(&failure.what);
     text.contains("non-fast-forward")

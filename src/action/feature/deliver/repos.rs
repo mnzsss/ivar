@@ -102,11 +102,27 @@ fn push_readiness(
                     // replaces it, with a lease on exactly that tip. Said
                     // here so the approval of the fingerprint is the approval
                     // of the force-push.
-                    if replaceable
-                        && !git
-                            .is_ancestor(bare, &tip, feature.branch.as_str())
-                            .unwrap_or(false)
-                    {
+                    let contained = if replaceable {
+                        match git.is_ancestor(bare, &tip, feature.branch.as_str()) {
+                            Ok(answer) => Some(answer),
+                            // A tip absent from the bare clone cannot be in
+                            // this branch's history: that is "not an
+                            // ancestor", and the preview names the sha for
+                            // approval. Any other error is "unknown".
+                            Err(_) if git.revision_commit(bare, &tip).is_err() => Some(false),
+                            Err(_) => None,
+                        }
+                    } else {
+                        Some(true)
+                    };
+                    if contained.is_none() {
+                        // The tip was never inspected locally (not fetched),
+                        // so it is not ours to announce a force-push over.
+                        // Fixed wording: this text is part of the fingerprint.
+                        pending.push(format!(
+                            "remote commit {tip} could not be compared with this branch; it will not be replaced"
+                        ));
+                    } else if contained == Some(false) {
                         let since = if delivered == Some(tip.as_str()) {
                             " since the last delivery"
                         } else {
@@ -138,10 +154,19 @@ fn push_readiness(
         blockers.push("worktree has uncommitted changes".to_owned());
     }
 
-    Ok((blockers, pending, replaces))
+    Ok(PushReadiness {
+        blockers,
+        pending,
+        replaces_remote_tip: replaces,
+    })
 }
 
-type PushReadiness = (Vec<String>, Vec<String>, Option<String>);
+/// What the push-readiness check found for one repo.
+struct PushReadiness {
+    blockers: Vec<String>,
+    pending: Vec<String>,
+    replaces_remote_tip: Option<String>,
+}
 
 type LandModeChecks = (
     Option<crate::domain::name::BranchName>,
@@ -268,8 +293,11 @@ fn build_repo_entry(
     let worktree = layout.repo_worktree(repo_name, &feature.branch);
     ensure_repo_cloned_for_delivery(git, &bare, repo_name)?;
 
-    let (mut blockers, pending, replaces_remote_tip) =
-        push_readiness(git, &bare, &worktree, feature, declared, promotion, mode)?;
+    let PushReadiness {
+        mut blockers,
+        pending,
+        replaces_remote_tip,
+    } = push_readiness(git, &bare, &worktree, feature, declared, promotion, mode)?;
 
     let observed = observe_pull_requests(mode, declared, &bare, feature)?;
     let existing = observed.as_ref().and_then(|seen| seen.open.as_ref());
