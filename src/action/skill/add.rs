@@ -1,9 +1,14 @@
-//! `ivar skill add <source> [--path] [--ref] [--hall]` — install external skills.
+//! `ivar skill add <source> [--path] [--ref] [--category] [--hall]` — install external skills.
 //!
 //! Downloads the repository tarball from GitHub, scans for candidate skills
 //! (folders directly containing a `SKILL.md`), keeps the skills at or under `--path`
 //! if specified, prompts for multi-selection if multiple skills are found, and copies the chosen
 //! skill folder(s) into `.ivar/skills-local/<id>/` (or `.ivar/skills/<id>/` with `--hall`).
+//!
+//! A repo whose skills declare categories (see [`super::enumerate::declared_categories`])
+//! asks which categories to install before listing skills; `--category` answers
+//! that without a prompt. The chosen categories are recorded on each installed
+//! skill so `ivar skill update` can install the skills that join them later.
 //!
 //! Skips a skill whose id already exists in either root and reports it, and
 //! refuses when multiple candidates in the same repo share an id.
@@ -30,6 +35,9 @@ pub struct AddInput {
     pub repo: String,
     pub path: Option<String>,
     pub ref_: Option<String>,
+    /// Categories to install, from `--category`. Empty asks (or refuses, when
+    /// nobody can be asked) if the repo declares categories.
+    pub categories: Vec<String>,
     /// Install into the committed hall root instead of the personal one.
     pub hall: bool,
 }
@@ -93,6 +101,8 @@ pub(super) struct CandidateSkill {
     pub path: String,
     pub description: Option<String>,
     pub dir: Utf8PathBuf,
+    /// Categories the skill declares; see [`super::enumerate::declared_categories`].
+    pub categories: Vec<String>,
 }
 
 /// Discover all `SKILL.md` candidate skills inside an extracted repository.
@@ -137,20 +147,24 @@ pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSk
                 rel.as_str().replace('\\', "/")
             };
 
-            let description = if let Ok(Some(text)) = fs::read_text(file_path) {
-                crate::store::skill::parse_frontmatter(&text)
+            let text = fs::read_text(file_path).ok().flatten();
+            let description = text.as_deref().and_then(|text| {
+                crate::store::skill::parse_frontmatter(text)
                     .ok()
                     .flatten()
                     .and_then(|fm| fm.description)
-            } else {
-                None
-            };
+            });
+            let categories = text
+                .as_deref()
+                .map(|text| super::enumerate::declared_categories(text, &rel_path))
+                .unwrap_or_default();
 
             candidates.push(CandidateSkill {
                 id,
                 path: rel_path,
                 description,
                 dir: skill_dir.to_path_buf(),
+                categories,
             });
         }
     }
@@ -162,10 +176,12 @@ pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSk
 pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
     let layout = discover_hall(ctx)?;
 
-    let ext = parse_source(&input.repo, input.path.as_deref(), input.ref_.as_deref())?;
+    let mut ext = parse_source(&input.repo, input.path.as_deref(), input.ref_.as_deref())?;
     let temp_dir = fetch_and_extract(ctx, &ext)?;
     let candidates = discover_candidates(temp_dir.path())?;
     let filtered = select_candidates(&ext, candidates)?;
+    let (filtered, categories) = choose_categories(ctx, &ext, &input.categories, filtered)?;
+    ext.categories = categories;
     let (installable, skipped) = split_installed(filtered, |id| {
         Ok(super::enumerate::resolve(&layout, id)?.map(|(dir, _root)| dir))
     })?;
@@ -284,6 +300,115 @@ fn select_candidates(
     Ok(filtered)
 }
 
+/// Narrow `candidates` to the categories the user wants.
+///
+/// Returns the skills in those categories and the categories chosen (empty
+/// when the repo has none, or when `--path` already narrowed the target and no
+/// `--category` was passed — a repo without categories is untouched).
+///
+/// `requested` is `--category`. Without it, a repo that declares categories
+/// asks which to install; where nobody can be asked it refuses and lists them.
+fn choose_categories(
+    ctx: &Ctx,
+    ext: &ExternalRef,
+    requested: &[String],
+    candidates: Vec<CandidateSkill>,
+) -> Result<(Vec<CandidateSkill>, Vec<String>), Failure> {
+    let available =
+        super::enumerate::all_categories(candidates.iter().map(|c| c.categories.as_slice()));
+
+    let chosen: Vec<String> = if !requested.is_empty() {
+        let mut chosen: Vec<String> = Vec::new();
+        for name in requested {
+            let name = name.trim();
+            if !available.iter().any(|a| a == name) {
+                return Err(unknown_category(&ext.repo, name, &available));
+            }
+            if !chosen.iter().any(|c| c == name) {
+                chosen.push(name.to_owned());
+            }
+        }
+        chosen
+    } else if available.is_empty() || !ext.path.is_empty() {
+        return Ok((candidates, Vec::new()));
+    } else if !ctx.confirm.is_interactive() {
+        return Err(category_required(&ext.repo, &available));
+    } else {
+        let options: Vec<SelectOption> = available
+            .iter()
+            .map(|name| {
+                let count = candidates
+                    .iter()
+                    .filter(|c| c.categories.contains(name))
+                    .count();
+                SelectOption {
+                    id: name.clone(),
+                    description: Some(format!("{count} skill(s)")),
+                    path_if_any: String::new(),
+                }
+            })
+            .collect();
+        let prompt = format!("Categories found in {}:", ext.repo);
+        let picked = ctx.confirm.select_many(&prompt, &options)?;
+        let chosen: Vec<String> = picked
+            .iter()
+            .filter_map(|&idx| available.get(idx).cloned())
+            .collect();
+        if chosen.is_empty() {
+            return Err(Failure::blocked(
+                "skill.add.none_selected",
+                "no categories were selected for installation",
+            ));
+        }
+        chosen
+    };
+
+    let filtered = candidates
+        .into_iter()
+        .filter(|c| c.categories.iter().any(|name| chosen.contains(name)))
+        .collect();
+    Ok((filtered, chosen))
+}
+
+fn unknown_category(repo: &str, name: &str, available: &[String]) -> Failure {
+    let list = if available.is_empty() {
+        "none (the repository declares no categories)".to_owned()
+    } else {
+        available.join(", ")
+    };
+    Failure::blocked(
+        "skill.add.unknown_category",
+        format!("repository `{repo}` has no category `{name}`; available: {list}"),
+    )
+    .expected(format!("one of the categories in `{repo}`: {list}"))
+    .actual(format!("category `{name}`"))
+    .fix(FixAction::safe(
+        "skill.add.specify_category",
+        format!("Pass --category with one of: {list}"),
+    ))
+}
+
+fn category_required(repo: &str, available: &[String]) -> Failure {
+    let list = available.join(", ");
+    Failure::blocked(
+        "skill.add.category_required",
+        format!(
+            "repository `{repo}` groups its skills in categories; select at least one by passing --category:\n{}",
+            available
+                .iter()
+                .map(|name| format!("  - {name}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ),
+    )
+    .expected("a --category argument naming the categories to install")
+    .actual(format!("found {} categories", available.len()))
+    .fix(FixAction::safe(
+        "skill.add.specify_category",
+        format!("Pass --category <name> (repeatable); available: {list}"),
+    ))
+}
+
 fn choose_skills<'a>(
     ctx: &Ctx,
     ext_repo: &str,
@@ -340,7 +465,7 @@ fn split_installed(
     Ok((installable, skipped))
 }
 
-fn install_skill(
+pub(super) fn install_skill(
     target_root: &Utf8Path,
     ext: &ExternalRef,
     c: &CandidateSkill,
@@ -369,6 +494,7 @@ fn install_skill(
             repo: ext.repo.clone(),
             path: c.path.clone(),
             git_ref: ext.git_ref.clone(),
+            categories: ext.categories.clone(),
         });
 
         let new_raw = frontmatter::replace(&raw, &fm).map_err(|e| {

@@ -29,6 +29,9 @@ pub struct SkillStatus {
     /// `false` when `ivar skill disable` turned it off; a disabled skill has
     /// no targets.
     pub enabled: bool,
+    /// The categories chosen when an external skill was installed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
     /// Material status for each target provider.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<TargetStatus>,
@@ -66,7 +69,12 @@ impl WriteHuman for StatusOutcome {
                 _ => "?",
             };
             let state = if skill.enabled { "" } else { " (disabled)" };
-            writeln!(w, "  [{kind}] {}{state}", skill.id)?;
+            let categories = if skill.categories.is_empty() {
+                String::new()
+            } else {
+                format!(" (categories: {})", skill.categories.join(", "))
+            };
+            writeln!(w, "  [{kind}] {}{state}{categories}", skill.id)?;
             for target in &skill.targets {
                 writeln!(w, "       {}: {}", target.target, target.status)?;
             }
@@ -95,6 +103,11 @@ pub fn status(ctx: &Ctx) -> Outcome<StatusOutcome> {
             crate::domain::skill::Source::External(_) => "external".to_owned(),
         };
 
+        let categories = match &skill.source {
+            crate::domain::skill::Source::External(ext) => ext.categories.clone(),
+            crate::domain::skill::Source::Authored => Vec::new(),
+        };
+
         let enabled = !disabled.disabled.contains(skill.id.as_str());
         let mut targets = Vec::new();
         if enabled {
@@ -117,6 +130,7 @@ pub fn status(ctx: &Ctx) -> Outcome<StatusOutcome> {
             id: skill.id.clone(),
             source: source_label,
             enabled,
+            categories,
             targets,
         });
     }

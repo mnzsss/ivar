@@ -34,6 +34,7 @@ fn external_skill(id: &str, dir: &str) -> Skill {
                 repo: "owner/repo".to_owned(),
                 path: format!("skills/{id}"),
                 git_ref: "main".to_owned(),
+                categories: Vec::new(),
             }),
         },
         SkillRoot::Hall,

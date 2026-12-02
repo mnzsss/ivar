@@ -88,6 +88,7 @@ fn the_human_surface_lists_skills_with_kind_markers() {
                 id: RepoName::new("audit").unwrap(),
                 source: "authored".to_owned(),
                 enabled: true,
+                categories: Vec::new(),
                 targets: vec![TargetStatus {
                     target: "claude".to_owned(),
                     status: "ok".to_owned(),
@@ -97,6 +98,7 @@ fn the_human_surface_lists_skills_with_kind_markers() {
                 id: RepoName::new("lint").unwrap(),
                 source: "external".to_owned(),
                 enabled: true,
+                categories: Vec::new(),
                 targets: vec![TargetStatus {
                     target: "opencode".to_owned(),
                     status: "missing".to_owned(),

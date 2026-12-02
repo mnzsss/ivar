@@ -36,6 +36,7 @@ fn parses_external_skill_frontmatter() {
             repo: "owner/repo".to_owned(),
             path: "skills/ext".to_owned(),
             git_ref: "v1.0".to_owned(),
+            categories: Vec::new(),
         })
     );
 }

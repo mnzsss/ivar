@@ -114,3 +114,88 @@ fn update_of_nonexistent_skill_is_clean() {
     assert!(report.is_clean());
     assert_eq!(report.value.processed, 0);
 }
+
+/// An upstream repo whose `rust` category holds `lint` and a newly added
+/// `fmt`, next to `ads` in another category.
+fn upstream(_repo: &str, _ref: &str) -> Result<Vec<u8>, crate::error::Failure> {
+    let temp = fs::TempDir::new().unwrap();
+    let repo = temp.path().join("toolkit-abc");
+    for (id, cat) in [("lint", "rust"), ("fmt", "rust"), ("ads", "marketing")] {
+        let dir = repo.join("skills").join(cat).join(id);
+        fs::ensure_dir(&dir).unwrap();
+        fs::write_text(
+            &dir.join("SKILL.md"),
+            &format!("---\nname: {id}\ndescription: upstream {id}\n---\n\nbody\n"),
+        )
+        .unwrap();
+    }
+    let out = std::process::Command::new("tar")
+        .args(["czf", "-", "-C", temp.path().as_str(), "toolkit-abc"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    Ok(out.stdout)
+}
+
+fn write_categorized(root: &camino::Utf8Path, id: &str, categories: &str) {
+    let dir = Layout::at(root.to_path_buf()).hall_skills_local().join(id);
+    fs::ensure_dir(&dir).unwrap();
+    fs::write_text(
+        &dir.join("SKILL.md"),
+        &format!(
+            "---\nname: {id}\ndescription: old\nsource:\n  repo: owner/toolkit\n  path: skills/rust/{id}\n  ref: main\n  categories: {categories}\n---\n\nold body\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn update_installs_new_skills_that_joined_a_chosen_category() {
+    let (_guard, root) = seeded_hall();
+    write_categorized(&root, "lint", "[rust]");
+
+    let ctx = Ctx::new(root.clone()).with_tarball_fetcher(upstream);
+    let report = update(
+        &ctx,
+        &UpdateInput {
+            skills: vec!["lint".to_owned()],
+        },
+    )
+    .unwrap();
+
+    assert!(report.is_clean(), "{:?}", report.warnings);
+    assert_eq!(report.value.added, ["fmt"]);
+    let local = Layout::at(root).hall_skills_local();
+    let fmt = fs::read_text(&local.join("fmt").join("SKILL.md"))
+        .unwrap()
+        .unwrap();
+    assert!(fmt.contains("categories"), "{fmt}");
+    assert!(fmt.contains("rust"), "{fmt}");
+    assert!(!fs::exists(&local.join("ads")).unwrap());
+    // The refreshed skill keeps its chosen categories.
+    let lint = fs::read_text(&local.join("lint").join("SKILL.md"))
+        .unwrap()
+        .unwrap();
+    assert!(
+        lint.contains("upstream lint") && lint.contains("rust"),
+        "{lint}"
+    );
+}
+
+#[test]
+fn update_without_chosen_categories_adds_nothing() {
+    let (_guard, root) = seeded_hall();
+    write_categorized(&root, "lint", "[]");
+
+    let ctx = Ctx::new(root.clone()).with_tarball_fetcher(upstream);
+    let report = update(
+        &ctx,
+        &UpdateInput {
+            skills: vec!["lint".to_owned()],
+        },
+    )
+    .unwrap();
+
+    assert!(report.value.added.is_empty());
+    assert!(!fs::exists(&Layout::at(root).hall_skills_local().join("fmt")).unwrap());
+}

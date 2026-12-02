@@ -37,6 +37,7 @@ Install an external skill from a git repo
 | --- | --- | --- | --- |
 | `--path` | `<PATH>` |  | A sub-path inside the repo: one skill's folder, or a folder of skills |
 | `--ref` | `<REF>` |  | A git ref (branch, tag, or sha) to pin the skill to |
+| `--category` | `<NAME>` |  | Install only the skills in this category; repeat for several. A repo that groups its skills in categories asks when this is omitted, and fails when nobody can be asked |
 | `--hall` |  |  | Install into the hall's committed skills directory, shared with everyone who clones the hall. Without this it stays personal to you |
 
 

@@ -134,6 +134,75 @@ pub fn resolve(
     Ok(None)
 }
 
+/// The categories one skill of a shared repo belongs to.
+///
+/// `skill_md` is the skill's `SKILL.md` text and `rel_path` its folder
+/// relative to the repo root. A `category:` in the frontmatter — one name or a
+/// list — wins; without one, a skill at `skills/<category>/<skill>` takes
+/// `<category>` as its only category. Anything else has none.
+#[must_use]
+pub fn declared_categories(skill_md: &str, rel_path: &str) -> Vec<String> {
+    let from_frontmatter = frontmatter_categories(skill_md);
+    if !from_frontmatter.is_empty() {
+        return from_frontmatter;
+    }
+    let segments: Vec<&str> = rel_path.split('/').collect();
+    match segments.as_slice() {
+        ["skills", category, _skill] if !category.is_empty() => vec![(*category).to_owned()],
+        _ => Vec::new(),
+    }
+}
+
+/// `category:` as the frontmatter writes it: a name or a list of names.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum CategoryField {
+    One(String),
+    Many(Vec<String>),
+}
+
+#[derive(Default, serde::Deserialize)]
+struct CategoryFrontmatter {
+    #[serde(default)]
+    category: Option<CategoryField>,
+}
+
+/// Categories named in the frontmatter, trimmed and deduplicated in order.
+/// Unparseable frontmatter declares none: the folder rule decides then.
+fn frontmatter_categories(skill_md: &str) -> Vec<String> {
+    let Ok(split) = crate::infra::frontmatter::split(skill_md) else {
+        return Vec::new();
+    };
+    let Some(block) = split.frontmatter.filter(|b| !b.trim().is_empty()) else {
+        return Vec::new();
+    };
+    let Ok(parsed) = serde_saphyr::from_str::<CategoryFrontmatter>(block) else {
+        return Vec::new();
+    };
+    let names = match parsed.category {
+        Some(CategoryField::One(name)) => vec![name],
+        Some(CategoryField::Many(names)) => names,
+        None => Vec::new(),
+    };
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        let name = name.trim().to_owned();
+        if !name.is_empty() && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// Every category named by `skills`, sorted and unique.
+#[must_use]
+pub fn all_categories<'a>(skills: impl IntoIterator<Item = &'a [String]>) -> Vec<String> {
+    let mut all: Vec<String> = skills.into_iter().flatten().cloned().collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
 #[cfg(test)]
 #[path = "../../../tests/unit/action/skill/enumerate.rs"]
 mod tests;

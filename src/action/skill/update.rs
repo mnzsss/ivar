@@ -4,6 +4,10 @@
 //! - **Authored** (local): no-op with a warning explaining why.
 //! - **External**: re-download from the upstream repo and replace contents.
 //!
+//! A skill installed by category also records the categories chosen. After the
+//! per-skill refresh, `update` fetches each such repo once more and installs
+//! the skills that joined those categories upstream since.
+//!
 //! One failing skill does not abort the batch — failures are collected as
 //! warnings inside the `Ok` channel.
 
@@ -32,11 +36,23 @@ pub struct UpdateOutcome {
     pub root: Utf8PathBuf,
     /// Number of skills processed.
     pub processed: usize,
+    /// Ids of skills newly installed because they joined a chosen category.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<String>,
 }
 
 impl WriteHuman for UpdateOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        writeln!(w, "Updated {} skill(s) in {}", self.processed, self.root)
+        writeln!(w, "Updated {} skill(s) in {}", self.processed, self.root)?;
+        if !self.added.is_empty() {
+            writeln!(
+                w,
+                "Added {} new skill(s): {}",
+                self.added.len(),
+                self.added.join(", ")
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -49,11 +65,13 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
 
     let mut warnings = Vec::new();
     let mut processed = 0usize;
+    // External skills installed by category, grouped by where new skills land.
+    let mut category_sources: Vec<CategorySource> = Vec::new();
 
     for skill_name in &input.skills {
         // Look in both roots — a personal skill can be external too, and
         // updating it must work without naming its root.
-        let Some((skill_dir, _root)) = super::enumerate::resolve(&layout, skill_name)? else {
+        let Some((skill_dir, root)) = super::enumerate::resolve(&layout, skill_name)? else {
             continue;
         };
         let skill_file = skill_dir.join("SKILL.md");
@@ -93,7 +111,16 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
         };
 
         match fm.source {
-            Some(_) => {
+            Some(ref ext) => {
+                if !ext.categories.is_empty() {
+                    let source = CategorySource {
+                        ext: ext.clone(),
+                        root,
+                    };
+                    if !category_sources.contains(&source) {
+                        category_sources.push(source);
+                    }
+                }
                 // Attempt to re-download and extract from upstream.
                 // This is best-effort — a failed download produces a warning, not a hard error.
                 match try_download_and_extract(ctx, &skill_dir, &fm) {
@@ -120,9 +147,26 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
         }
     }
 
+    let mut added = Vec::new();
+    for source in &category_sources {
+        let target_root = match source.root {
+            crate::domain::skill::SkillRoot::Hall => layout.hall_skills(),
+            crate::domain::skill::SkillRoot::Local => layout.hall_skills_local(),
+        };
+        match install_new_in_categories(ctx, &layout, &target_root, &source.ext) {
+            Ok(ids) => added.extend(ids),
+            Err(e) => warnings.push(Warning::new(
+                "skill.update.categories_failed",
+                &source.ext.repo,
+                format!("could not look for new skills in the chosen categories: {e}"),
+            )),
+        }
+    }
+
     let report = Report::new(UpdateOutcome {
         root: layout.root().to_path_buf(),
         processed,
+        added,
     });
 
     if warnings.is_empty() {
@@ -130,6 +174,50 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
     } else {
         Ok(Report::with_warnings(report.value, warnings))
     }
+}
+
+/// A repo, ref and category choice that `update` re-scans for new skills,
+/// and the root they install into.
+#[derive(Debug, PartialEq, Eq)]
+struct CategorySource {
+    ext: crate::domain::skill::ExternalRef,
+    root: crate::domain::skill::SkillRoot,
+}
+
+/// Install the skills of `ext.repo` that are in `ext.categories` and not yet
+/// in either skills root. Returns the ids installed.
+fn install_new_in_categories(
+    ctx: &Ctx,
+    layout: &crate::store::layout::Layout,
+    target_root: &camino::Utf8Path,
+    ext: &crate::domain::skill::ExternalRef,
+) -> Result<Vec<String>, String> {
+    let tarball_bytes = ctx
+        .fetch_tarball(&ext.repo, &ext.git_ref)
+        .map_err(|e| e.to_string())?;
+    let temp_dir = fs::TempDir::new().map_err(|e| e.to_string())?;
+    super::extract_tarball_into(&tarball_bytes, temp_dir.path()).map_err(|e| e.to_string())?;
+
+    let candidates = super::add::discover_candidates(temp_dir.path()).map_err(|e| e.to_string())?;
+    let mut added = Vec::new();
+    for candidate in candidates {
+        if !candidate
+            .categories
+            .iter()
+            .any(|c| ext.categories.contains(c))
+        {
+            continue;
+        }
+        // An id already in a root is either this skill (refreshed above) or
+        // another skill's: never overwrite it.
+        let exists = super::enumerate::resolve(layout, &candidate.id).map_err(|e| e.to_string())?;
+        if exists.is_some() {
+            continue;
+        }
+        super::add::install_skill(target_root, ext, &candidate).map_err(|e| e.to_string())?;
+        added.push(candidate.id);
+    }
+    Ok(added)
 }
 
 /// Best-effort: fetch the latest from the upstream repo and extract into `skill_dir`.

@@ -68,6 +68,11 @@ pub struct SkillAddArgs {
     /// A git ref (branch, tag, or sha) to pin the skill to.
     #[arg(long)]
     pub r#ref: Option<String>,
+    /// Install only the skills in this category; repeat for several. A repo
+    /// that groups its skills in categories asks when this is omitted, and
+    /// fails when nobody can be asked.
+    #[arg(long = "category", value_name = "NAME")]
+    pub categories: Vec<String>,
     /// Install into the hall's committed skills directory, shared with
     /// everyone who clones the hall. Without this it stays personal to you.
     #[arg(long)]
@@ -116,12 +121,14 @@ impl From<SkillAddArgs> for skill_add::AddInput {
             repo,
             path,
             r#ref,
+            categories,
             hall,
         } = args;
         Self {
             repo,
             path,
             ref_: r#ref,
+            categories,
             hall,
         }
     }
