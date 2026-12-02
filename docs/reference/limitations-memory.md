@@ -178,8 +178,15 @@ The tools are in [MCP tools](mcp-tools.md).
   quotes a `docs/memory/` path in its content can count as that page.
 - A stale page is found only through its anchors. A page that cites the changed code in
   prose without an anchor is not listed.
-- `memory.reviewed` keeps at most 50 verdicts, 50 written and 50 stale paths in its
-  body. A body past 4 KiB is cut and `last` loses its lists, but the heads survive.
+- A confirmation too large for one 4 KiB observation body is recorded as several
+  `memory.reviewed` events (parts) that share a `review_id`, and `last` joins them, so
+  every verdict and every written and stale path is kept. If a part is missing or
+  unreadable (for example the spool filled up mid-write), `last.incomplete` is `true`
+  and a warning says so; the lists of the remaining parts are kept, but the delivery gate
+  does not accept an incomplete review, and a confirmation that fails mid-write reports
+  how many parts were recorded. A single path or the
+  heads of very many repos larger than one body is still cut. A record written before
+  parts existed has no `review_id` and is read as one part.
 - A page written through an unbound MCP server without `feature` is recorded with no
   feature and no session. Nothing reassigns it later, so the review shows `written: none`
   for it. `ivar memory review <feature> --confirm` attests the review, not those pages.

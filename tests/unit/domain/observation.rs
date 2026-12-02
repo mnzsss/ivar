@@ -167,3 +167,17 @@ fn an_agent_task_conclusion_is_its_own_event_and_a_failure_outranks_a_success() 
     assert_eq!(Importance::agent_task_concluded(true).get(), 4);
     assert_eq!(Importance::agent_task_concluded(false).get(), 7);
 }
+
+#[test]
+fn event_id_part_separates_parts_stamped_at_the_same_instant() {
+    let at = "2026-11-05T10:00:00Z";
+    let plain = event_id("s", SourceEvent::MemoryReviewed, at, 7);
+    assert_eq!(
+        plain,
+        event_id_part("s", SourceEvent::MemoryReviewed, at, 7, 0)
+    );
+    let one = event_id_part("s", SourceEvent::MemoryReviewed, at, 7, 1);
+    let two = event_id_part("s", SourceEvent::MemoryReviewed, at, 7, 2);
+    assert_ne!(plain, one);
+    assert_ne!(one, two);
+}

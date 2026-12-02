@@ -5,7 +5,7 @@ use std::io::Write;
 use serde_json::Value;
 
 use super::capture::sanitize_context;
-use crate::domain::observation::{Importance, Observation, SourceEvent, event_id};
+use crate::domain::observation::{Importance, Observation, SourceEvent, event_id_part};
 use crate::domain::sanitize::Sanitized;
 use crate::domain::session::rfc3339_now;
 use crate::store::layout::Layout;
@@ -43,11 +43,34 @@ pub fn record_memory_event(
     event: SourceEvent,
     body: &Value,
 ) -> Result<(), String> {
+    record_memory_event_part(layout, scope, event, body, 0)
+}
+
+/// [`record_memory_event`] for one part of an event split across several
+/// observations: `part` enters the event id, so parts stamped in the same
+/// instant stay distinct rows.
+///
+/// # Errors
+///
+/// As [`record_memory_event`].
+pub fn record_memory_event_part(
+    layout: &Layout,
+    scope: &MemoryEventScope,
+    event: SourceEvent,
+    body: &Value,
+    part: u32,
+) -> Result<(), String> {
     let importance =
         importance(event).ok_or_else(|| format!("`{}` is not a memory event", event.as_str()))?;
     let occurred_at = rfc3339_now();
     let observation = Observation {
-        event_id: event_id(&scope.session_id, event, &occurred_at, std::process::id()),
+        event_id: event_id_part(
+            &scope.session_id,
+            event,
+            &occurred_at,
+            std::process::id(),
+            part,
+        ),
         source_event: event.as_str().to_owned(),
         occurred_at,
         session_id: scope.session_id.clone(),
