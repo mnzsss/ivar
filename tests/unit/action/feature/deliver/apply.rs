@@ -82,6 +82,46 @@ fn a_placeholder_fingerprint_does_not_reveal_the_current_one() {
     );
 }
 
+#[test]
+fn apply_with_different_options_is_refused_as_an_options_mismatch() {
+    let (_guard, root) = hall_with_promoted(&["api"]);
+    approve_through_plan(&root);
+    let ctx = Ctx::new(root.clone());
+    let current = deliver(&ctx, preview_input("checkout"))
+        .unwrap()
+        .value
+        .preview
+        .fingerprint
+        .clone();
+
+    let mut named = apply_input("checkout", &current);
+    named.global_metadata.title = Some("docs: x".to_owned());
+    let mut landing = apply_input("checkout", &current);
+    landing.land = true;
+    let mut only = apply_input("checkout", &current);
+    only.only = vec!["api".to_owned()];
+
+    for input in [named, landing, only] {
+        let failure = deliver(&ctx, input).unwrap_err();
+        assert_eq!(failure.status, Status::Blocked);
+        assert_eq!(failure.code, "deliver.fingerprint_options_mismatch");
+        let surface = serde_json::to_string(&failure).unwrap();
+        assert!(!surface.contains("drifted"), "{surface}");
+        assert!(surface.contains("--name"), "{surface}");
+        let (state, _) = current.split_once('.').unwrap();
+        assert!(
+            !surface.contains(state),
+            "the refusal must not reveal the preview part: {surface}"
+        );
+        assert!(
+            failure
+                .fix_actions
+                .iter()
+                .any(|fix| fix.code == "deliver.re_preview")
+        );
+    }
+}
+
 // -- apply: pushing -------------------------------------------------------
 
 #[test]

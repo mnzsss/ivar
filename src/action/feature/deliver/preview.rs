@@ -83,6 +83,41 @@ pub(crate) fn fingerprint_for(
     Ok(hash::text(&rendered))
 }
 
+/// The delivery fingerprint: `<preview_hash>.<options_hash>`. Splitting the two
+/// lets apply tell "the options differ" from "the state drifted".
+pub(crate) fn composite_fingerprint(preview_hash: &str, input: &DeliverInput) -> String {
+    format!("{preview_hash}.{}", options_fingerprint(input))
+}
+
+/// The options part of a composite fingerprint, or `None` for a value that is
+/// not in the `<a>.<b>` shape.
+pub(crate) fn options_part(fingerprint: &str) -> Option<&str> {
+    fingerprint.split_once('.').map(|(_, options)| options)
+}
+
+/// SHA-256 of the apply options as typed. `--body` is hashed as the raw value
+/// (the path), so a change to the file's contents stays drift.
+pub(crate) fn options_fingerprint(input: &DeliverInput) -> String {
+    fn metadata(m: &PullRequestMetadata) -> serde_json::Value {
+        serde_json::json!({ "title": m.title, "body": m.body, "draft": m.draft })
+    }
+    let mut only = input.only.clone();
+    only.sort();
+    only.dedup();
+    let overrides: Vec<serde_json::Value> = input
+        .repo_overrides
+        .iter()
+        .map(|o| serde_json::json!({ "repo": o.repo, "metadata": metadata(&o.metadata) }))
+        .collect();
+    let value = serde_json::json!({
+        "land": input.land,
+        "only": only,
+        "global_metadata": metadata(&input.global_metadata),
+        "repo_overrides": overrides,
+    });
+    hash::text(&value.to_string())
+}
+
 pub(crate) fn plan_gate_state(
     layout: &Layout,
     feature: &FeatureName,

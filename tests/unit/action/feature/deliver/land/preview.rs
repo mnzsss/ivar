@@ -66,7 +66,7 @@ fn a_push_fingerprint_cannot_be_applied_as_a_land() {
         },
     );
     let failure = refused.expect_err("a push fingerprint must not open a land");
-    assert_eq!(failure.code, "deliver.fingerprint_mismatch");
+    assert_eq!(failure.code, "deliver.fingerprint_options_mismatch");
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn a_land_fingerprint_cannot_be_applied_as_a_push() {
         },
     );
     let failure = refused.expect_err("a land fingerprint must not open a push");
-    assert_eq!(failure.code, "deliver.fingerprint_mismatch");
+    assert_eq!(failure.code, "deliver.fingerprint_options_mismatch");
 }
 
 #[test]

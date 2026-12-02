@@ -109,14 +109,17 @@ fn preflight_and_resolve(
     )?;
     repos.sort_by(|a, b| a.repo.cmp(&b.repo));
     order_by_dependencies(&mut repos);
-    let fingerprint = fingerprint_for(
-        &feature_name,
-        mode,
-        plan_gate,
-        memory_review,
-        &tree_blockers,
-        &repos,
-    )?;
+    let fingerprint = preview::composite_fingerprint(
+        &fingerprint_for(
+            &feature_name,
+            mode,
+            plan_gate,
+            memory_review,
+            &tree_blockers,
+            &repos,
+        )?,
+        input,
+    );
 
     let preview = DeliveryPreview {
         feature: feature_name.clone(),
@@ -373,6 +376,28 @@ fn check_fingerprint(
 ) -> Result<(), Failure> {
     let expected = presented.ok_or_else(|| preview_required(feature_name))?;
     if expected != current {
+        let options_differ = matches!(
+            (preview::options_part(&expected), preview::options_part(current)),
+            (Some(a), Some(b)) if a != b
+        );
+        if options_differ {
+            return Err(Failure::blocked(
+                "deliver.fingerprint_options_mismatch",
+                format!(
+                    "the apply options (`--name`, `--body`, `--draft`, `--repo`, `--only`, `--land`) differ from the preview's for feature `{feature_name}`; re-run the preview with the same options"
+                ),
+            )
+            // Not echoing the presented value: its state half can equal the
+            // current one, and neither refusal prints `current` or a part of it.
+            .expected("the options the preview was taken with")
+            .actual("the apply options hash differently from the preview's")
+            .fix(FixAction::safe(
+                "deliver.re_preview",
+                format!(
+                    "Run `ivar feature deliver {feature_name} --preview` again with the same flags you will apply with, then apply with the new fingerprint."
+                ),
+            )));
+        }
         return Err(Failure::blocked(
             "deliver.fingerprint_mismatch",
             format!(

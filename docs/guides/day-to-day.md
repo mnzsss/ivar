@@ -342,6 +342,11 @@ refuses rather than pushing something you did not review. Crossing the plan gate
 counts as drift too — the gate's state is inside the fingerprinted summary, so a
 preview taken before approval cannot be applied after it. Preview again.
 
+The options are part of the fingerprint too (`--name`, `--body`, `--draft`,
+`--repo`, `--only`, `--land`). Applying with different options than the preview
+used refuses with `deliver.fingerprint_options_mismatch`; preview again with the
+same flags you will apply with.
+
 ### Draft pull requests
 
 Pass `--draft` to create PRs as drafts or convert an existing ready PR to a
