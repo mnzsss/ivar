@@ -185,6 +185,12 @@ pub(super) fn classify_layout_path_denial(
         }
     };
 
+    if super::set::is_layered_provider_config(target) {
+        return Some(format!(
+            "`{target}` is a provider config layer: the agent loads it from the session's own directories (Codex's `.codex/config.toml` and `hooks.json` from every directory up to the hall root, Claude Code's `.claude/settings*.json` from the view dir), outside the guard, so ivar writes provider config only at the hall root, through `ivar sync`{scratch_suffix}"
+        ));
+    }
+
     let layout = Layout::discover(existing_ancestor).ok()??;
 
     // Check protected hall paths

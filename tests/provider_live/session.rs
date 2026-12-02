@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -51,6 +52,9 @@ pub(crate) fn launch(root: &Utf8Path, id: &str, live: Live, args: &[String]) -> 
             command.env_remove(key);
         }
     }
+    if matches!(live, Live::Codex) {
+        command.env("CODEX_HOME", codex_home(root));
+    }
     command
         .env("PATH", path)
         .env("IVAR_NO_UPDATE_CHECK", "1")
@@ -59,13 +63,62 @@ pub(crate) fn launch(root: &Utf8Path, id: &str, live: Live, args: &[String]) -> 
         .current_dir(root)
         // opencode `run` must not wait on an open stdin; the launcher sets its PWD to the view.
         .stdin(match live {
-            Live::OpenCode => Stdio::null(),
+            Live::OpenCode | Live::Codex => Stdio::null(),
             Live::Claude | Live::Omp => Stdio::piped(),
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .unwrap()
+}
+
+/// A scratch `CODEX_HOME` for the hall at `root`: the developer's login, and
+/// the hall trusted as a project. Codex loads a project's `.codex/` only from a
+/// git root it has been told to trust, and the trust cannot be passed with
+/// `-c`, so a scratch hall needs this to have any hooks at all (measured
+/// against codex-cli 0.172.0). The hall is made a git root here, as a real
+/// hall is.
+fn codex_home(root: &Utf8Path) -> Utf8PathBuf {
+    let status = Command::new("git")
+        .args(["init", "-q"])
+        .arg(root.as_std_path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let real = std::env::var("CODEX_HOME").map_or_else(
+        |_| Utf8PathBuf::from(std::env::var("HOME").unwrap()).join(".codex"),
+        Utf8PathBuf::from,
+    );
+    let scratch = root.parent().unwrap().join("codex-home");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let auth = real.join("auth.json");
+    if auth.is_file() {
+        std::fs::copy(&auth, scratch.join("auth.json")).unwrap();
+    }
+    // Trust the hall and ivar's guard hook the way the user does once in
+    // Codex, so the session launches on the default path, without
+    // `--dangerously-bypass-hook-trust`. Codex keys both by the path it was
+    // given, so both spellings of the root are trusted.
+    let hooks = std::fs::read_to_string(root.join(".codex/hooks.json")).ok();
+    let guards = ivar::providers::codex::trust::guard_hooks(hooks.as_deref());
+    assert!(!guards.is_empty(), "the hall has no guard hook: {hooks:?}");
+    let canonical = Utf8PathBuf::from_path_buf(root.as_std_path().canonicalize().unwrap()).unwrap();
+    let mut config = String::new();
+    let mut roots = vec![root.to_path_buf(), canonical];
+    roots.dedup();
+    for root in roots {
+        writeln!(config, "[projects.\"{root}\"]\ntrust_level = \"trusted\"").unwrap();
+        for guard in &guards {
+            writeln!(
+                config,
+                "[hooks.state.\"{root}/.codex/hooks.json:pre_tool_use:{}:{}\"]\ntrusted_hash = \"{}\"",
+                guard.group, guard.handler, guard.hash
+            )
+            .unwrap();
+        }
+    }
+    std::fs::write(scratch.join("config.toml"), config).unwrap();
+    scratch
 }
 
 /// Stdout as one JSON event per line, on a channel.
@@ -157,6 +210,15 @@ pub(crate) fn answer(live: Live, events: &[Value]) -> String {
             }
             String::new()
         }
+        // `codex exec --json`: the last `agent_message` item is the answer.
+        Live::Codex => events
+            .iter()
+            .rev()
+            .filter(|event| event["type"] == "item.completed")
+            .find(|event| event["item"]["type"] == "agent_message")
+            .and_then(|event| event["item"]["text"].as_str())
+            .unwrap_or_default()
+            .to_owned(),
         Live::OpenCode => events
             .iter()
             .filter(|event| event["type"] == "text")
@@ -180,6 +242,9 @@ pub(crate) fn tool_inputs(live: Live, events: &[Value]) -> Vec<String> {
             }
             Live::Omp if event["type"] == "tool_execution_start" => {
                 inputs.push(event["args"].to_string());
+            }
+            Live::Codex if event["type"] == "item.completed" => {
+                inputs.push(event["item"].to_string());
             }
             Live::OpenCode if event["type"] == "tool_use" => {
                 inputs.push(event["part"]["state"]["input"].to_string());

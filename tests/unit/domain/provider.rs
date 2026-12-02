@@ -41,6 +41,32 @@ fn omp_accessors() {
     assert_eq!(provider.mcp_config_path(), ".omp/mcp.json");
 }
 
+/// Facts measured against codex-cli 0.172.0 (see `providers::codex`).
+#[test]
+fn codex_accessors() {
+    let provider = Provider::Codex;
+    assert_eq!(provider.id(), "codex");
+    assert_eq!(provider.config_dir(), ".codex");
+    assert_eq!(provider.instruction_file(), "AGENTS.md");
+    assert_eq!(provider.commands_dir(), ".codex/prompts");
+    assert!(!provider.has_commands());
+    // Codex scans `.agents/skills` for repo skills, not `.codex/skills`.
+    assert_eq!(provider.skills_dir(), ".agents/skills");
+    assert_eq!(provider.mcp_config_path(), ".codex/config.toml");
+    assert_eq!(provider.plugins_dir(), None);
+    assert_eq!(provider.config_owner(), Provider::Codex);
+}
+
+/// Codex loads hooks from `hooks.json` and from `[[hooks.*]]` in
+/// `config.toml`; both must be guard-protected.
+#[test]
+fn codex_hook_config_paths_list_every_file_codex_loads_hooks_from() {
+    assert_eq!(
+        Provider::Codex.hook_config_paths(),
+        [".codex/hooks.json", ".codex/config.toml"]
+    );
+}
+
 // -- Display --------------------------------------------------------------
 
 #[test]
@@ -48,6 +74,7 @@ fn display_is_the_id() {
     assert_eq!(Provider::ClaudeCode.to_string(), "claude-code");
     assert_eq!(Provider::OpenCode.to_string(), "opencode");
     assert_eq!(Provider::Omp.to_string(), "omp");
+    assert_eq!(Provider::Codex.to_string(), "codex");
 }
 
 // -- serde: Serialize is a bare string, never the variant name -----------
@@ -63,6 +90,10 @@ fn serialize_is_the_wire_string_not_the_variant_name() {
         r#""opencode""#
     );
     assert_eq!(serde_json::to_string(&Provider::Omp).unwrap(), r#""omp""#);
+    assert_eq!(
+        serde_json::to_string(&Provider::Codex).unwrap(),
+        r#""codex""#
+    );
 }
 
 #[test]
@@ -99,6 +130,7 @@ fn from_str_accepts_every_id() {
     );
     assert_eq!("opencode".parse::<Provider>().unwrap(), Provider::OpenCode);
     assert_eq!("omp".parse::<Provider>().unwrap(), Provider::Omp);
+    assert_eq!("codex".parse::<Provider>().unwrap(), Provider::Codex);
 }
 
 #[test]
@@ -163,8 +195,8 @@ fn all_holds_exactly_the_providers_that_own_their_config() {
             "{provider}"
         );
     }
-    assert_eq!(Provider::ALL.len(), 3);
-    assert_eq!(Provider::SELECTABLE.len(), 4);
+    assert_eq!(Provider::ALL.len(), 4);
+    assert_eq!(Provider::SELECTABLE.len(), 5);
 }
 
 #[test]
@@ -172,7 +204,7 @@ fn from_str_and_serde_accept_t3_and_the_unknown_id_error_names_it() {
     assert_eq!("t3".parse::<Provider>().unwrap(), Provider::T3);
     assert_eq!(serde_json::to_string(&Provider::T3).unwrap(), r#""t3""#);
     let message = "claude".parse::<Provider>().unwrap_err().to_string();
-    assert!(message.contains("claude-code, opencode, omp, t3"));
+    assert!(message.contains("claude-code, opencode, omp, codex, t3"));
 }
 
 // -- SELECTABLE is exhaustive ---------------------------------------------
@@ -185,7 +217,11 @@ fn from_str_and_serde_accept_t3_and_the_unknown_id_error_names_it() {
 fn all_is_exhaustive() {
     fn covers_every_variant(provider: Provider) {
         match provider {
-            Provider::ClaudeCode | Provider::OpenCode | Provider::Omp | Provider::T3 => {}
+            Provider::ClaudeCode
+            | Provider::OpenCode
+            | Provider::Omp
+            | Provider::Codex
+            | Provider::T3 => {}
         }
     }
 

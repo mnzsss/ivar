@@ -146,6 +146,7 @@
         "claude-code",
         "opencode",
         "omp",
+        "codex",
         "t3"
       ],
       "type": "string"

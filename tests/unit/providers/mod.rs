@@ -282,6 +282,9 @@ fn session_projections_for_all_providers() {
             },
         ]
     );
+
+    // Codex has no project-level commands, so nothing is projected.
+    assert_eq!(providers::session_projections(Provider::Codex), vec![]);
 }
 
 use crate::providers::extract_search_pattern;

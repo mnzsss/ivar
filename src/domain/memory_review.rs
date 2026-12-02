@@ -15,6 +15,7 @@ const FAILURE_IMPORTANCE: u8 = 6;
 /// MCP server or the CLI answered, which no provider hook captured.
 pub const USAGE_EVENT: &str = "memory.usage";
 const WRITE_KEYS: [&str; 3] = ["file_path", "filePath", "path"];
+const PATCH_FILE_HEADERS: [&str; 2] = ["*** Add File: ", "*** Update File: "];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservationFact {
@@ -125,10 +126,23 @@ fn hall_relative<'a>(path: &'a str, hall_root: &str) -> Option<&'a str> {
 
 #[must_use]
 pub fn memory_page_target(tool_input: &Value, hall_root: &str) -> Option<(String, String)> {
-    let path = WRITE_KEYS
+    if let Some(path) = WRITE_KEYS
         .iter()
-        .find_map(|key| tool_input.get(*key)?.as_str())?;
-    page_target(hall_relative(path, hall_root)?)
+        .find_map(|key| tool_input.get(*key)?.as_str())
+    {
+        return page_target(hall_relative(path, hall_root)?);
+    }
+    // Codex edits through `apply_patch`, whose `command` is the patch text.
+    tool_input
+        .get("command")?
+        .as_str()?
+        .lines()
+        .filter_map(|line| {
+            PATCH_FILE_HEADERS
+                .iter()
+                .find_map(|header| line.strip_prefix(header))
+        })
+        .find_map(|path| page_target(hall_relative(path.trim(), hall_root)?))
 }
 
 /// A body cut by the sanitize limit is no longer JSON; the page path is

@@ -236,7 +236,7 @@ pub fn auth(ctx: &Ctx, input: &AuthInput) -> Outcome<AuthOutcome> {
             let mut after = std::collections::BTreeMap::new();
             for &p in &owners {
                 match p {
-                    Provider::ClaudeCode | Provider::OpenCode | Provider::T3 => {
+                    Provider::ClaudeCode | Provider::OpenCode | Provider::Codex | Provider::T3 => {
                         if let Some(Ok(map)) = crate::providers::live_states(p, layout.root())
                             && let Some(&st) = map.get(&materialised_name)
                         {

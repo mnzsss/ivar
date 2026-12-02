@@ -269,7 +269,7 @@ pub(crate) fn instruction_chain(
 const fn fallback_file(provider: Provider) -> &'static str {
     match provider {
         Provider::ClaudeCode | Provider::T3 => "AGENTS.md",
-        Provider::OpenCode | Provider::Omp => "CLAUDE.md",
+        Provider::OpenCode | Provider::Omp | Provider::Codex => "CLAUDE.md",
     }
 }
 

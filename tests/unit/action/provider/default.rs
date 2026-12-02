@@ -88,7 +88,7 @@ fn an_unknown_id_is_refused() {
     let failure = set_default(
         &Ctx::new(root),
         &DefaultInput {
-            name: "codex".to_owned(),
+            name: "cursor".to_owned(),
         },
     )
     .unwrap_err();

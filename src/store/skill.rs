@@ -25,6 +25,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::domain::name::RepoName;
+use crate::domain::provider::Provider;
 use crate::domain::skill::{Skill, SkillFrontmatter, SkillRoot};
 use crate::domain::skill_sync::{State, TargetId};
 use crate::error::{Failure, FixAction};
@@ -229,20 +230,21 @@ pub fn write_disabled(hall_root: &Utf8Path, value: &DisabledSkills) -> Result<()
 
 /// Build a target path for a given skill and provider.
 ///
-/// Authored skills → `<provider>/skills/<id>` (e.g. `.claude/skills/my-skill`).
+/// Authored skills → `<provider skills dir>/<id>` (e.g. `.claude/skills/my-skill`).
 /// External skills use the same pattern — the renderer decides whether to
 /// symlink or copy.
 pub fn target_path(provider: TargetId, skill_id: &str) -> Utf8PathBuf {
-    let config_dir = provider_config_dir(provider);
-    Utf8PathBuf::from(config_dir).join("skills").join(skill_id)
+    Utf8PathBuf::from(provider_skills_dir(provider)).join(skill_id)
 }
 
-/// The harness-specific config directory name.
-fn provider_config_dir(provider: TargetId) -> &'static str {
+/// The harness-specific skills directory, hall-relative. Codex scans
+/// `.agents/skills`, not a skills dir under its config dir.
+fn provider_skills_dir(provider: TargetId) -> &'static str {
     match provider {
-        TargetId::Claude => ".claude",
-        TargetId::OpenCode => ".opencode",
-        TargetId::Omp => ".omp",
+        TargetId::Claude => ".claude/skills",
+        TargetId::OpenCode => ".opencode/skills",
+        TargetId::Omp => ".omp/skills",
+        TargetId::Codex => Provider::CODEX_SKILLS_DIR,
     }
 }
 

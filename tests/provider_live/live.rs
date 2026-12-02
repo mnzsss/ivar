@@ -22,6 +22,7 @@ pub(crate) enum Live {
     Claude,
     Omp,
     OpenCode,
+    Codex,
 }
 
 impl Live {
@@ -31,6 +32,7 @@ impl Live {
             Self::Claude => "claude",
             Self::Omp => "omp",
             Self::OpenCode => "opencode",
+            Self::Codex => "codex",
         }
     }
 
@@ -40,6 +42,7 @@ impl Live {
             Self::Claude => "claude-code",
             Self::Omp => "omp",
             Self::OpenCode => "opencode",
+            Self::Codex => "codex",
         }
     }
 
@@ -48,6 +51,7 @@ impl Live {
             Self::Claude => "claude",
             Self::Omp => "omp",
             Self::OpenCode => "opencode",
+            Self::Codex => "codex",
         }
     }
 
@@ -56,6 +60,7 @@ impl Live {
             Self::Claude => ".claude",
             Self::Omp => ".omp",
             Self::OpenCode => ".opencode",
+            Self::Codex => ".codex",
         }
     }
 
@@ -64,7 +69,7 @@ impl Live {
         match self {
             Self::Claude => "Read,Glob,Grep",
             Self::Omp => "read,grep,glob",
-            Self::OpenCode => "",
+            Self::OpenCode | Self::Codex => "",
         }
     }
 
@@ -72,7 +77,7 @@ impl Live {
         match self {
             Self::Claude => "Bash",
             Self::Omp => "bash",
-            Self::OpenCode => "",
+            Self::OpenCode | Self::Codex => "",
         }
     }
 
@@ -94,6 +99,7 @@ impl Live {
             Self::Claude => event["type"] == "result",
             Self::Omp => event["type"] == "agent_end",
             Self::OpenCode => false,
+            Self::Codex => event["type"] == "turn.completed",
         }
     }
 
@@ -129,6 +135,10 @@ impl Live {
                 prompt,
             ],
             Self::OpenCode => vec!["run", "--format", "json", prompt],
+            // Hooks run only once trusted; `launch` gives Codex a scratch
+            // CODEX_HOME that trusts the hall and ivar's guard hook, so this
+            // is the default launch, without the hook-trust bypass.
+            Self::Codex => vec!["exec", "--json", "--skip-git-repo-check", prompt],
         };
         args.into_iter().map(str::to_owned).collect()
     }
@@ -164,7 +174,7 @@ impl Live {
                 "--tools",
                 tools,
             ],
-            Self::OpenCode => panic!("the opencode leg is one-shot only"),
+            Self::OpenCode | Self::Codex => panic!("the {self:?} leg is one-shot only"),
         };
         args.into_iter().map(str::to_owned).collect()
     }
@@ -176,7 +186,7 @@ impl Live {
                 json!({ "type": "user", "message": { "role": "user", "content": text } })
             }
             Self::Omp => json!({ "id": format!("turn-{turn}"), "type": "prompt", "message": text }),
-            Self::OpenCode => panic!("the opencode leg is one-shot only"),
+            Self::OpenCode | Self::Codex => panic!("the {self:?} leg is one-shot only"),
         }
     }
 }

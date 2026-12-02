@@ -15,6 +15,7 @@ pub(crate) fn isolated_ivar(home: &Utf8Path) -> assert_cmd::Command {
             || key.starts_with("GIT_")
             || key == "GH_TOKEN"
             || key == "GITHUB_TOKEN"
+            || key == "CODEX_HOME"
         {
             cmd.env_remove(key);
         }

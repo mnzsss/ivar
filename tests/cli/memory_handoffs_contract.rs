@@ -37,6 +37,9 @@ fn brief_materialised(root: &Utf8Path, provider: Provider) -> bool {
                 .contains("ivar memory brief --provider claude-code")
         }
         Provider::Omp => root.join(".omp/hooks/pre/ivar-brief.js").is_file(),
+        Provider::Codex => std::fs::read_to_string(root.join(".codex/hooks.json"))
+            .unwrap()
+            .contains("ivar memory brief --provider codex"),
         Provider::OpenCode => walkdir::WalkDir::new(root.join(provider.config_dir()))
             .into_iter()
             .filter_map(Result::ok)

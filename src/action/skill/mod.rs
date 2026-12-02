@@ -35,11 +35,15 @@ use crate::domain::skill_sync::TargetId;
 use crate::store::manifest::Manifest;
 
 /// Native provider targets supported for skill materialisation.
-pub(crate) const SKILL_TARGETS: [TargetId; 3] =
-    [TargetId::Claude, TargetId::OpenCode, TargetId::Omp];
+pub(crate) const SKILL_TARGETS: [TargetId; 4] = [
+    TargetId::Claude,
+    TargetId::OpenCode,
+    TargetId::Omp,
+    TargetId::Codex,
+];
 
 /// The skill targets of the hall's available providers, in `TargetId`
-/// order (Claude, OpenCode, Omp). The manifest is the single source.
+/// order (Claude, OpenCode, Omp, Codex). The manifest is the single source.
 pub(crate) fn available_targets(manifest: &Manifest) -> Vec<TargetId> {
     SKILL_TARGETS
         .into_iter()

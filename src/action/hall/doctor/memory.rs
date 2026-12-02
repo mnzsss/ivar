@@ -141,6 +141,10 @@ fn missing_hook_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Diagnosis
             Provider::OpenCode | Provider::Omp => providers::capture_artifacts(*provider)
                 .iter()
                 .all(|artifact| layout.root().join(&artifact.relative_path).is_file()),
+            Provider::Codex => fs::read_text(&layout.root().join(Provider::CODEX_HOOKS))
+                .ok()
+                .flatten()
+                .is_some_and(|text| text.contains("ivar memory capture")),
         };
         if !present {
             findings.push(Diagnosis {

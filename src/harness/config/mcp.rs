@@ -51,6 +51,9 @@ pub fn materialise_mcp(
     servers: &[McpServerDef],
     hall: &HallName,
 ) -> Result<Change, Error> {
+    if provider == Provider::Codex {
+        return super::codex::materialise_mcp(path, servers, hall);
+    }
     let servers_value = servers_doc(provider, servers, hall)?;
     let (existing, raw) = doc::read_doc(path)?;
 
@@ -84,7 +87,9 @@ pub fn materialise_mcp(
 }
 
 /// Take the MCP key out of the config at `path` — the JSON half of the
-/// instruction-file strip.
+/// instruction-file strip. Codex's `.codex/config.toml` carries the user's
+/// whole project config, so only this hall's `mcp_servers` tables go, as
+/// [`remove_hall_servers`] does.
 ///
 /// The file is deleted only when the MCP key was its entire content (`.mcp.json`
 /// with nothing but `mcpServers`); a file carrying other keys keeps them, minus
@@ -97,7 +102,10 @@ pub fn materialise_mcp(
 ///
 /// Returns [`Error`] if the existing config cannot be parsed as a JSON
 /// object or the merged document cannot be written.
-pub fn remove_mcp(path: &Utf8Path, provider: Provider) -> Result<Change, Error> {
+pub fn remove_mcp(path: &Utf8Path, provider: Provider, hall: &HallName) -> Result<Change, Error> {
+    if provider == Provider::Codex {
+        return super::codex::remove_hall_servers(path, hall);
+    }
     let (existing, _) = doc::read_doc(path)?;
     let Some(mut doc) = existing else {
         return Ok(Change::Unchanged);
@@ -130,6 +138,9 @@ pub fn remove_hall_servers(
     provider: Provider,
     hall: &HallName,
 ) -> Result<Change, Error> {
+    if provider == Provider::Codex {
+        return super::codex::remove_hall_servers(path, hall);
+    }
     let (existing, _) = doc::read_doc(path)?;
     let Some(mut doc) = existing else {
         return Ok(Change::Unchanged);

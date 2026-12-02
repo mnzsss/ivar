@@ -22,6 +22,7 @@ pub enum TargetId {
     Claude,
     OpenCode,
     Omp,
+    Codex,
 }
 
 impl TargetId {
@@ -32,6 +33,7 @@ impl TargetId {
             Self::Claude => "claude",
             Self::OpenCode => "opencode",
             Self::Omp => "omp",
+            Self::Codex => "codex",
         }
     }
 }
@@ -42,6 +44,7 @@ impl From<Provider> for TargetId {
             Provider::ClaudeCode | Provider::T3 => Self::Claude,
             Provider::OpenCode => Self::OpenCode,
             Provider::Omp => Self::Omp,
+            Provider::Codex => Self::Codex,
         }
     }
 }

@@ -1,8 +1,8 @@
 //! Which harnesses exist, and where each one keeps its config.
 //!
-//! The set is **closed and known at compile time** — Claude Code, OpenCode and OMP, plus
-//! T3, a hosted provider that runs Claude Code inside T3 Code and owns no config surface
-//! (`Provider::SELECTABLE` lists all four, `Provider::ALL` only the three that do).
+//! The set is **closed and known at compile time** — Claude Code, OpenCode, OMP and Codex,
+//! plus T3, a hosted provider that runs Claude Code inside T3 Code and owns no config
+//! surface (`Provider::SELECTABLE` lists all five, `Provider::ALL` only the four that do).
 //! That is a deliberate modelling choice, not a limitation waiting to be fixed:
 //! adding a harness means writing an adapter, a config materialiser and a log
 //! parser, so it is a code change either way. A closed enum means the compiler
@@ -112,7 +112,7 @@ use crate::error::{Failure, FixAction};
 
 /// The comma-separated list of valid ids, for error messages. Kept next to
 /// `SELECTABLE` so the two are easy to keep in sync by eye.
-const VALID_IDS: &str = "claude-code, opencode, omp, t3";
+const VALID_IDS: &str = "claude-code, opencode, omp, codex, t3";
 
 /// A harness `ivar` can open a session in.
 ///
@@ -127,6 +127,8 @@ pub enum Provider {
     OpenCode,
     /// Oh My Pi (OMP).
     Omp,
+    /// OpenAI's Codex CLI.
+    Codex,
     /// T3 Code hosting Claude Code: it opens a session in T3 and owns no config surface.
     T3,
 }
@@ -134,15 +136,21 @@ pub enum Provider {
 impl Provider {
     /// The providers that own a config surface. Every sync, doctor and alias loop
     /// iterates this, so a hosted provider must never appear here.
-    pub const ALL: [Provider; 3] = [Provider::ClaudeCode, Provider::OpenCode, Provider::Omp];
+    pub const ALL: [Provider; 4] = [
+        Provider::ClaudeCode,
+        Provider::OpenCode,
+        Provider::Omp,
+        Provider::Codex,
+    ];
 
     /// Every provider id a user can name. Kept exhaustive by
     /// `tests::all_is_exhaustive`, which fails to compile if a variant is added
     /// here without being added there too.
-    pub const SELECTABLE: [Provider; 4] = [
+    pub const SELECTABLE: [Provider; 5] = [
         Provider::ClaudeCode,
         Provider::OpenCode,
         Provider::Omp,
+        Provider::Codex,
         Provider::T3,
     ];
 
@@ -153,6 +161,7 @@ impl Provider {
             Self::ClaudeCode | Self::T3 => Self::ClaudeCode,
             Self::OpenCode => Self::OpenCode,
             Self::Omp => Self::Omp,
+            Self::Codex => Self::Codex,
         }
     }
 
@@ -163,6 +172,7 @@ impl Provider {
             Self::ClaudeCode => "claude-code",
             Self::OpenCode => "opencode",
             Self::Omp => "omp",
+            Self::Codex => "codex",
             Self::T3 => "t3",
         }
     }
@@ -174,6 +184,7 @@ impl Provider {
             Self::ClaudeCode | Self::T3 => ".claude",
             Self::OpenCode => ".opencode",
             Self::Omp => ".omp",
+            Self::Codex => ".codex",
         }
     }
 
@@ -182,7 +193,7 @@ impl Provider {
     pub const fn instruction_file(&self) -> &'static str {
         match self {
             Self::ClaudeCode | Self::T3 => "CLAUDE.md",
-            Self::OpenCode | Self::Omp => "AGENTS.md",
+            Self::OpenCode | Self::Omp | Self::Codex => "AGENTS.md",
         }
     }
     /// The provider-native directory holding project workflow commands.
@@ -197,6 +208,7 @@ impl Provider {
             Self::ClaudeCode | Self::T3 => ".claude/commands",
             Self::OpenCode => ".opencode/commands",
             Self::Omp => ".omp/commands",
+            Self::Codex => Self::CODEX_PROMPTS_DIR,
         }
     }
 
@@ -207,6 +219,7 @@ impl Provider {
             Self::ClaudeCode | Self::T3 => ".claude/skills",
             Self::OpenCode => ".opencode/skills",
             Self::Omp => ".omp/skills",
+            Self::Codex => Self::CODEX_SKILLS_DIR,
         }
     }
 
@@ -217,7 +230,7 @@ impl Provider {
         match self {
             Self::ClaudeCode | Self::T3 => None,
             Self::OpenCode => Some(Self::OPENCODE_PLUGINS_DIR),
-            Self::Omp => None,
+            Self::Omp | Self::Codex => None,
         }
     }
 
@@ -231,6 +244,47 @@ impl Provider {
     pub const OMP_HOOKS_DIR: &'static str = ".omp/hooks";
     /// Where OMP loads extension code from.
     pub const OMP_EXTENSIONS_DIR: &'static str = ".omp/extensions";
+    /// Codex's project config: MCP servers and, inline, hooks (measured against
+    /// codex-cli 0.172.0).
+    pub const CODEX_CONFIG: &'static str = ".codex/config.toml";
+    /// Codex's project hooks file (measured against codex-cli 0.172.0).
+    pub const CODEX_HOOKS: &'static str = ".codex/hooks.json";
+    /// Where Codex scans for repo skills (measured against codex-cli 0.172.0).
+    /// Not `.codex/skills`: that is Codex's own system-skill cache.
+    pub const CODEX_SKILLS_DIR: &'static str = ".agents/skills";
+    /// Where earlier builds wrote the `ivar-*` commands for Codex. codex-cli
+    /// reads custom prompts from `$CODEX_HOME/prompts` only and has no
+    /// project-level slash commands, so Codex gets no commands
+    /// ([`Self::has_commands`]); `ivar sync` clears what was left here.
+    pub const CODEX_PROMPTS_DIR: &'static str = ".codex/prompts";
+
+    /// Whether ivar materialises its `ivar-*` workflow commands for this
+    /// harness. Codex has nowhere in the project to load them from, and
+    /// `$CODEX_HOME/prompts` is shared by every hall on the machine, so its
+    /// workflows reach it as skills only.
+    #[must_use]
+    pub const fn has_commands(&self) -> bool {
+        !matches!(self, Self::Codex)
+    }
+
+    /// Config files this harness loads from a session's own dirs, not only
+    /// from the hall root: Codex from *every* config dir between its cwd and
+    /// the project root, the closest winning (measured against codex-cli
+    /// 0.173.0); Claude Code from `<cwd>/.claude/`, which is the view dir.
+    /// Each can carry hooks, MCP servers, permissions or a sandbox mode, so a
+    /// copy anywhere a session can write (its view dir, its feature dir) would
+    /// be loaded outside the guard: the guard denies these names at any depth,
+    /// except inside a promoted worktree, which is never between a session's
+    /// cwd and the hall root. The view's `.claude/settings.json` is ivar's
+    /// link to the hall file, which stays protected through it.
+    #[must_use]
+    pub const fn layered_config_files(&self) -> &'static [&'static str] {
+        match self {
+            Self::Codex => &[Self::CODEX_HOOKS, Self::CODEX_CONFIG],
+            Self::ClaudeCode | Self::T3 => &[Self::CLAUDE_SETTINGS, Self::CLAUDE_LOCAL_SETTINGS],
+            Self::OpenCode | Self::Omp => &[],
+        }
+    }
 
     /// Hall-relative files and dirs this harness loads hook config or hook
     /// code from, including the dependencies that code imports. `ivar guard`
@@ -241,6 +295,10 @@ impl Provider {
             Self::ClaudeCode | Self::T3 => &[Self::CLAUDE_SETTINGS, Self::CLAUDE_LOCAL_SETTINGS],
             Self::OpenCode => &[Self::OPENCODE_PLUGINS_DIR, ".opencode/node_modules"],
             Self::Omp => &[Self::OMP_HOOKS_DIR, Self::OMP_EXTENSIONS_DIR],
+            // Codex loads hooks from both files: `hooks.json`, and `[[hooks.*]]`
+            // inline in `config.toml` (measured against codex-cli 0.172.0 with
+            // `hooks/list`: sourcePath was each file in turn).
+            Self::Codex => &[Self::CODEX_HOOKS, Self::CODEX_CONFIG],
         }
     }
 
@@ -261,6 +319,7 @@ impl Provider {
             Self::ClaudeCode | Self::T3 => ".mcp.json",
             Self::OpenCode => "opencode.json",
             Self::Omp => ".omp/mcp.json",
+            Self::Codex => Self::CODEX_CONFIG,
         }
     }
 }

@@ -38,6 +38,11 @@ pub(crate) fn provider_command(
     prompt: Option<&str>,
     user_args: &[String],
 ) -> Result<Command, Failure> {
+    // Codex starts without the guard, silently, unless it trusts the hall and
+    // the guard hook: refuse that launch rather than run unguarded.
+    if provider == Provider::Codex {
+        providers::codex::trust::preflight(layout.root(), view_dir)?;
+    }
     let allowlist = crate::domain::mcp::hall_mcp_allowlist(manifest.name(), manifest.mcp_servers());
     let mut command =
         providers::start_command(provider, resume, &allowlist)?.args(user_args.iter().cloned());
