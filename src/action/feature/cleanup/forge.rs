@@ -46,7 +46,8 @@ pub(super) fn collect_repo_facts(
             let forge_delivery = if consult_forge {
                 match (unmerged_commits, feature_head.as_deref()) {
                     (Some(1..), Some(head)) => {
-                        let (verdict, merged_pr) = ask_forge(&bare, feature.branch.as_str(), head);
+                        let (verdict, merged_pr) =
+                            ask_forge(git, &bare, feature.branch.as_str(), head);
                         if let Some(pr) = merged_pr {
                             merged.borrow_mut().push((repo.clone(), pr));
                         }
@@ -104,17 +105,21 @@ pub(super) fn collect_repo_facts(
 }
 
 /// Ask the forge about `branch`, and read its answer as a delivery verdict,
-/// with the pull request merged at `feature_head` when there is one.
+/// with the pull request merged at a head that contains `feature_head`.
 pub(super) fn ask_forge(
+    git: &impl Git,
     bare: &Utf8Path,
     branch: &str,
     feature_head: &str,
 ) -> (ForgeDelivery, Option<PullRequest>) {
     match pull_requests::list_pull_requests(bare, branch, "all") {
-        Ok(prs) => (
-            read_forge_answer(&prs, feature_head),
-            merged_pull_request(&prs, feature_head).cloned(),
-        ),
+        Ok(prs) => {
+            let delivers = |head_oid: &str| head_contains(git, bare, feature_head, head_oid);
+            (
+                read_forge_answer(&prs, &delivers),
+                merged_pull_request(&prs, &delivers).cloned(),
+            )
+        }
         Err(failure) => (
             ForgeDelivery::Unavailable {
                 reason: failure.what,
@@ -124,18 +129,37 @@ pub(super) fn ask_forge(
     }
 }
 
-pub(super) fn merged_pull_request<'a>(
-    prs: &'a [PullRequest],
-    feature_head: &str,
-) -> Option<&'a PullRequest> {
-    prs.iter().find(|pr| pr.merged_head(feature_head))
+/// Whether the merged head `head_oid` contains `feature_head`: the forge may
+/// have added commits (an "Update branch" merge) on top of the local head. A
+/// head missing from `bare` is fetched once; any failure answers `false`.
+fn head_contains(git: &impl Git, bare: &Utf8Path, feature_head: &str, head_oid: &str) -> bool {
+    if head_oid == feature_head {
+        return true;
+    }
+    match git.is_ancestor(bare, feature_head, head_oid) {
+        Ok(answer) => answer,
+        Err(git::Error::Refused { .. }) => {
+            git.fetch_commit(bare, head_oid).is_ok()
+                && matches!(git.is_ancestor(bare, feature_head, head_oid), Ok(true))
+        }
+        Err(_) => false,
+    }
 }
 
-/// The verdict the forge's pull requests support for `feature_head`. A merged
-/// pull request for this exact head wins over every earlier record for the
-/// branch.
-pub(super) fn read_forge_answer(prs: &[PullRequest], feature_head: &str) -> ForgeDelivery {
-    if prs.iter().any(|pr| pr.merged_head(feature_head)) {
+pub(super) fn merged_pull_request<'a>(
+    prs: &'a [PullRequest],
+    delivers: &dyn Fn(&str) -> bool,
+) -> Option<&'a PullRequest> {
+    prs.iter().find(|pr| pr.merged_head(delivers))
+}
+
+/// The verdict the forge's pull requests support. A pull request merged at a
+/// head `delivers` accepts wins over every earlier record for the branch.
+pub(super) fn read_forge_answer(
+    prs: &[PullRequest],
+    delivers: &dyn Fn(&str) -> bool,
+) -> ForgeDelivery {
+    if prs.iter().any(|pr| pr.merged_head(delivers)) {
         return ForgeDelivery::Merged;
     }
     let Some(pr) = prs.iter().find(|pr| pr.is_merged()).or(prs.first()) else {

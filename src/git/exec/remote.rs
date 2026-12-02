@@ -89,6 +89,19 @@ pub(crate) fn fetch(git_dir: &Utf8Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// `git --git-dir <git_dir> fetch --quiet origin <oid>` — brings one commit
+/// (and its history) into the object store without moving any ref.
+pub(crate) fn fetch_commit(git_dir: &Utf8Path, oid: &str) -> Result<(), Error> {
+    run(&git()
+        .arg("--git-dir")
+        .arg(git_dir.as_str())
+        .arg("fetch")
+        .arg("--quiet")
+        .arg("origin")
+        .arg(oid))?;
+    Ok(())
+}
+
 /// `git --git-dir <git_dir> ls-remote <remote> refs/heads/<branch>` — the
 /// commit `remote` holds `branch` at, or `None` when it does not have it.
 ///
