@@ -9,7 +9,12 @@
 //!   comments and layout. Ivar owns the `[mcp_servers.<hall>-<name>]` tables
 //!   it marked with a `# managed by ivar (hall: <hall>)` comment line, and
 //!   nothing else: a server the user wrote, even under a name that starts
-//!   with `<hall>-`, or one another hall wrote, survives.
+//!   with `<hall>-`, or one another hall wrote, survives. A user server under
+//!   the very name ivar would write is refused, never overwritten. Comments
+//!   the user put just above an ivar table parse into that table's prefix;
+//!   they are kept when the table is rewritten and moved to whatever follows
+//!   when it goes. A `[mcp_servers]` header the user wrote is never hidden or
+//!   dropped.
 //! - `hooks.json` carries `{"hooks": {Event: [group]}}`. Ivar owns the hook
 //!   handlers whose command is one it wrote ([`is_ivar_command`]); a group
 //!   left with no handlers goes, and a user's own handlers survive, even
@@ -63,16 +68,142 @@ fn is_owned(table: &Table, name: &str, hall: &HallName) -> bool {
         .is_some_and(|prefix| prefix.lines().any(|line| line.trim() == marker))
 }
 
-/// Drop every server of `hall` (by marker) from `table`.
-fn retain_foreign(table: &mut Table, hall: &HallName) {
+/// A server table of this hall's, taken out of `mcp_servers`.
+struct Taken {
+    name: String,
+    /// The user's lines in its prefix (comments written just above it), with
+    /// the owner marker taken out; `None` when there were none.
+    user_prefix: Option<String>,
+    /// Where it sat in the document.
+    position: Option<isize>,
+}
+
+/// The user's lines in `server`'s prefix: everything but `hall`'s marker,
+/// when any of it is more than whitespace.
+fn user_prefix(server: &Table, hall: &HallName) -> Option<String> {
+    let marker = owner_marker(hall);
+    let prefix = server.decor().prefix()?.as_str()?;
+    let kept: Vec<&str> = prefix
+        .lines()
+        .filter(|line| line.trim() != marker)
+        .collect();
+    if kept.iter().all(|line| line.trim().is_empty()) {
+        return None;
+    }
+    Some(format!("{}\n", kept.join("\n")))
+}
+
+/// Take every server of `hall` (by marker) out of `table`.
+fn take_owned(table: &mut Table, hall: &HallName) -> Vec<Taken> {
     let owned: Vec<String> = table
         .iter()
         .map(|(name, _)| name.to_owned())
         .filter(|name| is_owned(table, name, hall))
         .collect();
-    for name in owned {
-        table.remove(&name);
+    owned
+        .into_iter()
+        .map(|name| {
+            let server = table.get(&name).and_then(Item::as_table);
+            let taken = Taken {
+                user_prefix: server.and_then(|server| user_prefix(server, hall)),
+                position: server.and_then(Table::position),
+                name,
+            };
+            table.remove(&taken.name);
+            taken
+        })
+        .collect()
+}
+
+/// Put the user's comments of tables that went (`(position, text)`) in front
+/// of the next table in the document, or at its end when none follows, so
+/// they stay where they were.
+fn rehome_comments(document: &mut DocumentMut, orphaned: Vec<(Option<isize>, String)>) {
+    for (position, text) in orphaned {
+        let next = position.and_then(|after| {
+            let mut best = None;
+            next_position(document.as_table(), after, &mut best);
+            best
+        });
+        let next_table = next.and_then(|at| table_at(document.as_table_mut(), at));
+        match next_table {
+            Some(table) => {
+                let rest = table
+                    .decor()
+                    .prefix()
+                    .and_then(|prefix| prefix.as_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                table.decor_mut().set_prefix(format!("{text}{rest}"));
+            }
+            None => {
+                let rest = document.trailing().as_str().unwrap_or_default().to_owned();
+                document.set_trailing(format!("{text}{rest}"));
+            }
+        }
     }
+}
+
+/// Every printed table under `table`, recursively, with its document
+/// position: implicit tables print no header, so nothing can sit before them.
+fn printed_tables(table: &Table) -> Vec<&Table> {
+    let mut found = Vec::new();
+    for (_, item) in table {
+        match item {
+            Item::Table(child) => {
+                if !child.is_implicit() {
+                    found.push(child);
+                }
+                found.extend(printed_tables(child));
+            }
+            Item::ArrayOfTables(array) => {
+                for child in array.iter() {
+                    found.push(child);
+                    found.extend(printed_tables(child));
+                }
+            }
+            Item::None | Item::Value(_) => {}
+        }
+    }
+    found
+}
+
+/// The smallest table position after `after`, into `best`.
+fn next_position(table: &Table, after: isize, best: &mut Option<isize>) {
+    for child in printed_tables(table) {
+        if let Some(position) = child.position()
+            && position > after
+            && best.is_none_or(|best| position < best)
+        {
+            *best = Some(position);
+        }
+    }
+}
+
+/// The printed table at document position `at`.
+fn table_at(table: &mut Table, at: isize) -> Option<&mut Table> {
+    for (_, item) in table.iter_mut() {
+        let found = match item {
+            Item::Table(child) => {
+                if !child.is_implicit() && child.position() == Some(at) {
+                    return Some(child);
+                }
+                table_at(child, at)
+            }
+            Item::ArrayOfTables(array) => array.iter_mut().find_map(|child| {
+                if child.position() == Some(at) {
+                    Some(child)
+                } else {
+                    table_at(child, at)
+                }
+            }),
+            Item::None | Item::Value(_) => None,
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
 }
 
 fn codex_error(path: &Utf8Path, message: impl Into<String>) -> Error {
@@ -131,6 +262,7 @@ fn servers_table<'a>(
     document: &'a mut DocumentMut,
 ) -> Result<&'a mut Table, Error> {
     let key = providers::mcp_root_key(crate::domain::provider::Provider::Codex);
+    let created = !document.as_table().contains_key(key);
     let item = document
         .as_table_mut()
         .entry(key)
@@ -138,8 +270,11 @@ fn servers_table<'a>(
     let table = item
         .as_table_mut()
         .ok_or_else(|| codex_error(path, format!("`{key}` is not a table")))?;
-    // Only the `[mcp_servers.<name>]` headers print, never a bare `[mcp_servers]`.
-    table.set_implicit(true);
+    // A table ivar creates prints only its `[mcp_servers.<name>]` headers; a
+    // `[mcp_servers]` header the user wrote stays.
+    if created {
+        table.set_implicit(true);
+    }
     Ok(table)
 }
 
@@ -157,8 +292,19 @@ pub(super) fn materialise_mcp(
 ) -> Result<Change, Error> {
     let (mut document, raw) = read_config(path)?;
     let table = servers_table(path, &mut document)?;
-    retain_foreign(table, hall);
+    let taken = take_owned(table, hall);
+    if let Some(name) = servers
+        .iter()
+        .map(|server| server.materialised_name(hall))
+        .find(|name| table.contains_key(name))
+    {
+        return Err(Error::CodexServerConflict {
+            path: path.to_path_buf(),
+            name,
+        });
+    }
 
+    let marker = owner_marker(hall);
     for server in servers {
         let transport = server
             .transport()
@@ -174,16 +320,32 @@ pub(super) fn materialise_mcp(
             transport,
         );
         let mut item = json_item(&doc);
+        let previous = taken.iter().find(|taken| taken.name == name);
         if let Some(server_table) = item.as_table_mut() {
+            let user = previous
+                .and_then(|taken| taken.user_prefix.as_deref())
+                .unwrap_or("\n");
             server_table
                 .decor_mut()
-                .set_prefix(format!("\n{}\n", owner_marker(hall)));
+                .set_prefix(format!("{user}{marker}\n"));
+            server_table.set_position(previous.and_then(|taken| taken.position));
         }
         table.insert(&name, item);
     }
-    if table.is_empty() {
+    let emptied = table.is_empty() && table.is_implicit();
+    let orphaned = taken
+        .into_iter()
+        .filter(|taken| {
+            !servers
+                .iter()
+                .any(|server| server.materialised_name(hall) == taken.name)
+        })
+        .filter_map(|taken| taken.user_prefix.map(|text| (taken.position, text)))
+        .collect();
+    if emptied {
         drop_empty_servers(&mut document);
     }
+    rehome_comments(&mut document, orphaned);
     commit_config(path, &document, raw.as_deref())
 }
 
@@ -207,14 +369,21 @@ pub(super) fn remove_hall_servers(path: &Utf8Path, hall: &HallName) -> Result<Ch
     else {
         return Ok(Change::Unchanged);
     };
-    let before = table.len();
-    retain_foreign(table, hall);
-    if table.len() == before {
+    let taken = take_owned(table, hall);
+    if taken.is_empty() {
         return Ok(Change::Unchanged);
     }
-    if table.is_empty() {
+    let emptied = table.is_empty() && table.is_implicit();
+    if emptied {
         drop_empty_servers(&mut document);
     }
+    rehome_comments(
+        &mut document,
+        taken
+            .into_iter()
+            .filter_map(|taken| taken.user_prefix.map(|text| (taken.position, text)))
+            .collect(),
+    );
     if document.as_table().is_empty() && document.to_string().trim().is_empty() {
         fs::remove_file(path).map_err(|source| artifact_error(path, source))?;
         return Ok(Change::Removed);

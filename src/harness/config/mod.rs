@@ -110,6 +110,13 @@ pub enum Error {
         path: camino::Utf8PathBuf,
         message: String,
     },
+    /// Codex's `config.toml` already holds a server, not written by ivar,
+    /// under the name a hall server materialises as.
+    #[error("`{path}` already has an MCP server `{name}` that ivar did not write")]
+    CodexServerConflict {
+        path: camino::Utf8PathBuf,
+        name: String,
+    },
     /// An MCP server definition uses an unsupported transport.
     #[error("MCP server `{name}` uses unsupported transport `{transport}`")]
     InvalidMcpTransport { name: String, transport: String },
@@ -155,6 +162,18 @@ impl From<Error> for Failure {
             .fix(FixAction::safe(
                 "harness.fix_codex_config",
                 format!("Fix `{path}` (or remove it), then run `ivar sync` again."),
+            )),
+            Error::CodexServerConflict { path, name } => Failure::blocked(
+                "harness.codex_server_conflict",
+                format!("`{path}` already has an MCP server `{name}` that ivar did not write"),
+            )
+            .expected(format!("no server named `{name}` but the one ivar marks as its own"))
+            .actual(format!("`[mcp_servers.{name}]` without ivar's `# managed by ivar` marker"))
+            .fix(FixAction::safe(
+                "harness.rename_codex_server",
+                format!(
+                    "Rename or remove `[mcp_servers.{name}]` in `{path}` (ivar writes the hall's server under that name), then run `ivar sync` again."
+                ),
             )),
             Error::InvalidMcpTransport { name, transport } => Failure::blocked(
                 "harness.invalid_mcp_transport",
