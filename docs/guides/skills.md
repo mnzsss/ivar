@@ -106,6 +106,46 @@ ivar skill detach rust-review
 That is one-way, and it is the honest way to fork: the skill becomes authored,
 and `update` stops touching it.
 
+## Installing by category
+
+A repo that serves several audiences can group its skills in **categories**
+(say `rust`, `frontend`, `marketing`), so a newcomer installs only their part.
+Declare a category in either place:
+
+```yaml
+# in SKILL.md frontmatter: one category, or a list for several
+category: rust
+category: [rust, cli]
+```
+
+```
+skills/<category>/<skill>/SKILL.md   # the folder names the one category
+```
+
+The frontmatter wins when both exist; without frontmatter the folder gives a
+single category. A repo with no categories behaves exactly as described above.
+
+When the repo declares categories, `ivar skill add <url>` asks which to install
+(one or several) before listing individual skills, and installs only the skills
+in the categories you pick. Skills that declare none are not offered. To skip the
+prompt, or in a script, repeat `--category`:
+
+```sh
+ivar skill add acme/skills --category rust --category cli
+```
+
+With no `--category` and no one to ask, the command fails with
+`skill.add.category_required` and lists the categories. A name the repo does
+not declare fails with `skill.add.unknown_category`, and its fix lists the
+available ones. Passing `--path` narrows the target by folder instead, so the
+prompt is skipped (use `--category` with it to filter further).
+
+The chosen categories are recorded on each installed skill as an external
+skill, so `ivar skill update` keeps working: it refreshes them and also
+installs skills that joined those categories upstream since (an id that already
+exists is never overwritten). `ivar skill status` shows each external skill's
+categories. `create` and `list` do not use categories.
+
 ## Checking on them
 
 ```sh

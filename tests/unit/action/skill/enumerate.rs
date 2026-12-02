@@ -146,3 +146,55 @@ fn a_collision_does_not_block_the_other_skills() {
     assert_eq!(ids, ["bystander", "innocent"]);
     assert_eq!(warnings.len(), 1);
 }
+
+#[test]
+fn a_skill_under_skills_category_takes_the_folder_as_its_category() {
+    let md = "---\nname: lint\ndescription: d\n---\nbody\n";
+    assert_eq!(declared_categories(md, "skills/rust/lint"), ["rust"]);
+}
+
+#[test]
+fn a_frontmatter_category_wins_over_the_folder() {
+    let md = "---\nname: lint\ncategory: cli\n---\nbody\n";
+    assert_eq!(declared_categories(md, "skills/rust/lint"), ["cli"]);
+}
+
+#[test]
+fn a_frontmatter_list_gives_several_categories() {
+    let md = "---\nname: lint\ncategory: [rust, cli, rust]\n---\nbody\n";
+    assert_eq!(
+        declared_categories(md, "skills/other/lint"),
+        ["rust", "cli"]
+    );
+}
+
+#[test]
+fn a_skill_with_no_declaration_and_no_category_folder_has_none() {
+    let md = "---\nname: lint\n---\nbody\n";
+    assert!(declared_categories(md, "skills/lint").is_empty());
+    assert!(declared_categories(md, "lint").is_empty());
+    assert!(declared_categories(md, "plugins/x/skills/lint").is_empty());
+    assert!(declared_categories(md, "").is_empty());
+}
+
+#[test]
+fn an_empty_frontmatter_category_falls_back_to_the_folder() {
+    let md = "---\nname: lint\ncategory: []\n---\nbody\n";
+    assert_eq!(declared_categories(md, "skills/rust/lint"), ["rust"]);
+}
+
+#[test]
+fn unparseable_frontmatter_falls_back_to_the_folder() {
+    assert_eq!(
+        declared_categories("no frontmatter", "skills/rust/lint"),
+        ["rust"]
+    );
+}
+
+#[test]
+fn all_categories_are_sorted_and_unique() {
+    let a = vec!["rust".to_owned(), "cli".to_owned()];
+    let b = vec!["rust".to_owned()];
+    let all = all_categories([a.as_slice(), b.as_slice()]);
+    assert_eq!(all, ["cli", "rust"]);
+}

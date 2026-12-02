@@ -88,6 +88,7 @@ fn candidate(id: &str) -> CandidateSkill {
         path: format!("skills/{id}"),
         description: None,
         dir: Utf8PathBuf::from(format!("/tmp/{id}")),
+        categories: Vec::new(),
     }
 }
 
@@ -104,6 +105,7 @@ fn ext_at(path: &str) -> ExternalRef {
         repo: "owner/repo".to_owned(),
         path: path.to_owned(),
         git_ref: String::new(),
+        categories: Vec::new(),
     }
 }
 
@@ -175,4 +177,170 @@ fn the_report_names_what_was_skipped() {
     outcome.write_human(&mut out).unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("Skipped `foo`"), "{text}");
+}
+
+fn in_categories(id: &str, categories: &[&str]) -> CandidateSkill {
+    CandidateSkill {
+        categories: categories.iter().map(|c| (*c).to_owned()).collect(),
+        ..candidate(id)
+    }
+}
+
+fn repo_with_categories() -> Vec<CandidateSkill> {
+    vec![
+        in_categories("lint", &["rust", "cli"]),
+        in_categories("ads", &["marketing"]),
+        in_categories("css", &["frontend"]),
+        candidate("loose"),
+    ]
+}
+
+fn ids(candidates: &[CandidateSkill]) -> Vec<&str> {
+    candidates.iter().map(|c| c.id.as_str()).collect()
+}
+
+fn ctx_with(confirm: std::sync::Arc<dyn crate::action::confirm::Confirm>) -> Ctx {
+    Ctx::new(Utf8PathBuf::from("/tmp/unused")).with_confirm(confirm)
+}
+
+#[test]
+fn discovery_reads_categories_from_frontmatter_and_folder() {
+    let temp = fs::TempDir::new().unwrap();
+    let root = temp.path().join("repo-1");
+    for (dir, md) in [
+        ("skills/rust/lint", "---\nname: lint\n---\n"),
+        (
+            "skills/rust/fmt",
+            "---\nname: fmt\ncategory: [cli, tools]\n---\n",
+        ),
+        ("skills/plain", "---\nname: plain\n---\n"),
+    ] {
+        fs::ensure_dir(&root.join(dir)).unwrap();
+        fs::write_text(&root.join(dir).join("SKILL.md"), md).unwrap();
+    }
+    let found = discover_candidates(temp.path()).unwrap();
+    let cats = |id: &str| {
+        found
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap()
+            .categories
+            .clone()
+    };
+    assert_eq!(cats("lint"), ["rust"]);
+    assert_eq!(cats("fmt"), ["cli", "tools"]);
+    assert!(cats("plain").is_empty());
+}
+
+#[test]
+fn a_repo_without_categories_is_untouched() {
+    let ctx = Ctx::new(Utf8PathBuf::from("/tmp/unused"));
+    let all = vec![candidate("a"), candidate("b")];
+    let (kept, chosen) = choose_categories(&ctx, &ext_at(""), &[], all).unwrap();
+    assert_eq!(ids(&kept), ["a", "b"]);
+    assert!(chosen.is_empty());
+}
+
+#[test]
+fn the_category_flag_keeps_only_matching_skills_without_asking() {
+    let ctx = Ctx::new(Utf8PathBuf::from("/tmp/unused"));
+    let (kept, chosen) = choose_categories(
+        &ctx,
+        &ext_at(""),
+        &["rust".to_owned(), "frontend".to_owned()],
+        repo_with_categories(),
+    )
+    .unwrap();
+    assert_eq!(ids(&kept), ["lint", "css"]);
+    assert_eq!(chosen, ["rust", "frontend"]);
+}
+
+#[test]
+fn an_unknown_category_fails_listing_the_available_ones() {
+    let ctx = Ctx::new(Utf8PathBuf::from("/tmp/unused"));
+    let err = choose_categories(
+        &ctx,
+        &ext_at(""),
+        &["nope".to_owned()],
+        repo_with_categories(),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "skill.add.unknown_category");
+    let text = format!("{err:?}");
+    assert!(text.contains("cli, frontend, marketing, rust"), "{text}");
+}
+
+#[test]
+fn categories_without_a_flag_and_without_a_prompt_are_refused() {
+    let ctx = Ctx::new(Utf8PathBuf::from("/tmp/unused"));
+    let err = choose_categories(&ctx, &ext_at(""), &[], repo_with_categories()).unwrap_err();
+    assert_eq!(err.code, "skill.add.category_required");
+}
+
+#[test]
+fn categories_are_prompted_for_when_interactive() {
+    // Sorted options: cli, frontend, marketing, rust — pick marketing + rust.
+    let ctx = ctx_with(fixed_select(true, vec![2, 3]));
+    let (kept, chosen) = choose_categories(&ctx, &ext_at(""), &[], repo_with_categories()).unwrap();
+    assert_eq!(ids(&kept), ["lint", "ads"]);
+    assert_eq!(chosen, ["marketing", "rust"]);
+}
+
+#[test]
+fn choosing_no_category_is_refused() {
+    let ctx = ctx_with(fixed_select(true, vec![]));
+    let err = choose_categories(&ctx, &ext_at(""), &[], repo_with_categories()).unwrap_err();
+    assert_eq!(err.code, "skill.add.none_selected");
+}
+
+#[test]
+fn a_path_skips_the_category_prompt() {
+    let ctx = Ctx::new(Utf8PathBuf::from("/tmp/unused"));
+    let (kept, chosen) =
+        choose_categories(&ctx, &ext_at("skills/x"), &[], repo_with_categories()).unwrap();
+    assert_eq!(kept.len(), 4);
+    assert!(chosen.is_empty());
+}
+
+#[test]
+fn a_single_candidate_is_chosen_without_asking() {
+    let ctx = Ctx::new(Utf8PathBuf::from("/tmp/unused"));
+    let only = vec![candidate("solo")];
+    let chosen = choose_skills(&ctx, "owner/repo", &only).unwrap();
+    assert_eq!(chosen.len(), 1);
+    assert_eq!(chosen[0].id, "solo");
+}
+
+#[test]
+fn several_candidates_follow_the_selection() {
+    let ctx = ctx_with(fixed_select(true, vec![1]));
+    let all = vec![candidate("a"), candidate("b"), candidate("c")];
+    let chosen = choose_skills(&ctx, "owner/repo", &all).unwrap();
+    assert_eq!(
+        chosen.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        ["b"]
+    );
+}
+
+#[test]
+fn an_empty_selection_is_refused() {
+    let ctx = ctx_with(fixed_select(true, vec![]));
+    let all = vec![candidate("a"), candidate("b")];
+    let err = choose_skills(&ctx, "owner/repo", &all).unwrap_err();
+    assert_eq!(err.code, "skill.add.none_selected");
+}
+
+#[test]
+fn several_candidates_without_a_prompt_ask_for_a_path() {
+    let ctx = Ctx::new(Utf8PathBuf::from("/tmp/unused"));
+    let all = vec![candidate("a"), candidate("b")];
+    let err = choose_skills(&ctx, "owner/repo", &all).unwrap_err();
+    assert_eq!(err.code, "skill.add.multiple_choices");
+}
+
+#[test]
+fn duplicate_ids_in_the_candidates_are_refused() {
+    let dup = vec![candidate_at("a/foo"), candidate_at("b/foo")];
+    let err = select_candidates(&ext_at(""), dup).unwrap_err();
+    assert_eq!(err.code, "skill.add.duplicate_id");
 }

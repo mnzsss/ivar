@@ -159,6 +159,7 @@ fn build_skill(g: &GoldenSkill) -> Skill {
             repo: g.external_source.as_ref().unwrap().repo.clone(),
             path: g.external_source.as_ref().unwrap().path.clone(),
             git_ref: g.external_source.as_ref().unwrap().git_ref.clone(),
+            categories: Vec::new(),
         }),
         other => panic!("unknown skill source type '{other}'"),
     };

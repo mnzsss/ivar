@@ -63,6 +63,11 @@ pub struct ExternalRef {
     /// The git reference (branch, tag, or commit SHA).
     #[serde(rename = "ref")]
     pub git_ref: String,
+    /// The categories chosen at `ivar skill add --category`, empty when the
+    /// skill was installed without choosing any. `ivar skill update` installs
+    /// the skills that joined these categories upstream.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
 }
 
 /// Where a skill comes from.
