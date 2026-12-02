@@ -40,6 +40,22 @@ macro_rules! git_write_methods {
             branch: &str,
         ) -> Result<(), Error>;
 
+        /// Create local `branch` tracking `refs/remotes/origin/<branch>` and add a
+        /// worktree at `dest` checked out on it — `git worktree add --track -b
+        /// <branch> <dest> refs/remotes/origin/<branch>`.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`Error`] if the tracking ref does not exist or the branch/worktree cannot be created.
+        fn add_worktree_tracking_origin(
+            &self,
+            git_dir: &Utf8Path,
+            branch: &str,
+            dest: &Utf8Path,
+        ) -> Result<(), Error> {
+            exec::add_worktree_tracking_origin(git_dir, branch, dest)
+        }
+
         /// Create `branch` off `from_branch` in the bare repository at `git_dir`
         /// and add a worktree at `dest` checked out on it — `git worktree add -b
         /// <branch> <dest> <from_branch>` in one call.

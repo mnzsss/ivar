@@ -45,6 +45,30 @@ pub(crate) fn create_branch_and_worktree(
     Ok(())
 }
 
+/// `git --git-dir <git_dir> worktree add --track -b <branch> <dest>
+/// refs/remotes/origin/<branch>`.
+///
+/// Adopts a branch that exists only as a remote-tracking ref: the local branch
+/// is created where the tracking ref already points, with its upstream set
+/// explicitly rather than through the user's `branch.autoSetupMerge`.
+pub(crate) fn add_worktree_tracking_origin(
+    git_dir: &Utf8Path,
+    branch: &str,
+    dest: &Utf8Path,
+) -> Result<(), Error> {
+    run(&git()
+        .arg("--git-dir")
+        .arg(git_dir.as_str())
+        .arg("worktree")
+        .arg("add")
+        .arg("--track")
+        .arg("-b")
+        .arg(branch)
+        .arg(dest.as_str())
+        .arg(format!("refs/remotes/origin/{branch}")))?;
+    Ok(())
+}
+
 /// `git -C <worktree> fetch --prune --quiet origin <branch>`.
 ///
 /// Runs *inside* the worktree, not against the bare, so what it fetches lands

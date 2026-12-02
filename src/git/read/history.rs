@@ -16,28 +16,44 @@ use super::{open, resolve};
 /// has no ref for `list_branches` to find. Sorted because git2 iterates in
 /// an unspecified order and every caller renders a list.
 pub(crate) fn list_branches(git_dir: &Utf8Path) -> Result<Vec<String>, Error> {
-    let repository = open(git_dir)?;
-
-    let mut branches = Vec::new();
-    for branch in repository
-        .branches(Some(git2::BranchType::Local))
-        .map_err(|source| Error::NotARepository {
-            path: git_dir.to_path_buf(),
-            detail: source.message().to_owned(),
-        })?
-    {
-        let (branch, _) = branch.map_err(|source| Error::NotARepository {
-            path: git_dir.to_path_buf(),
-            detail: source.message().to_owned(),
-        })?;
-        if let Some(name) = branch.name().map_err(|_| Error::NotUtf8 {
-            display: "non-UTF-8 branch name".to_owned(),
-        })? {
-            branches.push(name.to_owned());
-        }
-    }
+    let mut branches = branch_names(git_dir, git2::BranchType::Local)?;
     branches.sort();
     Ok(branches)
+}
+
+/// Every remote-tracking branch of `origin` in `git_dir`,
+/// without the `refs/remotes/origin/` prefix, sorted lexically. The symbolic
+/// `origin/HEAD` is not a branch and is skipped.
+pub(crate) fn list_origin_branches(git_dir: &Utf8Path) -> Result<Vec<String>, Error> {
+    let mut branches: Vec<String> = branch_names(git_dir, git2::BranchType::Remote)?
+        .into_iter()
+        .filter_map(|name| name.strip_prefix("origin/").map(str::to_owned))
+        .filter(|name| name != "HEAD")
+        .collect();
+    branches.sort();
+    Ok(branches)
+}
+
+/// The UTF-8 names of the branches of `kind`, in git2's order.
+///
+/// A name that is not valid UTF-8 is skipped: no `BranchName` can hold it, so
+/// it can never be the feature's branch, and one odd ref must not hide every
+/// other branch in the repository.
+fn branch_names(git_dir: &Utf8Path, kind: git2::BranchType) -> Result<Vec<String>, Error> {
+    let repository = open(git_dir)?;
+    let refused = |source: git2::Error| Error::Refused {
+        command: format!("list branches in {git_dir}"),
+        detail: source.message().to_owned(),
+    };
+
+    let mut names = Vec::new();
+    for branch in repository.branches(Some(kind)).map_err(refused)? {
+        let (branch, _) = branch.map_err(refused)?;
+        if let Ok(Some(name)) = branch.name() {
+            names.push(name.to_owned());
+        }
+    }
+    Ok(names)
 }
 
 /// Whether `ancestor` is an ancestor of `descendant` in the repository at

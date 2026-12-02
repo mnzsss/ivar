@@ -59,6 +59,16 @@ macro_rules! git_status_methods {
         /// Returns [`Error`] if `git_dir` is not a git repository or its refs cannot be read.
         fn list_branches(&self, git_dir: &Utf8Path) -> Result<Vec<String>, Error>;
 
+        /// Every remote-tracking branch of `origin` in `git_dir`, without the
+        /// `refs/remotes/origin/` prefix, sorted lexically.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`Error`] if `git_dir` is not a git repository or its refs cannot be read.
+        fn list_origin_branches(&self, git_dir: &Utf8Path) -> Result<Vec<String>, Error> {
+            read::list_origin_branches(git_dir)
+        }
+
         /// Every worktree registered with the bare repository at `git_dir`.
         ///
         /// # Errors

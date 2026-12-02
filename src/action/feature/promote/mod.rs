@@ -68,8 +68,9 @@ use super::{mutation, parent_promotion, relations};
 use crate::action::session::{lookup, view};
 use crate::action::{Ctx, SETUP_INTERPRETER, worktree_env};
 
+pub use self::branch::BranchOrigin;
 use self::branch::{
-    adopt_remote_branch, ensure_repo_cloned, resolve_base_and_warn, setup_or_adopt_branch,
+    ensure_repo_cloned, resolve_base_and_warn, resolve_branch_origin, setup_or_adopt_branch,
 };
 
 /// What `ivar feature promote` needs.
@@ -96,10 +97,13 @@ pub struct PromoteOutcome {
     pub repo: RepoName,
     /// The branch the repo's worktree is now on.
     pub branch: String,
-    /// Whether that branch already existed and was checked out as-is, rather
-    /// than created off the repo's default branch. Reported because the two
-    /// leave the worktree at very different commits, and only the user knows
-    /// which one they meant.
+    /// Where the branch came from: created off the default branch, or
+    /// adopted as-is. Reported because the two leave the worktree at very
+    /// different commits, and only the user knows which one they meant.
+    pub branch_origin: BranchOrigin,
+    /// Whether the branch already existed — locally or on `origin` — and was
+    /// checked out as-is, rather than created off the base. `true` for both
+    /// kinds of adoption; [`Self::branch_origin`] tells them apart.
     pub adopted_branch: bool,
     /// Whether the repo's setup script ran to a clean exit in the new
     /// worktree. `false` covers both "the repo has no script" and "the script
@@ -110,10 +114,10 @@ pub struct PromoteOutcome {
 
 impl WriteHuman for PromoteOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        let branch = if self.adopted_branch {
-            format!("adopted existing branch: {}", self.branch)
-        } else {
-            format!("branch: {}", self.branch)
+        let branch = match self.branch_origin {
+            BranchOrigin::Remote => format!("adopted remote branch: origin/{}", self.branch),
+            BranchOrigin::Local => format!("adopted existing branch: {}", self.branch),
+            BranchOrigin::Created => format!("branch: {}", self.branch),
         };
         let setup = if self.setup_ran {
             ", setup script ran"
@@ -199,11 +203,8 @@ pub fn promote(ctx: &Ctx, input: PromoteInput) -> Outcome<PromoteOutcome> {
     // pushed by a teammate, left by a deleted-and-recreated feature, or carried
     // in from whatever they used before `ivar`.
     let existing_branches = git.list_branches(&bare)?;
-    let adopted_branch = existing_branches
-        .iter()
-        .any(|existing| existing == feature.branch.as_str())
-        || (!worktree_present
-            && adopt_remote_branch(&git, &bare, &feature.branch, &repo_name, &mut warnings)?);
+    let found = (bare.as_path(), &existing_branches[..], worktree_present);
+    let origin = resolve_branch_origin(&git, found, &feature.branch, &repo_name, &mut warnings)?;
 
     let base = match existing
         .as_ref()
@@ -229,7 +230,7 @@ pub fn promote(ctx: &Ctx, input: PromoteInput) -> Outcome<PromoteOutcome> {
         // `git worktree add` refuses a path git still registers after its
         // directory was deleted.
         git.prune_worktrees(&bare)?;
-        setup_or_adopt_branch(&git, &bare, &worktree, &feature, adopted_branch, &base)?;
+        setup_or_adopt_branch(&git, &bare, &worktree, &feature, origin, &base)?;
     }
 
     // Recorded before the setup script runs, so a script failure leaves the
@@ -266,7 +267,8 @@ pub fn promote(ctx: &Ctx, input: PromoteInput) -> Outcome<PromoteOutcome> {
             feature: feature_name,
             repo: repo_name,
             branch: feature.branch.to_string(),
-            adopted_branch,
+            branch_origin: origin,
+            adopted_branch: origin != BranchOrigin::Created,
             setup_ran,
         },
         warnings,

@@ -38,11 +38,31 @@
 //! created off `default_branch` as before. Adoption never moves a ref — the
 //! commits on that branch are someone's work, and `promote` is not the verb
 //! that rewrites it. `ivar feature rebase` is.
+//!
+//! A branch that exists only as `refs/remotes/origin/<branch>` is adopted too,
+//! after a fetch: the local branch is created where the tracking ref points,
+//! with its upstream set. When the fetch fails, the tracking ref from the last
+//! successful fetch is adopted as it stands, with a warning.
 
 use crate::domain::feature::Feature;
 use crate::domain::name::{BranchName, RepoName};
 use crate::error::{Failure, FixAction, Warning};
 use crate::git::{self, Git, TargetState};
+
+use serde::Serialize;
+
+/// Where the feature's branch comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchOrigin {
+    /// A local branch already exists; adopted as-is.
+    Local,
+    /// Only `refs/remotes/origin/<branch>` exists; adopted as a local branch
+    /// tracking it.
+    Remote,
+    /// Neither exists; cut from the base.
+    Created,
+}
 
 /// Promotion works on the bare clone `ivar sync` materialised; it never
 /// clones on its own (that would be network access inside a local verb). A
@@ -110,23 +130,49 @@ pub(super) fn resolve_base_and_warn(
 }
 
 /// Check out `feature.branch` in `worktree` — adopted as-is when it already
-/// exists, or created off `base` otherwise.
+/// exists (locally or as an `origin` tracking ref), or created off `base`
+/// otherwise.
 pub(crate) fn setup_or_adopt_branch(
     git: &impl git::Git,
     bare: &camino::Utf8Path,
     worktree: &camino::Utf8Path,
     feature: &Feature,
-    adopted_branch: bool,
+    origin: BranchOrigin,
     base: &BranchName,
 ) -> Result<(), Failure> {
-    if adopted_branch {
+    match origin {
         // Checked out as-is. No rebase, no reset: those commits are someone's
         // work, and `ivar feature rebase` is the verb that moves them.
-        git.add_worktree(bare, worktree, feature.branch.as_str())?;
-    } else {
-        git.create_branch_and_worktree(bare, feature.branch.as_str(), base.as_str(), worktree)?;
+        BranchOrigin::Local => git.add_worktree(bare, worktree, feature.branch.as_str())?,
+        BranchOrigin::Remote => {
+            git.add_worktree_tracking_origin(bare, feature.branch.as_str(), worktree)?;
+        }
+        BranchOrigin::Created => {
+            git.create_branch_and_worktree(bare, feature.branch.as_str(), base.as_str(), worktree)?;
+        }
     }
     Ok(())
+}
+
+/// Decide where `branch` comes from without touching the network: a local
+/// branch, an `origin` tracking ref, or nowhere (to be created).
+pub(super) fn branch_origin(
+    git: &impl git::Git,
+    bare: &camino::Utf8Path,
+    local_branches: &[String],
+    branch: &str,
+) -> Result<BranchOrigin, git::Error> {
+    if local_branches.iter().any(|existing| existing == branch) {
+        return Ok(BranchOrigin::Local);
+    }
+    if git
+        .list_origin_branches(bare)?
+        .iter()
+        .any(|remote| remote == branch)
+    {
+        return Ok(BranchOrigin::Remote);
+    }
+    Ok(BranchOrigin::Created)
 }
 
 /// The tip of `origin/<branch>` when the remote has `branch` and this bare
@@ -160,34 +206,64 @@ pub(crate) fn remote_branch_to_adopt(
         .ok())
 }
 
-/// Create `branch` in the bare at its remote tip when only the remote has
-/// it, so the adopt path checks it out as it stands. A fetch that fails
-/// (offline, the remote gone) is a warning and promotion goes on as before,
-/// off the base: a local verb must keep working without the network.
+/// Where the feature's branch comes from. A branch git already has locally
+/// is adopted as it stands; otherwise, unless the worktree is already there,
+/// the remote is fetched and consulted.
+pub(super) fn resolve_branch_origin(
+    git: &impl git::Git,
+    (bare, local_branches, worktree_present): (&camino::Utf8Path, &[String], bool),
+    branch: &BranchName,
+    repo: &RepoName,
+    warnings: &mut Vec<Warning>,
+) -> Result<BranchOrigin, Failure> {
+    if local_branches
+        .iter()
+        .any(|existing| existing == branch.as_str())
+    {
+        Ok(BranchOrigin::Local)
+    } else if worktree_present {
+        Ok(branch_origin(git, bare, local_branches, branch.as_str())?)
+    } else {
+        adopt_remote_branch(git, bare, branch, repo, warnings)
+    }
+}
+
+/// Find out, after a fetch, whether `branch` is to be adopted from `origin`.
+/// The local branch is then created by `setup_or_adopt_branch`, tracking
+/// `origin/<branch>`. A fetch that fails (offline, the remote gone) is a
+/// warning and promotion goes on with the tracking ref as the last fetch left
+/// it — adopted and flagged as unverified when it exists, otherwise off the
+/// base: a local verb must keep working without the network.
 pub(super) fn adopt_remote_branch(
     git: &impl git::Git,
     bare: &camino::Utf8Path,
     branch: &BranchName,
     repo: &RepoName,
     warnings: &mut Vec<Warning>,
-) -> Result<bool, Failure> {
+) -> Result<BranchOrigin, Failure> {
     match remote_branch_to_adopt(git, bare, branch) {
-        Ok(Some(tip)) => {
-            git.create_branch(bare, branch.as_str(), &tip)?;
-            Ok(true)
-        }
-        Ok(None) => Ok(false),
+        Ok(Some(_)) => Ok(BranchOrigin::Remote),
+        Ok(None) => Ok(BranchOrigin::Created),
         Err(failure) => {
+            let local = git.list_branches(bare)?;
+            let origin = branch_origin(git, bare, &local, branch.as_str())?;
+            let outcome = if origin == BranchOrigin::Remote {
+                format!(
+                    "adopted `origin/{branch}` from the last fetch; it may have been deleted \
+                     or moved upstream since"
+                )
+            } else {
+                "the branch was created off its base".to_owned()
+            };
             warnings.push(Warning::new(
                 "feature.remote_fetch_failed",
                 repo.as_str(),
                 format!(
-                    "could not fetch `{repo}` to look for `{branch}` on its remote, so the \
-                     branch was created off its base: {}",
+                    "could not fetch `{repo}` to look for `{branch}` on its remote, so {outcome}: {}",
                     failure.what
                 ),
             ));
-            Ok(false)
+            Ok(origin)
         }
     }
 }
