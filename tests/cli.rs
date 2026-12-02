@@ -50,6 +50,9 @@ mod feature_remote;
 #[path = "cli/feature_remote_pull.rs"]
 mod feature_remote_pull;
 
+#[path = "cli/feature_remote_pull_safety.rs"]
+mod feature_remote_pull_safety;
+
 #[path = "cli/feature_rename_snapshot.rs"]
 mod feature_rename_snapshot;
 

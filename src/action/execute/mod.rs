@@ -72,7 +72,7 @@ pub(crate) fn plan_path(
     )
 }
 
-pub(super) fn lock_run(layout: &Layout, feature: &FeatureName) -> Result<std::fs::File, Failure> {
+pub(crate) fn lock_run(layout: &Layout, feature: &FeatureName) -> Result<std::fs::File, Failure> {
     fs::ensure_dir(&layout.execution_dir(feature))?;
     Ok(fs::lock_exclusive(
         &layout.run_receipt(feature).with_extension("json.lock"),
@@ -87,8 +87,16 @@ pub(super) fn lock_run(layout: &Layout, feature: &FeatureName) -> Result<std::fs
 /// is one warning, and the receipt stays as written. `auto_push: false` in
 /// `ivar.json` turns the push off inside `sync_feature`.
 pub(super) fn sync_run(layout: &Layout, feature: &FeatureName) -> Vec<Warning> {
-    if hall_remote(layout, &crate::git::System).is_err() {
-        return Vec::new();
+    match hall_remote(layout, &crate::git::System) {
+        Err(failure) if failure.code == "feature.remote_absent" => return Vec::new(),
+        Err(failure) => {
+            return vec![Warning::new(
+                "execute.sync_failed",
+                feature.as_str(),
+                failure.what,
+            )];
+        }
+        Ok(_) => {}
     }
     sync_feature(layout, feature, SyncScope::SnapshotAndBranches)
         .into_iter()

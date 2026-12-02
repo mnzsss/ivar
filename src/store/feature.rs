@@ -82,6 +82,18 @@ impl Feature {
         store(layout, name).read().map_err(Failure::from)
     }
 
+    /// Read a `feature.json` at `path`, outside any feature directory (a
+    /// pulled snapshot's staging copy), through the same versioned store:
+    /// an older file is migrated in place, a newer one refused.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Failure`] if the file cannot be read, or is newer than this
+    /// binary understands.
+    pub fn read_at(path: &camino::Utf8Path) -> Result<Option<Self>, Failure> {
+        store_at(path.to_owned()).read().map_err(Failure::from)
+    }
+
     /// Read `features/<name>/feature.json`, or a hard `feature.not_found` —
     /// the refusal shared by every action that needs the feature to exist.
     ///
@@ -221,8 +233,12 @@ fn feature_v2_to_v3(mut value: serde_json::Value) -> Result<serde_json::Value, S
 
 /// The versioned store over one feature's file.
 fn store(layout: &Layout, name: &FeatureName) -> Store<Feature> {
+    store_at(layout.feature_dir(name).join(FEATURE_FILE))
+}
+
+fn store_at(path: camino::Utf8PathBuf) -> Store<Feature> {
     Store::new(
-        layout.feature_dir(name).join(FEATURE_FILE),
+        path,
         vec![
             Migration::new(0, 1, feature_v0_to_v1),
             Migration::new(1, 2, feature_v1_to_v2),

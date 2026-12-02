@@ -18,10 +18,10 @@ use crate::feature_remote::{
     Hall, WORKTREE, commit_work, hall_a, json, ok, out, remote_ref, start_run,
 };
 
-const FEATURE: &str = ".ivar/features/checkout";
+pub(crate) const FEATURE: &str = ".ivar/features/checkout";
 
 /// Hall B: a clone of A's hall remote at a different absolute root, synced.
-fn hall_b(a: &Hall) -> Utf8PathBuf {
+pub(crate) fn hall_b(a: &Hall) -> Utf8PathBuf {
     let root = a.root.parent().unwrap().join("machine-b/hall");
     std::fs::create_dir_all(root.parent().unwrap()).unwrap();
     git(
@@ -39,7 +39,7 @@ fn hall_b(a: &Hall) -> Utf8PathBuf {
     root
 }
 
-fn read(root: &Utf8Path, rel: &str) -> String {
+pub(crate) fn read(root: &Utf8Path, rel: &str) -> String {
     std::fs::read_to_string(root.join(rel)).unwrap()
 }
 

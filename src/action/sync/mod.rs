@@ -423,8 +423,20 @@ fn report_remote_features(
     entries: &mut Vec<Entry>,
     warnings: &mut Vec<Warning>,
 ) {
-    if hall_remote(layout, git).is_err() {
-        return;
+    match hall_remote(layout, git) {
+        Err(failure) if failure.code == "feature.remote_absent" => return,
+        Err(failure) => {
+            warnings.push(
+                Warning::new(
+                    "sync.remote_features_unchecked",
+                    "hall remote",
+                    format!("remote features were not checked: {}", failure.what),
+                )
+                .advisory(),
+            );
+            return;
+        }
+        Ok(_) => {}
     }
     let features = match list_remote(layout, git) {
         Ok(features) => features,

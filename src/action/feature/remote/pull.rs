@@ -2,9 +2,9 @@
 //!
 //! Order: refuse local changes this machine never pushed (unless `--force`),
 //! fetch the snapshot, restore it into `.pull-staging/`, refuse a child whose
-//! parent is not here, move each portable path into place, rewrite what names
-//! the other machine (the Run Receipt's paths, each promotion's worktree
-//! state), bring every promoted repo onto the pushed branch tip, write
+//! parent is not here, take the run lock, move each portable path into place
+//! (keeping this machine's `*.lock` files), rewrite what names the other
+//! machine (the Run Receipt's paths, each promotion's worktree state), bring every promoted repo onto the pushed branch tip, write
 //! `remote.json`, and remove the staging dir.
 //!
 //! A staging dir already there means an earlier pull stopped half way. This
@@ -107,7 +107,13 @@ pub fn pull(ctx: &Ctx, input: PullInput) -> Outcome<PullOutcome> {
         .ok_or_else(|| remote_absent(&name))?;
     fs::remove_path(&staging)?;
     git.restore_snapshot(hall, &sha, &staging)?;
-    let staged = staged_feature(&staging)?;
+    let staged = match staged_feature(&staging) {
+        Ok(staged) => staged,
+        Err(failure) => {
+            fs::remove_path(&staging)?;
+            return Err(failure);
+        }
+    };
     if let Some(parent) = &staged.parent
         && Feature::read(&layout, parent)?.is_none()
     {
@@ -118,15 +124,21 @@ pub fn pull(ctx: &Ctx, input: PullInput) -> Outcome<PullOutcome> {
         return Err(parent_absent(&name, parent));
     }
 
+    // The execute verbs' run lock: no run step reads or writes `execution/`
+    // while it is replaced and its receipt rewritten.
+    let run_lock = crate::action::execute::lock_run(&layout, &name)?;
     move_into_place(&staging, &layout.feature_dir(&name))?;
-    rewrite_receipt(&layout, &name)?;
+    let mut warnings = rewrite_receipt(&layout, &name)?;
+    drop(run_lock);
     Feature::update(&layout, &name, |feature| {
         for promotion in feature.promotions.values_mut() {
             promotion.worktree = WorktreeState::Pending;
         }
         Ok(())
     })?;
-    let (promoted, warnings, branches) = promote_all(ctx, &git, &layout, &name, input.force)?;
+    let (promoted, promote_warnings, branches) =
+        promote_all(ctx, &git, &layout, &name, input.force)?;
+    warnings.extend(promote_warnings);
     // Recorded after the rewrite and the promotions: this is what "nothing
     // changed here" is measured against from now on.
     let tree = git.portable_tree(hall, &layout.feature_dir(&name), PORTABLE_PATHS)?;
@@ -152,14 +164,14 @@ pub fn pull(ctx: &Ctx, input: PullInput) -> Outcome<PullOutcome> {
     ))
 }
 
-/// The pulled `feature.json`, read from staging before anything moves.
+/// The pulled `feature.json`, read from staging before anything moves,
+/// through the versioned store: a newer version is refused, an older one
+/// migrated.
 fn staged_feature(staging: &Utf8Path) -> Result<Feature, Failure> {
-    let path = staging.join("feature.json");
-    let text = fs::read_text(&path)?.unwrap_or_default();
-    serde_json::from_str(&text).map_err(|error| {
+    Feature::read_at(&staging.join("feature.json"))?.ok_or_else(|| {
         Failure::failed(
             "feature.pull_snapshot_invalid",
-            format!("the pulled snapshot's `feature.json` cannot be read: {error}"),
+            "the pulled snapshot has no `feature.json`",
         )
     })
 }
@@ -168,36 +180,73 @@ fn staged_feature(staging: &Utf8Path) -> Result<Feature, Failure> {
 /// snapshot lacks is removed here too. Renames stay on one filesystem.
 fn move_into_place(staging: &Utf8Path, dir: &Utf8Path) -> Result<(), Failure> {
     for path in PORTABLE_PATHS {
-        let (from, to) = (staging.join(path), dir.join(path));
-        fs::remove_path(&to)?;
-        if fs::exists(&from)? {
-            if let Some(parent) = to.parent() {
-                fs::ensure_dir(parent)?;
-            }
-            fs::rename(&from, &to)?;
-        }
+        replace_keeping_locks(&staging.join(path), &dir.join(path))?;
     }
     Ok(())
 }
 
-/// Point the pulled Run Receipt at this hall's layout: the default plan
-/// path and every baseline worktree. A run started with `--plan <file>`
-/// keeps that path; nothing says where the file is on this machine.
-fn rewrite_receipt(layout: &Layout, name: &FeatureName) -> Result<(), Failure> {
+/// Replace `to` with `from` (absent: remove `to`), leaving every `*.lock`
+/// file directly inside a `to` directory in place: a lock is this machine's,
+/// possibly held, and never part of a snapshot.
+fn replace_keeping_locks(from: &Utf8Path, to: &Utf8Path) -> Result<(), Failure> {
+    if fs::is_dir(to)? {
+        let mut locks = false;
+        for entry in fs::read_dir(to)? {
+            if entry.as_str().ends_with(".lock") && fs::is_file(&entry)? {
+                locks = true;
+            } else {
+                fs::remove_path(&entry)?;
+            }
+        }
+        if locks {
+            if fs::is_dir(from)? {
+                for entry in fs::read_dir(from)? {
+                    if let Some(file) = entry.file_name() {
+                        fs::rename(&entry, &to.join(file))?;
+                    }
+                }
+            }
+            return Ok(());
+        }
+    }
+    fs::remove_path(to)?;
+    if fs::exists(from)? {
+        if let Some(parent) = to.parent() {
+            fs::ensure_dir(parent)?;
+        }
+        fs::rename(from, to)?;
+    }
+    Ok(())
+}
+
+/// Point the pulled Run Receipt at this hall's layout: a plan path under
+/// the other hall's feature dir and every baseline worktree. A plan path
+/// anywhere else is kept with a warning; nothing says where it is here.
+fn rewrite_receipt(layout: &Layout, name: &FeatureName) -> Result<Vec<Warning>, Failure> {
     let Some(mut receipt) = RunReceipt::read(layout, name)? else {
-        return Ok(());
+        return Ok(Vec::new());
     };
+    let mut warnings = Vec::new();
     let branch = Feature::read_or_not_found(layout, name)?.branch;
-    if receipt
-        .plan_path
-        .ends_with(format!(".ivar/features/{name}/plan.md").as_str())
-    {
-        receipt.plan_path = layout.plan_dir(name).join("plan.md");
+    let marker = format!("/.ivar/features/{name}/");
+    let plan = receipt.plan_path.as_str();
+    if let Some(at) = plan.rfind(&marker) {
+        receipt.plan_path = layout.feature_dir(name).join(&plan[at + marker.len()..]);
+    } else {
+        warnings.push(Warning::new(
+            "feature.pull_plan_path_kept",
+            name.as_str(),
+            format!(
+                "the run's plan `{plan}` is outside the feature dir, kept as the other \
+                 machine named it"
+            ),
+        ));
     }
     for (repo, baseline) in &mut receipt.baseline.repos {
         baseline.worktree = layout.repo_worktree(&RepoName::new(repo.clone())?, &branch);
     }
-    receipt.write(layout)
+    receipt.write(layout)?;
+    Ok(warnings)
 }
 
 /// The repos on the branch, the warnings, and each repo's remote tip.
