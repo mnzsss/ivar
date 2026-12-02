@@ -66,17 +66,9 @@ fn a_codex_session_has_its_config_its_guard_and_its_launch() {
         "ivar guard --provider codex"
     );
     assert!(root.join(".agents/skills").is_dir());
-    let prompts: Vec<_> = std::fs::read_dir(root.join(".codex/prompts"))
-        .unwrap()
-        .flatten()
-        .collect();
-    assert!(
-        prompts
-            .iter()
-            .all(|entry| entry.file_name().to_string_lossy().starts_with("ivar-")),
-        "{prompts:?}"
-    );
-    assert!(!prompts.is_empty());
+    // Codex reads custom prompts from `$CODEX_HOME/prompts` only, so the
+    // `ivar-*` commands are not written for it.
+    assert!(!root.join(".codex/prompts").exists());
     assert!(read(&root.join("AGENTS.md")).contains("ivar:managed"));
 
     // A second run changes nothing.

@@ -54,9 +54,12 @@ pub const fn provider_support(provider: Provider) -> ProviderSupport {
             ..FULL
         },
         // Codex's hooks (measured against codex-cli 0.172.0) cover session
-        // start and end, prompts and tool calls, so it supports all of FULL;
-        // it identifies itself to MCP servers as `codex-mcp-client`.
+        // start and end, prompts and tool calls; it identifies itself to MCP
+        // servers as `codex-mcp-client`. It has no project commands.
         Provider::Codex => ProviderSupport {
+            cleanup_command: Support::NotSupported(
+                "Codex reads custom prompts only from `$CODEX_HOME/prompts`, which every hall on the machine shares, so ivar writes no commands for it; run `ivar feature cleanup` directly",
+            ),
             mcp_client_name: "codex-mcp-client",
             ..FULL
         },

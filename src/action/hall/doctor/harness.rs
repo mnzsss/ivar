@@ -6,7 +6,8 @@ use super::*;
 pub(super) fn diagnose_provider_commands(manifest: &Manifest, layout: &Layout) -> Vec<Diagnosis> {
     let mut findings = Vec::new();
     for provider in Provider::ALL {
-        let enabled = manifest.providers().available().contains(&provider);
+        let enabled =
+            provider.has_commands() && manifest.providers().available().contains(&provider);
         let dir = layout.commands_dir(&provider);
         match commands::inspect(&dir, enabled) {
             Ok(inspections) => {

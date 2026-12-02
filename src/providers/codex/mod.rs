@@ -26,7 +26,9 @@
 //!   reports them with `scope: repo`).
 //! - **Instructions** are `AGENTS.md`.
 //! - **Custom prompts** are read from `$CODEX_HOME/prompts` only; Codex has
-//!   no project-level slash commands.
+//!   no project-level slash commands, and that dir is shared by every hall,
+//!   so ivar writes no `ivar-*` commands for Codex
+//!   (`Provider::has_commands`); its workflows reach it as skills.
 //! - **Login** is `codex mcp login <NAME>`; `codex mcp list --json` carries an
 //!   `auth_status` per server.
 

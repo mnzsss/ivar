@@ -283,7 +283,9 @@ pub(crate) fn sync_commands(
     warnings: &mut Vec<Warning>,
 ) {
     let path = layout.commands_dir(&provider);
-    let enabled = manifest.providers().available().contains(&provider);
+    // A provider with no commands still runs `remove`: it clears the
+    // `ivar-*` files an earlier build wrote for it.
+    let enabled = provider.has_commands() && manifest.providers().available().contains(&provider);
     let result = if enabled {
         commands::materialise(&path)
     } else {
@@ -311,6 +313,9 @@ pub(crate) fn sync_commands(
     }
 }
 pub(crate) fn materialise_commands(layout: &Layout, provider: Provider) -> Option<Warning> {
+    if !provider.has_commands() {
+        return None;
+    }
     let path = layout.commands_dir(&provider);
     commands::materialise(&path).err().map(|error| {
         Warning::new(

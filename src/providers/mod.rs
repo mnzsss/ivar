@@ -236,25 +236,21 @@ pub struct SessionProjection {
     pub config_relative_dest: Utf8PathBuf,
 }
 
-/// Every provider projects its command catalog; the source path is
-/// `Provider::commands_dir()`, not a per-provider copy of it. Providers add
-/// their own extra projections on top.
+/// Every provider with commands ([`Provider::has_commands`]) projects its
+/// command catalog; the source path is `Provider::commands_dir()`, not a
+/// per-provider copy of it. Providers add their own extra projections on top.
 #[must_use]
 pub fn session_projections(provider: Provider) -> Vec<SessionProjection> {
-    let mut projections = vec![SessionProjection {
-        hall_source: Utf8PathBuf::from(provider.commands_dir()),
-        config_relative_dest: Utf8PathBuf::from("commands"),
-    }];
+    let mut projections = Vec::new();
+    if provider.has_commands() {
+        projections.push(SessionProjection {
+            hall_source: Utf8PathBuf::from(provider.commands_dir()),
+            config_relative_dest: Utf8PathBuf::from("commands"),
+        });
+    }
     match provider {
-        Provider::ClaudeCode | Provider::OpenCode | Provider::T3 => {}
+        Provider::ClaudeCode | Provider::OpenCode | Provider::T3 | Provider::Codex => {}
         Provider::Omp => projections.extend(omp::session::extra_projections()),
-        // Codex reads custom prompts from `$CODEX_HOME/prompts`, never from the
-        // project, so the catalog is projected under the name Codex gives it.
-        Provider::Codex => {
-            if let Some(commands) = projections.first_mut() {
-                commands.config_relative_dest = Utf8PathBuf::from("prompts");
-            }
-        }
     }
     projections
 }

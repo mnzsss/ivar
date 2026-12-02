@@ -49,6 +49,7 @@ fn codex_accessors() {
     assert_eq!(provider.config_dir(), ".codex");
     assert_eq!(provider.instruction_file(), "AGENTS.md");
     assert_eq!(provider.commands_dir(), ".codex/prompts");
+    assert!(!provider.has_commands());
     // Codex scans `.agents/skills` for repo skills, not `.codex/skills`.
     assert_eq!(provider.skills_dir(), ".agents/skills");
     assert_eq!(provider.mcp_config_path(), ".codex/config.toml");

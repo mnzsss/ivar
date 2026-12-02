@@ -10,6 +10,10 @@ fn sync_materialises_shipped_commands_for_available_providers() {
     assert!(report.is_clean());
     for provider in Provider::ALL {
         let dir = root.join(provider.commands_dir());
+        if !provider.has_commands() {
+            assert!(!fs::is_dir(&dir).unwrap(), "{dir} written for {provider}");
+            continue;
+        }
         for command in commands::catalog() {
             assert!(
                 fs::is_file(&dir.join(command.file_name())).unwrap(),
@@ -24,6 +28,27 @@ fn sync_materialises_shipped_commands_for_available_providers() {
         entry(&report.value, "opencode", "command ivar-review.md").change,
         Change::Created
     );
+}
+
+/// Codex never loads project prompts, so a sync clears the `ivar-*` prompts
+/// an earlier build wrote to `.codex/prompts` and keeps the user's.
+#[test]
+fn sync_clears_codex_prompts_an_earlier_build_wrote() {
+    let (_guard, root) = hall_with_all_providers();
+    let prompts = root.join(Provider::CODEX_PROMPTS_DIR);
+    fs::ensure_dir(&prompts).unwrap();
+    let shipped = commands::catalog()
+        .first()
+        .map(|command| command.file_name())
+        .unwrap();
+    fs::write_text(&prompts.join(&shipped), "stale").unwrap();
+    fs::write_text(&prompts.join("mine.md"), "kept").unwrap();
+
+    let report = sync(&Ctx::new(root.clone()), &SyncInput::default()).unwrap();
+
+    assert!(report.is_clean());
+    assert!(!fs::is_file(&prompts.join(&shipped)).unwrap());
+    assert!(fs::is_file(&prompts.join("mine.md")).unwrap());
 }
 
 #[test]
