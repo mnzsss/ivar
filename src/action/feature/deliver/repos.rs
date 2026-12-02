@@ -63,10 +63,16 @@ fn push_readiness(
     worktree: &Utf8Path,
     feature: &Feature,
     declared: &Repo,
-    delivered: Option<&str>,
-) -> Result<(Vec<String>, Vec<String>), Failure> {
+    promotion: &crate::domain::feature::Promotion,
+    mode: DeliveryMode,
+) -> Result<PushReadiness, Failure> {
     let mut blockers = Vec::new();
     let mut pending = Vec::new();
+    let mut replaces = None;
+    // Only a push-mode delivery pushes the feature branch itself, so only it
+    // may replace the branch's remote tip.
+    let replaceable = mode == DeliveryMode::Push;
+    let delivered = promotion.delivered_sha.as_deref();
 
     let branch_exists = git
         .list_branches(bare)?
@@ -91,18 +97,25 @@ fn push_readiness(
                     if unpushed > 0 {
                         pending.push(format!("{unpushed} commit(s) not pushed"));
                     }
-                    // The remote holds what the last delivery pushed and this
-                    // branch has been rewritten since: apply replaces it, with
-                    // a lease on exactly that tip. Said here so the approval
-                    // of the fingerprint is the approval of the force-push.
-                    if delivered == Some(tip.as_str())
+                    // The remote holds a tip this branch does not contain (a
+                    // rebase, or a commit pushed by another tool): apply
+                    // replaces it, with a lease on exactly that tip. Said
+                    // here so the approval of the fingerprint is the approval
+                    // of the force-push.
+                    if replaceable
                         && !git
                             .is_ancestor(bare, &tip, feature.branch.as_str())
                             .unwrap_or(false)
                     {
+                        let since = if delivered == Some(tip.as_str()) {
+                            " since the last delivery"
+                        } else {
+                            ""
+                        };
                         pending.push(format!(
-                            "branch rewritten since the last delivery; will be pushed with --force-with-lease over {tip}"
+                            "replaces remote commit {tip}{since}; will be pushed with --force-with-lease over {tip}"
                         ));
+                        replaces = Some(tip);
                     }
                 }
                 Ok(None) => pending.push(format!("{ahead} commit(s) not pushed")),
@@ -125,8 +138,10 @@ fn push_readiness(
         blockers.push("worktree has uncommitted changes".to_owned());
     }
 
-    Ok((blockers, pending))
+    Ok((blockers, pending, replaces))
 }
+
+type PushReadiness = (Vec<String>, Vec<String>, Option<String>);
 
 type LandModeChecks = (
     Option<crate::domain::name::BranchName>,
@@ -253,14 +268,8 @@ fn build_repo_entry(
     let worktree = layout.repo_worktree(repo_name, &feature.branch);
     ensure_repo_cloned_for_delivery(git, &bare, repo_name)?;
 
-    // Only a push-mode delivery pushes the feature branch itself, so only it
-    // may replace the branch its last delivery pushed.
-    let delivered = promotion
-        .delivered_sha
-        .as_deref()
-        .filter(|_| mode == DeliveryMode::Push);
-    let (mut blockers, pending) =
-        push_readiness(git, &bare, &worktree, feature, declared, delivered)?;
+    let (mut blockers, pending, replaces_remote_tip) =
+        push_readiness(git, &bare, &worktree, feature, declared, promotion, mode)?;
 
     let observed = observe_pull_requests(mode, declared, &bare, feature)?;
     let existing = observed.as_ref().and_then(|seen| seen.open.as_ref());
@@ -338,6 +347,7 @@ fn build_repo_entry(
         default_branch,
         ff_possible,
         remote_default_tip,
+        replaces_remote_tip,
         pr_title: metadata.title,
         pr_body: metadata.body,
         draft: draft_action,

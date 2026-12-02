@@ -156,9 +156,21 @@ fn a_rejected_prefixed_push_names_the_prefixed_ref_in_its_recovery() {
     );
 
     let approved = deliver(&ctx, preview_input("checkout")).unwrap();
-    let report = deliver(
-        &ctx,
-        apply_input("checkout", &approved.value.preview.fingerprint),
+    // The remote moves between the fingerprint check and the push: the
+    // approved lease tip is stale by the time git sees it.
+    let mut preview = approved.value.preview;
+    preview.repos[0].replaces_remote_tip = Some("0".repeat(40));
+    let layout = Layout::at(root.clone());
+    let feature_name = FeatureName::new("checkout").unwrap();
+    let feature = read_feature(&layout, &feature_name).unwrap();
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let report = crate::action::feature::deliver::push::execute(
+        &crate::git::System,
+        &layout,
+        &manifest,
+        &feature_name,
+        &feature,
+        preview,
     )
     .unwrap();
 
