@@ -371,22 +371,23 @@ fn check_fingerprint(
     presented: Option<String>,
     current: &str,
 ) -> Result<(), Failure> {
-    let expected = presented.ok_or_else(|| preview_required(feature_name))?;
+    // An empty or blank fingerprint is a placeholder, the same as no flag.
+    let expected = presented
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| preview_required(feature_name))?;
     if expected != current {
         return Err(Failure::blocked(
             "deliver.fingerprint_mismatch",
-            format!(
-                "the state of feature `{feature_name}` has drifted since the preview was approved"
-            ),
+            format!("this fingerprint does not match the current state of feature `{feature_name}`"),
         )
         .expected(format!("the preview fingerprint `{expected}`"))
         // Printing `current` would let an apply with a placeholder fingerprint
         // read a valid one back, skipping the preview the human must review.
-        .actual("the current state fingerprints differently")
+        .actual("the current fingerprint is never revealed in this refusal")
         .fix(FixAction::safe(
             "deliver.re_preview",
             format!(
-                "Run `ivar feature deliver {feature_name} --preview` again, then apply with the new fingerprint."
+                "Run `ivar feature deliver {feature_name} --preview`, show it to the human, and apply with the fingerprint they approved."
             ),
         )));
     }
