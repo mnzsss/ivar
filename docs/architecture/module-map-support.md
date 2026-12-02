@@ -69,7 +69,12 @@ The first part of the map is in [module-map.md](module-map.md).
     render.rs      materialising a skill: symlink or copy, and verify
 
   git/             the only module that knows git exists
-    mod.rs         the Git trait, and the real implementation over the two below
+    mod.rs         the Git trait and System, the real implementation over
+                   read.rs and exec.rs; the methods are spliced in from ops/
+    ops/           Git's methods and System's impl of them by concern
+                   (status, history, write, remote), one macro pair per file,
+                   so the trait stays one trait and no caller imports more
+    types.rs       the values Git takes and returns (RepoState, Upstream, ...)
     error.rs       git::Error and its Failure conversion
     read.rs        git2: refs, HEAD, worktree list, ahead/behind, status, blobs,
                    and `repo_state` — branch, upstream, ahead/behind and any

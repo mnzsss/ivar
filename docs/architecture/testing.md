@@ -142,9 +142,6 @@ exceptions:
   per-repo fetch step, the default-branch refresh, and the `refresh_all` sweep
   used by session startup. It crossed the trigger when that sweep replaced the
   copies callers previously carried.
-- `git/mod.rs` — the `Git` trait and the real implementation dispatching
-  across `read.rs`/`exec.rs`; one file so a caller sees one seam and never
-  which backend answered.
 - `git/exec.rs` — the single home for all mutations performed through the Git
   executable, plus six pure local reads kept here rather than in `read.rs`
   (named in the git/ module map above).
