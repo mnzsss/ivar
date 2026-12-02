@@ -113,13 +113,7 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
         match fm.source {
             Some(ref ext) => {
                 if !ext.categories.is_empty() {
-                    let source = CategorySource {
-                        ext: ext.clone(),
-                        root,
-                    };
-                    if !category_sources.contains(&source) {
-                        category_sources.push(source);
-                    }
+                    record_category_source(&mut category_sources, ext, root);
                 }
                 // Attempt to re-download and extract from upstream.
                 // This is best-effort — a failed download produces a warning, not a hard error.
@@ -153,14 +147,14 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
             crate::domain::skill::SkillRoot::Hall => layout.hall_skills(),
             crate::domain::skill::SkillRoot::Local => layout.hall_skills_local(),
         };
-        match install_new_in_categories(ctx, &layout, &target_root, &source.ext) {
-            Ok(ids) => added.extend(ids),
-            Err(e) => warnings.push(Warning::new(
-                "skill.update.categories_failed",
-                &source.ext.repo,
-                format!("could not look for new skills in the chosen categories: {e}"),
-            )),
-        }
+        install_new_in_categories(
+            ctx,
+            &layout,
+            &target_root,
+            &source.ext,
+            &mut added,
+            &mut warnings,
+        );
     }
 
     let report = Report::new(UpdateOutcome {
@@ -178,28 +172,77 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
 
 /// A repo, ref and category choice that `update` re-scans for new skills,
 /// and the root they install into.
-#[derive(Debug, PartialEq, Eq)]
+/// Sources are keyed on (repo, ref, root); `ext.categories` is the union of
+/// the categories chosen by every skill sharing that key.
+#[derive(Debug)]
 struct CategorySource {
     ext: crate::domain::skill::ExternalRef,
     root: crate::domain::skill::SkillRoot,
 }
 
+fn record_category_source(
+    sources: &mut Vec<CategorySource>,
+    ext: &crate::domain::skill::ExternalRef,
+    root: crate::domain::skill::SkillRoot,
+) {
+    match sources.iter_mut().find(|s| s.matches(ext, root)) {
+        Some(existing) => {
+            for c in &ext.categories {
+                if !existing.ext.categories.contains(c) {
+                    existing.ext.categories.push(c.clone());
+                }
+            }
+        }
+        None => sources.push(CategorySource {
+            ext: ext.clone(),
+            root,
+        }),
+    }
+}
+
+impl CategorySource {
+    fn matches(
+        &self,
+        ext: &crate::domain::skill::ExternalRef,
+        root: crate::domain::skill::SkillRoot,
+    ) -> bool {
+        self.root == root && self.ext.repo == ext.repo && self.ext.git_ref == ext.git_ref
+    }
+}
+
 /// Install the skills of `ext.repo` that are in `ext.categories` and not yet
-/// in either skills root. Returns the ids installed.
+/// in either skills root. Installed ids go to `added`; failures become
+/// warnings so one bad skill neither drops the others nor hides what was added.
 fn install_new_in_categories(
     ctx: &Ctx,
     layout: &crate::store::layout::Layout,
     target_root: &camino::Utf8Path,
     ext: &crate::domain::skill::ExternalRef,
-) -> Result<Vec<String>, String> {
-    let tarball_bytes = ctx
-        .fetch_tarball(&ext.repo, &ext.git_ref)
-        .map_err(|e| e.to_string())?;
-    let temp_dir = fs::TempDir::new().map_err(|e| e.to_string())?;
-    super::extract_tarball_into(&tarball_bytes, temp_dir.path()).map_err(|e| e.to_string())?;
-
-    let candidates = super::add::discover_candidates(temp_dir.path()).map_err(|e| e.to_string())?;
-    let mut added = Vec::new();
+    added: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
+) {
+    let mut fail = |subject: &str, e: String| {
+        warnings.push(Warning::new(
+            "skill.update.categories_failed",
+            subject,
+            format!("could not install new skills in the chosen categories: {e}"),
+        ));
+    };
+    let tarball_bytes = match ctx.fetch_tarball(&ext.repo, &ext.git_ref) {
+        Ok(b) => b,
+        Err(e) => return fail(&ext.repo, e.to_string()),
+    };
+    let temp_dir = match fs::TempDir::new() {
+        Ok(t) => t,
+        Err(e) => return fail(&ext.repo, e.to_string()),
+    };
+    if let Err(e) = super::extract_tarball_into(&tarball_bytes, temp_dir.path()) {
+        return fail(&ext.repo, e.to_string());
+    }
+    let candidates = match super::add::discover_candidates(temp_dir.path()) {
+        Ok(c) => c,
+        Err(e) => return fail(&ext.repo, e.to_string()),
+    };
     for candidate in candidates {
         if !candidate
             .categories
@@ -210,14 +253,19 @@ fn install_new_in_categories(
         }
         // An id already in a root is either this skill (refreshed above) or
         // another skill's: never overwrite it.
-        let exists = super::enumerate::resolve(layout, &candidate.id).map_err(|e| e.to_string())?;
-        if exists.is_some() {
-            continue;
+        match super::enumerate::resolve(layout, &candidate.id) {
+            Ok(Some(_)) => continue,
+            Ok(None) => {}
+            Err(e) => {
+                fail(&candidate.id, e.to_string());
+                continue;
+            }
         }
-        super::add::install_skill(target_root, ext, &candidate).map_err(|e| e.to_string())?;
-        added.push(candidate.id);
+        match super::add::install_skill(target_root, ext, &candidate) {
+            Ok(_) => added.push(candidate.id),
+            Err(e) => fail(&candidate.id, e.to_string()),
+        }
     }
-    Ok(added)
 }
 
 /// Best-effort: fetch the latest from the upstream repo and extract into `skill_dir`.

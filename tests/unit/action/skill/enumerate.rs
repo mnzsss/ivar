@@ -147,27 +147,23 @@ fn a_collision_does_not_block_the_other_skills() {
     assert_eq!(warnings.len(), 1);
 }
 
-fn names(v: Vec<String>) -> Vec<String> {
-    v
-}
-
 #[test]
 fn a_skill_under_skills_category_takes_the_folder_as_its_category() {
     let md = "---\nname: lint\ndescription: d\n---\nbody\n";
-    assert_eq!(names(declared_categories(md, "skills/rust/lint")), ["rust"]);
+    assert_eq!(declared_categories(md, "skills/rust/lint"), ["rust"]);
 }
 
 #[test]
 fn a_frontmatter_category_wins_over_the_folder() {
     let md = "---\nname: lint\ncategory: cli\n---\nbody\n";
-    assert_eq!(names(declared_categories(md, "skills/rust/lint")), ["cli"]);
+    assert_eq!(declared_categories(md, "skills/rust/lint"), ["cli"]);
 }
 
 #[test]
 fn a_frontmatter_list_gives_several_categories() {
     let md = "---\nname: lint\ncategory: [rust, cli, rust]\n---\nbody\n";
     assert_eq!(
-        names(declared_categories(md, "skills/other/lint")),
+        declared_categories(md, "skills/other/lint"),
         ["rust", "cli"]
     );
 }
@@ -184,13 +180,13 @@ fn a_skill_with_no_declaration_and_no_category_folder_has_none() {
 #[test]
 fn an_empty_frontmatter_category_falls_back_to_the_folder() {
     let md = "---\nname: lint\ncategory: []\n---\nbody\n";
-    assert_eq!(names(declared_categories(md, "skills/rust/lint")), ["rust"]);
+    assert_eq!(declared_categories(md, "skills/rust/lint"), ["rust"]);
 }
 
 #[test]
 fn unparseable_frontmatter_falls_back_to_the_folder() {
     assert_eq!(
-        names(declared_categories("no frontmatter", "skills/rust/lint")),
+        declared_categories("no frontmatter", "skills/rust/lint"),
         ["rust"]
     );
 }
