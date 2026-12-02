@@ -12,6 +12,7 @@ use crate::action::Ctx;
 use crate::action::feature::create::{CreateInput, create};
 use crate::action::feature::remote::push::{SyncScope, sync_feature};
 use crate::action::hall::{InitInput, SyncRequest, Trigger, init, sync_hall};
+use crate::git;
 use crate::test_support::hall_root;
 
 fn git(cwd: &Utf8Path, args: &[&str]) -> String {
@@ -99,7 +100,7 @@ fn remote_snapshot(root: &Utf8Path, remote: &Utf8Path) -> Option<String> {
 
 /// Publish `checkout` explicitly, as `feature push` would, then change it.
 fn published_and_edited(layout: &Layout) -> String {
-    let warnings = sync_feature(layout, &checkout(), SyncScope::SnapshotOnly);
+    let warnings = sync_feature(layout, &git::System, &checkout(), SyncScope::SnapshotOnly);
     assert!(warnings.is_empty(), "{warnings:?}");
     let sha = RemoteRecord::read(layout, &checkout())
         .unwrap()
@@ -118,7 +119,7 @@ fn hall_sync_never_publishes_a_feature_for_the_first_time() {
     let (_guard, root, remote) = hall();
     let layout = Layout::at(root.clone());
 
-    assert!(changed_features(&layout).unwrap().is_empty());
+    assert!(changed_features(&layout, &git::System).unwrap().is_empty());
     let sync = sync_hall(&layout, &git::System, &SyncRequest::manual());
 
     assert!(sync.warnings.is_empty(), "{:?}", sync.warnings);
@@ -130,7 +131,10 @@ fn hall_sync_pushes_a_changed_snapshot_and_then_leaves_it_alone() {
     let (_guard, root, remote) = hall();
     let layout = Layout::at(root.clone());
     let published = published_and_edited(&layout);
-    assert_eq!(changed_features(&layout).unwrap(), vec![checkout()]);
+    assert_eq!(
+        changed_features(&layout, &git::System).unwrap(),
+        vec![checkout()]
+    );
 
     let sync = sync_hall(&layout, &git::System, &SyncRequest::manual());
 
@@ -139,7 +143,7 @@ fn hall_sync_pushes_a_changed_snapshot_and_then_leaves_it_alone() {
     assert_ne!(sha, published);
     let record = RemoteRecord::read(&layout, &checkout()).unwrap();
     assert_eq!(record.snapshot.as_deref(), Some(sha.as_str()));
-    assert!(changed_features(&layout).unwrap().is_empty());
+    assert!(changed_features(&layout, &git::System).unwrap().is_empty());
 
     // Unchanged: no remote is asked, so an unreachable one costs nothing.
     git(
@@ -195,5 +199,5 @@ fn hall_sync_is_silent_without_a_features_dir() {
     let layout = Layout::at(root.clone());
     std::fs::remove_dir_all(layout.features_dir()).unwrap();
 
-    assert!(changed_features(&layout).unwrap().is_empty());
+    assert!(changed_features(&layout, &git::System).unwrap().is_empty());
 }

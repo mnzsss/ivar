@@ -114,9 +114,12 @@ pub(super) fn publish_renamed(
 ) -> Report<RenameOutcome> {
     if moved {
         let name = report.value.new_name.clone();
-        report
-            .warnings
-            .extend(sync_feature(layout, &name, SyncScope::SnapshotOnly));
+        report.warnings.extend(sync_feature(
+            layout,
+            &crate::git::System,
+            &name,
+            SyncScope::SnapshotOnly,
+        ));
     }
     report
 }

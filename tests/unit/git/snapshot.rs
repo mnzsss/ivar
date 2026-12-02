@@ -8,6 +8,7 @@
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::*;
+use crate::git::System;
 use crate::test_support::{git as sh, seeded_repo, utf8_temp_dir};
 
 /// A subset of the portable set: `execution` is deliberately absent on disk.

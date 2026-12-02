@@ -9,6 +9,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 use super::*;
 use crate::action::feature::create::{CreateInput, create};
+use crate::action::feature::remote::recode;
 use crate::action::hall::{InitInput, init};
 use crate::test_support::hall_root;
 
@@ -97,7 +98,12 @@ fn snapshot_ref_puts_the_feature_under_refs_ivar_features() {
 fn sync_feature_turns_a_hall_without_upstream_into_one_warning() {
     let (_guard, root, _remote) = hall(false);
 
-    let warnings = sync_feature(&Layout::at(root), &checkout(), SyncScope::SnapshotOnly);
+    let warnings = sync_feature(
+        &Layout::at(root),
+        &git::System,
+        &checkout(),
+        SyncScope::SnapshotOnly,
+    );
 
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].code, "feature.sync_refused");
@@ -120,6 +126,7 @@ fn sync_feature_does_nothing_when_auto_push_is_off() {
 
     let warnings = sync_feature(
         &Layout::at(root.clone()),
+        &git::System,
         &checkout(),
         SyncScope::SnapshotAndBranches,
     );
@@ -136,7 +143,7 @@ fn sync_feature_snapshot_only_pushes_the_ref_and_records_it() {
     let (_guard, root, remote) = hall(true);
     let layout = Layout::at(root.clone());
 
-    let warnings = sync_feature(&layout, &checkout(), SyncScope::SnapshotOnly);
+    let warnings = sync_feature(&layout, &git::System, &checkout(), SyncScope::SnapshotOnly);
 
     assert!(warnings.is_empty(), "{warnings:?}");
     let listed = git(
@@ -178,7 +185,7 @@ fn recode_renames_refused_and_every_other_sync_warning() {
 fn a_moved_snapshot_this_hall_lacks_is_refused_with_the_git_error() {
     let (_guard, root, remote) = hall(true);
     let layout = Layout::at(root.clone());
-    let warnings = sync_feature(&layout, &checkout(), SyncScope::SnapshotOnly);
+    let warnings = sync_feature(&layout, &git::System, &checkout(), SyncScope::SnapshotOnly);
     assert!(warnings.is_empty(), "{warnings:?}");
     // Another machine's snapshot: a commit only the remote holds.
     let tree = git(&root, &["--git-dir", remote.as_str(), "mktree"]);

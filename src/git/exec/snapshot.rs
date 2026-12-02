@@ -11,7 +11,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::infra::{fs, proc};
 
-use super::super::{Error, System};
+use super::super::{Error, Git};
 use super::remote::NETWORK_DEADLINE;
 use super::{git, run, run_with_deadline};
 
@@ -89,7 +89,11 @@ pub(crate) trait FeatureRefs {
     ) -> Result<String, Error>;
 }
 
-impl FeatureRefs for System {
+// Every `Git` is `FeatureRefs`: the operations shell out through the free
+// functions below and read no state of `self`, so a test fake passes for one.
+// ponytail: blanket impl, so no fake can override these; split it into
+// per-type impls when a test must fake a snapshot ref.
+impl<G: Git + ?Sized> FeatureRefs for G {
     fn snapshot_commit(
         &self,
         hall: &Utf8Path,

@@ -95,6 +95,7 @@ pub(crate) fn pushed_hall() -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
     .unwrap();
     let warnings = sync_feature(
         &Layout::at(root.clone()),
+        &git::System,
         &checkout(),
         SyncScope::SnapshotOnly,
     );

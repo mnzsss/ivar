@@ -120,36 +120,21 @@ pub fn push(ctx: &Ctx, input: PushInput) -> Outcome<PushOutcome> {
 /// never fails its caller: every refusal or failure becomes one warning, and
 /// `auto_push: false` in `ivar.json` turns it off.
 #[must_use]
-pub fn sync_feature(layout: &Layout, feature: &FeatureName, scope: SyncScope) -> Vec<Warning> {
+pub fn sync_feature(
+    layout: &Layout,
+    git: &impl Git,
+    feature: &FeatureName,
+    scope: SyncScope,
+) -> Vec<Warning> {
     match read_manifest(layout) {
         Ok(manifest) if !manifest.auto_push() => return Vec::new(),
         Ok(_) => {}
         Err(failure) => return vec![sync_warning(feature, &failure)],
     }
-    match push_feature(layout, &git::System, feature, false, scope) {
+    match push_feature(layout, git, feature, false, scope) {
         Ok(_) => Vec::new(),
         Err(failure) => vec![sync_warning(feature, &failure)],
     }
-}
-
-/// `sync_feature`'s warnings in a caller's words: `feature.sync_refused`
-/// becomes `refused`, any other code `failed`.
-pub(crate) fn recode(
-    warnings: Vec<Warning>,
-    refused: &'static str,
-    failed: &'static str,
-) -> Vec<Warning> {
-    warnings
-        .into_iter()
-        .map(|warning| {
-            let code = if warning.code == "feature.sync_refused" {
-                refused
-            } else {
-                failed
-            };
-            Warning::new(code, warning.subject, warning.what)
-        })
-        .collect()
 }
 
 fn sync_warning(feature: &FeatureName, failure: &Failure) -> Warning {

@@ -10,12 +10,13 @@
 //! a pull rewrites this machine's paths into the files, so a feature pulled
 //! and left alone must not be pushed back.
 
-use crate::action::feature::remote::push::{SyncScope, recode, sync_feature};
+use crate::action::feature::remote::push::{SyncScope, sync_feature};
+use crate::action::feature::remote::recode;
 use crate::domain::feature::Feature;
 use crate::domain::name::FeatureName;
 use crate::error::{Failure, Warning};
+use crate::git::Git;
 use crate::git::exec::FeatureRefs;
-use crate::git::{self, Git};
 use crate::infra::fs;
 use crate::store::feature::remote::RemoteRecord;
 use crate::store::layout::{Layout, PORTABLE_PATHS};
@@ -26,7 +27,7 @@ impl<G: Git> Run<'_, G> {
     /// Push the snapshot of every changed feature, in name order. Each
     /// refusal or failure is one warning, and none stops the next feature.
     pub(super) fn push_feature_snapshots(&mut self) {
-        let features = match changed_features(self.layout) {
+        let features = match changed_features(self.layout, self.git) {
             Ok(features) => features,
             Err(failure) => {
                 self.out.warnings.push(Warning::new(
@@ -38,7 +39,7 @@ impl<G: Git> Run<'_, G> {
             }
         };
         for feature in features {
-            let warnings = sync_feature(self.layout, &feature, SyncScope::SnapshotOnly);
+            let warnings = sync_feature(self.layout, self.git, &feature, SyncScope::SnapshotOnly);
             self.out.warnings.extend(recode(
                 warnings,
                 "hall.feature_push_refused",
@@ -58,7 +59,7 @@ impl<G: Git> Run<'_, G> {
 /// # Errors
 ///
 /// Returns [`Failure`] when `.ivar/features/` exists but cannot be listed.
-fn changed_features(layout: &Layout) -> Result<Vec<FeatureName>, Failure> {
+fn changed_features(layout: &Layout, git: &impl Git) -> Result<Vec<FeatureName>, Failure> {
     let dir = layout.features_dir();
     if !fs::exists(&dir)? {
         return Ok(Vec::new());
@@ -71,13 +72,13 @@ fn changed_features(layout: &Layout) -> Result<Vec<FeatureName>, Failure> {
         .filter(|name| {
             matches!(Feature::read(layout, name), Ok(Some(feature)) if feature.name == *name)
         })
-        .filter(|name| tree_changed(layout, name))
+        .filter(|name| tree_changed(layout, git, name))
         .collect();
     changed.sort();
     Ok(changed)
 }
 
-fn tree_changed(layout: &Layout, name: &FeatureName) -> bool {
+fn tree_changed(layout: &Layout, git: &impl Git, name: &FeatureName) -> bool {
     let Ok(record) = RemoteRecord::read(layout, name) else {
         return true;
     };
@@ -85,7 +86,7 @@ fn tree_changed(layout: &Layout, name: &FeatureName) -> bool {
         return false;
     }
     let source = layout.feature_dir(name);
-    let tree = git::System.portable_tree(layout.root(), &source, PORTABLE_PATHS);
+    let tree = git.portable_tree(layout.root(), &source, PORTABLE_PATHS);
     !tree.is_ok_and(|tree| record.tree.as_deref() == Some(tree.as_str()))
 }
 

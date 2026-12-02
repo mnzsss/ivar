@@ -7,7 +7,7 @@
 //! feature travels wherever the hall itself does.
 
 use crate::domain::name::FeatureName;
-use crate::error::{Failure, FixAction};
+use crate::error::{Failure, FixAction, Warning};
 use crate::git::{self, RepoState};
 use crate::store::layout::Layout;
 
@@ -50,4 +50,24 @@ pub fn hall_remote(layout: &Layout, git: &impl git::Git) -> Result<String, Failu
 #[must_use]
 pub fn snapshot_ref(feature: &FeatureName) -> String {
     format!("refs/ivar/features/{feature}")
+}
+
+/// `sync_feature`'s warnings in a caller's words: `feature.sync_refused`
+/// becomes `refused`, any other code `failed`.
+pub(crate) fn recode(
+    warnings: Vec<Warning>,
+    refused: &'static str,
+    failed: &'static str,
+) -> Vec<Warning> {
+    warnings
+        .into_iter()
+        .map(|warning| {
+            let code = if warning.code == "feature.sync_refused" {
+                refused
+            } else {
+                failed
+            };
+            Warning::new(code, warning.subject, warning.what)
+        })
+        .collect()
 }
