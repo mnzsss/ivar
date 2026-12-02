@@ -298,6 +298,27 @@ pub fn event_id(
     digest(&key)
 }
 
+/// [`event_id`] for one part of an event recorded in several observations: the
+/// part keeps two parts stamped in the same instant from colliding on the
+/// `UNIQUE` event id. Part 0 is the plain [`event_id`].
+#[must_use]
+pub fn event_id_part(
+    native_session_id: &str,
+    source_event: SourceEvent,
+    occurred_at: &str,
+    pid: u32,
+    part: u32,
+) -> String {
+    if part == 0 {
+        return event_id(native_session_id, source_event, occurred_at, pid);
+    }
+    let key = format!(
+        "{native_session_id}\u{1f}{}\u{1f}{occurred_at}\u{1f}{pid}\u{1f}part{part}",
+        source_event.as_str()
+    );
+    digest(&key)
+}
+
 fn digest(key: &str) -> String {
     Sha256::digest(key.as_bytes())
         .iter()

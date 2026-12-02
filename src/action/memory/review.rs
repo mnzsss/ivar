@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::capture::CaptureEnv;
 use super::drain;
-use super::events::{MemoryEventScope, record_memory_event};
+use super::events::{MemoryEventScope, record_memory_event_part};
 use super::mcp::feature_usage_session;
 use super::status::SpoolStatus;
 use crate::action::feature::select::resolve_single_feature;
@@ -24,8 +24,9 @@ use crate::domain::memory_review::{
     queried_before_approval, stale_pages, written_pages,
 };
 use crate::domain::name::FeatureName;
-use crate::domain::observation::SourceEvent;
-use crate::domain::session::{epoch_secs_from_rfc3339, rfc3339_from_epoch_secs};
+use crate::domain::observation::{SourceEvent, event_id};
+use crate::domain::sanitize::SanitizeContext;
+use crate::domain::session::{epoch_secs_from_rfc3339, rfc3339_from_epoch_secs, rfc3339_now};
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
 use crate::git::{self, Git};
 use crate::store::layout::Layout;
@@ -38,7 +39,9 @@ use crate::store::memory::observations::{
 };
 use crate::store::memory::usage::{session_queries, unattributed_queries};
 
-const MAX_RECORDED_ENTRIES: usize = 50;
+/// Room the sanitizer may take back from a part's body: redaction and the
+/// confinement of paths to the hall root can change its length.
+const PART_MARGIN: usize = 512;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ReviewReport {
@@ -70,6 +73,9 @@ pub struct ReviewRecord {
     pub heads: BTreeMap<String, String>,
     pub written: Vec<String>,
     pub stale: Vec<String>,
+    /// A part of a record kept in several observations is missing or unreadable:
+    /// the lists hold what the remaining parts carry.
+    pub incomplete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,6 +188,11 @@ impl WriteHuman for ReviewReport {
             writeln!(out, "warning: {warning}")?;
         }
         match &self.last {
+            Some(last) if last.incomplete => writeln!(
+                out,
+                "last: {} at {} (incomplete: a part of the record is missing)",
+                last.source_event, last.occurred_at
+            ),
             Some(last) => writeln!(out, "last: {} at {}", last.source_event, last.occurred_at),
             None => writeln!(out, "last: never reviewed"),
         }
@@ -298,6 +309,13 @@ fn review_with(
     let changed = changed_files(layout, &feature, &mut notes);
     let (anchored, broken) = anchor_matches(layout, &changed, access, &mut notes);
     let staleness = stale_pages(&anchored, &changed, &broken, &written);
+    let last = last_record(&rows, name);
+    if last.as_ref().is_some_and(|last| last.incomplete) {
+        notes.warn(
+            "the last review was recorded in parts and a part is missing or unreadable; its lists are incomplete"
+                .to_owned(),
+        );
+    }
     Ok(Report::new(ReviewReport {
         feature: name.to_string(),
         written,
@@ -305,7 +323,7 @@ fn review_with(
         gaps,
         stale: staleness.stale,
         preexisting_broken: staleness.preexisting,
-        last: last_record(&rows, name),
+        last,
         warnings: notes.warnings,
         incomplete: notes.incomplete,
     }))
@@ -400,21 +418,127 @@ pub fn confirm_in(
         )));
     }
     let feature = relations::read_feature(layout, name)?;
-    let body = json!({
-        "heads": feature_heads(layout, &feature),
-        "verdicts": verdicts.iter().take(MAX_RECORDED_ENTRIES).collect::<Vec<_>>(),
-        "not_required": Value::from(not_required),
-        "written": review.written.iter().take(MAX_RECORDED_ENTRIES).map(|page| &page.path).collect::<Vec<_>>(),
-        "gaps": review.gaps.iter().map(|gap| gap.kind).collect::<Vec<_>>(),
-        "stale": review.stale.iter().take(MAX_RECORDED_ENTRIES).map(|page| &page.path).collect::<Vec<_>>(),
-    });
+    let heads = feature_heads(layout, &feature);
+    let entries = verdicts
+        .iter()
+        .map(|verdict| (Entry::Verdict, json!(verdict)))
+        .chain(
+            review
+                .written
+                .iter()
+                .map(|page| (Entry::Written, json!(page.path))),
+        )
+        .chain(
+            review
+                .stale
+                .iter()
+                .map(|page| (Entry::Stale, json!(page.path))),
+        );
+    let gaps: Vec<_> = review.gaps.iter().map(|gap| gap.kind).collect();
+    let review_id = event_id(
+        &scope.session_id,
+        SourceEvent::MemoryReviewed,
+        &rfc3339_now(),
+        std::process::id(),
+    );
+    let bodies = split_record(
+        &review_id,
+        &heads,
+        &Value::from(not_required),
+        &json!(gaps),
+        entries,
+        SanitizeContext::DEFAULT_BODY_LIMIT.saturating_sub(PART_MARGIN),
+    );
     let scope = MemoryEventScope {
         feature: name.to_string(),
         ..scope.clone()
     };
-    record_memory_event(layout, &scope, SourceEvent::MemoryReviewed, &body)
-        .map_err(|reason| Failure::failed("memory.review_not_recorded", reason))?;
+    for (index, body) in bodies.iter().enumerate() {
+        let part = u32::try_from(index).unwrap_or(u32::MAX);
+        record_memory_event_part(layout, &scope, SourceEvent::MemoryReviewed, body, part)
+            .map_err(|reason| Failure::failed("memory.review_not_recorded", reason))?;
+    }
     review_in(layout, name)
+}
+
+#[derive(Clone, Copy)]
+enum Entry {
+    Verdict,
+    Written,
+    Stale,
+}
+
+/// The lists of one part of a record.
+#[derive(Default)]
+struct PartLists {
+    verdicts: Vec<Value>,
+    written: Vec<Value>,
+    stale: Vec<Value>,
+}
+
+impl PartLists {
+    fn list(&mut self, kind: Entry) -> &mut Vec<Value> {
+        match kind {
+            Entry::Verdict => &mut self.verdicts,
+            Entry::Written => &mut self.written,
+            Entry::Stale => &mut self.stale,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.verdicts.len() + self.written.len() + self.stale.len()
+    }
+}
+
+/// The bodies of one `memory.reviewed` record: every body carries `review_id`,
+/// `part`, `parts` and `heads`; the first also `not_required` and `gaps`. Entries
+/// are packed in order until a body would pass `limit` bytes; one entry larger
+/// than `limit` still gets a body of its own. A review that fits is one body.
+fn split_record(
+    review_id: &str,
+    heads: &BTreeMap<String, String>,
+    not_required: &Value,
+    gaps: &Value,
+    entries: impl IntoIterator<Item = (Entry, Value)>,
+    limit: usize,
+) -> Vec<Value> {
+    let body = |lists: &PartLists, first: bool, part: usize, parts: usize| {
+        let mut body = json!({
+            "review_id": review_id,
+            "part": part,
+            "parts": parts,
+            "heads": heads,
+            "verdicts": lists.verdicts,
+            "written": lists.written,
+            "stale": lists.stale,
+        });
+        if let (true, Some(map)) = (first, body.as_object_mut()) {
+            map.insert("not_required".to_owned(), not_required.clone());
+            map.insert("gaps".to_owned(), gaps.clone());
+        }
+        body
+    };
+    // Wide placeholders, so a body measured now never grows when numbered.
+    let wide = 999_999;
+    let mut done: Vec<PartLists> = Vec::new();
+    let mut current = PartLists::default();
+    for (kind, value) in entries {
+        current.list(kind).push(value);
+        let first = done.is_empty();
+        if current.len() > 1 && body(&current, first, wide, wide).to_string().len() > limit {
+            let Some(value) = current.list(kind).pop() else {
+                continue;
+            };
+            done.push(std::mem::take(&mut current));
+            current.list(kind).push(value);
+        }
+    }
+    done.push(current);
+    let parts = done.len();
+    done.iter()
+        .enumerate()
+        .map(|(index, lists)| body(lists, index == 0, index + 1, parts))
+        .collect()
 }
 
 /// What a feature's observations say about one of its pages.
@@ -715,17 +839,74 @@ fn last_record(rows: &[FeatureObservation], name: &FeatureName) -> Option<Review
     };
     let row =
         latest(SourceEvent::MemoryReviewed).or_else(|| latest(SourceEvent::MemoryReviewSkipped))?;
-    let body: Value = serde_json::from_str(&row.body).unwrap_or_else(|_| cut_body_heads(&row.body));
-    Some(ReviewRecord {
+    let Ok(body) = serde_json::from_str::<Value>(&row.body) else {
+        // An old record cut by the sanitize limit, or a part cut the same way.
+        let body = cut_body_heads(&row.body);
+        return Some(record_from(row, &[body], true));
+    };
+    let Some(review_id) = body.get("review_id").and_then(Value::as_str) else {
+        return Some(record_from(row, &[body], false));
+    };
+    let parts = body.get("parts").and_then(Value::as_u64).unwrap_or(1);
+    let mut found: BTreeMap<u64, (&FeatureObservation, Value)> = BTreeMap::new();
+    for part_row in rows.iter().filter(|part_row| {
+        part_row.feature == name.as_str()
+            && part_row.source_event == SourceEvent::MemoryReviewed.as_str()
+    }) {
+        let Ok(part_body) = serde_json::from_str::<Value>(&part_row.body) else {
+            continue;
+        };
+        if part_body.get("review_id").and_then(Value::as_str) != Some(review_id) {
+            continue;
+        }
+        let number = part_body.get("part").and_then(Value::as_u64).unwrap_or(1);
+        found.entry(number).or_insert((part_row, part_body));
+    }
+    let complete = u64::try_from(found.len()).is_ok_and(|count| count >= parts)
+        && (1..=parts).all(|number| found.contains_key(&number));
+    let first = found.values().next().map_or(row, |(first, _)| first);
+    let bodies: Vec<Value> = found.into_values().map(|(_, body)| body).collect();
+    Some(record_from(first, &bodies, !complete).with_event(row))
+}
+
+impl ReviewRecord {
+    /// The event is the latest row's; the time is the record's first part.
+    fn with_event(mut self, latest: &FeatureObservation) -> Self {
+        self.source_event.clone_from(&latest.source_event);
+        self
+    }
+}
+
+/// One record out of the bodies of its parts, in order.
+fn record_from(row: &FeatureObservation, bodies: &[Value], incomplete: bool) -> ReviewRecord {
+    let mut record = ReviewRecord {
         source_event: row.source_event.clone(),
         occurred_at: row.occurred_at.clone(),
-        verdicts: field(&body, "verdicts"),
-        not_required: field(&body, "not_required"),
-        reason: field(&body, "reason"),
-        heads: field(&body, "heads"),
-        written: field(&body, "written"),
-        stale: field(&body, "stale"),
-    })
+        verdicts: Vec::new(),
+        not_required: None,
+        reason: None,
+        heads: BTreeMap::new(),
+        written: Vec::new(),
+        stale: Vec::new(),
+        incomplete,
+    };
+    for body in bodies {
+        record
+            .verdicts
+            .extend(field::<Vec<(String, Verdict)>>(body, "verdicts"));
+        record.written.extend(field::<Vec<String>>(body, "written"));
+        record.stale.extend(field::<Vec<String>>(body, "stale"));
+        if record.not_required.is_none() {
+            record.not_required = field(body, "not_required");
+        }
+        if record.reason.is_none() {
+            record.reason = field(body, "reason");
+        }
+        if record.heads.is_empty() {
+            record.heads = field(body, "heads");
+        }
+    }
+    record
 }
 
 /// A body cut by the sanitize limit is no longer JSON. serde_json writes keys
