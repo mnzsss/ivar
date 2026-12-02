@@ -67,7 +67,13 @@ fn codex_hook_config_paths_list_every_file_codex_loads_hooks_from() {
     );
 }
 
-// -- Display --------------------------------------------------------------
+#[test]
+fn opencode_hook_config_paths_cover_both_plugin_dir_spellings() {
+    let paths = Provider::OpenCode.hook_config_paths();
+    assert!(paths.contains(&".opencode/plugins"));
+    assert!(paths.contains(&".opencode/plugin"));
+    assert!(paths.contains(&".opencode/node_modules"));
+}
 
 #[test]
 fn display_is_the_id() {

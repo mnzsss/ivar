@@ -196,7 +196,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     }
     // A Codex session that would run unguarded is refused here, before the
     // view dir exists.
-    let codex_warning = codex_trust(&layout, feature.as_ref(), provider, input.detached)?;
+    let preflight_warning = launch_preflight(&layout, feature.as_ref(), provider, input.detached)?;
 
     // 1. Smart Fetch, before the view dir exists: refresh every registered
     //    repo's default branch, best-effort per repo (valhalla's Smart Fetch).
@@ -205,7 +205,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     //    that lands new files needs a writable target, so this runs before
     //    the guard-applying materialisation below.
     let mut warnings = smart_fetch_warnings(&layout, &manifest, ctx);
-    warnings.extend(codex_warning);
+    warnings.extend(preflight_warning);
 
     // 1b. The base view, also before the view dir: every repo the feature
     //     does not promote whose root feature declares an explicit base gets
@@ -297,17 +297,18 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     ))
 }
 
-/// Refuse a Codex session that would start without ivar's guard. A detached
-/// one, asked for or forced by a stdout that is not a tty, only warns: its
-/// launch command goes through the same check
+/// Refuse a Codex session that would start without ivar's guard, or an
+/// OpenCode one that would load a config layer outside it. The refusal is only
+/// a warning for a detached session, asked for or forced by a stdout that is
+/// not a tty: its launch command goes through the same check
 /// (`session::launch::provider_command`) when it is run.
-fn codex_trust(
+fn launch_preflight(
     layout: &Layout,
     feature: Option<&Feature>,
     provider: Provider,
     detached: bool,
 ) -> Result<Option<Warning>, Failure> {
-    if provider != Provider::Codex {
+    if !matches!(provider, Provider::Codex | Provider::OpenCode) {
         return Ok(None);
     }
     let detached = detached || !crate::infra::term::is_tty(crate::infra::term::Stream::Stdout);
@@ -316,7 +317,12 @@ fn codex_trust(
         Some(feature) => layout.feature_sessions_dir(&feature.name),
         None => layout.discovery_sessions_dir(),
     };
-    match providers::codex::trust::preflight(layout.root(), &sessions_dir) {
+    let checked = if provider == Provider::Codex {
+        providers::codex::trust::preflight(layout.root(), &sessions_dir)
+    } else {
+        providers::opencode::layers::preflight(layout.root(), &sessions_dir)
+    };
+    match checked {
         Ok(()) => Ok(None),
         Err(failure) if detached => Ok(Some(Warning::new(
             failure.code,

@@ -34,6 +34,8 @@ mod guard;
 
 #[path = "personas/codex.rs"]
 mod codex;
+#[path = "personas/opencode.rs"]
+mod opencode;
 
 #[path = "personas/promote.rs"]
 mod promote;

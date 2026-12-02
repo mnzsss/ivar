@@ -274,12 +274,13 @@ fn discovery_writable_set_roots_expand_the_hall_root_without_covering_dot_ivar()
     assert!(!roots.iter().any(|r| repos.starts_with(r)));
 }
 
-const PROTECTED_HALL_PATHS: [&str; 7] = [
+const PROTECTED_HALL_PATHS: [&str; 8] = [
     ".git/hooks",
     ".git/config",
     ".claude/settings.json",
     ".claude/settings.local.json",
     ".opencode/plugins",
+    ".opencode/plugin",
     ".omp/hooks",
     ".omp/extensions",
 ];
@@ -302,6 +303,7 @@ fn the_hall_root_denies_git_hooks_git_config_and_provider_hook_config() {
         ".claude/settings.local.json",
         ".opencode/plugins/ivar.js",
         ".opencode/plugins/other.js",
+        ".opencode/plugin/ivar.js",
         ".omp/hooks/pre/ivar.js",
         ".omp/extensions/ivar.js",
     ] {
@@ -776,4 +778,109 @@ fn claude_settings_in_the_view_dir_are_denied() {
     assert!(set.allows(&view_dir.join(".claude/notes.md")));
     let api_worktree = layout.repo_worktree(&RepoName::new("api").unwrap(), &feature.branch);
     assert!(set.allows(&api_worktree.join(".claude/settings.json")));
+}
+
+/// OpenCode walks from its cwd up to the hall root and loads `opencode.json(c)`
+/// and every `.opencode/` dir on the way, plugins (code) and `package.json`
+/// (`npm install`) included: none may be written outside a promoted worktree.
+#[test]
+fn opencode_config_layers_are_denied_outside_a_promoted_worktree() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let layout = Layout::at(root.clone());
+    let feature = Feature::read(&layout, &FeatureName::new("checkout").unwrap())
+        .unwrap()
+        .unwrap();
+    let session_id = SessionId::new("6f0c9d5f-0000-4000-8000-000000000000").unwrap();
+    let view_dir = layout.feature_session(&feature.name, &session_id);
+    crate::infra::fs::ensure_dir(&view_dir).unwrap();
+    let set = WritableSet::from_session(&layout, &feature, &view_dir).unwrap();
+    let feature_dir = layout.feature_dir(&feature.name);
+    let api_worktree = layout.repo_worktree(&RepoName::new("api").unwrap(), &feature.branch);
+
+    for layer in [
+        "opencode.json",
+        "opencode.jsonc",
+        ".opencode/opencode.json",
+        ".opencode/opencode.jsonc",
+        ".opencode/plugin/x.ts",
+        ".opencode/plugins/x.js",
+        ".opencode/plugins/nested/x.js",
+        ".opencode/package.json",
+        ".opencode/node_modules/dep/index.js",
+        ".OpenCode/Plugin/x.ts",
+    ] {
+        for dir in [&view_dir, &feature_dir, &root.join("docs")] {
+            let denied = dir.join(layer);
+            assert!(!set.allows(&denied), "{denied} must be denied");
+        }
+        let allowed = api_worktree.join(layer);
+        assert!(set.allows(&allowed), "{allowed} is a repo's own file");
+    }
+    // The rest of `.opencode/` stays writable.
+    assert!(set.allows(&view_dir.join(".opencode/notes.md")));
+    assert!(set.allows(&view_dir.join(".opencode/commands/x.md")));
+    assert!(set.allows(&view_dir.join("plugins/x.ts")));
+    assert!(set.allows(&view_dir.join("my-opencode.json")));
+}
+
+/// OMP loads tools, settings and MCP servers from its cwd, the view dir.
+#[test]
+fn omp_config_in_the_view_dir_is_denied_but_not_the_scratch_dir() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let layout = Layout::at(root.clone());
+    let feature = Feature::read(&layout, &FeatureName::new("checkout").unwrap())
+        .unwrap()
+        .unwrap();
+    let session_id = SessionId::new("6f0c9d5f-0000-4000-8000-000000000000").unwrap();
+    let view_dir = layout.feature_session(&feature.name, &session_id);
+    crate::infra::fs::ensure_dir(&view_dir.join(".omp")).unwrap();
+    let set = WritableSet::from_session(&layout, &feature, &view_dir).unwrap();
+    let api_worktree = layout.repo_worktree(&RepoName::new("api").unwrap(), &feature.branch);
+
+    for layer in [
+        ".omp/tools/x.ts",
+        ".omp/tools/nested/x.ts",
+        ".omp/mcp.json",
+        ".omp/.mcp.json",
+        ".omp/settings.json",
+        ".omp/settings.local.yml",
+        ".mcp.json",
+        ".claude/mcp.json",
+        ".claude/.mcp.json",
+        ".codex/config.toml",
+        "opencode.json",
+        "opencode.jsonc",
+        ".OMP/Tools/x.ts",
+    ] {
+        let denied = view_dir.join(layer);
+        assert!(!set.allows(&denied), "{denied} must be denied");
+        let allowed = api_worktree.join(layer);
+        assert!(set.allows(&allowed), "{allowed} is a repo's own file");
+    }
+    // The view's scratch dir, notes, and the rest of `.omp/` stay writable.
+    assert!(set.allows(&set.scratch_dir().join("x.ts")));
+    assert!(set.allows(&set.scratch_dir().join(".omp/tools/x.ts")));
+    assert!(set.allows(&view_dir.join("notes.md")));
+    assert!(set.allows(&view_dir.join(".omp/notes.md")));
+    assert!(set.allows(&view_dir.join("sub/.mcp.json")));
+}
+
+#[test]
+fn a_denied_opencode_or_omp_layer_names_why() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let layout = Layout::at(root.clone());
+    let session_id = SessionId::new("6f0c9d5f-0000-4000-8000-000000000000").unwrap();
+    let view_dir = layout.discovery_session(&session_id);
+    crate::infra::fs::ensure_dir(&view_dir).unwrap();
+    let set = WritableSet::from_discovery(&layout, &view_dir).unwrap();
+
+    for layer in [".opencode/plugin/x.ts", ".omp/tools/x.ts", ".mcp.json"] {
+        let target = canonicalize_lenient(&view_dir.join(layer));
+        let reason = denial_guidance(Some(&set), Some(&target), None);
+        assert!(reason.contains("provider config layer"), "{reason}");
+        assert!(
+            reason.contains("OpenCode") && reason.contains("OMP"),
+            "{reason}"
+        );
+    }
 }

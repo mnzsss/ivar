@@ -240,6 +240,9 @@ impl Provider {
     pub const CLAUDE_LOCAL_SETTINGS: &'static str = ".claude/settings.local.json";
     /// Where OpenCode loads plugin code from.
     pub const OPENCODE_PLUGINS_DIR: &'static str = ".opencode/plugins";
+    /// The singular spelling of [`Self::OPENCODE_PLUGINS_DIR`]: OpenCode scans
+    /// `{plugin,plugins}/*.{ts,js}` in every `.opencode/` dir it finds.
+    pub const OPENCODE_PLUGIN_DIR: &'static str = ".opencode/plugin";
     /// Where OMP loads hook code from.
     pub const OMP_HOOKS_DIR: &'static str = ".omp/hooks";
     /// Where OMP loads extension code from.
@@ -270,19 +273,64 @@ impl Provider {
     /// Config files this harness loads from a session's own dirs, not only
     /// from the hall root: Codex from *every* config dir between its cwd and
     /// the project root, the closest winning (measured against codex-cli
-    /// 0.173.0); Claude Code from `<cwd>/.claude/`, which is the view dir.
-    /// Each can carry hooks, MCP servers, permissions or a sandbox mode, so a
-    /// copy anywhere a session can write (its view dir, its feature dir) would
-    /// be loaded outside the guard: the guard denies these names at any depth,
+    /// 0.173.0); Claude Code from `<cwd>/.claude/`, which is the view dir;
+    /// OpenCode from every dir between its cwd and the git root, which loads
+    /// `opencode.json(c)`, each `.opencode/` dir with its `opencode.json(c)`
+    /// and `{plugin,plugins}/*.{ts,js}` (executed code), and runs `npm
+    /// install` in it (opencode 1.19.6).
+    /// Each can carry hooks, MCP servers, permissions, a sandbox mode or code,
+    /// so a copy anywhere a session can write (its view dir, its feature dir)
+    /// would be loaded outside the guard: the guard denies these at any depth,
     /// except inside a promoted worktree, which is never between a session's
     /// cwd and the hall root. The view's `.claude/settings.json` is ivar's
     /// link to the hall file, which stays protected through it.
+    ///
+    /// Each entry is a path pattern: components separated by `/`, a component
+    /// ending in `*` matches any name with that prefix, and a trailing `/**`
+    /// matches everything beneath the dir. A pattern matches the end of a path.
     #[must_use]
     pub const fn layered_config_files(&self) -> &'static [&'static str] {
         match self {
             Self::Codex => &[Self::CODEX_HOOKS, Self::CODEX_CONFIG],
             Self::ClaudeCode | Self::T3 => &[Self::CLAUDE_SETTINGS, Self::CLAUDE_LOCAL_SETTINGS],
-            Self::OpenCode | Self::Omp => &[],
+            Self::OpenCode => &[
+                "opencode.json",
+                "opencode.jsonc",
+                ".opencode/opencode.json",
+                ".opencode/opencode.jsonc",
+                ".opencode/package.json",
+                ".opencode/plugin/**",
+                ".opencode/plugins/**",
+                ".opencode/node_modules/**",
+            ],
+            Self::Omp => &[],
+        }
+    }
+
+    /// Config files this harness loads only from its cwd, the session's view
+    /// dir, that the session could plant there: OMP loads hooks, extensions,
+    /// tools, settings and MCP servers from `<cwd>/.omp`, and MCP servers also
+    /// from `<cwd>/.mcp.json`, `<cwd>/.claude/`, `<cwd>/.codex/config.toml`
+    /// and `<cwd>/opencode.json(c)` (`@oh-my-pi/pi-coding-agent` 19.4.1). The
+    /// view's `.omp/hooks/pre` and `.omp/extensions` are ivar's links to the
+    /// hall's, protected there. Patterns are relative to the view dir, in the
+    /// syntax of [`Self::layered_config_files`], and match from its start.
+    #[must_use]
+    pub const fn view_config_files(&self) -> &'static [&'static str] {
+        match self {
+            Self::Omp => &[
+                ".omp/tools/**",
+                ".omp/mcp.json",
+                ".omp/.mcp.json",
+                ".omp/settings*",
+                ".mcp.json",
+                ".claude/mcp.json",
+                ".claude/.mcp.json",
+                Self::CODEX_CONFIG,
+                "opencode.json",
+                "opencode.jsonc",
+            ],
+            Self::ClaudeCode | Self::T3 | Self::OpenCode | Self::Codex => &[],
         }
     }
 
@@ -293,7 +341,11 @@ impl Provider {
     pub const fn hook_config_paths(&self) -> &'static [&'static str] {
         match self {
             Self::ClaudeCode | Self::T3 => &[Self::CLAUDE_SETTINGS, Self::CLAUDE_LOCAL_SETTINGS],
-            Self::OpenCode => &[Self::OPENCODE_PLUGINS_DIR, ".opencode/node_modules"],
+            Self::OpenCode => &[
+                Self::OPENCODE_PLUGINS_DIR,
+                Self::OPENCODE_PLUGIN_DIR,
+                ".opencode/node_modules",
+            ],
             Self::Omp => &[Self::OMP_HOOKS_DIR, Self::OMP_EXTENSIONS_DIR],
             // Codex loads hooks from both files: `hooks.json`, and `[[hooks.*]]`
             // inline in `config.toml` (measured against codex-cli 0.172.0 with
@@ -323,6 +375,7 @@ impl Provider {
         }
     }
 }
+
 impl fmt::Display for Provider {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.id())
