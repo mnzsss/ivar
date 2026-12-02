@@ -28,31 +28,29 @@ safe — a repo already merged is already a fast-forward no-op.
 Reverting shared history to compensate for a network error is worse than an
 unpushed commit.
 
-## A rebased branch is force-pushed only over ivar's own push
+## A rebased branch is force-pushed only over the tip the preview showed
 
-`deliver` pushes a feature branch normally. After `ivar feature rebase` the
-branch no longer contains what the last delivery pushed, so git refuses the
-push as non-fast-forward. `deliver` then reads the remote branch's tip and
-compares it with the tip the last delivery of this feature recorded for the
-repo (`delivered_sha` in `feature.json`):
+`deliver` pushes a feature branch normally. When the remote branch's tip is not
+an ancestor of the local branch (after `ivar feature rebase`, or when another
+tool pushed the branch), a plain push would be refused as non-fast-forward. The
+preview reads that tip and records it as `replaces_remote_tip`, which is part of
+the fingerprint. It lists the replacement under the repo's pending work
+(`replaces remote commit <sha>; will be pushed with --force-with-lease over
+<sha>`, with ` since the last delivery` when the tip is what ivar last pushed).
 
-- **Equal:** the remote holds only ivar's own earlier push. `deliver` pushes
-  with `--force-with-lease=<ref>:<sha>`, naming that tip, then opens or updates
-  the PR. The preview lists the replacement under the repo's pending work
-  (`branch rewritten since the last delivery; will be pushed with
-  --force-with-lease over <sha>`), so approving its fingerprint approves the
-  force-push, and the apply output names the tip it replaced.
-- **Different, or nothing recorded:** the remote carries a commit no delivery
-  of this feature pushed. `deliver` leaves it alone and reports
-  `deliver.force_with_lease` with the command a human runs after reviewing it.
+Approving the fingerprint approves the force-push, including discarding commits
+that exist only on the remote. Apply pushes with
+`--force-with-lease=<ref>:<sha>` over exactly that tip, then opens or updates
+the PR and records `delivered_sha`.
 
-The tip is recorded in `feature.json`, not read from the bare clone's
-`refs/remotes/origin/<branch>`: `ivar sync` fetches over that ref, and a
-foreign commit would then look like ivar's own. A remote that moves between the
-read and the push makes the lease fail, and the delivery reports the same
-`deliver.force_with_lease` refusal. The recording is skipped, with a
-`deliver.delivered_sha_not_saved` warning, if the tip cannot be read or the
-record cannot be written; the next rewrite then needs the manual push.
+- **The remote moved after the preview:** apply recomputes the preview, sees a
+  different fingerprint and refuses with `deliver.fingerprint_mismatch` before
+  any push.
+- **The remote moved between that check and the push:** the lease fails and the
+  delivery reports `deliver.push_failed` with the `deliver.force_with_lease`
+  fix.
+- **The preview could not read the tip** (the remote did not answer): nothing
+  is forced.
 
 `deliver --land` pushes a default branch and does not take this path.
 

@@ -65,8 +65,10 @@ pub enum FeatureCommand {
     /// A branch whose base has moved is a blocker, found before anything is
     /// pushed. So is a branch that still carries the head of a merged pull
     /// request (`deliver.pr_already_merged`): delivering it would open a second
-    /// PR re-sending the merged commits. A branch rebased since the last delivery is replaced with
-    /// `--force-with-lease` over the tip that delivery pushed, and only over it.
+    /// PR re-sending the merged commits. A remote branch tip the local branch
+    /// does not contain (a rebase, or a commit another tool pushed) is named
+    /// in the preview and replaced with `--force-with-lease` over exactly that
+    /// tip, once its fingerprint is approved.
     Deliver(FeatureDeliverArgs),
     /// Push a feature so another machine can pull it: every promoted repo's
     /// branch, then the feature's snapshot on `refs/ivar/features/<feature>`

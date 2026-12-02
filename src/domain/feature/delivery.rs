@@ -162,6 +162,13 @@ pub struct DeliveryRepo {
     /// The remote default branch tip commit SHA observed during preview, if available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_default_tip: Option<String>,
+    /// The remote branch tip the push will replace, observed during preview in
+    /// push mode when that tip is not an ancestor of the local branch (a
+    /// rebased branch, or a commit another tool pushed). Apply pushes with a
+    /// lease on exactly this tip, so approving the fingerprint approves the
+    /// force-push.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces_remote_tip: Option<String>,
     /// The supplied pull request title, if any.
     #[serde(default)]
     pub pr_title: Option<String>,
