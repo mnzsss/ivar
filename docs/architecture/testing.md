@@ -143,7 +143,7 @@ exceptions:
   used by session startup. It crossed the trigger when that sweep replaced the
   copies callers previously carried.
 - `git/exec.rs` — the single home for all mutations performed through the Git
-  executable, plus six pure local reads kept here rather than in `read.rs`
+  executable, plus six pure local reads kept here rather than in `read/`
   (named in the git/ module map above).
 - `infra/proc/mod.rs` — the subprocess boundary's shared reasoning and its two
   stateless calls, `capture` and `inherit`; the one stateful, resumable call
