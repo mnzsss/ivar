@@ -244,9 +244,14 @@ impl FeatureRefs for System {
     }
 }
 
-/// `git --git-dir <hall>/.git`, with the module's fail-fast environment.
+/// `git --git-dir <hall>/.git`, with the module's fail-fast environment and
+/// no line-ending conversion, so a snapshot holds and restores the bytes as
+/// written whatever the hall's `core.autocrlf`.
 fn in_hall(hall: &Utf8Path) -> proc::Command {
-    git().arg("--git-dir").arg(hall.join(".git").as_str())
+    git()
+        .args(["-c", "core.autocrlf=false", "-c", "core.safecrlf=false"])
+        .arg("--git-dir")
+        .arg(hall.join(".git").as_str())
 }
 
 /// The tree of the `paths` of `source` that exist, written through a

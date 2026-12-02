@@ -323,3 +323,29 @@ fn a_long_feature_name_makes_a_valid_snapshot_ref_that_round_trips() {
         Some(sha)
     );
 }
+
+#[test]
+fn a_crlf_file_round_trips_byte_exact_when_the_hall_converts_line_endings() {
+    let f = fixture();
+    sh(&f.hall, &["config", "core.autocrlf", "true"]);
+    let crlf = b"line one\r\nline two\r\n";
+    std::fs::write(f.source.join("plan.md"), crlf).unwrap();
+    let sha = snapshot(&f, None);
+
+    let blob = std::process::Command::new("git")
+        .args(["cat-file", "blob", &format!("{sha}:plan.md")])
+        .current_dir(&f.hall)
+        .output()
+        .unwrap()
+        .stdout;
+    assert_eq!(blob, crlf, "the snapshot holds the bytes as written");
+    let dest = f.dir.join("restored");
+    System.restore_snapshot(&f.hall, &sha, &dest).unwrap();
+
+    assert_eq!(std::fs::read(dest.join("plan.md")).unwrap(), crlf);
+    assert!(
+        System
+            .snapshot_tree_matches(&f.hall, &f.source, PORTABLE, &sha)
+            .unwrap()
+    );
+}
