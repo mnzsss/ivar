@@ -228,3 +228,24 @@ fn applying_cleanup_after_a_forge_merge_emits_merged_then_cleaned() {
         .collect();
     assert_eq!(sources, vec!["delivery.merged", "delivery.cleaned"]);
 }
+
+#[test]
+fn fetching_a_commit_id_that_is_not_hex_is_refused() {
+    let fixture = forge_merged_over_the_local_head();
+    assert!(matches!(
+        git::System.fetch_commit(&fixture.bare, "--upload-pack=x"),
+        Err(git::Error::Refused { .. })
+    ));
+}
+
+#[test]
+fn a_genuine_non_ancestor_is_false_not_refused() {
+    let fixture = forge_merged_over_the_local_head();
+    git::System
+        .fetch_commit(&fixture.bare, &fixture.merge)
+        .unwrap();
+    assert!(matches!(
+        git::System.is_ancestor(&fixture.bare, &fixture.merge, "checkout"),
+        Ok(false)
+    ));
+}

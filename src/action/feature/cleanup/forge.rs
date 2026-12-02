@@ -114,7 +114,17 @@ pub(super) fn ask_forge(
 ) -> (ForgeDelivery, Option<PullRequest>) {
     match pull_requests::list_pull_requests(bare, branch, "all") {
         Ok(prs) => {
-            let delivers = |head_oid: &str| head_contains(git, bare, feature_head, head_oid);
+            // One answer per head: the verdict and the merged-PR lookup both
+            // ask, and a failed fetch must not be retried over the network.
+            let memo = std::cell::RefCell::new(std::collections::HashMap::<String, bool>::new());
+            let delivers = |head_oid: &str| {
+                if let Some(known) = memo.borrow().get(head_oid) {
+                    return *known;
+                }
+                let answer = head_contains(git, bare, feature_head, head_oid);
+                memo.borrow_mut().insert(head_oid.to_owned(), answer);
+                answer
+            };
             (
                 read_forge_answer(&prs, &delivers),
                 merged_pull_request(&prs, &delivers).cloned(),
@@ -132,6 +142,10 @@ pub(super) fn ask_forge(
 /// Whether the merged head `head_oid` contains `feature_head`: the forge may
 /// have added commits (an "Update branch" merge) on top of the local head. A
 /// head missing from `bare` is fetched once; any failure answers `false`.
+///
+/// Side effect: the fetch writes objects (never refs) into `bare` and touches
+/// the network, even on a read-only preview. `is_ancestor` reports a missing
+/// revision as `Refused` and a genuine non-ancestor as `Ok(false)`.
 fn head_contains(git: &impl Git, bare: &Utf8Path, feature_head: &str, head_oid: &str) -> bool {
     if head_oid == feature_head {
         return true;
