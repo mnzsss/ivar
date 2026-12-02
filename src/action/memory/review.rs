@@ -456,7 +456,17 @@ pub fn confirm_in(
     for (index, body) in bodies.iter().enumerate() {
         let part = u32::try_from(index).unwrap_or(u32::MAX);
         record_memory_event_part(layout, &scope, SourceEvent::MemoryReviewed, body, part)
-            .map_err(|reason| Failure::failed("memory.review_not_recorded", reason))?;
+            .map_err(|reason| {
+                let reason = if index == 0 {
+                    reason
+                } else {
+                    format!(
+                        "{reason}; only {index} of {} parts were recorded, so the review is incomplete and not accepted",
+                        bodies.len()
+                    )
+                };
+                Failure::failed("memory.review_not_recorded", reason)
+            })?;
     }
     review_in(layout, name)
 }
@@ -839,13 +849,17 @@ fn last_record(rows: &[FeatureObservation], name: &FeatureName) -> Option<Review
     };
     let row =
         latest(SourceEvent::MemoryReviewed).or_else(|| latest(SourceEvent::MemoryReviewSkipped))?;
-    let Ok(body) = serde_json::from_str::<Value>(&row.body) else {
-        // An old record cut by the sanitize limit, or a part cut the same way.
-        let body = cut_body_heads(&row.body);
-        return Some(record_from(row, &[body], true));
+    let cut = serde_json::from_str::<Value>(&row.body).is_err();
+    let body = if cut {
+        // A part cut by the sanitize limit (or an old record cut the same way):
+        // keep the heads and, when it survived the cut, the id of its record, so
+        // the readable sibling parts are still joined.
+        cut_body_heads(&row.body)
+    } else {
+        serde_json::from_str::<Value>(&row.body).unwrap_or(Value::Null)
     };
     let Some(review_id) = body.get("review_id").and_then(Value::as_str) else {
-        return Some(record_from(row, &[body], false));
+        return Some(record_from(row, &[body], cut));
     };
     let parts = body.get("parts").and_then(Value::as_u64).unwrap_or(1);
     let mut found: BTreeMap<u64, (&FeatureObservation, Value)> = BTreeMap::new();
@@ -862,11 +876,18 @@ fn last_record(rows: &[FeatureObservation], name: &FeatureName) -> Option<Review
         let number = part_body.get("part").and_then(Value::as_u64).unwrap_or(1);
         found.entry(number).or_insert((part_row, part_body));
     }
-    let complete = u64::try_from(found.len()).is_ok_and(|count| count >= parts)
+    let complete = !cut
+        && u64::try_from(found.len()).is_ok_and(|count| count >= parts)
         && (1..=parts).all(|number| found.contains_key(&number));
     let first = found.values().next().map_or(row, |(first, _)| first);
     let bodies: Vec<Value> = found.into_values().map(|(_, body)| body).collect();
-    Some(record_from(first, &bodies, !complete).with_event(row))
+    let mut record = record_from(first, &bodies, !complete).with_event(row);
+    if !complete {
+        // A record with a part missing was not fully recorded: no heads, so the
+        // delivery gate does not accept it.
+        record.heads.clear();
+    }
+    Some(record)
 }
 
 impl ReviewRecord {
@@ -913,14 +934,37 @@ fn record_from(row: &FeatureObservation, bodies: &[Value], incomplete: bool) -> 
 /// sorted, so `heads` follows only the short `gaps` list and survives the cut.
 fn cut_body_heads(raw: &str) -> Value {
     const KEY: &str = "\"heads\":";
-    let Some(start) = raw.find(KEY).map(|at| at + KEY.len()) else {
-        return Value::Null;
-    };
-    let object = &raw[start..];
-    object
-        .find('}')
-        .and_then(|end| serde_json::from_str::<Value>(&object[..=end]).ok())
-        .map_or(Value::Null, |heads| json!({ "heads": heads }))
+    let mut body = serde_json::Map::new();
+    if let Some(start) = raw.find(KEY).map(|at| at + KEY.len()) {
+        let object = &raw[start..];
+        if let Some(heads) = object
+            .find('}')
+            .and_then(|end| serde_json::from_str::<Value>(&object[..=end]).ok())
+        {
+            body.insert("heads".to_owned(), heads);
+        }
+    }
+    const ID: &str = "\"review_id\":\"";
+    if let Some(start) = raw.find(ID).map(|at| at + ID.len())
+        && let Some(len) = raw[start..].find('"')
+    {
+        body.insert("review_id".to_owned(), json!(&raw[start..start + len]));
+    }
+    const PARTS: &str = "\"parts\":";
+    if let Some(start) = raw.find(PARTS).map(|at| at + PARTS.len()) {
+        let digits: String = raw[start..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        if let Ok(parts) = digits.parse::<u64>() {
+            body.insert("parts".to_owned(), json!(parts));
+        }
+    }
+    if body.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(body)
+    }
 }
 
 fn field<T: serde::de::DeserializeOwned + Default>(body: &Value, key: &str) -> T {

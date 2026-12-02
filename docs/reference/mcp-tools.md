@@ -148,7 +148,8 @@ diff or the anchors cannot be read, the read still answers with a warning, but t
 confirmation is refused with `memory.review_unreadable`. `memory.reviewed` records the
 heads, the verdicts, `not_required`, the written and stale page paths and the gap kinds,
 and `last` returns them. A large confirmation is recorded in several parts that `last`
-joins; if a part is missing, `last.incomplete` is `true` and `warnings` says so. `ivar memory review <feature>` prints the same report, read-only;
+joins; if a part is missing, `last.incomplete` is `true` and `warnings` says so.
+`ivar memory review <feature>` prints the same report, read-only;
 with `--confirm` (and `--stale <path>=<verdict>`, `--not-required <reason>`) it confirms with
 the same checks, for a client with no MCP bound to the feature.
 
