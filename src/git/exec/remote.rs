@@ -89,6 +89,30 @@ pub(crate) fn fetch(git_dir: &Utf8Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// `git --git-dir <git_dir> fetch --quiet -- origin <oid>` — brings one commit
+/// (and its history) into the object store without moving any ref.
+///
+/// Touches the network and writes objects, so callers on read-only paths
+/// should know it is not free of side effects. `oid` must be hex; anything
+/// else is refused before git runs, and `--` keeps it from reading as an option.
+pub(crate) fn fetch_commit(git_dir: &Utf8Path, oid: &str) -> Result<(), Error> {
+    if oid.is_empty() || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::Refused {
+            command: format!("git -C {git_dir} fetch origin {oid}"),
+            detail: "not a hexadecimal commit id".to_owned(),
+        });
+    }
+    run(&git()
+        .arg("--git-dir")
+        .arg(git_dir.as_str())
+        .arg("fetch")
+        .arg("--quiet")
+        .arg("--")
+        .arg("origin")
+        .arg(oid))?;
+    Ok(())
+}
+
 /// `git --git-dir <git_dir> ls-remote <remote> refs/heads/<branch>` — the
 /// commit `remote` holds `branch` at, or `None` when it does not have it.
 ///

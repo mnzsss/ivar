@@ -63,6 +63,22 @@ macro_rules! git_remote_methods {
         /// Returns [`Error`] if the remote cannot be reached or the fetch fails.
         fn fetch(&self, git_dir: &Utf8Path) -> Result<(), Error>;
 
+        /// Fetch the single commit `oid` from `origin` into `git_dir`'s object
+        /// store, moving no ref. For a commit the forge created (a merge from
+        /// "Update branch") that no local fetch has seen.
+        ///
+        /// The default refuses, for implementations that never reach a remote.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`Error`] if the remote cannot be reached or does not serve `oid`.
+        fn fetch_commit(&self, git_dir: &Utf8Path, oid: &str) -> Result<(), Error> {
+            Err(Error::Refused {
+                command: format!("git --git-dir {git_dir} fetch origin {oid}"),
+                detail: "fetching a single commit is not supported".to_owned(),
+            })
+        }
+
         /// Fetch `branch` from the remote into the worktree at `path` — the fetch
         /// half of a default-branch refresh (`repo pull`).
         ///
@@ -234,6 +250,10 @@ macro_rules! system_remote_methods {
 
         fn fetch(&self, git_dir: &Utf8Path) -> Result<(), Error> {
             exec::fetch(git_dir)
+        }
+
+        fn fetch_commit(&self, git_dir: &Utf8Path, oid: &str) -> Result<(), Error> {
+            exec::fetch_commit(git_dir, oid)
         }
 
         fn fetch_branch(&self, worktree: &Utf8Path, branch: &str) -> Result<(), Error> {
