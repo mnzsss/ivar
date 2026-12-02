@@ -52,7 +52,7 @@ pub(crate) fn origin(root: &Utf8Path, name: &str, files: &[(&str, String)]) -> U
     path
 }
 
-/// A synced hall declaring claude-code, omp and opencode, with `web` (promotion), `app`
+/// A synced hall declaring claude-code, omp, opencode and codex, with `web` (promotion), `app`
 /// (nested file, Bash) and `backend` (deep file), all on `main`.
 pub(crate) fn live_hall() -> (tempfile::TempDir, Utf8PathBuf) {
     let (guard, root) = hall_root();
@@ -100,7 +100,7 @@ pub(crate) fn live_hall() -> (tempfile::TempDir, Utf8PathBuf) {
     std::fs::write(
         root.join("ivar.json"),
         format!(
-            r#"{{"name":"acme","providers":{{"available":["claude-code","omp","opencode"],"default":"claude-code"}},"repos":[{repos}],"version":1}}"#
+            r#"{{"name":"acme","providers":{{"available":["claude-code","omp","opencode","codex"],"default":"claude-code"}},"repos":[{repos}],"version":1}}"#
         ),
     )
     .unwrap();

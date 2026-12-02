@@ -41,7 +41,7 @@ pub(super) struct Attempt {
 /// subcommand at all (measured against omp/18.1.10), so there is nothing to
 /// delegate to. `opencode` does only where its own dynamic client
 /// registration is refused — its login command works everywhere else, and a
-/// working path is not worth replacing. `claude-code` never does.
+/// working path is not worth replacing. `claude-code` and `codex` never do.
 fn provider_is_internal_flow(provider: Provider, server: &McpServerDef) -> bool {
     let Some(url) = server.url.as_deref() else {
         return false;
@@ -49,7 +49,9 @@ fn provider_is_internal_flow(provider: Provider, server: &McpServerDef) -> bool 
     match provider {
         Provider::Omp => true,
         Provider::OpenCode => host_of(url).is_some_and(figma::needs_preregistration),
-        Provider::ClaudeCode | Provider::T3 => false,
+        // `codex mcp login` runs the OAuth flow itself, with dynamic client
+        // registration.
+        Provider::ClaudeCode | Provider::T3 | Provider::Codex => false,
     }
 }
 

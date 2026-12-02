@@ -32,6 +32,9 @@ mod data_safety;
 #[path = "personas/guard.rs"]
 mod guard;
 
+#[path = "personas/codex.rs"]
+mod codex;
+
 #[path = "personas/promote.rs"]
 mod promote;
 

@@ -2,6 +2,7 @@
 
 pub mod capture;
 pub mod claude_code;
+pub mod codex;
 pub mod omp;
 pub mod opencode;
 pub(crate) mod search;
@@ -62,6 +63,7 @@ pub fn launch_contract(provider: Provider) -> LaunchContract {
         Provider::ClaudeCode => claude_code::launch::contract(),
         Provider::OpenCode => opencode::launch::contract(),
         Provider::Omp => omp::launch::contract(),
+        Provider::Codex => codex::launch::contract(),
         Provider::T3 => t3::launch::contract(),
     }
 }
@@ -100,6 +102,7 @@ pub fn start_command(
         Provider::ClaudeCode => Ok(claude_code::launch::start_command(resume, mcp_allowlist)),
         Provider::OpenCode => Ok(opencode::launch::start_command(resume)),
         Provider::Omp => Ok(omp::launch::start_command(resume)),
+        Provider::Codex => Ok(codex::launch::start_command(resume)),
         Provider::T3 => Err(Failure::blocked(
             "harness.host_launched",
             "`t3` sessions are opened in T3 Code, not launched by ivar",
@@ -130,6 +133,7 @@ pub fn initial_prompt_args(
         Provider::ClaudeCode => claude_code::launch::prompt_args(prompt),
         Provider::OpenCode => opencode::launch::prompt_args(prompt),
         Provider::Omp => omp::launch::prompt_args(prompt),
+        Provider::Codex => codex::launch::prompt_args(prompt),
         Provider::T3 => Vec::new(),
     })
 }
@@ -175,6 +179,7 @@ pub fn mcp_root_key(provider: Provider) -> &'static str {
         Provider::ClaudeCode | Provider::T3 => claude_code::mcp::ROOT_KEY,
         Provider::OpenCode => opencode::mcp::ROOT_KEY,
         Provider::Omp => omp::mcp::ROOT_KEY,
+        Provider::Codex => codex::mcp::ROOT_KEY,
     }
 }
 
@@ -184,7 +189,7 @@ pub fn mcp_root_key(provider: Provider) -> &'static str {
 pub fn legacy_mcp_config(provider: Provider) -> Option<&'static str> {
     match provider {
         Provider::Omp => Some(omp::mcp::LEGACY_ROOT_CONFIG),
-        Provider::ClaudeCode | Provider::OpenCode | Provider::T3 => None,
+        Provider::ClaudeCode | Provider::OpenCode | Provider::Codex | Provider::T3 => None,
     }
 }
 
@@ -206,6 +211,7 @@ pub fn mcp_server_doc(
         }
         Provider::OpenCode => opencode::mcp::server_doc(name, server, transport),
         Provider::Omp => omp::mcp::server_doc(name, server, transport),
+        Provider::Codex => codex::mcp::server_doc(name, server, transport),
     }
 }
 
@@ -216,6 +222,7 @@ pub fn managed_artifacts(provider: Provider) -> Vec<ManagedArtifact> {
         Provider::ClaudeCode | Provider::T3 => claude_code::hook::managed_artifacts(),
         Provider::OpenCode => opencode::hook::managed_artifacts(),
         Provider::Omp => omp::managed_artifacts(),
+        Provider::Codex => codex::hook::managed_artifacts(),
     }
 }
 
@@ -241,6 +248,13 @@ pub fn session_projections(provider: Provider) -> Vec<SessionProjection> {
     match provider {
         Provider::ClaudeCode | Provider::OpenCode | Provider::T3 => {}
         Provider::Omp => projections.extend(omp::session::extra_projections()),
+        // Codex reads custom prompts from `$CODEX_HOME/prompts`, never from the
+        // project, so the catalog is projected under the name Codex gives it.
+        Provider::Codex => {
+            if let Some(commands) = projections.first_mut() {
+                commands.config_relative_dest = Utf8PathBuf::from("prompts");
+            }
+        }
     }
     projections
 }
@@ -270,6 +284,7 @@ pub fn parse_tool_request(
         Provider::ClaudeCode | Provider::T3 => claude_code::guard::parse_tool_request(stdin_json),
         Provider::OpenCode => opencode::guard::parse_tool_request(stdin_json),
         Provider::Omp => omp::guard::parse_tool_request(stdin_json),
+        Provider::Codex => codex::guard::parse_tool_request(stdin_json),
     }
 }
 
@@ -287,6 +302,7 @@ pub fn render_decision(
         }
         Provider::OpenCode => opencode::guard::render_decision(decision, context),
         Provider::Omp => omp::guard::render_decision(decision, context),
+        Provider::Codex => codex::guard::render_decision(decision, context),
     }
 }
 
@@ -296,6 +312,7 @@ pub fn render_decision(
 pub fn render_context(provider: Provider, context: Option<&str>) -> GuardOutcome {
     match provider {
         Provider::ClaudeCode | Provider::T3 => claude_code::guard::render_context(context),
+        Provider::Codex => codex::guard::render_context(context),
         Provider::OpenCode | Provider::Omp => GuardOutcome {
             body: context.unwrap_or_default().to_owned(),
             exit_zero: true,
@@ -349,6 +366,7 @@ pub fn install_credentials(
         Provider::ClaudeCode | Provider::T3 => Ok(false),
         Provider::OpenCode => opencode::auth::install_credentials(name, credential).map(|()| true),
         Provider::Omp => omp::auth::install_credentials(name, credential).map(|()| true),
+        Provider::Codex => Ok(false),
     }
 }
 
@@ -378,6 +396,9 @@ pub fn credential_state(provider: Provider, name: &str, server_url: &str) -> Cre
                 CredentialState::Missing
             }
         }
+        // Codex's tokens live in its own keyring or `.credentials.json`, in a
+        // layout ivar neither writes nor measured; `live_states` is the probe.
+        Provider::Codex => CredentialState::Unknown,
     }
 }
 
@@ -419,6 +440,21 @@ pub fn live_states(
             };
             Some(Ok(opencode::live::parse_mcp_list(&output.stdout)))
         }
+        Provider::Codex => {
+            let cmd = Command::new("codex")
+                .args(["mcp", "list", "--json"])
+                .cwd(cwd);
+            let output = match crate::infra::proc::capture(&cmd) {
+                Ok(out) => out,
+                Err(e) => {
+                    return Some(Err(Failure::failed(
+                        "provider.codex_mcp_list_failed",
+                        format!("could not run `codex mcp list --json`: {e}"),
+                    )));
+                }
+            };
+            Some(Ok(codex::live::parse_mcp_list(&output.stdout)))
+        }
     }
 }
 
@@ -437,6 +473,7 @@ pub fn login_subcommand(provider: Provider) -> Option<[&'static str; 2]> {
         Provider::ClaudeCode | Provider::T3 => Some(claude_code::auth::LOGIN_SUBCOMMAND),
         Provider::OpenCode => Some(opencode::auth::LOGIN_SUBCOMMAND),
         Provider::Omp => None,
+        Provider::Codex => Some(codex::auth::LOGIN_SUBCOMMAND),
     }
 }
 
@@ -450,6 +487,7 @@ pub fn verify_authenticated(provider: Provider, name: &str) -> Result<(), Failur
         Provider::ClaudeCode | Provider::T3 => Ok(()),
         Provider::OpenCode => opencode::auth::verify_authenticated(name),
         Provider::Omp => omp::auth::verify_authenticated(name),
+        Provider::Codex => Ok(()),
     }
 }
 

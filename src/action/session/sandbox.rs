@@ -288,6 +288,15 @@ fn provider_runtime_roots(provider: Provider) -> Vec<Utf8PathBuf> {
                 dirs.push(home.join(".claude.json"));
             }
         }
+        Provider::Codex => {
+            // Codex keeps its sessions, auth and config under `$CODEX_HOME`,
+            // `~/.codex` by default.
+            if let Ok(codex_home) = std::env::var("CODEX_HOME") {
+                dirs.push(Utf8PathBuf::from(codex_home));
+            } else if let Some(home) = &home {
+                dirs.push(home.join(".codex"));
+            }
+        }
         Provider::Omp => {
             if let Some(home) = &home {
                 dirs.push(home.join(".omp"));

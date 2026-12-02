@@ -266,12 +266,14 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
 
     let launch_command = detached.then(|| match provider {
         Provider::T3 => format!("{} app {view_dir}", providers::t3::host::program()),
-        Provider::ClaudeCode | Provider::OpenCode | Provider::Omp => launch_command(
-            &session_id,
-            input.resume,
-            input.prompt.as_deref(),
-            providers::launch_contract(provider).binary,
-        ),
+        Provider::ClaudeCode | Provider::OpenCode | Provider::Omp | Provider::Codex => {
+            launch_command(
+                &session_id,
+                input.resume,
+                input.prompt.as_deref(),
+                providers::launch_contract(provider).binary,
+            )
+        }
     });
 
     let memory_notice = (detached && feature.is_none()).then_some(UNBOUND_MEMORY_NOTICE);

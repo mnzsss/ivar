@@ -351,15 +351,15 @@ fn documented_provider_set_equals_selectable_providers() {
     let content = std::fs::read_to_string(&arch_path).unwrap();
 
     assert!(
-        content.contains("`claude-code`, `opencode`, `omp`, or `t3`"),
+        content.contains("`claude-code`, `opencode`, `omp`, `codex`, or `t3`"),
         "environment-contract.md must document every selectable provider in IVAR_PROVIDER description"
     );
 
     let selectable = ivar::domain::provider::Provider::SELECTABLE;
     assert_eq!(
         selectable.len(),
-        4,
-        "Provider::SELECTABLE must contain exactly 4 providers"
+        5,
+        "Provider::SELECTABLE must contain exactly 5 providers"
     );
     for provider in selectable {
         assert!(
@@ -372,7 +372,7 @@ fn documented_provider_set_equals_selectable_providers() {
     let config_owning = ivar::domain::provider::Provider::ALL;
     assert_eq!(
         config_owning.len(),
-        3,
+        4,
         "Provider::ALL is the config-owning set; a hosted provider must not join it"
     );
 }

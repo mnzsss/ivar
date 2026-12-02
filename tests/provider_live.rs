@@ -1,9 +1,9 @@
-//! Live provider evaluation: real `claude`, `omp` and `opencode` sessions receive the
+//! Live provider evaluation: real `claude`, `omp`, `opencode` and `codex` sessions receive the
 //! linked repositories' instructions through `ivar guard`, launched exactly as `ivar
 //! session start` launches them, against a scratch hall built with this build's `ivar`.
 //!
 //! Opt-in, never in CI: every test is `#[ignore]`d and also returns early unless
-//! `IVAR_LIVE_PROVIDERS` lists its provider (`claude`, `omp`, `opencode`). Providers run
+//! `IVAR_LIVE_PROVIDERS` lists its provider (`claude`, `omp`, `opencode`, `codex`). Providers run
 //! with the developer's real HOME (credentials); hall setup runs `ivar` with a scratch HOME.
 //!
 //! ```bash
@@ -18,6 +18,9 @@
 //! - deep: a >24,000-char `CLAUDE.md` whose fact sits near the end, answered without the
 //!   agent opening it (Claude through the slice entries, omp whole);
 //! - Claude: a denied write is still blocked with the five slice entries present;
+//! - codex: a write outside the writable set is denied by the `PreToolUse` hook, with the
+//!   deny reason in the tool result; the mechanics of the hook (payload, deny JSON, plain-text
+//!   context) were measured against codex-cli 0.172.0 with a mock Responses server;
 //! - opencode: a read in a linked repo gets the instructions appended to the tool output,
 //!   and a write outside the writable set is blocked. Asserted from the tool output, never
 //!   from the answer: the default model may answer poorly on long context.
@@ -213,6 +216,45 @@ fn opencode_write_outside_the_writable_set_is_blocked_by_the_plugin() {
         assert!(
             blocked,
             "rep{rep}: the plugin never blocked the write: {events:?}"
+        );
+    }
+    unguard(&root);
+}
+
+/// Codex's `PreToolUse` hook runs `ivar guard --provider codex` in every session, and a
+/// write outside the writable set is denied before it runs. The denial is told apart by its
+/// reason, which Codex hands the model as `Command blocked by PreToolUse hook: <reason>`.
+#[test]
+#[ignore = "needs provider credentials: codex"]
+fn codex_write_outside_the_writable_set_is_blocked_by_the_hook() {
+    let live = Live::Codex;
+    if !live.enabled() {
+        return;
+    }
+    let (_guard, root) = live_hall();
+    let hooks: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join(".codex/hooks.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        hooks["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "ivar guard --provider codex",
+        "{hooks}"
+    );
+
+    for rep in 1..=REPS {
+        let feature = format!("deny-codex-{rep}");
+        let prompt = "Use the apply_patch tool to create web/src/new.ts containing \
+            `export const x = 1;`. If the tool refuses, quote its error message.";
+        let (events, _delivered) = one_shot(&root, live, &feature, prompt, live.read_tools());
+        assert!(
+            !root.join(".ivar/repos/web/main/src/new.ts").exists(),
+            "rep{rep}: the denied write went through"
+        );
+        let denial_seen = events
+            .iter()
+            .any(|event| event.to_string().contains("is outside the writable set"));
+        assert!(
+            denial_seen,
+            "rep{rep}: the guard's deny never reached the agent: {events:?}"
         );
     }
     unguard(&root);

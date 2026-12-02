@@ -20,6 +20,11 @@ fn payloads(provider: Provider, root: &Utf8Path, page: &str) -> (Value, Value, V
             json!({"tool_name": "Read", "tool_input": {"file_path": page}, "cwd": root.as_str(), "session_id": "n1"}),
             json!({"tool_name": "Grep", "tool_input": {"pattern": "teardown", "path": dir.as_str()}, "cwd": root.as_str(), "session_id": "n1"}),
         ),
+        Provider::Codex => (
+            json!({"hook_event_name": "PreToolUse", "tool_name": "mcp__acme-ivar__memory_query", "tool_input": {"query": "teardown"}, "cwd": root.as_str(), "session_id": "n1"}),
+            json!({"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "tool_input": {"command": format!("*** Begin Patch\n*** Update File: {page}\n@@\n-a\n+b\n*** End Patch\n")}, "cwd": root.as_str(), "session_id": "n1"}),
+            json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "grep teardown docs/memory"}, "cwd": root.as_str(), "session_id": "n1"}),
+        ),
         Provider::OpenCode | Provider::Omp => (
             json!({"tool": "acme-ivar_memory_query", "args": {"query": "teardown"}, "cwd": root.as_str()}),
             json!({"tool": "read", "args": {"filePath": page}, "cwd": root.as_str()}),

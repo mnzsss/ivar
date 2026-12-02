@@ -53,6 +53,13 @@ pub const fn provider_support(provider: Provider) -> ProviderSupport {
             mcp_client_name: "omp-coding-agent",
             ..FULL
         },
+        // Codex's hooks (measured against codex-cli 0.172.0) cover session
+        // start and end, prompts and tool calls, so it supports all of FULL;
+        // it identifies itself to MCP servers as `codex-mcp-client`.
+        Provider::Codex => ProviderSupport {
+            mcp_client_name: "codex-mcp-client",
+            ..FULL
+        },
         Provider::OpenCode => ProviderSupport {
             session_ended: Support::NotSupported(
                 "OpenCode has no session-end event; session.idle only ends a turn",

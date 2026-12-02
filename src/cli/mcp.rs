@@ -40,7 +40,8 @@ pub enum McpCommand {
     /// re-exporting. For OMP, runs ivar's internal OAuth flow, installs tokens via
     /// auth-broker, and renders the `auth` block in `.omp/mcp.json` so OMP can
     /// natively refresh credentials. Then hands off to each provider's login path
-    /// (`claude mcp login <name>`, `opencode mcp auth <name>`, or ivar's internal flow),
+    /// (`claude mcp login <name>`, `opencode mcp auth <name>`, `codex mcp login <name>`,
+    /// or ivar's internal flow),
     /// which prints a URL and waits on a browser. After a login that left a
     /// credential in a provider's store (present or refreshable), writes
     /// `"auth": "oauth"` into the server's `ivar.json` entry, so `ivar mcp status`

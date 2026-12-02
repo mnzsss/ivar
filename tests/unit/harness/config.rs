@@ -369,7 +369,7 @@ fn removing_an_exclusively_mcp_file_deletes_it() {
     materialise_mcp(&path, Provider::ClaudeCode, &[], &hall()).unwrap();
 
     assert_eq!(
-        remove_mcp(&path, Provider::ClaudeCode).unwrap(),
+        remove_mcp(&path, Provider::ClaudeCode, &hall()).unwrap(),
         Change::Removed
     );
     assert!(!fs::exists(&path).unwrap());
@@ -391,7 +391,7 @@ fn removing_the_mcp_key_keeps_a_file_with_other_keys() {
     .unwrap();
 
     assert_eq!(
-        remove_mcp(&path, Provider::OpenCode).unwrap(),
+        remove_mcp(&path, Provider::OpenCode, &hall()).unwrap(),
         Change::Removed
     );
 
@@ -412,14 +412,14 @@ fn removing_mcp_when_there_is_nothing_to_remove_is_unchanged() {
 
     let absent = dir.join(".mcp.json");
     assert_eq!(
-        remove_mcp(&absent, Provider::ClaudeCode).unwrap(),
+        remove_mcp(&absent, Provider::ClaudeCode, &hall()).unwrap(),
         Change::Unchanged
     );
 
     let without_mcp = dir.join("opencode.json");
     fs::write_text(&without_mcp, "{\"model\": \"x\"}").unwrap();
     assert_eq!(
-        remove_mcp(&without_mcp, Provider::OpenCode).unwrap(),
+        remove_mcp(&without_mcp, Provider::OpenCode, &hall()).unwrap(),
         Change::Unchanged
     );
     assert_eq!(

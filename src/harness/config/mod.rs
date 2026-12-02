@@ -51,6 +51,7 @@ use crate::infra::fs;
 use crate::infra::json;
 
 pub(crate) mod artifact;
+mod codex;
 mod doc;
 mod mcp;
 pub(crate) mod session;
@@ -61,6 +62,24 @@ pub mod instructions;
 pub use instructions::{Change, MANAGED_END, MANAGED_START, build_block, materialise, remove};
 pub use mcp::{materialise_mcp, remove_hall_servers, remove_mcp};
 pub use settings::{materialise_settings, materialise_settings_with, remove_settings};
+
+/// Materialise Codex's hooks into `.codex/hooks.json` at `path`.
+///
+/// # Errors
+///
+/// Returns [`Error`] if the file cannot be parsed as a JSON object or written.
+pub fn materialise_codex_hooks(path: &camino::Utf8Path, capture: bool) -> Result<Change, Error> {
+    codex::materialise_hooks(path, capture)
+}
+
+/// Take ivar's hooks out of Codex's `.codex/hooks.json` at `path`.
+///
+/// # Errors
+///
+/// Returns [`Error`] if the file cannot be parsed as JSON or written.
+pub fn remove_codex_hooks(path: &camino::Utf8Path) -> Result<Change, Error> {
+    codex::remove_hooks(path)
+}
 
 /// Everything that can go wrong maintaining an MCP config or managed artifact.
 #[derive(Debug, thiserror::Error)]
@@ -84,6 +103,12 @@ pub enum Error {
         path: camino::Utf8PathBuf,
         #[source]
         source: fs::Error,
+    },
+    /// Codex's `config.toml` cannot be edited without losing the user's content.
+    #[error("could not maintain the Codex config `{path}`: {message}")]
+    CodexConfig {
+        path: camino::Utf8PathBuf,
+        message: String,
     },
     /// An MCP server definition uses an unsupported transport.
     #[error("MCP server `{name}` uses unsupported transport `{transport}`")]
@@ -121,6 +146,16 @@ impl From<Error> for Failure {
                     ),
                 ))
             }
+            Error::CodexConfig { path, message } => Failure::blocked(
+                "harness.codex_config_invalid",
+                format!("`{path}` cannot be updated: {message}"),
+            )
+            .expected("a TOML file Codex can read")
+            .actual(message)
+            .fix(FixAction::safe(
+                "harness.fix_codex_config",
+                format!("Fix `{path}` (or remove it), then run `ivar sync` again."),
+            )),
             Error::InvalidMcpTransport { name, transport } => Failure::blocked(
                 "harness.invalid_mcp_transport",
                 format!("MCP server `{name}` uses unsupported transport `{transport}`"),

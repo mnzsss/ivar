@@ -89,7 +89,12 @@ fn hall_with_all_providers() -> (tempfile::TempDir, Utf8PathBuf) {
     let manifest = Manifest::new(
         HallName::new("acme").unwrap(),
         Providers::new(
-            vec![Provider::ClaudeCode, Provider::OpenCode, Provider::Omp],
+            vec![
+                Provider::ClaudeCode,
+                Provider::OpenCode,
+                Provider::Omp,
+                Provider::Codex,
+            ],
             Provider::ClaudeCode,
         ),
         vec![],

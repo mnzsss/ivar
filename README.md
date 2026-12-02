@@ -4,7 +4,7 @@
   <img src="docs/assets/readme-banner.webp" alt="A pixel longship, the feature, sailing a dotted amber lane over a dithered sea through three lit ports, with a fourth grey port off the lane" width="1200">
 </p>
 
-**Multi-repo worktrees for coding agents.** One feature across repos, as one unit: one branch, one plan, one pull request per repo, inside the Claude Code, OpenCode or OMP session you already use.
+**Multi-repo worktrees for coding agents.** One feature across repos, as one unit: one branch, one plan, one pull request per repo, inside the Claude Code, OpenCode, OMP or Codex session you already use.
 
 ```sh
 curl -fsSL https://ivar.run/install | sh
@@ -22,7 +22,7 @@ All three repos are mounted as real git worktrees on the `avatar-url` branch.
 Repos you haven't promoted are guarded (kernel-enforced on Linux; see
 [Limitations](docs/reference/limitations-sessions.md)).
 
-- **Your harness:** Claude Code, OpenCode or OMP, with MCP servers declared once in `ivar.json` (`ivar mcp add figma`).
+- **Your harness:** Claude Code, OpenCode, OMP or Codex, with MCP servers declared once in `ivar.json` (`ivar mcp add figma`).
 - **Plan first:** `/ivar-plan` stops for your approval after requirements, analysis and plan.
 - **Code graph:** one local SQLite graph of every repo. In a two-repo benchmark, discovery took a median 460k tokens instead of 738k.
 - **On your disk:** single Rust binary, Apache-2.0, no account, macOS and Linux. Pull requests go through `gh`.
@@ -130,7 +130,7 @@ $ mkdir acme && cd acme && git init && claude
 
 Then ask for the work: the agent creates the feature, promotes the repositories
 it may change, plans with `ivar-plan` and stops for your approval, builds with
-`ivar-execute` and delivers with `ivar-deliver`. OpenCode and OMP work the same
+`ivar-execute` and delivers with `ivar-deliver`. OpenCode, OMP and Codex work the same
 way. The [getting-started guide](docs/getting-started.md) walks through both
 paths.
 
@@ -216,7 +216,7 @@ Pages cite code as anchors: `memory_query` lists them, and `graph_explore` names
 
 A session can leave a handoff for the next one: a summary, pending tasks, open decisions
 and changed files. `ivar memory handoff` opens, lists and cancels them from a terminal. On
-Claude Code, T3 and OMP, `ivar memory brief` shows the open handoffs when a session starts.
+Claude Code, T3, OMP and Codex, `ivar memory brief` shows the open handoffs when a session starts.
 Handoffs expire after `memory.handoff_ttl_days` (7 by default).
 
 ## MCP server
@@ -232,8 +232,9 @@ mcp-name: io.github.mnzsss/ivar
 **macOS and Linux.** Windows is not supported because a view dir is built from
 symlinks. WSL is untested.
 
-Supported agent harness providers: **Claude Code**, **OpenCode**, and **OMP** (Oh My Pi).
+Supported agent harness providers: **Claude Code**, **OpenCode**, **OMP** (Oh My Pi) and **Codex**.
 The `t3` provider opens a session in T3 Code and runs Claude Code there, so it requires `claude-code`.
+Codex loads a project's `.codex/` only from a git repository you have trusted, so make the hall a git repo and trust it the first time `codex` asks. Codex has no project-level slash commands: `ivar sync` writes the `ivar-*` prompts to `.codex/prompts`, and Codex reads prompts from `$CODEX_HOME/prompts` only, so link or copy them there to use them.
 
 ## Documentation
 

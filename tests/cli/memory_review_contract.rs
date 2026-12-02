@@ -18,6 +18,10 @@ fn payloads(provider: Provider, page: &str) -> (Value, Value) {
             json!({"hook_event_name": "PostToolUse", "session_id": "native-1", "tool_name": "mcp__acme-ivar__memory_query", "tool_input": {"query": "locks"}, "tool_response": {}}),
             json!({"hook_event_name": "PostToolUse", "session_id": "native-1", "tool_name": "Write", "tool_input": {"file_path": page, "content": "# Locks\n"}, "tool_response": {}}),
         ),
+        Provider::Codex => (
+            json!({"hook_event_name": "PostToolUse", "session_id": "native-1", "tool_name": "mcp__acme-ivar__memory_query", "tool_input": {"query": "locks"}, "tool_response": {}}),
+            json!({"hook_event_name": "PostToolUse", "session_id": "native-1", "tool_name": "apply_patch", "tool_input": {"command": format!("*** Begin Patch\n*** Add File: {page}\n+# Locks\n*** End Patch\n")}, "tool_response": {}}),
+        ),
         Provider::OpenCode => (
             json!({"event": "tool", "session": "native-1", "tool": "acme-ivar_memory_query", "args": {"query": "locks"}, "failed": false, "result": ""}),
             json!({"event": "tool", "session": "native-1", "tool": "write", "args": {"filePath": page, "content": "# Locks\n"}, "failed": false, "result": ""}),

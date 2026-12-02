@@ -120,6 +120,7 @@ notify = { version = "8.2", default-features = false, features = ["macos_fsevent
 #        <(cargo tree -e normal,dev --prefix none -f '{p} [{f}]' | sort -u) | grep '^<'
 regex = "1"
 regex-automata = { version = "0.4", features = ["dfa-search"] }
+toml_edit = "0.25"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4"

@@ -154,7 +154,7 @@ pub(crate) fn sync_mcp(
     let result = if manifest.providers().available().contains(&provider) {
         config::materialise_mcp(&path, provider, manifest.mcp_servers(), manifest.name())
     } else {
-        config::remove_mcp(&path, provider)
+        config::remove_mcp(&path, provider, manifest.name())
     };
 
     match result {
@@ -182,7 +182,12 @@ pub(crate) fn sync_settings(
     entries: &mut Vec<Entry>,
     warnings: &mut Vec<Warning>,
 ) {
-    // Only Claude Code has a settings file today.
+    // Claude Code's `settings.json` and Codex's `hooks.json` are the only
+    // per-provider hook files; the others ship their hooks as artifacts.
+    if provider == Provider::Codex {
+        sync_codex_hooks(layout, manifest, entries, warnings);
+        return;
+    }
     if provider != Provider::ClaudeCode {
         return;
     }
@@ -198,6 +203,29 @@ pub(crate) fn sync_settings(
         config::remove_settings(&path, hall)
     };
 
+    match result {
+        Ok(change) => entries.push(Entry::new(provider.id(), label, change.into())),
+        Err(error) => record_failure(entries, warnings, provider.id(), &label, error.into()),
+    }
+}
+
+/// Materialise or remove Codex's hooks (`.codex/hooks.json`): the guard on
+/// every `PreToolUse`, the memory brief and, with capture, the capture hooks.
+/// Only ivar's own handlers are touched; the user's survive either way.
+fn sync_codex_hooks(
+    layout: &Layout,
+    manifest: &Manifest,
+    entries: &mut Vec<Entry>,
+    warnings: &mut Vec<Warning>,
+) {
+    let provider = Provider::Codex;
+    let path = layout.root().join(Provider::CODEX_HOOKS);
+    let label = format!("{} hooks.json", provider.config_dir());
+    let result = if manifest.providers().available().contains(&provider) {
+        config::materialise_codex_hooks(&path, manifest.memory_capture())
+    } else {
+        config::remove_codex_hooks(&path)
+    };
     match result {
         Ok(change) => entries.push(Entry::new(provider.id(), label, change.into())),
         Err(error) => record_failure(entries, warnings, provider.id(), &label, error.into()),

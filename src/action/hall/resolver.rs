@@ -200,7 +200,7 @@ const fn tool_of(provider: Provider) -> Option<Tool> {
     match provider {
         Provider::ClaudeCode | Provider::T3 => Some(Tool::Claude),
         Provider::OpenCode => Some(Tool::Opencode),
-        Provider::Omp => None,
+        Provider::Omp | Provider::Codex => None,
     }
 }
 
