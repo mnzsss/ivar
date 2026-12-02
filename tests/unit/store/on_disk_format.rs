@@ -15,6 +15,7 @@ use crate::domain::feature::{CLEANUP_RECORD_SCHEMA_VERSION, Feature, RUN_CURRENT
 use crate::domain::name::{BranchName, FeatureName};
 use crate::domain::provider::Provider;
 use crate::domain::session::SessionState;
+use crate::store::feature::remote::RemoteRecord;
 use crate::store::{feature, manifest, session};
 
 const DOC: &str = include_str!("../../../docs/reference/on-disk-format.md");
@@ -95,6 +96,10 @@ fn current_versions_table_matches_the_code() {
             ".ivar/features/<feature>/execution/run.json",
             RUN_CURRENT_VERSION,
         ),
+        (
+            ".ivar/features/<feature>/remote.json",
+            RemoteRecord::default().version,
+        ),
         ("<view dir>/state.json", session::CURRENT_VERSION),
         (".ivar/agents/runs/<agent>/<run-id>.json", RECEIPT_VERSION),
         ("cleanup record", CLEANUP_RECORD_SCHEMA_VERSION),
@@ -108,6 +113,16 @@ fn current_versions_table_matches_the_code() {
         expected,
         "docs/reference/on-disk-format-versions.md `Current versions` table drifted from the code"
     );
+}
+
+#[test]
+fn the_snapshot_ref_and_its_local_record_are_documented() {
+    assert!(
+        DOC.contains("\n  .ivar/features/<f>/remote.json "),
+        "on-disk-format.md `What lives where` does not list `remote.json`"
+    );
+    assert!(DOC.contains("\n## Feature snapshots\n"));
+    assert!(DOC.contains("`refs/ivar/features/<feature>`"));
 }
 
 #[test]

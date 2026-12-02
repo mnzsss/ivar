@@ -5,10 +5,13 @@ use camino::{Utf8Path, Utf8PathBuf};
 use crate::action::Ctx;
 use crate::action::plan::identity::PlanIdentity;
 
+use crate::action::feature::remote::hall_remote;
+use crate::action::feature::remote::push::{SyncScope, sync_feature};
+use crate::action::feature::remote::recode;
 use crate::domain::feature::RunId;
 use crate::domain::name::FeatureName;
 use crate::domain::session::rfc3339_now;
-use crate::error::{Failure, FixAction};
+use crate::error::{Failure, FixAction, Warning};
 use crate::infra::fs;
 use crate::store::feature::run;
 use crate::store::layout::Layout;
@@ -17,6 +20,7 @@ pub mod accept_revision;
 pub mod checkpoint;
 pub mod finish;
 pub mod interrupt;
+pub mod pause;
 mod snapshot;
 pub mod start;
 pub mod status;
@@ -69,11 +73,42 @@ pub(crate) fn plan_path(
     )
 }
 
-pub(super) fn lock_run(layout: &Layout, feature: &FeatureName) -> Result<std::fs::File, Failure> {
+pub(crate) fn lock_run(layout: &Layout, feature: &FeatureName) -> Result<std::fs::File, Failure> {
     fs::ensure_dir(&layout.execution_dir(feature))?;
     Ok(fs::lock_exclusive(
         &layout.run_receipt(feature).with_extension("json.lock"),
     )?)
+}
+
+/// Push the feature once a checkpoint or a pause is on disk (R-WAVE-SYNC).
+///
+/// A hall whose branch has no upstream has no remote for the feature to
+/// travel through: nothing to push and nothing to report, so the verb
+/// behaves as it did before this sync existed. Any other refusal or failure
+/// is one warning, and the receipt stays as written. `auto_push: false` in
+/// `ivar.json` turns the push off inside `sync_feature`.
+pub(super) fn sync_run(layout: &Layout, feature: &FeatureName) -> Vec<Warning> {
+    match hall_remote(layout, &crate::git::System) {
+        Err(failure) if failure.code == "feature.remote_absent" => return Vec::new(),
+        Err(failure) => {
+            return vec![Warning::new(
+                "execute.sync_failed",
+                feature.as_str(),
+                failure.what,
+            )];
+        }
+        Ok(_) => {}
+    }
+    recode(
+        sync_feature(
+            layout,
+            &crate::git::System,
+            feature,
+            SyncScope::SnapshotAndBranches,
+        ),
+        "execute.sync_refused",
+        "execute.sync_failed",
+    )
 }
 
 pub(super) fn require_plan_approval(

@@ -125,6 +125,7 @@ impl RunReceipt {
                 wave: None,
                 mode_from: None,
                 mode_to: None,
+                summary: None,
             }],
             final_diff: None,
             outcome: None,
@@ -186,6 +187,7 @@ impl RunReceipt {
             wave: None,
             mode_from: Some(old),
             mode_to: Some(mode),
+            summary: None,
         });
         Ok(true)
     }
@@ -233,6 +235,7 @@ impl RunReceipt {
             wave: None,
             mode_from: None,
             mode_to: None,
+            summary: None,
         });
         Ok(())
     }
@@ -280,6 +283,7 @@ impl RunReceipt {
             wave: None,
             mode_from: None,
             mode_to: None,
+            summary: None,
         });
         Ok(())
     }
@@ -317,6 +321,7 @@ impl RunReceipt {
             }),
             mode_from: None,
             mode_to: None,
+            summary: None,
         });
         Ok(())
     }
@@ -358,6 +363,7 @@ impl RunReceipt {
             wave: None,
             mode_from: None,
             mode_to: None,
+            summary: None,
         });
         Ok(())
     }
@@ -409,6 +415,7 @@ impl RunReceipt {
                 wave: None,
                 mode_from: None,
                 mode_to: None,
+                summary: None,
             }],
             final_diff: None,
             outcome,

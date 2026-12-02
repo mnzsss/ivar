@@ -52,6 +52,9 @@ pub enum CheckpointKind {
     Wave,
     /// A coordinator switched the run's execution mode on resume.
     ModeChanged,
+    /// A coordinator stopped mid-wave (`execute pause`): the run is blocked
+    /// until `start --resume`, here or on another machine.
+    Paused,
 }
 
 impl fmt::Display for CheckpointKind {
@@ -67,6 +70,7 @@ impl fmt::Display for CheckpointKind {
             Self::LegacyImport => "legacy-import",
             Self::Wave => "wave",
             Self::ModeChanged => "mode-changed",
+            Self::Paused => "paused",
         };
         f.pad(name)
     }
@@ -117,6 +121,10 @@ pub struct RunCheckpoint {
     /// The execution mode adopted at this checkpoint, when the checkpoint changed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode_to: Option<RunMode>,
+    /// Where a paused run stopped: done tasks, pending tasks, the next step.
+    /// Set only by a `Paused` checkpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
 }
 
 /// What a coordinator recorded when a wave was approved.

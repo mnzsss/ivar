@@ -20,6 +20,7 @@
 //! the private legacy-board import that turns a pre-receipt
 //! `execution/board.json` into a terminal imported receipt.
 //!
+pub mod remote;
 pub mod run;
 
 use crate::domain::feature::{ApprovalState, Feature};
@@ -81,6 +82,18 @@ impl Feature {
         store(layout, name).read().map_err(Failure::from)
     }
 
+    /// Read a `feature.json` at `path`, outside any feature directory (a
+    /// pulled snapshot's staging copy), through the same versioned store:
+    /// an older file is migrated in place, a newer one refused.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Failure`] if the file cannot be read, or is newer than this
+    /// binary understands.
+    pub fn read_at(path: &camino::Utf8Path) -> Result<Option<Self>, Failure> {
+        store_at(path.to_owned()).read().map_err(Failure::from)
+    }
+
     /// Read `features/<name>/feature.json`, or a hard `feature.not_found` —
     /// the refusal shared by every action that needs the feature to exist.
     ///
@@ -106,6 +119,19 @@ impl Feature {
         store(layout, &self.name).write(self).map_err(Failure::from)
     }
 
+    /// Take the lock every [`Feature::update`] of `name` serialises on,
+    /// held until the returned file drops. For a writer that replaces
+    /// `feature.json` without `update`, such as `feature pull`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Failure`] if the lock file cannot be created or locked.
+    pub(crate) fn lock(layout: &Layout, name: &FeatureName) -> Result<std::fs::File, Failure> {
+        let dir = layout.feature_dir(name);
+        crate::infra::fs::ensure_dir(&dir)?;
+        Ok(crate::infra::fs::lock_exclusive(&dir.join(LOCK_FILE))?)
+    }
+
     /// Read `features/<name>/feature.json`, apply `f`, and write the result,
     /// holding an exclusive lock on `feature.json.lock` throughout — the one
     /// way to change an existing feature record. Two writers that each read,
@@ -127,7 +153,7 @@ impl Feature {
         if !crate::infra::fs::is_dir(&dir)? {
             return Err(feature_not_found(name));
         }
-        let _lock = crate::infra::fs::lock_exclusive(&dir.join(LOCK_FILE))?;
+        let _lock = Self::lock(layout, name)?;
         let mut feature = Self::read_or_not_found(layout, name)?;
         let out = f(&mut feature)?;
         feature.write(layout)?;
@@ -220,8 +246,12 @@ fn feature_v2_to_v3(mut value: serde_json::Value) -> Result<serde_json::Value, S
 
 /// The versioned store over one feature's file.
 fn store(layout: &Layout, name: &FeatureName) -> Store<Feature> {
+    store_at(layout.feature_dir(name).join(FEATURE_FILE))
+}
+
+fn store_at(path: camino::Utf8PathBuf) -> Store<Feature> {
     Store::new(
-        layout.feature_dir(name).join(FEATURE_FILE),
+        path,
         vec![
             Migration::new(0, 1, feature_v0_to_v1),
             Migration::new(1, 2, feature_v1_to_v2),

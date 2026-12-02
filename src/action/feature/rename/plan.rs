@@ -29,6 +29,10 @@ pub(super) struct RenamePlan {
     pub(super) old_dir: Utf8PathBuf,
     pub(super) new_dir: Utf8PathBuf,
     pub(super) repos: Vec<RepoRenamePlan>,
+    /// The snapshot ref to move. Absent from a marker written before the ref
+    /// existed, which then resumes with nothing to move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) snapshot: Option<super::snapshot::SnapshotMove>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,6 +138,10 @@ pub(super) fn build(
         });
     }
 
+    let (snapshot, snapshot_blocker) =
+        super::snapshot::plan_move(layout, &crate::git::System, source, &new_name)?;
+    blockers.extend(snapshot_blocker);
+
     let plan = RenamePlan {
         old_feature: source.clone(),
         new_name,
@@ -141,6 +149,7 @@ pub(super) fn build(
         old_dir: layout.feature_dir(&source.name),
         new_dir,
         repos: repo_plans,
+        snapshot,
     };
 
     Ok((plan, blockers))

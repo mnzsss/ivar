@@ -12,7 +12,7 @@ use super::{git, run, run_with_deadline};
 /// is given up on. Unattended runs (cron, an agent's last step) have nobody to
 /// notice a hung connection, and the hall sync holds a lock for as long as it
 /// lasts.
-const NETWORK_DEADLINE: Duration = Duration::from_secs(120);
+pub(super) const NETWORK_DEADLINE: Duration = Duration::from_secs(120);
 
 /// `git -C <worktree> push --porcelain <remote> HEAD:<branch_ref>` — the
 /// current branch to its upstream, fast-forward only.

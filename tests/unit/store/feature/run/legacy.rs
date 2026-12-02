@@ -357,6 +357,7 @@ fn an_import_over_a_live_native_run_is_refused() {
             wave: None,
             mode_from: None,
             mode_to: None,
+            summary: None,
         }],
         final_diff: None,
         outcome: None,

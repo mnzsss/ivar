@@ -1,4 +1,5 @@
 use super::*;
+use crate::action::feature::remote::lifecycle::delete_snapshot_ref;
 
 pub(super) fn teardown_descendants(
     layout: &crate::store::layout::Layout,
@@ -17,10 +18,8 @@ pub(super) fn teardown_descendants(
         let mut removed = false;
         if worktrees_removed && branches_deleted {
             match remove_node_dir(layout, &node.name) {
-                Ok(warning) => {
-                    if let Some(w) = warning {
-                        warnings.push(w);
-                    }
+                Ok(node_warnings) => {
+                    warnings.extend(node_warnings);
                     removed = true;
                 }
                 Err(failure) => {
@@ -46,17 +45,23 @@ pub(super) fn teardown_descendants(
     Ok((descendant_outcomes, warnings, true))
 }
 
+/// Remove `name`: its snapshot ref on the hall remote first (a warning when
+/// that fails), then its directory, then its graph layers.
 pub(super) fn remove_node_dir(
     layout: &crate::store::layout::Layout,
     name: &FeatureName,
-) -> Result<Option<Warning>, Failure> {
+) -> Result<Vec<Warning>, Failure> {
+    let mut warnings: Vec<Warning> = delete_snapshot_ref(layout, &git::System, name)
+        .into_iter()
+        .collect();
     fs::remove_path(&layout.feature_dir(name)).map_err(|source| {
         Failure::failed(
             "feature.cleanup_dir_failed",
             format!("could not remove feature `{name}`: {source}"),
         )
     })?;
-    Ok(super::super::drop_layers_or_warn(layout, name))
+    warnings.extend(super::super::drop_layers_or_warn(layout, name));
+    Ok(warnings)
 }
 
 pub(super) fn preflight_deletable(

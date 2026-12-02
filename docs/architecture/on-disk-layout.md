@@ -22,7 +22,9 @@ One dotdir, one manifest, one name everywhere.
     repos/<name>/.bare/   the bare clone; every checkout is a worktree off it
     repos/<name>/<branch>/
     features/<name>/      promotion records, execution/run.json, immutable
-                          receipt and legacy-evidence archives, session view dirs
+                          receipt and legacy-evidence archives, session view dirs,
+                          remote.json (the snapshot and branch tips this machine
+                          last pushed or pulled; never committed)
     sessions/<uuid>/      discovery session view dirs
     secrets/              hand-maintained secret material (gitignored)
     setups/<repo>.sh      per-repo setup scripts
@@ -55,6 +57,10 @@ documents live two levels above the view dir at `.ivar/features/<feature>/`
 view, never a copy — it dies with the view dir. Every view dir receives the
 instruction file, whether or not it is feature-bound, and the file never comes
 from the root alias.
+
+A feature's portable files also travel outside every branch, on
+`refs/ivar/features/<name>` of the hall's remote, so the hall's `main` never
+holds them ([ADR-0013](../adr/0013-feature-snapshots-travel-on-a-hall-ref.md)).
 
 `agents/` is hand-edited, and `ivar` does not write to it, with one explicit
 exception: when a timer-fired run concludes an Agent Task, `ivar` moves that task's

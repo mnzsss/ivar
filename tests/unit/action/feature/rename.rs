@@ -421,3 +421,5 @@ mod preflight;
 mod remote_race;
 #[path = "rename/resume.rs"]
 mod resume;
+#[path = "rename/snapshot_ref.rs"]
+mod snapshot_ref;
