@@ -64,8 +64,9 @@ boundary; [Limitations](reference/limitations-sessions.md) lists the cases.
 
 Promoting cuts a worktree on the feature's branch off that repo's bare clone,
 off the bare clone's current refs (promote does not fetch; run `ivar repo pull`
-or fetch first for a fresh `main`), and runs the repo's setup script if it has one. Now it is writable — for every
-session bound to that feature, not just this one.
+or fetch first for a fresh `main`), and runs the repo's setup script if it has
+one. Now it is writable — for every session bound to that feature, not just this
+one.
 
 If the feature's branch **already exists**, promotion adopts it: the worktree is
 checked out on it as-is, at the commit it already points to. Nothing is rebased
@@ -75,9 +76,10 @@ or carried in from whatever you used before `ivar`. Moving it onto current `main
 is `ivar feature rebase`, a separate verb you ask for.
 
 If the branch exists only as `origin/<branch>` in the bare clone, promotion
-creates the local branch at that commit with its upstream set to `origin/<branch>`
-and reports `adopted remote branch`. The tracking ref is whatever the last fetch
-left, so it can be stale.
+creates the local branch at that commit with its upstream set to
+`origin/<branch>` and reports `adopted remote branch`. The tracking ref is
+whatever the last fetch left, so it can be stale — even a branch deleted
+upstream and never pruned is adopted — and promotion warns accordingly.
 
 This is the whole of the isolation model: **promoted is writable, everything else
 is read-only, and the guarantee is a filesystem one.** Agent hooks are the error

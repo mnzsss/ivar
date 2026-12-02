@@ -117,6 +117,40 @@ pub struct PromoteInput {
     pub base: Option<String>,
 }
 
+/// The warning for adopting `origin/<branch>`: it is whatever the last fetch
+/// left — promote does not fetch — so a branch deleted upstream and never
+/// pruned looks the same as a live one.
+fn unverified_remote_warning(
+    origin: BranchOrigin,
+    repo_name: &RepoName,
+    feature: &Feature,
+) -> Option<Warning> {
+    (origin == BranchOrigin::Remote).then(|| {
+        Warning::new(
+            "feature.remote_branch_unverified",
+            repo_name.as_str(),
+            format!(
+                "adopted `origin/{branch}` from the last fetch; it may have been deleted or \
+                 moved upstream since — run `ivar repo pull` or fetch to check",
+                branch = feature.branch,
+            ),
+        )
+    })
+}
+
+/// Where the feature's branch comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchOrigin {
+    /// A local branch already exists; adopted as-is.
+    Local,
+    /// Only `refs/remotes/origin/<branch>` exists; adopted as a local branch
+    /// tracking it.
+    Remote,
+    /// Neither exists; cut from the base.
+    Created,
+}
+
 /// What `ivar feature promote` did.
 #[derive(Debug, Clone, Serialize)]
 pub struct PromoteOutcome {
@@ -128,14 +162,10 @@ pub struct PromoteOutcome {
     pub repo: RepoName,
     /// The branch the repo's worktree is now on.
     pub branch: String,
-    /// Whether that branch already existed and was checked out as-is, rather
-    /// than created off the repo's default branch. Reported because the two
-    /// leave the worktree at very different commits, and only the user knows
-    /// which one they meant.
-    pub adopted_branch: bool,
-    /// `origin/<branch>` when the branch was adopted from the remote-tracking
-    /// ref because no local branch existed; `None` otherwise.
-    pub adopted_from: Option<String>,
+    /// Where the branch came from: created off the default branch, or
+    /// adopted as-is. Reported because the two leave the worktree at very
+    /// different commits, and only the user knows which one they meant.
+    pub branch_origin: BranchOrigin,
     /// Whether the repo's setup script ran to a clean exit in the new
     /// worktree. `false` covers both "the repo has no script" and "the script
     /// failed" — the two are told apart by the `feature.setup_script_failed`
@@ -145,12 +175,10 @@ pub struct PromoteOutcome {
 
 impl WriteHuman for PromoteOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        let branch = if let Some(from) = &self.adopted_from {
-            format!("adopted remote branch: {from}")
-        } else if self.adopted_branch {
-            format!("adopted existing branch: {}", self.branch)
-        } else {
-            format!("branch: {}", self.branch)
+        let branch = match self.branch_origin {
+            BranchOrigin::Remote => format!("adopted remote branch: origin/{}", self.branch),
+            BranchOrigin::Local => format!("adopted existing branch: {}", self.branch),
+            BranchOrigin::Created => format!("branch: {}", self.branch),
         };
         let setup = if self.setup_ran {
             ", setup script ran"
@@ -237,9 +265,7 @@ pub fn promote(ctx: &Ctx, input: PromoteInput) -> Outcome<PromoteOutcome> {
     // in from whatever they used before `ivar`.
     let existing_branches = git.list_branches(&bare)?;
     let origin = branch_origin(&git, &bare, &existing_branches, feature.branch.as_str())?;
-    let adopted_branch = origin != BranchOrigin::Created;
-    let adopted_from =
-        (origin == BranchOrigin::Remote).then(|| format!("origin/{}", feature.branch.as_str()));
+    warnings.extend(unverified_remote_warning(origin, &repo_name, &feature));
 
     let base = match existing
         .as_ref()
@@ -302,8 +328,7 @@ pub fn promote(ctx: &Ctx, input: PromoteInput) -> Outcome<PromoteOutcome> {
             feature: feature_name,
             repo: repo_name,
             branch: feature.branch.to_string(),
-            adopted_branch,
-            adopted_from,
+            branch_origin: origin,
             setup_ran,
         },
         warnings,
@@ -450,17 +475,6 @@ fn branch_origin(
         return Ok(BranchOrigin::Remote);
     }
     Ok(BranchOrigin::Created)
-}
-
-/// Where the feature's branch comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BranchOrigin {
-    /// A local branch already exists.
-    Local,
-    /// Only `refs/remotes/origin/<branch>` exists.
-    Remote,
-    /// Neither exists; cut from the base.
-    Created,
 }
 
 /// Check out `feature.branch` in `worktree` — adopted as-is when it already

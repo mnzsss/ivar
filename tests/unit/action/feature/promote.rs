@@ -211,8 +211,7 @@ fn the_human_surface_names_what_was_promoted() {
         feature: FeatureName::new("checkout").unwrap(),
         repo: RepoName::new("api").unwrap(),
         branch: "checkout".to_owned(),
-        adopted_branch: false,
-        adopted_from: None,
+        branch_origin: BranchOrigin::Created,
         setup_ran: false,
     };
 
@@ -234,8 +233,7 @@ fn the_human_surface_says_when_a_branch_was_adopted() {
         feature: FeatureName::new("checkout").unwrap(),
         repo: RepoName::new("api").unwrap(),
         branch: "checkout".to_owned(),
-        adopted_branch: true,
-        adopted_from: None,
+        branch_origin: BranchOrigin::Local,
         setup_ran: false,
     };
 
@@ -261,7 +259,7 @@ fn promote_adopts_a_branch_that_already_exists() {
 
     let report = promote(&ctx, promote_input("checkout", "api")).unwrap();
 
-    assert!(report.value.adopted_branch);
+    assert_eq!(report.value.branch_origin, BranchOrigin::Local);
     let worktree = root.join(".ivar/repos/api/checkout");
     assert!(fs::is_dir(&worktree).unwrap());
     assert_eq!(head_branch(&worktree), "checkout");
@@ -279,7 +277,7 @@ fn promote_still_creates_a_branch_that_does_not_exist() {
 
     let report = promote(&ctx, promote_input("checkout", "api")).unwrap();
 
-    assert!(!report.value.adopted_branch);
+    assert_eq!(report.value.branch_origin, BranchOrigin::Created);
     assert_eq!(
         head_branch(&root.join(".ivar/repos/api/checkout")),
         "checkout"
@@ -302,10 +300,12 @@ fn promote_adopts_a_branch_that_exists_only_on_the_remote() {
 
     let report = promote(&ctx, promote_input("checkout", "api")).unwrap();
 
-    assert!(report.value.adopted_branch);
-    assert_eq!(
-        report.value.adopted_from.as_deref(),
-        Some("origin/checkout")
+    assert_eq!(report.value.branch_origin, BranchOrigin::Remote);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.code == "feature.remote_branch_unverified")
     );
     let worktree = root.join(".ivar/repos/api/checkout");
     assert_eq!(head_branch(&worktree), "checkout");
@@ -324,8 +324,7 @@ fn the_human_surface_says_when_a_branch_was_adopted_from_the_remote() {
         feature: FeatureName::new("checkout").unwrap(),
         repo: RepoName::new("api").unwrap(),
         branch: "checkout".to_owned(),
-        adopted_branch: true,
-        adopted_from: Some("origin/checkout".to_owned()),
+        branch_origin: BranchOrigin::Remote,
         setup_ran: false,
     };
 
@@ -492,7 +491,7 @@ fn promote_records_the_base_on_an_adopted_branch_without_checking_ancestry() {
 
     let report = promote(&ctx, promote_input("checkout", "api")).unwrap();
 
-    assert!(report.value.adopted_branch);
+    assert_eq!(report.value.branch_origin, BranchOrigin::Local);
     assert!(report.is_clean());
     let feature = Feature::read(&Layout::at(root), &FeatureName::new("checkout").unwrap())
         .unwrap()
