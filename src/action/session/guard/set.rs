@@ -1,6 +1,7 @@
 //! The writable set: which paths a session may write, and the hall root's protected paths.
 
 use crate::domain::feature::Feature;
+use crate::domain::provider::Provider;
 use crate::error::Failure;
 use crate::store::layout::Layout;
 use camino::{Utf8Path, Utf8PathBuf};
@@ -102,6 +103,25 @@ impl HallRoot {
         }
         Ok(())
     }
+}
+
+/// Whether `path` names a config file a provider loads from every config dir
+/// between its cwd and the project root ([`Provider::layered_config_files`]),
+/// such as `.codex/config.toml`. Compared without case: on a case-insensitive
+/// volume `.Codex/Config.toml` is the same file.
+pub(crate) fn is_layered_provider_config(path: &Utf8Path) -> bool {
+    let mut tail = path.components().rev();
+    let (Some(file), Some(dir)) = (tail.next(), tail.next()) else {
+        return false;
+    };
+    Provider::ALL
+        .iter()
+        .flat_map(Provider::layered_config_files)
+        .filter_map(|layered| layered.split_once('/'))
+        .any(|(layered_dir, layered_file)| {
+            dir.as_str().eq_ignore_ascii_case(layered_dir)
+                && file.as_str().eq_ignore_ascii_case(layered_file)
+        })
 }
 
 /// Leniently canonicalise `path`. If canonicalisation fails (e.g. for a
@@ -280,6 +300,9 @@ impl WritableSet {
     /// `/tmp` or `/var` are symlinks.
     pub(crate) fn allows(&self, path: &Utf8Path) -> bool {
         let canonical = canonicalize_lenient(path);
+        if is_layered_provider_config(&canonical) && !self.in_worktree(&canonical) {
+            return false;
+        }
         if within(&canonical, &self.view_dir) {
             return true;
         }
@@ -327,6 +350,15 @@ impl WritableSet {
             return true;
         }
         self.hall.allows(&canonical)
+    }
+
+    /// Whether `canonical` sits in a promoted worktree, this feature's or a
+    /// descendant's.
+    fn in_worktree(&self, canonical: &Utf8Path) -> bool {
+        self.worktrees
+            .iter()
+            .chain(&self.descendant_worktrees)
+            .any(|wt| within(canonical, wt))
     }
 
     /// The view dir — the canonical root of this set.

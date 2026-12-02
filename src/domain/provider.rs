@@ -252,9 +252,35 @@ impl Provider {
     /// Where Codex scans for repo skills (measured against codex-cli 0.172.0).
     /// Not `.codex/skills`: that is Codex's own system-skill cache.
     pub const CODEX_SKILLS_DIR: &'static str = ".agents/skills";
-    /// Codex's custom-prompt directory. codex-cli 0.172.0 reads it from
-    /// `$CODEX_HOME/prompts` only; it has no project-level slash commands.
+    /// Where earlier builds wrote the `ivar-*` commands for Codex. codex-cli
+    /// reads custom prompts from `$CODEX_HOME/prompts` only and has no
+    /// project-level slash commands, so Codex gets no commands
+    /// ([`Self::has_commands`]); `ivar sync` clears what was left here.
     pub const CODEX_PROMPTS_DIR: &'static str = ".codex/prompts";
+
+    /// Whether ivar materialises its `ivar-*` workflow commands for this
+    /// harness. Codex has nowhere in the project to load them from, and
+    /// `$CODEX_HOME/prompts` is shared by every hall on the machine, so its
+    /// workflows reach it as skills only.
+    #[must_use]
+    pub const fn has_commands(&self) -> bool {
+        !matches!(self, Self::Codex)
+    }
+
+    /// Config files this harness loads from *every* config dir between its
+    /// cwd and the project root, the closest winning, not only from the hall
+    /// root. Each can carry hooks, MCP servers or a sandbox mode, so a copy
+    /// anywhere a session can write (its view dir, its feature dir) would be
+    /// loaded outside the guard: the guard denies these names at any depth,
+    /// except inside a promoted worktree, which is never between a session's
+    /// cwd and the hall root. Codex measured against codex-cli 0.173.0.
+    #[must_use]
+    pub const fn layered_config_files(&self) -> &'static [&'static str] {
+        match self {
+            Self::Codex => &[Self::CODEX_HOOKS, Self::CODEX_CONFIG],
+            Self::ClaudeCode | Self::T3 | Self::OpenCode | Self::Omp => &[],
+        }
+    }
 
     /// Hall-relative files and dirs this harness loads hook config or hook
     /// code from, including the dependencies that code imports. `ivar guard`

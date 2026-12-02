@@ -187,6 +187,13 @@ pub(crate) fn materialise(
             fs::replace_symlink_if_changed(&hall_source, &dest_link)?;
         }
     }
+    // Codex loads `config.toml` and `hooks.json` from this dir as well as the
+    // hall root's, the closest winning, and nothing is projected into it, so
+    // it stays empty and read-only: the guard denies those names here too,
+    // and this keeps a shell write out as well.
+    if !provider.layered_config_files().is_empty() {
+        fs::clear_write_bits(&config_dir)?;
+    }
 
     let mut report = MaterialiseReport::default();
     materialise_session_settings(layout, provider, view_dir, &mut report);

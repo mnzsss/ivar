@@ -185,6 +185,12 @@ pub(super) fn classify_layout_path_denial(
         }
     };
 
+    if super::set::is_layered_provider_config(target) {
+        return Some(format!(
+            "`{target}` is a provider config layer: Codex loads `.codex/config.toml` and `.codex/hooks.json` from every directory between a session and the hall root, outside the guard, so ivar writes them only at the hall root, through `ivar sync`{scratch_suffix}"
+        ));
+    }
+
     let layout = Layout::discover(existing_ancestor).ok()??;
 
     // Check protected hall paths

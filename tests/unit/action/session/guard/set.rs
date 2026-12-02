@@ -698,3 +698,53 @@ fn parent_session_writable_set_allows_descendant_feature_dir_and_worktrees_but_d
     assert!(!set.allows(&sibling_worktree));
     assert!(!set.allows(&sibling_worktree.join("src/lib.rs")));
 }
+
+/// Codex loads `.codex/config.toml` and `.codex/hooks.json` from every dir
+/// between its cwd and the hall root, so a copy in the view dir or the feature
+/// dir would run hooks, MCP servers or a sandbox mode outside the guard.
+#[test]
+fn codex_config_layers_are_denied_in_the_view_dir_and_the_feature_dir() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let layout = Layout::at(root.clone());
+    let feature = Feature::read(&layout, &FeatureName::new("checkout").unwrap())
+        .unwrap()
+        .unwrap();
+    let session_id = SessionId::new("6f0c9d5f-0000-4000-8000-000000000000").unwrap();
+    let view_dir = layout.feature_session(&feature.name, &session_id);
+    crate::infra::fs::ensure_dir(&view_dir.join(".codex")).unwrap();
+    let set = WritableSet::from_session(&layout, &feature, &view_dir).unwrap();
+    let feature_dir = layout.feature_dir(&feature.name);
+
+    for denied in [
+        view_dir.join(".codex/config.toml"),
+        view_dir.join(".codex/hooks.json"),
+        view_dir.join(".CODEX/Config.toml"),
+        view_dir.join("nested/.codex/config.toml"),
+        feature_dir.join(".codex/config.toml"),
+        feature_dir.join(".codex/hooks.json"),
+        root.join("docs/.codex/config.toml"),
+    ] {
+        assert!(!set.allows(&denied), "{denied} must be denied");
+    }
+    // The rest of `.codex/` stays writable, and so does a repo's own
+    // `.codex/config.toml`: a worktree is never between the session's cwd
+    // and the hall root.
+    assert!(set.allows(&view_dir.join(".codex/notes.md")));
+    assert!(set.allows(&view_dir.join("config.toml")));
+    let api_worktree = layout.repo_worktree(&RepoName::new("api").unwrap(), &feature.branch);
+    assert!(set.allows(&api_worktree.join(".codex/config.toml")));
+}
+
+#[test]
+fn a_denied_codex_config_layer_names_why() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let layout = Layout::at(root.clone());
+    let session_id = SessionId::new("6f0c9d5f-0000-4000-8000-000000000000").unwrap();
+    let view_dir = layout.discovery_session(&session_id);
+    crate::infra::fs::ensure_dir(&view_dir).unwrap();
+    let set = WritableSet::from_discovery(&layout, &view_dir).unwrap();
+    let target = canonicalize_lenient(&view_dir.join(".codex/config.toml"));
+
+    let reason = denial_guidance(Some(&set), Some(&target), None);
+    assert!(reason.contains("provider config layer"), "{reason}");
+}

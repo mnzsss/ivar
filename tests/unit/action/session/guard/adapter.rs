@@ -232,3 +232,59 @@ fn claude_and_opencode_agree_with_omp_on_a_feature_document_target() {
     assert!(opencode_out.exit_zero);
     assert_eq!(opencode_out.body, "");
 }
+
+/// Codex's `apply_patch` names paths relative to its cwd (measured against
+/// codex-cli 0.173.0). From the view dir, a patch adding `.codex/config.toml`
+/// would plant a config layer Codex loads outside the guard: denied, while an
+/// ordinary file in the view dir is allowed.
+#[test]
+fn codex_apply_patch_cannot_plant_a_config_layer_in_the_view_dir() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let layout = Layout::at(root.clone());
+    let feature = Feature::read(&layout, &FeatureName::new("checkout").unwrap())
+        .unwrap()
+        .unwrap();
+    let session_id = SessionId::new("6f0c9d5f-0000-4000-8000-000000000000").unwrap();
+    let view_dir = layout.feature_session(&feature.name, &session_id);
+    crate::infra::fs::ensure_dir(&view_dir.join(".codex")).unwrap();
+    let mut state =
+        crate::domain::session::SessionState::new(Provider::Codex, "2026-08-29T00:00:00Z");
+    state.bind(feature.name.clone(), "2026-08-29T00:00:00Z");
+    state.write(&view_dir).unwrap();
+
+    let patch = |path: &str| {
+        serde_json::json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "apply_patch",
+            "tool_input": {"command": format!("*** Begin Patch\n*** Add File: {path}\n+x\n*** End Patch")},
+            "cwd": view_dir,
+            "session_id": "s-1",
+            "tool_use_id": "exec-1",
+        })
+        .to_string()
+    };
+
+    for layer in [".codex/config.toml", ".codex/hooks.json"] {
+        let out = guard(Provider::Codex, &patch(layer), None).unwrap();
+        let body: serde_json::Value = serde_json::from_str(&out.body).unwrap();
+        assert_eq!(
+            body["hookSpecificOutput"]["permissionDecision"], "deny",
+            "{layer}: {body}"
+        );
+        assert!(
+            body["hookSpecificOutput"]["permissionDecisionReason"]
+                .as_str()
+                .unwrap()
+                .contains("provider config layer"),
+            "{body}"
+        );
+    }
+
+    let out = guard(Provider::Codex, &patch("notes/new.txt"), None).unwrap();
+    let body: serde_json::Value = serde_json::from_str(&out.body).unwrap();
+    assert!(
+        body.pointer("/hookSpecificOutput/permissionDecision")
+            .is_none(),
+        "{body}"
+    );
+}
