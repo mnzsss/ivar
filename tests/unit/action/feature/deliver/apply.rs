@@ -74,7 +74,7 @@ fn a_placeholder_fingerprint_does_not_reveal_the_current_one() {
 
     let failure = deliver(&ctx, apply_input("checkout", "x")).unwrap_err();
 
-    assert_eq!(failure.code, "deliver.fingerprint_mismatch");
+    assert_eq!(failure.code, "deliver.fingerprint_malformed");
     let surface = serde_json::to_string(&failure).unwrap();
     assert!(
         !surface.contains(&current),

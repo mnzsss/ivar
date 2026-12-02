@@ -104,8 +104,10 @@ pub(crate) fn options_fingerprint(input: &DeliverInput) -> String {
     let mut only = input.only.clone();
     only.sort();
     only.dedup();
-    let overrides: Vec<serde_json::Value> = input
-        .repo_overrides
+    // Order of `--repo` flags carries no meaning; sort so it can't cause a mismatch.
+    let mut sorted: Vec<_> = input.repo_overrides.iter().collect();
+    sorted.sort_by(|a, b| a.repo.cmp(&b.repo));
+    let overrides: Vec<serde_json::Value> = sorted
         .iter()
         .map(|o| serde_json::json!({ "repo": o.repo, "metadata": metadata(&o.metadata) }))
         .collect();

@@ -384,7 +384,7 @@ fn check_fingerprint(
             return Err(Failure::blocked(
                 "deliver.fingerprint_options_mismatch",
                 format!(
-                    "the apply options (`--name`, `--body`, `--draft`, `--repo`, `--only`, `--land`) differ from the preview's for feature `{feature_name}`; re-run the preview with the same options"
+                    "the apply options (`--name`, `--body`, `--draft`, `--repo`, `--only`, `--land`) differ from the preview's for feature `{feature_name}`; re-run the preview with the same options (the feature state may also have changed since)"
                 ),
             )
             // Not echoing the presented value: its state half can equal the
@@ -395,6 +395,22 @@ fn check_fingerprint(
                 "deliver.re_preview",
                 format!(
                     "Run `ivar feature deliver {feature_name} --preview` again with the same flags you will apply with, then apply with the new fingerprint."
+                ),
+            )));
+        }
+        if preview::options_part(&expected).is_none() {
+            return Err(Failure::blocked(
+                "deliver.fingerprint_malformed",
+                format!(
+                    "the presented fingerprint for feature `{feature_name}` is not in the current `<state>.<options>` format (old-format or mistyped value)"
+                ),
+            )
+            .expected("a fingerprint printed by the current `--preview`")
+            .actual("a fingerprint in an unrecognised format")
+            .fix(FixAction::safe(
+                "deliver.re_preview",
+                format!(
+                    "Run `ivar feature deliver {feature_name} --preview` again, then apply with the new fingerprint exactly as printed."
                 ),
             )));
         }
