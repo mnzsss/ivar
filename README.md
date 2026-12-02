@@ -234,7 +234,7 @@ symlinks. WSL is untested.
 
 Supported agent harness providers: **Claude Code**, **OpenCode**, **OMP** (Oh My Pi) and **Codex**.
 The `t3` provider opens a session in T3 Code and runs Claude Code there, so it requires `claude-code`.
-Codex loads a project's `.codex/` only from a git repository you have trusted, so make the hall a git repo and trust it the first time `codex` asks. Codex has no project-level slash commands: `ivar sync` writes the `ivar-*` prompts to `.codex/prompts`, and Codex reads prompts from `$CODEX_HOME/prompts` only, so link or copy them there to use them.
+Codex loads a project's `.codex/` only from a git repository you have trusted, and runs a project hook only once you have trusted it, so make the hall a git repo, run `codex` in it once, and accept both prompts. Until you do, `ivar session start --provider codex` refuses to launch, because the guard would not run. Codex has no project-level slash commands and reads prompts only from `$CODEX_HOME/prompts`, which every hall shares, so ivar writes no `ivar-*` commands for it; the workflows reach Codex as skills.
 
 ## Documentation
 

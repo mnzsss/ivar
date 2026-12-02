@@ -3,6 +3,8 @@
 //! `provider remove codex`. Payload and config shapes are the ones measured
 //! against codex-cli 0.172.0 (see `providers::codex`).
 
+use std::fmt::Write as _;
+
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::support::{home, isolated_ivar, one_repo_hall, run_ok};
@@ -171,4 +173,142 @@ fn a_codex_session_has_its_config_its_guard_and_its_launch() {
     );
     assert!(!root.join(".codex/hooks.json").exists());
     assert!(!root.join(".codex/prompts").exists());
+}
+
+/// The hall as `ivar sync` leaves it with Codex declared.
+fn codex_hall(root: &Utf8Path) {
+    one_repo_hall(root);
+    let manifest = read(&root.join("ivar.json"))
+        .replace(
+            r#""available":["claude-code"]"#,
+            r#""available":["claude-code","codex"]"#,
+        )
+        .replace(
+            r#""version":1"#,
+            r#""integration":{"strategy":"squash","via":"local"},"version":5"#,
+        );
+    std::fs::write(root.join("ivar.json"), manifest).unwrap();
+    run_ok(root, &["sync"]);
+}
+
+/// `ivar session sandbox -- codex`, the launch every Codex session goes
+/// through: its JSON failure.
+fn launch(root: &Utf8Path, session: &str) -> serde_json::Value {
+    let output = isolated_ivar(&home(root))
+        .current_dir(root)
+        .args([
+            "session",
+            "sandbox",
+            "--session",
+            session,
+            "--json",
+            "--",
+            "codex",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "the launch must be refused");
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|e| {
+        panic!(
+            "no JSON ({e}): {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })
+}
+
+/// Codex starts without the guard, silently, until it trusts the hall and the
+/// guard hook. ivar refuses that launch, names which trust is missing, and
+/// lets the session start once the user has trusted both.
+#[test]
+fn an_untrusted_codex_hall_is_refused_until_the_user_trusts_it() {
+    let (_guard, root) = hall_root();
+    codex_hall(&root);
+    run_ok(&root, &["feature", "create", "trust-feat"]);
+
+    let started = run_ok(
+        &root,
+        &[
+            "session",
+            "start",
+            "trust-feat",
+            "--detached",
+            "--provider",
+            "codex",
+        ],
+    );
+    assert!(
+        started
+            .to_string()
+            .contains("harness.codex_project_untrusted"),
+        "a detached start warns: {started}"
+    );
+    let session = started["session_id"].as_str().unwrap().to_owned();
+    let view = Utf8PathBuf::from(started["view_dir"].as_str().unwrap());
+
+    // The view's `.codex/` is a config layer Codex would load: read-only.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(view.join(".codex"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o222, 0, "{mode:o}");
+    }
+
+    let refused = launch(&root, &session);
+    assert_eq!(
+        refused["code"], "harness.codex_project_untrusted",
+        "{refused}"
+    );
+
+    // The user trusts the hall in Codex, then its hooks.
+    let codex_home = home(&root).join(".codex");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    let canonical = Utf8PathBuf::from_path_buf(root.as_std_path().canonicalize().unwrap()).unwrap();
+    let mut roots = vec![root.clone(), canonical];
+    roots.dedup();
+    let mut config = String::new();
+    for root in &roots {
+        writeln!(config, "[projects.\"{root}\"]\ntrust_level = \"trusted\"").unwrap();
+    }
+    std::fs::write(codex_home.join("config.toml"), &config).unwrap();
+    let refused = launch(&root, &session);
+    assert_eq!(
+        refused["code"], "harness.codex_guard_untrusted",
+        "{refused}"
+    );
+
+    let hooks = read(&root.join(".codex/hooks.json"));
+    for root in &roots {
+        for guard in ivar::providers::codex::trust::guard_hooks(Some(&hooks)) {
+            writeln!(
+                config,
+                "[hooks.state.\"{root}/.codex/hooks.json:pre_tool_use:{}:{}\"]\ntrusted_hash = \"{}\"",
+                guard.group, guard.handler, guard.hash
+            )
+            .unwrap();
+        }
+    }
+    std::fs::write(codex_home.join("config.toml"), &config).unwrap();
+    let trusted = run_ok(
+        &root,
+        &[
+            "session",
+            "start",
+            "trust-feat",
+            "--detached",
+            "--provider",
+            "codex",
+        ],
+    );
+    assert!(
+        !trusted.to_string().contains("harness.codex_"),
+        "a trusted hall starts clean: {trusted}"
+    );
+
+    // The read-only `.codex/` does not keep a stop from removing the view.
+    run_ok(&root, &["session", "stop", &session]);
+    assert!(!view.exists(), "{view}");
 }

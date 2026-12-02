@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -94,11 +95,29 @@ fn codex_home(root: &Utf8Path) -> Utf8PathBuf {
     if auth.is_file() {
         std::fs::copy(&auth, scratch.join("auth.json")).unwrap();
     }
-    std::fs::write(
-        scratch.join("config.toml"),
-        format!("[projects.\"{root}\"]\ntrust_level = \"trusted\"\n"),
-    )
-    .unwrap();
+    // Trust the hall and ivar's guard hook the way the user does once in
+    // Codex, so the session launches on the default path, without
+    // `--dangerously-bypass-hook-trust`. Codex keys both by the path it was
+    // given, so both spellings of the root are trusted.
+    let hooks = std::fs::read_to_string(root.join(".codex/hooks.json")).ok();
+    let guards = ivar::providers::codex::trust::guard_hooks(hooks.as_deref());
+    assert!(!guards.is_empty(), "the hall has no guard hook: {hooks:?}");
+    let canonical = Utf8PathBuf::from_path_buf(root.as_std_path().canonicalize().unwrap()).unwrap();
+    let mut config = String::new();
+    let mut roots = vec![root.to_path_buf(), canonical];
+    roots.dedup();
+    for root in roots {
+        writeln!(config, "[projects.\"{root}\"]\ntrust_level = \"trusted\"").unwrap();
+        for guard in &guards {
+            writeln!(
+                config,
+                "[hooks.state.\"{root}/.codex/hooks.json:pre_tool_use:{}:{}\"]\ntrusted_hash = \"{}\"",
+                guard.group, guard.handler, guard.hash
+            )
+            .unwrap();
+        }
+    }
+    std::fs::write(scratch.join("config.toml"), config).unwrap();
     scratch
 }
 

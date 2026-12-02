@@ -20,8 +20,14 @@
 //!   (`hooks/list` reports `trustStatus: untrusted`) does not run, so
 //!   Codex asks for review first. `--dangerously-bypass-hook-trust` skips
 //!   that check for every hook, so `ivar session start` passes it only when
-//!   `IVAR_CODEX_BYPASS_HOOK_TRUST=1` is set; otherwise trust the hooks in
-//!   Codex's own review, or the guard does not run.
+//!   `IVAR_CODEX_BYPASS_HOOK_TRUST=1` is set. Without it, [`trust::preflight`]
+//!   refuses a launch whose hall or guard hook Codex does not trust (re-checked
+//!   against codex-cli 0.173.0).
+//! - **Config layers**: Codex reads `.codex/config.toml` and `hooks.json` from
+//!   every dir between its cwd and the project root, the closest winning, so
+//!   the guard denies those names anywhere but a promoted worktree
+//!   (`Provider::layered_config_files`), and the view's own `.codex/` is
+//!   read-only.
 //! - **Skills** are scanned from `<project>/.agents/skills` (`skills/list`
 //!   reports them with `scope: repo`).
 //! - **Instructions** are `AGENTS.md`.
@@ -39,3 +45,4 @@ pub mod hook;
 pub mod launch;
 pub mod live;
 pub mod mcp;
+pub mod trust;

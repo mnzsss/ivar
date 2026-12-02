@@ -18,9 +18,10 @@
 //! - deep: a >24,000-char `CLAUDE.md` whose fact sits near the end, answered without the
 //!   agent opening it (Claude through the slice entries, omp whole);
 //! - Claude: a denied write is still blocked with the five slice entries present;
-//! - codex: a write outside the writable set is denied by the `PreToolUse` hook, with the
-//!   deny reason in the tool result; the mechanics of the hook (payload, deny JSON, plain-text
-//!   context) were measured against codex-cli 0.172.0 with a mock Responses server;
+//! - codex: launched on the default path (no `--dangerously-bypass-hook-trust`), with the
+//!   hall and the guard hook trusted in a scratch `CODEX_HOME` as the user trusts them once
+//!   in Codex, a write outside the writable set is denied by the `PreToolUse` hook, with the
+//!   deny reason in the tool result;
 //! - opencode: a read in a linked repo gets the instructions appended to the tool output,
 //!   and a write outside the writable set is blocked. Asserted from the tool output, never
 //!   from the answer: the default model may answer poorly on long context.

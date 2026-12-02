@@ -136,15 +136,9 @@ impl Live {
             ],
             Self::OpenCode => vec!["run", "--format", "json", prompt],
             // Hooks run only once trusted; `launch` gives Codex a scratch
-            // CODEX_HOME that trusts the hall, and the flag skips the hook trust
-            // review exactly as `ivar session start` does.
-            Self::Codex => vec![
-                "exec",
-                "--json",
-                "--skip-git-repo-check",
-                "--dangerously-bypass-hook-trust",
-                prompt,
-            ],
+            // CODEX_HOME that trusts the hall and ivar's guard hook, so this
+            // is the default launch, without the hook-trust bypass.
+            Self::Codex => vec!["exec", "--json", "--skip-git-repo-check", prompt],
         };
         args.into_iter().map(str::to_owned).collect()
     }
