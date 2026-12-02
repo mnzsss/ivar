@@ -17,6 +17,12 @@
 //!    ignores.
 //! 3. **The push** of the current branch to its upstream, whenever the branch
 //!    is ahead of it, including commits an earlier failed attempt left.
+//! 4. **The feature snapshots**, once the push went through: every feature
+//!    already published whose portable files changed since this machine
+//!    last pushed or pulled it gets its snapshot pushed to
+//!    `refs/ivar/features/<feature>` (`feature_refs.rs`). Never a repo
+//!    branch. A snapshot the remote refuses is `hall.feature_push_refused`,
+//!    any other failure `hall.feature_push_failed`.
 //!
 //! Two commits rather than one so that the operation's message stays true to
 //! what it did, and so that a user's file the commit hook refuses cannot block
@@ -62,6 +68,7 @@ use crate::store::layout::Layout;
 use super::resolver;
 use super::{discover_hall, read_manifest};
 
+mod feature_refs;
 mod health;
 mod push;
 
@@ -343,7 +350,20 @@ impl<G: Git> Run<'_, G> {
             return;
         }
         if push {
+            let before = self.out.warnings.len();
             self.push();
+            // A hall push that failed or was skipped leaves the snapshots for
+            // the next run: the same remote would refuse them, or there is
+            // none.
+            let hall_pushed = !self.out.warnings.iter().skip(before).any(|warning| {
+                matches!(
+                    warning.code,
+                    "hall.push_failed" | "hall.push_skipped" | "hall.commit_skipped"
+                )
+            });
+            if hall_pushed {
+                self.push_feature_snapshots();
+            }
         }
     }
 

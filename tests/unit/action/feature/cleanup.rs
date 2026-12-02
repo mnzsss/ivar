@@ -360,6 +360,8 @@ mod parents;
 mod preview;
 #[path = "cleanup/record.rs"]
 mod record;
+#[path = "cleanup/snapshot_ref.rs"]
+mod snapshot_ref;
 #[path = "cleanup/subtree.rs"]
 mod subtree;
 #[path = "cleanup/worktrees.rs"]

@@ -73,7 +73,7 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
 2. **Lightweight validation:** run the wave's declared commands. `ivar graph affected <files...>` can point at affected tests; its output is advisory, so fall back to the declared commands or the project's test runner when it is empty or fails.
 3. **Green:**
    - Goal mode: print the proof and checkpoint.
-   - Default mode: show the result and ask — **(a) Approve and continue** to the next wave, **(b) Approve and run the remaining waves**, stopping only on a failure, **(c) Stop here**.
+   - Default mode: show the result and ask — **(a) Approve and continue** to the next wave, **(b) Approve and run the remaining waves**, stopping only on a failure, **(c) Stop here**: checkpoint the wave, then load `/ivar-checkpoint`, which commits, pauses the run and pushes the feature so it resumes here or on another machine.
 4. **Red:** up to 3 fix attempts, each dispatched to a subagent and revalidated.
    - Goal mode: after the third, record the failure and checkpoint.
    - Default mode: ask — **(a) Fix now** (within the 3-attempt cap), **(b) Defer failure**: carry it under `Deferred validation failures` into the review.
@@ -82,6 +82,8 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
    ivar feature execute checkpoint <feature> --wave <n> --summary "<completed tasks; exit criteria met; Deferred validation failures: <list or none>>"
    ```
    `<n>` is the wave's number in `plan.md`, unshifted: a plan that starts at Wave 0 is checkpointed from `--wave 0`, and `execute status` lists it as `wave 0:`. A number the plan does not declare is refused with the plan's wave list.
+
+   Each checkpoint already pushes the feature: every promoted branch, then the feature's snapshot on the hall remote, so an approved wave can continue on another machine. Commit the wave's work before the checkpoint; a worktree with uncommitted changes is not pushed. A push that cannot happen is a warning (`execute.sync_refused` or `execute.sync_failed`, exit `1`) and the checkpoint stands: fix the cause, then run `ivar feature push <feature>`. `auto_push: false` in `ivar.json` turns the push off.
 
    Never edit `plan.md` during a run — not task checkboxes, not wave notes, not deferred failures. If the plan itself must change, stop and ask the human; re-approval followed by `ivar feature execute accept-revision` is their decision. A request outside the plan is not a plan change: it becomes a child feature (`/ivar-feature-create`).
 
@@ -119,7 +121,7 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
 
 ## Recovery
 
-- **A usage limit or a dead coordinator:** run `ivar feature execute status <feature> --json`, find the last `wave <n>:` checkpoint, run `git status` in each promoted worktree, then `ivar feature execute start <feature> --resume` and continue at wave n+1. A plain `start` refuses with `execute.run_active`.
+- **A usage limit or a dead coordinator:** run `ivar feature execute status <feature> --json`, find the last `wave <n>:` checkpoint, run `git status` in each promoted worktree, then `ivar feature execute start <feature> --resume` and continue at wave n+1. A plain `start` refuses with `execute.run_active`. To stop before a limit hits, or in the middle of a wave, run `/ivar-checkpoint`: it commits the partial work, records `ivar feature execute pause` and pushes the feature; `execute status` then shows the stop as a `paused:` line. On another machine, run `ivar feature pull <feature>` first: it brings the feature, its branches and the paused run, and the resume above continues there.
 - **Dead or stuck subagent:** run `git status` and `git diff` in its worktree; keep edits that match the packet, `git stash` the rest, and re-dispatch the same packet with a note on what already landed.
 - **Abandon the run:** `ivar feature execute interrupt <feature>`, or `ivar feature execute start <feature> --restart` to start over. Both are the human's call.
 - **No live session:** `execute start` needs one. An orchestrating coordinator in a parent session runs `ivar session start <feature> --detached` itself; a standalone child session stops and asks the human to run `/ivar-connect <feature>`.

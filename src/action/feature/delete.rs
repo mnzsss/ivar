@@ -360,6 +360,9 @@ pub fn delete(ctx: &Ctx, input: DeleteInput) -> Outcome<DeleteOutcome> {
             break;
         }
 
+        warnings.extend(super::remote::lifecycle::delete_snapshot_ref(
+            &layout, &git, &node.name,
+        ));
         fs::remove_path(&layout.feature_dir(&node.name)).map_err(|source| {
             Failure::failed(
                 "feature.delete_dir_failed",

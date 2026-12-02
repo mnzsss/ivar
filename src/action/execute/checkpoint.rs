@@ -105,7 +105,7 @@ fn ensure_wave_in_plan(plan: &camino::Utf8Path, wave: u32) -> Result<(), Failure
 pub fn checkpoint(ctx: &Ctx, input: CheckpointInput) -> Outcome<CheckpointOutcome> {
     let layout = discover_hall(ctx)?;
     let feature = FeatureName::new(input.feature)?;
-    let _run_lock = super::lock_run(&layout, &feature)?;
+    let run_lock = super::lock_run(&layout, &feature)?;
     let mut receipt =
         RunReceipt::read(&layout, &feature)?.ok_or_else(|| super::run_missing(&feature))?;
     let (session, provider) = super::resolve_coordinator(&layout, &feature, &receipt)?;
@@ -123,11 +123,17 @@ pub fn checkpoint(ctx: &Ctx, input: CheckpointInput) -> Outcome<CheckpointOutcom
     ensure_wave_in_plan(&plan, input.wave)?;
     receipt.checkpoint_wave(input.wave, input.summary, session, provider, rfc3339_now())?;
     receipt.write(&layout)?;
-    Ok(Report::new(CheckpointOutcome {
-        receipt_path: run::current_path(&layout, &feature),
-        feature,
-        receipt,
-    }))
+    // The push below takes network time; the run lock is not needed for it.
+    drop(run_lock);
+    let warnings = super::sync_run(&layout, &feature);
+    Ok(Report::with_warnings(
+        CheckpointOutcome {
+            receipt_path: run::current_path(&layout, &feature),
+            feature,
+            receipt,
+        },
+        warnings,
+    ))
 }
 
 #[cfg(test)]

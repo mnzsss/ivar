@@ -17,6 +17,9 @@ mod agent;
 #[path = "cli/cli_styling.rs"]
 mod cli_styling;
 
+#[path = "cli/checkpoint_skill_sync.rs"]
+mod checkpoint_skill_sync;
+
 #[path = "cli/automation_decisions.rs"]
 mod automation_decisions;
 
@@ -29,14 +32,38 @@ mod chdir_flag;
 #[path = "cli/compact_flag.rs"]
 mod compact_flag;
 
+#[path = "cli/execute_pause.rs"]
+mod execute_pause;
+
 #[path = "cli/feature_cleanup.rs"]
 mod feature_cleanup;
+
+#[path = "cli/feature_list_remote.rs"]
+mod feature_list_remote;
+
+#[path = "cli/feature_promote_fetch.rs"]
+mod feature_promote_fetch;
+
+#[path = "cli/feature_remote.rs"]
+mod feature_remote;
+
+#[path = "cli/feature_remote_pull.rs"]
+mod feature_remote_pull;
+
+#[path = "cli/feature_remote_pull_safety.rs"]
+mod feature_remote_pull_safety;
+
+#[path = "cli/feature_rename_snapshot.rs"]
+mod feature_rename_snapshot;
 
 #[path = "cli/hall_sync.rs"]
 mod hall_sync;
 
 #[path = "cli/hall_sync_health.rs"]
 mod hall_sync_health;
+
+#[path = "cli/hall_sync_snapshots.rs"]
+mod hall_sync_snapshots;
 
 #[path = "cli/hall_sync_triggers.rs"]
 mod hall_sync_triggers;

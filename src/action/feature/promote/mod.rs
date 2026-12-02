@@ -1,48 +1,10 @@
 //! `ivar feature promote <repo>` — materialise a repo onto a feature branch.
 //!
-//! # The branch-from-base rule
+//! Where a branch starts (the branch-from-base rule) and when a branch that
+//! already exists is adopted instead of created are documented in
+//! `promote/branch.rs`, next to the code that applies them.
 //!
-//! A feature's branch that does not yet exist is always created from the
-//! **base** — the feature's declared `base` (or a `--base` override for this
-//! one repo), and, absent either, the repo's `default_branch` from
-//! `ivar.json`. Not from whatever the default worktree happens to be on:
-//! `ivar.json` (or the feature's own declaration) is the one team-shared
-//! statement of where a repo's work begins, so promotion never depends on the
-//! local state of a worktree that a teammate may not have.
-//!
-//! The base is recorded on the promotion (`Promotion::base`) as a plain fact
-//! about where the branch started, never re-derived by probing ancestry —
-//! base is a statement about the future, not a measurement of the past. When
-//! the declared base names a branch this repo does not have, promotion still
-//! proceeds: it falls back to `default_branch`, records that as the fact, and
-//! warns (`feature.base_absent`) naming the repo, the base that was asked
-//! for, and the one that was used instead. A child with no `--base` whose
-//! parent does not promote the repo first asks to promote the parent
-//! (non-interactive runs refuse with `feature.parent_promotion_required`), so
-//! the fallback applies only to an explicit base.
-//!
-//! # Adopting a branch that already exists
-//!
-//! The rule above says where a branch *starts*. It has nothing to say about a
-//! branch that is already there, and promotion used to fail on one: it always
-//! ran `git worktree add -b`, which refuses a name git already knows.
-//!
-//! That made three ordinary situations impossible. A teammate pushes a feature
-//! branch and you promote the same feature. You delete a feature and recreate
-//! it. You arrive at `ivar` with branches from whatever you used before. In
-//! each, the branch is the work, and refusing to check it out is refusing the
-//! work.
-//!
-//! So promotion looks first: a branch git already has is **adopted**, checked
-//! out as-is with no rebase and no reset, and a branch it does not have is
-//! created off `default_branch` as before. Adoption never moves a ref — the
-//! commits on that branch are someone's work, and `promote` is not the verb
-//! that rewrites it. `ivar feature rebase` is.
-//!
-//! A branch that exists only as `refs/remotes/origin/<branch>` is adopted too:
-//! the local branch is created where the tracking ref points, with its
-//! upstream set. Promote does not fetch, so a stale tracking ref is adopted as
-//! it stands; `ivar repo pull` or a manual fetch refreshes it first.
+//! # The setup script
 //!
 //! The setup script (if the repo has one) runs in the new worktree, exactly
 //! as `sync` runs it in the default worktree — a fresh worktree shares
@@ -84,6 +46,8 @@
 //! still repointed. A session whose agent is running warns
 //! `session.restart_required`: its sandbox was fixed when the agent launched.
 
+pub(crate) mod branch;
+
 use std::io;
 
 use camino::Utf8PathBuf;
@@ -104,6 +68,11 @@ use super::{mutation, parent_promotion, relations};
 use crate::action::session::{lookup, view};
 use crate::action::{Ctx, SETUP_INTERPRETER, worktree_env};
 
+pub use self::branch::BranchOrigin;
+use self::branch::{
+    ensure_repo_cloned, resolve_base_and_warn, resolve_branch_origin, setup_or_adopt_branch,
+};
+
 /// What `ivar feature promote` needs.
 #[derive(Debug, Clone)]
 pub struct PromoteInput {
@@ -115,40 +84,6 @@ pub struct PromoteInput {
     /// falls back to the feature's declared base, then the repo's default
     /// branch — see [`crate::domain::feature::effective_base`].
     pub base: Option<String>,
-}
-
-/// The warning for adopting `origin/<branch>`: it is whatever the last fetch
-/// left — promote does not fetch — so a branch deleted upstream and never
-/// pruned looks the same as a live one.
-fn unverified_remote_warning(
-    origin: BranchOrigin,
-    repo_name: &RepoName,
-    feature: &Feature,
-) -> Option<Warning> {
-    (origin == BranchOrigin::Remote).then(|| {
-        Warning::new(
-            "feature.remote_branch_unverified",
-            repo_name.as_str(),
-            format!(
-                "adopted `origin/{branch}` from the last fetch; it may have been deleted or \
-                 moved upstream since — run `ivar repo pull` or fetch to check",
-                branch = feature.branch,
-            ),
-        )
-    })
-}
-
-/// Where the feature's branch comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BranchOrigin {
-    /// A local branch already exists; adopted as-is.
-    Local,
-    /// Only `refs/remotes/origin/<branch>` exists; adopted as a local branch
-    /// tracking it.
-    Remote,
-    /// Neither exists; cut from the base.
-    Created,
 }
 
 /// What `ivar feature promote` did.
@@ -166,6 +101,10 @@ pub struct PromoteOutcome {
     /// adopted as-is. Reported because the two leave the worktree at very
     /// different commits, and only the user knows which one they meant.
     pub branch_origin: BranchOrigin,
+    /// Whether the branch already existed — locally or on `origin` — and was
+    /// checked out as-is, rather than created off the base. `true` for both
+    /// kinds of adoption; [`Self::branch_origin`] tells them apart.
+    pub adopted_branch: bool,
     /// Whether the repo's setup script ran to a clean exit in the new
     /// worktree. `false` covers both "the repo has no script" and "the script
     /// failed" — the two are told apart by the `feature.setup_script_failed`
@@ -264,8 +203,8 @@ pub fn promote(ctx: &Ctx, input: PromoteInput) -> Outcome<PromoteOutcome> {
     // pushed by a teammate, left by a deleted-and-recreated feature, or carried
     // in from whatever they used before `ivar`.
     let existing_branches = git.list_branches(&bare)?;
-    let origin = branch_origin(&git, &bare, &existing_branches, feature.branch.as_str())?;
-    warnings.extend(unverified_remote_warning(origin, &repo_name, &feature));
+    let found = (bare.as_path(), &existing_branches[..], worktree_present);
+    let origin = resolve_branch_origin(&git, found, &feature.branch, &repo_name, &mut warnings)?;
 
     let base = match existing
         .as_ref()
@@ -329,6 +268,7 @@ pub fn promote(ctx: &Ctx, input: PromoteInput) -> Outcome<PromoteOutcome> {
             repo: repo_name,
             branch: feature.branch.to_string(),
             branch_origin: origin,
+            adopted_branch: origin != BranchOrigin::Created,
             setup_ran,
         },
         warnings,
@@ -389,117 +329,6 @@ fn already_promoted(repo_name: &RepoName, feature_name: &FeatureName) -> Failure
         "feature.demote_first",
         format!("Run `ivar feature demote {feature_name} {repo_name}` to remove it first."),
     ))
-}
-
-/// Promotion works on the bare clone `ivar sync` materialised; it never
-/// clones on its own (that would be network access inside a local verb). A
-/// missing clone is therefore a "sync first" refusal, not a raw git error
-/// from the worktree-add below.
-fn ensure_repo_cloned(
-    git: &impl Git,
-    bare: &camino::Utf8Path,
-    repo_name: &RepoName,
-) -> Result<(), Failure> {
-    match git.target_state(bare)? {
-        TargetState::Repository => Ok(()),
-        TargetState::Occupied => Err(Failure::blocked(
-            "repo.bare_not_cloned",
-            format!("`{bare}` exists but is not a git repository"),
-        )
-        .expected("a bare clone, produced by `ivar sync`")
-        .actual("a directory git does not recognise")
-        .fix(FixAction::safe(
-            "repo.sync_first",
-            "Run `ivar sync` to rebuild what is missing under `.ivar/`.",
-        ))),
-        TargetState::Absent => Err(Failure::blocked(
-            "repo.bare_not_cloned",
-            format!("`{repo_name}` has no bare clone yet"),
-        )
-        .expected("the repo to have been cloned by `ivar sync`")
-        .actual(format!("`{bare}` does not exist"))
-        .fix(FixAction::safe(
-            "repo.sync_first",
-            "Run `ivar sync` to clone the repo, then promote again.",
-        ))),
-    }
-}
-
-/// The base is recorded as a fact about where the branch starts, never
-/// re-derived by probing ancestry. When it was declared explicitly but names
-/// a branch this repo does not have, promotion still proceeds — falling back
-/// to `default_branch` and warning, rather than refusing — because the
-/// declaration is usually right about *some* repo in the hall and simply does
-/// not apply to this one.
-fn resolve_base_and_warn(
-    existing_branches: &[String],
-    declared_base: Option<&BranchName>,
-    candidate_base: BranchName,
-    default_branch: &BranchName,
-    repo_name: &RepoName,
-) -> (BranchName, Option<Warning>) {
-    if declared_base.is_some()
-        && !existing_branches
-            .iter()
-            .any(|existing| existing == candidate_base.as_str())
-    {
-        let warning = Warning::new(
-            "feature.base_absent",
-            repo_name.as_str(),
-            format!(
-                "declared base `{candidate_base}` does not exist in `{repo_name}`; used `{default_branch}` instead"
-            ),
-        );
-        (default_branch.clone(), Some(warning))
-    } else {
-        (candidate_base, None)
-    }
-}
-
-/// Decide where `branch` comes from: a local branch, an `origin` tracking
-/// ref, or nowhere (to be created).
-fn branch_origin(
-    git: &impl git::Git,
-    bare: &camino::Utf8Path,
-    local_branches: &[String],
-    branch: &str,
-) -> Result<BranchOrigin, git::Error> {
-    if local_branches.iter().any(|existing| existing == branch) {
-        return Ok(BranchOrigin::Local);
-    }
-    if git
-        .list_origin_branches(bare)?
-        .iter()
-        .any(|remote| remote == branch)
-    {
-        return Ok(BranchOrigin::Remote);
-    }
-    Ok(BranchOrigin::Created)
-}
-
-/// Check out `feature.branch` in `worktree` — adopted as-is when it already
-/// exists (locally or as an `origin` tracking ref), or created off `base`
-/// otherwise.
-fn setup_or_adopt_branch(
-    git: &impl git::Git,
-    bare: &camino::Utf8Path,
-    worktree: &camino::Utf8Path,
-    feature: &Feature,
-    origin: BranchOrigin,
-    base: &BranchName,
-) -> Result<(), Failure> {
-    match origin {
-        // Checked out as-is. No rebase, no reset: those commits are someone's
-        // work, and `ivar feature rebase` is the verb that moves them.
-        BranchOrigin::Local => git.add_worktree(bare, worktree, feature.branch.as_str())?,
-        BranchOrigin::Remote => {
-            git.add_worktree_tracking_origin(bare, feature.branch.as_str(), worktree)?;
-        }
-        BranchOrigin::Created => {
-            git.create_branch_and_worktree(bare, feature.branch.as_str(), base.as_str(), worktree)?;
-        }
-    }
-    Ok(())
 }
 
 /// A setup script that did not exit cleanly: the warning to report, and the
@@ -663,5 +492,5 @@ fn setup_command(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/action/feature/promote.rs"]
+#[path = "../../../../tests/unit/action/feature/promote.rs"]
 mod tests;

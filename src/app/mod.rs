@@ -6,6 +6,7 @@ mod automation_dispatch;
 mod brief;
 mod capture;
 mod feature_dispatch;
+mod feature_remote_dispatch;
 mod graph_dispatch;
 mod memory_dispatch;
 mod notice;

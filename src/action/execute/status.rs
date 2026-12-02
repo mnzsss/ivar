@@ -3,7 +3,7 @@ use std::io;
 use serde::Serialize;
 
 use crate::action::{Ctx, discover_hall};
-use crate::domain::feature::{RunId, RunReceipt};
+use crate::domain::feature::{CheckpointKind, RunId, RunReceipt};
 use crate::domain::name::FeatureName;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
 use crate::store::feature::run;
@@ -41,6 +41,14 @@ impl WriteHuman for StatusOutcome {
             writeln!(w, "  mode: {}", receipt.mode)?;
             for wave in receipt.checkpoints.iter().filter_map(|c| c.wave.as_ref()) {
                 writeln!(w, "  wave {}: {}", wave.number, wave.summary)?;
+            }
+            for summary in receipt
+                .checkpoints
+                .iter()
+                .filter(|c| c.kind == CheckpointKind::Paused)
+                .filter_map(|c| c.summary.as_deref())
+            {
+                writeln!(w, "  paused: {summary}")?;
             }
             writeln!(
                 w,

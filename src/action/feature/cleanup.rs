@@ -312,9 +312,7 @@ fn apply_cleanup(
     }
 
     // Complete success: remove feature directory, then update durable record outcome
-    if let Some(warning) = remove_node_dir(layout, &feature.name)? {
-        warnings.push(warning);
-    }
+    warnings.extend(remove_node_dir(layout, &feature.name)?);
 
     let apply_outcome = CleanupApplyOutcome {
         feature: feature.name.clone(),

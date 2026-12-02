@@ -48,6 +48,15 @@ pub enum HallCommand {
     /// HEAD, or is in the middle of a merge, rebase or cherry-pick gets one
     /// `hall.commit_skipped` warning and nothing is committed or pushed.
     ///
+    /// After the hall's own push, each feature already published whose files
+    /// changed since this machine last pushed or pulled it gets its snapshot
+    /// pushed to `refs/ivar/features/<feature>` on the hall's remote; a repo
+    /// branch is never pushed here (`ivar feature push <feature>` sends
+    /// those). A snapshot another machine moved, or one that cannot be
+    /// pushed, is a warning (`hall.feature_push_refused`,
+    /// `hall.feature_push_failed`), and the hall's push stands.
+    /// `"auto_push": false` stops these snapshot pushes even when run by hand.
+    ///
     /// Run by hand it ignores `auto_commit` and `auto_push` in `ivar.json`,
     /// which only stop `ivar`'s own operations from doing this; `auto_resolve`
     /// still applies. Two runs at once do not collide: the second exits

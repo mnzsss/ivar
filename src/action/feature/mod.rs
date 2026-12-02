@@ -30,6 +30,7 @@ pub mod prune;
 pub(crate) mod pull_requests;
 pub mod rebase;
 pub(crate) mod relations;
+pub mod remote;
 pub mod rename;
 pub mod reparent;
 pub mod status;

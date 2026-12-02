@@ -212,6 +212,7 @@ fn the_human_surface_names_what_was_promoted() {
         repo: RepoName::new("api").unwrap(),
         branch: "checkout".to_owned(),
         branch_origin: BranchOrigin::Created,
+        adopted_branch: false,
         setup_ran: false,
     };
 
@@ -234,6 +235,7 @@ fn the_human_surface_says_when_a_branch_was_adopted() {
         repo: RepoName::new("api").unwrap(),
         branch: "checkout".to_owned(),
         branch_origin: BranchOrigin::Local,
+        adopted_branch: true,
         setup_ran: false,
     };
 
@@ -301,12 +303,6 @@ fn promote_adopts_a_branch_that_exists_only_on_the_remote() {
     let report = promote(&ctx, promote_input("checkout", "api")).unwrap();
 
     assert_eq!(report.value.branch_origin, BranchOrigin::Remote);
-    assert!(
-        report
-            .warnings
-            .iter()
-            .any(|w| w.code == "feature.remote_branch_unverified")
-    );
     let worktree = root.join(".ivar/repos/api/checkout");
     assert_eq!(head_branch(&worktree), "checkout");
     assert_eq!(rev_parse(&worktree, "HEAD"), remote_tip);
@@ -325,6 +321,7 @@ fn the_human_surface_says_when_a_branch_was_adopted_from_the_remote() {
         repo: RepoName::new("api").unwrap(),
         branch: "checkout".to_owned(),
         branch_origin: BranchOrigin::Remote,
+        adopted_branch: true,
         setup_ran: false,
     };
 
