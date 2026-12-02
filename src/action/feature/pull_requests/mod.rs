@@ -70,8 +70,9 @@ impl PullRequest {
         self.state == MERGED
     }
 
-    pub(crate) fn merged_head(&self, head: &str) -> bool {
-        self.is_merged() && self.head_oid.as_deref() == Some(head)
+    /// Whether this pull request is merged at a head `delivers` accepts.
+    pub(crate) fn merged_head(&self, delivers: &dyn Fn(&str) -> bool) -> bool {
+        self.is_merged() && self.head_oid.as_deref().is_some_and(delivers)
     }
 }
 

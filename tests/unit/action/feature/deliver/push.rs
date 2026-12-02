@@ -211,7 +211,7 @@ fn push_stranger_commit(origin: &Utf8Path, branch: &str) {
 }
 
 #[test]
-fn a_rejected_non_fast_forward_push_over_a_stranger_commit_names_the_recovery_command() {
+fn a_branch_over_a_stranger_commit_is_replaced_once_the_preview_names_it() {
     let (_guard, root) = hall_with_promoted(&["api"]);
     approve_through_plan(&root);
     let ctx = Ctx::new(root.clone());
@@ -223,24 +223,23 @@ fn a_rejected_non_fast_forward_push_over_a_stranger_commit_names_the_recovery_co
     .unwrap();
 
     // Somebody else adds a commit to the pushed branch, and the branch is
-    // rewritten as `ivar feature rebase` would: the remote now holds a commit
-    // that no delivery of this feature pushed.
+    // rewritten as `ivar feature rebase` would.
     let origin = root.parent().unwrap().join("origins/api");
     push_stranger_commit(&origin, "checkout");
     let stranger = remote_tip(origin.as_str(), "checkout").unwrap();
-    git(
-        &api_worktree(&root),
-        &["commit", "--amend", "-m", "work, rewritten"],
-    );
+    let worktree = api_worktree(&root);
+    git(&worktree, &["commit", "--amend", "-m", "work, rewritten"]);
+    let rewritten = tip_of(&worktree);
 
     let approved = deliver(&ctx, preview_input("checkout")).unwrap();
+    let repo = &approved.value.preview.repos[0];
+    assert_eq!(repo.replaces_remote_tip.as_deref(), Some(stranger.as_str()));
     assert!(
-        !approved.value.preview.repos[0]
-            .pending
-            .iter()
-            .any(|line| line.contains("--force-with-lease")),
-        "a force-push over a commit nobody delivered must not be announced: {:?}",
-        approved.value.preview.repos[0].pending
+        repo.pending.iter().any(|line| line.contains(&stranger)
+            && line.contains("replaces remote commit")
+            && line.contains("--force-with-lease")),
+        "the preview must announce the replacement: {:?}",
+        repo.pending
     );
     let report = deliver(
         &ctx,
@@ -248,28 +247,63 @@ fn a_rejected_non_fast_forward_push_over_a_stranger_commit_names_the_recovery_co
     )
     .unwrap();
 
-    let push = &report.value.pushes[0];
-    assert!(!push.ok);
-    let detail = push.detail.as_deref().unwrap();
-    assert!(
-        detail.contains("rejected"),
-        "the rejection must be explained, was: {detail}"
-    );
-    let fix = push.fix.as_ref().expect("a recovery action");
-    assert_eq!(fix.code, "deliver.force_with_lease");
-    let command = fix.command.as_deref().expect("the exact command to run");
-    assert!(command.contains("--force-with-lease"), "was: {command}");
-    assert!(!fix.safe, "force-pushing stays a human's decision");
+    assert!(report.is_clean(), "{:?}", report.warnings);
+    assert!(report.value.pushes[0].ok);
     assert_eq!(
         remote_tip(origin.as_str(), "checkout"),
-        Some(stranger),
-        "the stranger's commit must still be the remote tip"
+        Some(rewritten.clone())
     );
+    let feature = read_feature(
+        &Layout::at(root.clone()),
+        &FeatureName::new("checkout").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        feature.promotions[&RepoName::new("api").unwrap()]
+            .delivered_sha
+            .as_deref(),
+        Some(rewritten.as_str())
+    );
+}
 
-    let mut out = Vec::new();
-    report.value.write_human(&mut out).unwrap();
-    let rendered = String::from_utf8(out).unwrap();
-    assert!(rendered.contains("--force-with-lease"), "was: {rendered}");
+#[test]
+fn a_remote_that_moved_after_the_preview_is_refused_before_any_push() {
+    let (_guard, root) = hall_with_promoted(&["api"]);
+    approve_through_plan(&root);
+    let ctx = Ctx::new(root.clone());
+    let approved = deliver(&ctx, preview_input("checkout")).unwrap();
+    deliver(
+        &ctx,
+        apply_input("checkout", &approved.value.preview.fingerprint),
+    )
+    .unwrap();
+    let origin = root.parent().unwrap().join("origins/api");
+    push_stranger_commit(&origin, "checkout");
+    git(
+        &api_worktree(&root),
+        &["commit", "--amend", "-m", "work, rewritten"],
+    );
+    let approved = deliver(&ctx, preview_input("checkout")).unwrap();
+
+    // The remote moves again after the human approved this fingerprint.
+    git(&origin, &["checkout", "checkout"]);
+    std::fs::write(origin.join("again.md"), "again\n").unwrap();
+    git(&origin, &["add", "again.md"]);
+    git(&origin, &["commit", "-m", "more of somebody else's work"]);
+    git(&origin, &["checkout", "main"]);
+    let moved = remote_tip(origin.as_str(), "checkout").unwrap();
+    let err = deliver(
+        &ctx,
+        apply_input("checkout", &approved.value.preview.fingerprint),
+    )
+    .map(|_| ())
+    .expect_err("a drifted remote must not be pushed over");
+
+    assert!(
+        format!("{err:?}").contains("deliver.fingerprint_mismatch"),
+        "was: {err:?}"
+    );
+    assert_eq!(remote_tip(origin.as_str(), "checkout"), Some(moved));
 }
 
 #[test]
@@ -297,7 +331,7 @@ fn a_branch_rewritten_since_its_delivery_is_replaced_with_a_lease_over_the_deliv
     assert!(
         pending
             .iter()
-            .any(|line| line.contains("rewritten") && line.contains(&delivered)),
+            .any(|line| line.contains("since the last delivery") && line.contains(&delivered)),
         "the preview must announce the force-push over the delivered tip: {pending:?}"
     );
     let report = deliver(

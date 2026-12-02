@@ -12,7 +12,7 @@ use super::{git, run, run_with_deadline};
 /// is given up on. Unattended runs (cron, an agent's last step) have nobody to
 /// notice a hung connection, and the hall sync holds a lock for as long as it
 /// lasts.
-const NETWORK_DEADLINE: Duration = Duration::from_secs(120);
+pub(super) const NETWORK_DEADLINE: Duration = Duration::from_secs(120);
 
 /// `git -C <worktree> push --porcelain <remote> HEAD:<branch_ref>` — the
 /// current branch to its upstream, fast-forward only.
@@ -86,6 +86,30 @@ pub(crate) fn fetch(git_dir: &Utf8Path) -> Result<(), Error> {
         .arg("fetch")
         .arg("--prune")
         .arg("--quiet"))?;
+    Ok(())
+}
+
+/// `git --git-dir <git_dir> fetch --quiet -- origin <oid>` — brings one commit
+/// (and its history) into the object store without moving any ref.
+///
+/// Touches the network and writes objects, so callers on read-only paths
+/// should know it is not free of side effects. `oid` must be hex; anything
+/// else is refused before git runs, and `--` keeps it from reading as an option.
+pub(crate) fn fetch_commit(git_dir: &Utf8Path, oid: &str) -> Result<(), Error> {
+    if oid.is_empty() || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::Refused {
+            command: format!("git -C {git_dir} fetch origin {oid}"),
+            detail: "not a hexadecimal commit id".to_owned(),
+        });
+    }
+    run(&git()
+        .arg("--git-dir")
+        .arg(git_dir.as_str())
+        .arg("fetch")
+        .arg("--quiet")
+        .arg("--")
+        .arg("origin")
+        .arg(oid))?;
     Ok(())
 }
 

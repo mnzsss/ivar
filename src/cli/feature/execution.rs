@@ -16,6 +16,10 @@ pub enum ExecuteCommand {
     AcceptRevision(ExecuteAcceptRevisionArgs),
     /// Record an approved wave on the active run without editing the plan.
     Checkpoint(ExecuteCheckpointArgs),
+    /// Stop the active run mid-wave and say where it stopped. The run becomes
+    /// blocked, resumable with `start --resume` here or on another machine,
+    /// and the feature is pushed like after a checkpoint.
+    Pause(ExecutePauseArgs),
     /// Abandon an active or blocked run, transitioning it to interrupted.
     Interrupt(ExecuteInterruptArgs),
 }
@@ -88,6 +92,15 @@ pub struct ExecuteCheckpointArgs {
     #[arg(long)]
     pub wave: u32,
     /// Completed tasks, satisfied exit criteria, and deferred validation failures.
+    #[arg(long)]
+    pub summary: String,
+}
+
+/// Arguments for `ivar feature execute pause`.
+#[derive(Debug, Args)]
+pub struct ExecutePauseArgs {
+    pub feature: Option<String>,
+    /// Done tasks, pending tasks, and the next step, for whoever resumes the run.
     #[arg(long)]
     pub summary: String,
 }

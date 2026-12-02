@@ -177,46 +177,30 @@ enum Pushed {
     Replaced(String),
 }
 
-/// Push the repo's branch; when git refuses it as non-fast-forward and the
-/// remote branch is exactly the tip ivar's last delivery pushed, replace it
-/// with a lease on that tip.
+/// Push the repo's branch. When the preview observed a remote tip this branch
+/// does not contain, replace exactly that tip with a lease on it; otherwise
+/// push plainly.
 ///
-/// This is how the branch looks after `ivar feature rebase`: the remote holds
-/// ivar's own earlier push, which the rewritten branch no longer contains.
-/// Any other remote tip — a commit somebody else pushed, or a delivery that
-/// recorded nothing — is not ours to replace, and the original refusal is
-/// returned untouched. So is a lease that fails, the remote having moved in
-/// the instant since it was read: the recovery command re-reads the tip.
-fn push_or_replace_own(
+/// The approved fingerprint covers the tip (`replaces_remote_tip`), and apply
+/// recomputes the preview first, so a remote that moved since is refused before
+/// any push. A remote that moves in the instant after that makes the lease
+/// fail, and the failure is returned for the recovery command.
+fn push_or_replace(
     git: &impl Git,
     bare: &camino::Utf8Path,
     repo: &crate::domain::feature::DeliveryRepo,
-    delivered: Option<&str>,
 ) -> Result<Pushed, Failure> {
-    let refusal = match push_repo(git, bare, repo) {
-        Ok(()) => return Ok(Pushed::Plain),
-        Err(failure) => failure,
+    let Some(tip) = repo.replaces_remote_tip.as_deref() else {
+        return push_repo(git, bare, repo).map(|()| Pushed::Plain);
     };
-    let Some(delivered) = delivered.filter(|_| rejected_as_non_fast_forward(&refusal)) else {
-        return Err(refusal);
-    };
-    let remote_tip = git
-        .remote_branch_tip(bare, &repo.remote, repo.local_branch.as_str())
-        .ok()
-        .flatten();
-    if remote_tip.as_deref() != Some(delivered) {
-        return Err(refusal);
-    }
-    match git.push_with_lease(
+    git.push_with_lease(
         bare,
         &repo.remote,
         repo.local_branch.as_str(),
         &format!("refs/heads/{}", repo.local_branch),
-        delivered,
-    ) {
-        Ok(()) => Ok(Pushed::Replaced(delivered.to_owned())),
-        Err(_) => Err(refusal),
-    }
+        tip,
+    )?;
+    Ok(Pushed::Replaced(tip.to_owned()))
 }
 
 /// Stored on the promotion so a later delivery can tell the remote's tip is
@@ -270,16 +254,12 @@ fn check_and_push_one(
     }
 
     let bare = layout.repo_bare(&repo.repo);
-    let delivered = feature
-        .promotions
-        .get(&repo.repo)
-        .and_then(|promotion| promotion.delivered_sha.as_deref());
     // The tip about to be pushed, read before the push so what is recorded
     // is what was sent, whatever a human does to the branch meanwhile.
     let pushing = git
         .revision_commit(&bare, &format!("refs/heads/{}", repo.local_branch))
         .ok();
-    let push = match push_or_replace_own(git, &bare, repo, delivered) {
+    let push = match push_or_replace(git, &bare, repo) {
         Ok(pushed) => {
             match &pushing {
                 Some(sha) => {
@@ -303,7 +283,7 @@ fn check_and_push_one(
                 detail: match pushed {
                     Pushed::Plain => None,
                     Pushed::Replaced(sha) => Some(format!(
-                        "force-pushed with lease: replaced `{}` at {sha}, the tip the last delivery pushed",
+                        "force-pushed with lease: replaced `{}` at {sha}, the tip the preview showed",
                         repo.remote_branch(repo.local_branch.as_str()),
                     )),
                 },
@@ -312,15 +292,16 @@ fn check_and_push_one(
             }
         }
         Err(failure) => {
-            let (detail, fix) = if rejected_as_non_fast_forward(&failure) {
-                (
-                    "push rejected: the remote branch carries commits this branch does not"
-                        .to_owned(),
-                    Some(force_with_lease_fix(git, &bare, repo)),
-                )
-            } else {
-                (failure.what, None)
-            };
+            let (detail, fix) =
+                if rejected_as_non_fast_forward(&failure) || rejected_lease(&failure) {
+                    (
+                        "push rejected: the remote branch carries commits this branch does not"
+                            .to_owned(),
+                        Some(force_with_lease_fix(git, &bare, repo)),
+                    )
+                } else {
+                    (failure.what, None)
+                };
             warnings.push(Warning::new(
                 "deliver.push_failed",
                 repo.repo.as_str(),
@@ -454,6 +435,13 @@ fn open_or_update_pr(
 ///
 /// Matched on git's own wording: there is no exit code or porcelain that says
 /// this, and the sentence is what an operator would otherwise have to read.
+/// A `--force-with-lease` push refused because the remote tip is not the one
+/// the lease named.
+fn rejected_lease(failure: &Failure) -> bool {
+    let text = failure.actual.as_deref().unwrap_or(&failure.what);
+    text.contains("stale info") || text.contains("force-with-lease")
+}
+
 fn rejected_as_non_fast_forward(failure: &Failure) -> bool {
     let text = failure.actual.as_deref().unwrap_or(&failure.what);
     text.contains("non-fast-forward")
@@ -463,9 +451,9 @@ fn rejected_as_non_fast_forward(failure: &Failure) -> bool {
 
 /// The recovery for a rejected push, as a command a human runs themselves.
 ///
-/// ivar force-pushes on its own only over the tip its last delivery recorded
-/// (see [`push_or_replace_own`]). Anything else on the remote can be work that
-/// is only there, so replacing it stays a human's decision.
+/// ivar force-pushes on its own only over the tip the approved preview named
+/// (see [`push_or_replace`]). A remote that moved since is work the human has
+/// not seen, so replacing it stays a human's decision.
 fn force_with_lease_fix(
     git: &impl Git,
     bare: &camino::Utf8Path,

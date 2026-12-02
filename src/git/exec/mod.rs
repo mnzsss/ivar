@@ -31,6 +31,7 @@ mod clone;
 mod commit;
 mod conflict;
 mod remote;
+mod snapshot;
 mod status;
 mod worktree;
 
@@ -45,16 +46,17 @@ pub(crate) use self::commit::{
 };
 pub(crate) use self::conflict::{blob_text, commit_info, conflicts, take_side};
 pub(crate) use self::remote::{
-    delete_remote_branch, fetch, publish_remote_branch, pull_rebase, push, push_upstream,
-    push_with_lease, remote_branch_tip,
+    delete_remote_branch, fetch, fetch_commit, publish_remote_branch, pull_rebase, push,
+    push_upstream, push_with_lease, remote_branch_tip,
 };
+pub(crate) use self::snapshot::FeatureRefs;
 pub(crate) use self::status::{
     changed_paths, commit_patch_id, diff_patch_id, diff_worktree, head_commit,
     paths_changed_since_fork, paths_committed_since, worktree_dirty,
 };
 pub(crate) use self::worktree::{
-    add_detached_worktree, add_worktree, create_branch_and_worktree, fetch_branch, list_worktrees,
-    move_worktree, prune_worktrees, remove_worktree,
+    add_detached_worktree, add_worktree, add_worktree_tracking_origin, create_branch_and_worktree,
+    fetch_branch, list_worktrees, move_worktree, prune_worktrees, remove_worktree,
 };
 
 #[cfg(test)]

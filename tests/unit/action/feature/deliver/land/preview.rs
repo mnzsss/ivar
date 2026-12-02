@@ -166,6 +166,7 @@ fn land_preview_names_the_target_and_the_mode() {
                 default_branch: Some(BranchName::new("main").unwrap()),
                 ff_possible: Some(true),
                 remote_default_tip: None,
+                replaces_remote_tip: None,
                 pr_title: None,
                 pr_body: None,
                 draft: None,

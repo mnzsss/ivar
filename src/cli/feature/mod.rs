@@ -3,17 +3,19 @@ use clap::Subcommand;
 mod delivery;
 mod execution;
 mod lifecycle;
+mod remote;
 
 pub use delivery::FeatureDeliverArgs;
 pub use execution::{
     ExecuteAcceptRevisionArgs, ExecuteCheckpointArgs, ExecuteCommand, ExecuteFinishArgs,
-    ExecuteInterruptArgs, ExecuteStartArgs, ExecuteStatusArgs,
+    ExecuteInterruptArgs, ExecutePauseArgs, ExecuteStartArgs, ExecuteStatusArgs,
 };
 pub use lifecycle::{
     FeatureCleanupArgs, FeatureCloseArgs, FeatureCreateArgs, FeatureDeleteArgs, FeatureDemoteArgs,
     FeatureIntegrateArgs, FeaturePromoteArgs, FeatureRebaseArgs, FeatureRenameArgs,
     FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs, FeatureWorkspaceArgs,
 };
+pub use remote::{FeatureListArgs, FeaturePullArgs, FeaturePushArgs};
 
 /// The `ivar feature` surface: one branch across the repos it has promoted.
 #[derive(Debug, Subcommand)]
@@ -23,8 +25,9 @@ pub enum FeatureCommand {
     /// parent's branch; `--via`/`--strategy` persist the feature's own
     /// integration-policy override.
     Create(FeatureCreateArgs),
-    /// List features and how far each got.
-    List,
+    /// List features and how far each got; `--remote`, the features pushed
+    /// to the hall remote.
+    List(FeatureListArgs),
     /// Promote a repo onto a feature's branch and materialise its worktree.
     /// A branch that already exists is adopted as-is; one that does not is
     /// created off the repo's effective base.
@@ -62,9 +65,27 @@ pub enum FeatureCommand {
     /// A branch whose base has moved is a blocker, found before anything is
     /// pushed. So is a branch that still carries the head of a merged pull
     /// request (`deliver.pr_already_merged`): delivering it would open a second
-    /// PR re-sending the merged commits. A branch rebased since the last delivery is replaced with
-    /// `--force-with-lease` over the tip that delivery pushed, and only over it.
+    /// PR re-sending the merged commits. A remote branch tip the local branch
+    /// does not contain (a rebase, or a commit another tool pushed) is named
+    /// in the preview and replaced with `--force-with-lease` over exactly that
+    /// tip, once its fingerprint is approved.
     Deliver(FeatureDeliverArgs),
+    /// Push a feature so another machine can pull it: every promoted repo's
+    /// branch, then the feature's snapshot on `refs/ivar/features/<feature>`
+    /// of the hall remote. Opens no pull request. Refused when a promoted
+    /// worktree has uncommitted changes, or when the remote moved since this
+    /// machine last pushed or pulled; `--force` replaces what the remote
+    /// holds, leased on the remote tip read in this run (the tip this
+    /// machine last saw).
+    Push(FeaturePushArgs),
+    /// Bring a feature here as the hall remote holds it: its working
+    /// documents, approvals and Run Receipt, with every promoted repo on the
+    /// pushed branch tip. Creates the feature when this machine does not
+    /// have it. Refused when the feature here has changes that were never
+    /// pushed (`--force` discards them), or when its parent is not here.
+    /// Sessions never travel: an active run resumes with
+    /// `ivar feature execute start --resume` from a session on this machine.
+    Pull(FeaturePullArgs),
     /// Close a feature: stop its executor sessions, remove its execution
     /// state, and record the outcome on plan.md's frontmatter. Idempotent —
     /// closing an already-closed feature is a no-op.

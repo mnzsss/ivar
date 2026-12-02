@@ -59,6 +59,6 @@ No per-feature directory lives under `<hall>/docs/` any more, so `src/domain/nam
 - `Layout::discovery_doc` resolves to `<hall>/.ivar/features/<name>/discovery.md`.
 - `plans_root`, `work_docs_root`, `work_dir`, and `research_dir` are deleted from `Layout`.
 - `docs/` contains only flat topic directories (`product/`, `updates/`, `repo-relations/`).
-- Working documents are gitignored, so `git pull` does not carry them between machines.
+- Working documents are gitignored, so `git pull` does not carry them between machines. Superseded by [ADR-0013](0013-feature-snapshots-travel-on-a-hall-ref.md): `ivar feature pull <feature>` carries a feature's portable files on a hall ref; `git pull` still does not.
 - `approvals.json` fingerprints continue to validate content hashes without path dependency.
 - `doctor` reports legacy working documents left in `<hall>/plans/` or `<hall>/docs/<name>/`.

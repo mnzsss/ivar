@@ -25,7 +25,11 @@ Create a feature: name, branch, no repos promoted yet. A subfeature is created w
 
 ## `ivar feature list`
 
-List features and how far each got
+List features and how far each got; `--remote`, the features pushed to the hall remote
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--remote` |  |  | List the features whose snapshot is on the hall remote instead: each one's last push time, and whether this hall has it or is behind it. Reads the remote; pulls nothing |
 
 
 ## `ivar feature promote`
@@ -190,6 +194,19 @@ Record an approved wave on the active run without editing the plan
 | `--summary` | `<SUMMARY>` |  | Completed tasks, satisfied exit criteria, and deferred validation failures |
 
 
+### `ivar feature execute pause`
+
+Stop the active run mid-wave and say where it stopped. The run becomes blocked, resumable with `start --resume` here or on another machine, and the feature is pushed like after a checkpoint
+
+| argument | required | description |
+| --- | --- | --- |
+| `feature` | no |  |
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--summary` | `<SUMMARY>` |  | Done tasks, pending tasks, and the next step, for whoever resumes the run |
+
+
 ### `ivar feature execute interrupt`
 
 Abandon an active or blocked run, transitioning it to interrupted
@@ -201,7 +218,7 @@ Abandon an active or blocked run, transitioning it to interrupted
 
 ## `ivar feature deliver`
 
-Preview, then push, a feature's promoted repos. `--preview` prints the side-effect-free summary (with its fingerprint) and pushes nothing; applying with `--fingerprint` is refused if the state has drifted. A branch whose base has moved is a blocker, found before anything is pushed. So is a branch that still carries the head of a merged pull request (`deliver.pr_already_merged`): delivering it would open a second PR re-sending the merged commits. A branch rebased since the last delivery is replaced with `--force-with-lease` over the tip that delivery pushed, and only over it
+Preview, then push, a feature's promoted repos. `--preview` prints the side-effect-free summary (with its fingerprint) and pushes nothing; applying with `--fingerprint` is refused if the state has drifted. A branch whose base has moved is a blocker, found before anything is pushed. So is a branch that still carries the head of a merged pull request (`deliver.pr_already_merged`): delivering it would open a second PR re-sending the merged commits. A remote branch tip the local branch does not contain (a rebase, or a commit another tool pushed) is named in the preview and replaced with `--force-with-lease` over exactly that tip, once its fingerprint is approved
 
 | argument | required | description |
 | --- | --- | --- |
@@ -219,6 +236,32 @@ Preview, then push, a feature's promoted repos. `--preview` prints the side-effe
 | `--draft` |  |  | Create or convert a pull request to a draft. If placed before any `--repo`, applies globally to all repos; if placed after a `--repo`, applies only to that repo. Incompatible with `--land`. |
 | `--skip-memory-review` | `<REASON>` |  | Apply without the memory review the delivery requires, and record `memory.review_skipped` with REASON. Apply only: it lifts no other blocker and is not part of the fingerprint. |
 | `--no-plan` | `<REASON>` |  | Apply a feature that never wrote a plan without approving one, and record `delivery.plan_skipped` with REASON. A human decision: never pass it on your own. Refused when any of `requirements.md`, `analysis.md` or `plan.md` exists. Apply only: it lifts no other blocker and is not part of the fingerprint. |
+
+
+## `ivar feature push`
+
+Push a feature so another machine can pull it: every promoted repo's branch, then the feature's snapshot on `refs/ivar/features/<feature>` of the hall remote. Opens no pull request. Refused when a promoted worktree has uncommitted changes, or when the remote moved since this machine last pushed or pulled; `--force` replaces what the remote holds, leased on the remote tip read in this run (the tip this machine last saw)
+
+| argument | required | description |
+| --- | --- | --- |
+| `feature` | no | The feature to push |
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--force` |  |  | Replace a remote tip another machine pushed. Leased on the remote tip read in this run (the tip this machine last saw), so nothing newer than what this run read is ever overwritten |
+
+
+## `ivar feature pull`
+
+Bring a feature here as the hall remote holds it: its working documents, approvals and Run Receipt, with every promoted repo on the pushed branch tip. Creates the feature when this machine does not have it. Refused when the feature here has changes that were never pushed (`--force` discards them), or when its parent is not here. Sessions never travel: an active run resumes with `ivar feature execute start --resume` from a session on this machine
+
+| argument | required | description |
+| --- | --- | --- |
+| `feature` | yes | The feature to pull. It need not exist on this machine yet |
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--force` |  |  | Discard local changes to the feature that were never pushed |
 
 
 ## `ivar feature close`

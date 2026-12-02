@@ -254,6 +254,7 @@ pub(super) fn perform_step(
                     }
                 }
             }
+            super::snapshot::move_ref(layout, &crate::git::System, plan)?;
             Ok(Step::MoveFeatureDir)
         }
         Step::MoveFeatureDir => {
@@ -390,6 +391,7 @@ pub(super) fn undo_step(
             Ok(Step::RemoteOps)
         }
         Step::RemoteOps => {
+            super::snapshot::restore_ref(layout, &crate::git::System, plan)?;
             for r in &plan.repos {
                 if r.old_branch != r.new_branch
                     && let (Some(remote), Some(tip)) = (&r.old_remote, &r.old_remote_tip)

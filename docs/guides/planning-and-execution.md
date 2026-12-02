@@ -254,6 +254,64 @@ ivar feature execute start checkout --plan .ivar/features/checkout/plan.md --res
 Accepting a revision records the old and new fingerprints in a checkpoint and
 moves the receipt to `blocked`; it does not restart execution by itself.
 
+## Continue on another machine
+
+A feature's working documents are local, but they can travel to your other
+machines. Its portable files (`feature.json`, `discovery.md`, the three
+artifacts, `tasks/`, `planning/approvals.json`, `execution/` and
+`review/comments.json`) are committed as a snapshot on
+`refs/ivar/features/<feature>` of the hall's own remote
+([ADR-0013](../adr/0013-feature-snapshots-travel-on-a-hall-ref.md)). Sessions,
+integration work, locks and logs never travel.
+
+On the machine you are leaving:
+
+```sh
+ivar feature push checkout
+```
+
+`ivar feature push <feature>` pushes every promoted repo's feature branch, then
+the snapshot. It opens no pull request. It refuses while a promoted worktree
+has uncommitted changes (`feature.push_dirty`), and when the snapshot or a
+branch moved on the remote since this machine last pushed or pulled it
+(`feature.push_remote_moved`). `--force` replaces what that run read, and
+nothing newer. To stop in the middle of a wave, run `/ivar-checkpoint`
+instead. It commits the partial work in each promoted worktree, records a
+pause on the active Run (`execute pause`), and pushes.
+
+On the other machine:
+
+```sh
+ivar feature pull checkout
+ivar session start checkout
+```
+
+`ivar feature pull <feature>` writes the snapshot into
+`.ivar/features/<feature>/`, rewrites the Run Receipt's paths for this hall,
+and promotes every repo onto the feature branch. It refuses local changes not
+yet pushed (`feature.pull_local_changes`), including commits or edits in a
+repo promoted only on this machine, unless you pass `--force`, and it
+refuses a child feature whose parent is not here (`feature.pull_parent_absent`).
+A repo promoted here that the pulled feature no longer promotes is a
+`feature.pull_promotion_dropped` warning; its worktree stays on disk.
+An active or paused Run continues from its next wave through `/ivar-execute`,
+which runs `ivar feature execute start <feature> --resume`. The other
+machine's sessions are not resumed. Approvals travel with the snapshot, and
+each gate still checks its artifact's fingerprint.
+
+You rarely need to push by hand during execution. Every wave checkpoint
+(`execute checkpoint`) pushes the feature, and a push that fails is a warning
+that never undoes the checkpoint. `ivar hall sync` pushes the snapshot of every
+feature already pushed that changed, never a branch and never a feature's
+first snapshot. `"auto_push": false` in `ivar.json`
+turns both off. `ivar feature list --remote` lists what the hall's remote
+holds, and `ivar sync` reports features there that this machine lacks or that
+moved ahead. A snapshot that cannot be fetched is left out with a
+`feature.remote_snapshot_unreadable` warning, and the others still list. Cleaning up or deleting a feature removes its ref from the hall's
+remote, even one another machine pushed and this one never pulled; when the
+remote cannot be reached the feature is still removed, with a
+`feature.ref_delete_failed` warning. Renaming a feature moves its ref.
+
 ## History, migration, and close
 
 Receipts are local state, but their archive is durable history: terminal Run
