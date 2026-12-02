@@ -67,6 +67,38 @@ fn codex_hook_config_paths_list_every_file_codex_loads_hooks_from() {
     );
 }
 
+#[test]
+fn opencode_hook_config_paths_cover_both_plugin_dir_spellings() {
+    let paths = Provider::OpenCode.hook_config_paths();
+    assert!(paths.contains(&".opencode/plugins"));
+    assert!(paths.contains(&".opencode/plugin"));
+    assert!(paths.contains(&".opencode/node_modules"));
+}
+
+#[test]
+fn layer_patterns_match_the_end_of_a_path_or_the_start_of_a_view() {
+    use crate::domain::provider::layer_pattern_matches as matches;
+    assert!(matches("opencode.json", &["a", "opencode.json"], false));
+    assert!(!matches("opencode.json", &["opencode.json", "a"], false));
+    assert!(matches(
+        ".opencode/plugin/**",
+        &["a", ".opencode", "plugin", "x.ts"],
+        false
+    ));
+    assert!(!matches(
+        ".opencode/plugin/**",
+        &["a", ".opencode", "plugin"],
+        false
+    ));
+    assert!(matches(".omp/settings*", &[".omp", "settings.json"], true));
+    assert!(!matches(
+        ".omp/settings*",
+        &["a", ".omp", "settings.json"],
+        true
+    ));
+    assert!(!matches(".omp/settings*", &[".omp", "other"], true));
+}
+
 // -- Display --------------------------------------------------------------
 
 #[test]

@@ -264,6 +264,7 @@ pub(crate) fn seed_protected_hall_paths(root: &Utf8Path) {
         ".git/objects",
         ".claude/skills",
         ".opencode/plugins",
+        ".opencode/plugin",
         ".omp/hooks/pre",
         ".omp/extensions",
         "docs",

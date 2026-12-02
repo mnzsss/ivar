@@ -43,6 +43,11 @@ pub(crate) fn provider_command(
     if provider == Provider::Codex {
         providers::codex::trust::preflight(layout.root(), view_dir)?;
     }
+    // OpenCode loads config from every dir up to the hall root, outside the
+    // guard: refuse a layer a shell write planted there.
+    if provider == Provider::OpenCode {
+        providers::opencode::layers::preflight(layout.root(), view_dir)?;
+    }
     let allowlist = crate::domain::mcp::hall_mcp_allowlist(manifest.name(), manifest.mcp_servers());
     let mut command =
         providers::start_command(provider, resume, &allowlist)?.args(user_args.iter().cloned());

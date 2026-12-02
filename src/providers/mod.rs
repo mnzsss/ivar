@@ -3,6 +3,7 @@
 pub mod capture;
 pub mod claude_code;
 pub mod codex;
+pub(crate) mod layers;
 pub mod omp;
 pub mod opencode;
 pub(crate) mod search;

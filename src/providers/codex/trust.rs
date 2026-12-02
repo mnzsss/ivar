@@ -102,16 +102,7 @@ pub fn preflight(hall_root: &Utf8Path, cwd: &Utf8Path) -> Result<(), Failure> {
 /// Every Codex config file in a dir from `cwd` up to, not including, the hall
 /// root: Codex loads each of them, the closest winning.
 pub(crate) fn stray_layers(hall_root: &Utf8Path, cwd: &Utf8Path) -> Vec<Utf8PathBuf> {
-    cwd.ancestors()
-        .take_while(|dir| *dir != hall_root && dir.starts_with(hall_root))
-        .flat_map(|dir| {
-            crate::domain::provider::Provider::Codex
-                .layered_config_files()
-                .iter()
-                .map(move |file| dir.join(file))
-        })
-        .filter(|path| path.symlink_metadata().is_ok())
-        .collect()
+    crate::providers::layers::stray_layers(crate::domain::provider::Provider::Codex, hall_root, cwd)
 }
 
 fn read(path: &Utf8Path) -> Result<Option<String>, Failure> {
