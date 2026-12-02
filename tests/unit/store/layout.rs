@@ -118,6 +118,7 @@ fn gitignore_lines_excludes_the_dotdir_per_entry_and_reincludes_committed_childr
             ".claude/skills/",
             ".opencode/skills/",
             ".omp/skills/",
+            ".agents/skills/",
             ".tmp/",
         ]
     );
@@ -141,9 +142,25 @@ fn gitignore_lines_ignore_only_ivar_shipped_commands() {
             ".claude/skills/",
             ".opencode/skills/",
             ".omp/skills/",
+            ".agents/skills/",
             ".tmp/",
         ]
     );
+}
+
+/// Every provider's skills dir holds only derived links into `.ivar/skills*`;
+/// one left out of the ignore list gets every hall skill committed as a
+/// duplicate (Codex's `.agents/skills` was).
+#[test]
+fn gitignore_lines_ignore_every_providers_skills_dir() {
+    let lines = Layout::gitignore_lines();
+    for provider in Provider::ALL {
+        let entry = format!("{}/", provider.skills_dir());
+        assert!(
+            lines.contains(&entry.as_str()),
+            "{provider} skills dir `{entry}` is not gitignored"
+        );
+    }
 }
 
 /// Each provider's project workflow commands live in that provider's
