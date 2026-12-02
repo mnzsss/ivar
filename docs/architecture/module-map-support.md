@@ -91,7 +91,10 @@ The first part of the map is in [module-map.md](module-map.md).
                    read, and none of them touches a remote. The hall sync's
                    calls live in its commit.rs (the two commit shapes),
                    conflict.rs (unmerged paths) and remote.rs (push and pull,
-                   each with a deadline).
+                   each with a deadline). snapshot.rs holds FeatureRefs: a
+                   feature's snapshot commit built through a temporary index,
+                   and its ref pushed, fetched, listed and deleted with
+                   leases. Implemented for every Git, since it only shells out.
     protect.rs     the pre-commit hook that refuses a commit on a default
                    branch, and the worktree-local config that selects it. Apart
                    from exec.rs because it configures a repository rather than

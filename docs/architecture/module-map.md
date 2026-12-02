@@ -65,6 +65,15 @@ src/
                    mutation guards), verification.rs (the ordered executable
                    checks), reparent.rs, and pull_requests/ (shared lookup,
                    mutation, merge observation and sibling-PR operations).
+                   remote/ carries a feature between machines: mod.rs (the
+                   hall remote, the snapshot ref name, and `recode`, which
+                   rewords sync warnings for each caller), push.rs (feature
+                   push and the best-effort `sync_feature` that execute,
+                   rename and hall sync run with their own git), pull.rs with
+                   pull/local.rs (fetch the snapshot, then restore it over the
+                   local feature), list.rs (feature remote list) and
+                   lifecycle.rs (moving and deleting the ref on rename and
+                   cleanup).
     execute/       feature execute: start · finish · status · accept-revision ·
                    checkpoint (checkpoint.rs records an approved wave on the
                    active run without touching the plan fingerprint), the
