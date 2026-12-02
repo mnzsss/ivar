@@ -53,8 +53,8 @@ pub(crate) use self::status::{
     paths_changed_since_fork, paths_committed_since, worktree_dirty,
 };
 pub(crate) use self::worktree::{
-    add_detached_worktree, add_worktree, create_branch_and_worktree, fetch_branch, list_worktrees,
-    move_worktree, prune_worktrees, remove_worktree,
+    add_detached_worktree, add_worktree, add_worktree_tracking_origin, create_branch_and_worktree,
+    fetch_branch, list_worktrees, move_worktree, prune_worktrees, remove_worktree,
 };
 
 #[cfg(test)]

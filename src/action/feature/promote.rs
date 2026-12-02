@@ -39,6 +39,11 @@
 //! commits on that branch are someone's work, and `promote` is not the verb
 //! that rewrites it. `ivar feature rebase` is.
 //!
+//! A branch that exists only as `refs/remotes/origin/<branch>` is adopted too:
+//! the local branch is created where the tracking ref points, with its
+//! upstream set. Promote does not fetch, so a stale tracking ref is adopted as
+//! it stands; `ivar repo pull` or a manual fetch refreshes it first.
+//!
 //! The setup script (if the repo has one) runs in the new worktree, exactly
 //! as `sync` runs it in the default worktree — a fresh worktree shares
 //! history but not untracked files, so `node_modules`/`.env` need booting.
@@ -128,6 +133,9 @@ pub struct PromoteOutcome {
     /// leave the worktree at very different commits, and only the user knows
     /// which one they meant.
     pub adopted_branch: bool,
+    /// `origin/<branch>` when the branch was adopted from the remote-tracking
+    /// ref because no local branch existed; `None` otherwise.
+    pub adopted_from: Option<String>,
     /// Whether the repo's setup script ran to a clean exit in the new
     /// worktree. `false` covers both "the repo has no script" and "the script
     /// failed" — the two are told apart by the `feature.setup_script_failed`
@@ -137,7 +145,9 @@ pub struct PromoteOutcome {
 
 impl WriteHuman for PromoteOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        let branch = if self.adopted_branch {
+        let branch = if let Some(from) = &self.adopted_from {
+            format!("adopted remote branch: {from}")
+        } else if self.adopted_branch {
             format!("adopted existing branch: {}", self.branch)
         } else {
             format!("branch: {}", self.branch)
@@ -226,9 +236,10 @@ pub fn promote(ctx: &Ctx, input: PromoteInput) -> Outcome<PromoteOutcome> {
     // pushed by a teammate, left by a deleted-and-recreated feature, or carried
     // in from whatever they used before `ivar`.
     let existing_branches = git.list_branches(&bare)?;
-    let adopted_branch = existing_branches
-        .iter()
-        .any(|existing| existing == feature.branch.as_str());
+    let origin = branch_origin(&git, &bare, &existing_branches, feature.branch.as_str())?;
+    let adopted_branch = origin != BranchOrigin::Created;
+    let adopted_from =
+        (origin == BranchOrigin::Remote).then(|| format!("origin/{}", feature.branch.as_str()));
 
     let base = match existing
         .as_ref()
@@ -254,7 +265,7 @@ pub fn promote(ctx: &Ctx, input: PromoteInput) -> Outcome<PromoteOutcome> {
         // `git worktree add` refuses a path git still registers after its
         // directory was deleted.
         git.prune_worktrees(&bare)?;
-        setup_or_adopt_branch(&git, &bare, &worktree, &feature, adopted_branch, &base)?;
+        setup_or_adopt_branch(&git, &bare, &worktree, &feature, origin, &base)?;
     }
 
     // Recorded before the setup script runs, so a script failure leaves the
@@ -292,6 +303,7 @@ pub fn promote(ctx: &Ctx, input: PromoteInput) -> Outcome<PromoteOutcome> {
             repo: repo_name,
             branch: feature.branch.to_string(),
             adopted_branch,
+            adopted_from,
             setup_ran,
         },
         warnings,
@@ -419,22 +431,59 @@ fn resolve_base_and_warn(
     }
 }
 
+/// Decide where `branch` comes from: a local branch, an `origin` tracking
+/// ref, or nowhere (to be created).
+fn branch_origin(
+    git: &impl git::Git,
+    bare: &camino::Utf8Path,
+    local_branches: &[String],
+    branch: &str,
+) -> Result<BranchOrigin, git::Error> {
+    if local_branches.iter().any(|existing| existing == branch) {
+        return Ok(BranchOrigin::Local);
+    }
+    if git
+        .list_origin_branches(bare)?
+        .iter()
+        .any(|remote| remote == branch)
+    {
+        return Ok(BranchOrigin::Remote);
+    }
+    Ok(BranchOrigin::Created)
+}
+
+/// Where the feature's branch comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BranchOrigin {
+    /// A local branch already exists.
+    Local,
+    /// Only `refs/remotes/origin/<branch>` exists.
+    Remote,
+    /// Neither exists; cut from the base.
+    Created,
+}
+
 /// Check out `feature.branch` in `worktree` — adopted as-is when it already
-/// exists, or created off `base` otherwise.
+/// exists (locally or as an `origin` tracking ref), or created off `base`
+/// otherwise.
 fn setup_or_adopt_branch(
     git: &impl git::Git,
     bare: &camino::Utf8Path,
     worktree: &camino::Utf8Path,
     feature: &Feature,
-    adopted_branch: bool,
+    origin: BranchOrigin,
     base: &BranchName,
 ) -> Result<(), Failure> {
-    if adopted_branch {
+    match origin {
         // Checked out as-is. No rebase, no reset: those commits are someone's
         // work, and `ivar feature rebase` is the verb that moves them.
-        git.add_worktree(bare, worktree, feature.branch.as_str())?;
-    } else {
-        git.create_branch_and_worktree(bare, feature.branch.as_str(), base.as_str(), worktree)?;
+        BranchOrigin::Local => git.add_worktree(bare, worktree, feature.branch.as_str())?,
+        BranchOrigin::Remote => {
+            git.add_worktree_tracking_origin(bare, feature.branch.as_str(), worktree)?;
+        }
+        BranchOrigin::Created => {
+            git.create_branch_and_worktree(bare, feature.branch.as_str(), base.as_str(), worktree)?;
+        }
     }
     Ok(())
 }

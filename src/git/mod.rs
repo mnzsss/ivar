@@ -432,6 +432,32 @@ pub trait Git {
     /// Returns [`Error`] if `git_dir` is not a git repository or its refs cannot be read.
     fn list_branches(&self, git_dir: &Utf8Path) -> Result<Vec<String>, Error>;
 
+    /// Every remote-tracking branch of `origin` in `git_dir`, without the
+    /// `refs/remotes/origin/` prefix, sorted lexically.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if `git_dir` is not a git repository or its refs cannot be read.
+    fn list_origin_branches(&self, git_dir: &Utf8Path) -> Result<Vec<String>, Error> {
+        read::list_origin_branches(git_dir)
+    }
+
+    /// Create local `branch` tracking `refs/remotes/origin/<branch>` and add a
+    /// worktree at `dest` checked out on it — `git worktree add --track -b
+    /// <branch> <dest> refs/remotes/origin/<branch>`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if the tracking ref does not exist or the branch/worktree cannot be created.
+    fn add_worktree_tracking_origin(
+        &self,
+        git_dir: &Utf8Path,
+        branch: &str,
+        dest: &Utf8Path,
+    ) -> Result<(), Error> {
+        exec::add_worktree_tracking_origin(git_dir, branch, dest)
+    }
+
     /// Create `branch` off `from_branch` in the bare repository at `git_dir`
     /// and add a worktree at `dest` checked out on it — `git worktree add -b
     /// <branch> <dest> <from_branch>` in one call.

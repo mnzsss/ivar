@@ -244,6 +244,34 @@ pub(crate) fn list_branches(git_dir: &Utf8Path) -> Result<Vec<String>, Error> {
     Ok(branches)
 }
 
+/// Every remote-tracking branch of `origin` in the repository at `git_dir`,
+/// without the `refs/remotes/origin/` prefix, sorted lexically. The symbolic
+/// `origin/HEAD` is not a branch and is skipped.
+pub(crate) fn list_origin_branches(git_dir: &Utf8Path) -> Result<Vec<String>, Error> {
+    let repository = open(git_dir)?;
+    let not_a_repo = |source: git2::Error| Error::NotARepository {
+        path: git_dir.to_path_buf(),
+        detail: source.message().to_owned(),
+    };
+
+    let mut branches = Vec::new();
+    for branch in repository
+        .branches(Some(git2::BranchType::Remote))
+        .map_err(not_a_repo)?
+    {
+        let (branch, _) = branch.map_err(not_a_repo)?;
+        if let Some(name) = branch.name().map_err(|_| Error::NotUtf8 {
+            display: "non-UTF-8 branch name".to_owned(),
+        })? && let Some(name) = name.strip_prefix("origin/")
+            && name != "HEAD"
+        {
+            branches.push(name.to_owned());
+        }
+    }
+    branches.sort();
+    Ok(branches)
+}
+
 /// Whether `ancestor` is an ancestor of `descendant` in the repository at
 /// `git_dir` — `git merge-base --is-ancestor <ancestor> <descendant>`, through
 /// `git2::Repository::graph_descendant_of`.
