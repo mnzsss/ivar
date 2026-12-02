@@ -76,32 +76,6 @@ fn opencode_hook_config_paths_cover_both_plugin_dir_spellings() {
 }
 
 #[test]
-fn layer_patterns_match_the_end_of_a_path_or_the_start_of_a_view() {
-    use crate::domain::provider::layer_pattern_matches as matches;
-    assert!(matches("opencode.json", &["a", "opencode.json"], false));
-    assert!(!matches("opencode.json", &["opencode.json", "a"], false));
-    assert!(matches(
-        ".opencode/plugin/**",
-        &["a", ".opencode", "plugin", "x.ts"],
-        false
-    ));
-    assert!(!matches(
-        ".opencode/plugin/**",
-        &["a", ".opencode", "plugin"],
-        false
-    ));
-    assert!(matches(".omp/settings*", &[".omp", "settings.json"], true));
-    assert!(!matches(
-        ".omp/settings*",
-        &["a", ".omp", "settings.json"],
-        true
-    ));
-    assert!(!matches(".omp/settings*", &[".omp", "other"], true));
-}
-
-// -- Display --------------------------------------------------------------
-
-#[test]
 fn display_is_the_id() {
     assert_eq!(Provider::ClaudeCode.to_string(), "claude-code");
     assert_eq!(Provider::OpenCode.to_string(), "opencode");

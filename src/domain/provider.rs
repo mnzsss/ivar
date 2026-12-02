@@ -375,47 +375,6 @@ impl Provider {
         }
     }
 }
-/// Whether `names`, a path's components, match `pattern` (the syntax of
-/// [`Provider::layered_config_files`]), compared without case: on a
-/// case-insensitive volume `.Codex/Config.toml` is the same file. Unanchored,
-/// the pattern may match anywhere in the path as long as it ends the path, or,
-/// for a `/**` pattern, has at least one component after it; anchored, it must
-/// start at `names[0]` too.
-#[must_use]
-pub fn layer_pattern_matches(pattern: &str, names: &[&str], anchored: bool) -> bool {
-    let (dirs, beneath) = match pattern.strip_suffix("/**") {
-        Some(dirs) => (dirs, true),
-        None => (pattern, false),
-    };
-    let parts: Vec<&str> = dirs.split('/').collect();
-    let part_matches = |part: &str, name: &str| match part.strip_suffix('*') {
-        Some(prefix) => name
-            .get(..prefix.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(prefix)),
-        None => part.eq_ignore_ascii_case(name),
-    };
-    let fits = |start: usize| {
-        let end = start + parts.len();
-        let Some(window) = names.get(start..end) else {
-            return false;
-        };
-        (if beneath {
-            end < names.len()
-        } else {
-            end == names.len()
-        }) && parts
-            .iter()
-            .zip(window)
-            .all(|(part, name)| part_matches(part, name))
-    };
-    if anchored {
-        fits(0)
-    } else if beneath {
-        (0..names.len()).any(fits)
-    } else {
-        names.len() >= parts.len() && fits(names.len() - parts.len())
-    }
-}
 
 impl fmt::Display for Provider {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

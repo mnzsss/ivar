@@ -1,8 +1,9 @@
 //! The writable set: which paths a session may write, and the hall root's protected paths.
 
 use crate::domain::feature::Feature;
-use crate::domain::provider::{Provider, layer_pattern_matches};
+use crate::domain::provider::Provider;
 use crate::error::Failure;
+use crate::providers::layers::layer_pattern_matches;
 use crate::store::layout::Layout;
 use camino::{Utf8Path, Utf8PathBuf};
 

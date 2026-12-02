@@ -38,3 +38,7 @@ pub fn preflight(hall_root: &Utf8Path, cwd: &Utf8Path) -> Result<(), Failure> {
         format!("Review and remove `{stray}`, then start the session again."),
     )))
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/providers/opencode/layers.rs"]
+mod tests;
