@@ -118,8 +118,10 @@ macro_rules! git_write_methods {
             revision: &str,
         ) -> Result<(), Error>;
 
-        /// Create `branch` at `revision` in the repository at `git_dir`. Used for
-        /// the temporary `ivar-integrate/<feature>/<repo>` branches only.
+        /// Create `branch` at `revision` in the repository at `git_dir`, without
+        /// checking it out. Integration uses it for the temporary
+        /// `ivar-integrate/<feature>/<repo>` branch of a rebase; promotion uses it
+        /// to adopt a branch only the remote has, at its remote-tracking tip.
         ///
         /// # Errors
         ///
