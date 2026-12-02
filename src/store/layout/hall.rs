@@ -356,7 +356,7 @@ impl Layout {
     /// why the whole-directory form silently breaks the negations.
     ///
     /// Commands use a narrow `ivar-*.md` pattern because user command files
-    /// remain committable; skills target dirs (.claude/skills/, .opencode/skills/)
+    /// remain committable; skills target dirs (.claude/skills/, .agents/skills/, ...)
     /// are ignored wholesale because every child is a derived target pointing
     /// into `.ivar/skills*`, and the symlinks are absolute/machine-local.
     /// The source of truth remains `.ivar/skills/` and `.ivar/skills-local/`,
@@ -377,6 +377,7 @@ impl Layout {
             ".claude/skills/",
             ".opencode/skills/",
             ".omp/skills/",
+            ".agents/skills/",
             ".tmp/",
         ]
     }
