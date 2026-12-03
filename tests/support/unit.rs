@@ -24,6 +24,11 @@ pub(crate) use shared::{
     canonical_temp_dir, empty_repo, git, hall_root, seeded_repo, utf8_temp_dir,
 };
 
+#[path = "template.rs"]
+mod template;
+
+pub(crate) use template::copied as copied_hall;
+
 #[path = "fake_gh.rs"]
 mod fake_gh;
 
