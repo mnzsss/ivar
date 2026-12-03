@@ -281,6 +281,25 @@ fn ensure_real_dir(dir: &Utf8Path) -> Result<bool, Error> {
     Ok(true)
 }
 
+/// Delete `dir` and every empty subdirectory under it, but only when nothing
+/// else remains: a directory still holding a file is left untouched. Returns
+/// whether `dir` itself was deleted. A missing `dir` is a no-op.
+///
+/// # Errors
+///
+/// Returns [`Error`] if a directory cannot be read or removed.
+pub fn prune_if_empty(dir: &Utf8Path) -> Result<bool, Error> {
+    if !fs::is_real_dir(dir).map_err(fs_error(dir))? {
+        return Ok(false);
+    }
+    remove_empty_subdirs(dir)?;
+    if directory_entries(dir)?.is_empty() {
+        fs::remove_path(dir).map_err(fs_error(dir))?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 fn remove_empty_subdirs(dir: &Utf8Path) -> Result<bool, Error> {
     let mut removed = false;
     for entry in directory_entries(dir)? {

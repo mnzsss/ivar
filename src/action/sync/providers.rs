@@ -24,12 +24,65 @@ pub(crate) fn sync_providers(
     warnings: &mut Vec<Warning>,
 ) {
     sync_instructions(layout, manifest, entries, warnings);
+    let listed = manifest.providers().available();
     for provider in Provider::ALL {
-        sync_mcp(layout, manifest, provider, entries, warnings);
-        sync_settings(layout, manifest, provider, entries, warnings);
-        sync_artifacts(layout, manifest, provider, entries, warnings);
-        sync_commands(layout, manifest, provider, entries, warnings);
-        sync_shipped_skills(layout, manifest, provider, entries, warnings);
+        if listed.contains(&provider) {
+            sync_provider_steps(layout, manifest, provider, entries, warnings);
+            continue;
+        }
+        // A provider the hall does not list: report only what actually
+        // changed or failed, never the no-op removal of what is already gone.
+        let mut own = Vec::new();
+        sync_provider_steps(layout, manifest, provider, &mut own, warnings);
+        entries.extend(own.into_iter().filter(|e| e.change != Change::Unchanged));
+        let shared = listed
+            .iter()
+            .any(|other| other.config_dir() == provider.config_dir());
+        if !shared {
+            prune_config_dir(layout, provider, entries, warnings);
+        }
+    }
+}
+
+fn sync_provider_steps(
+    layout: &Layout,
+    manifest: &Manifest,
+    provider: Provider,
+    entries: &mut Vec<Entry>,
+    warnings: &mut Vec<Warning>,
+) {
+    sync_mcp(layout, manifest, provider, entries, warnings);
+    sync_settings(layout, manifest, provider, entries, warnings);
+    sync_artifacts(layout, manifest, provider, entries, warnings);
+    sync_commands(layout, manifest, provider, entries, warnings);
+    sync_shipped_skills(layout, manifest, provider, entries, warnings);
+}
+
+/// Delete a removed provider's config dir (and its empty subdirectories) when
+/// nothing else lives in it. Another provider's or the user's files keep it.
+/// Empty subdirectories count as nothing: they hold no content to lose, and
+/// ivar cannot tell the ones it created from the ones the user made.
+fn prune_config_dir(
+    layout: &Layout,
+    provider: Provider,
+    entries: &mut Vec<Entry>,
+    warnings: &mut Vec<Warning>,
+) {
+    let dir = provider.config_dir();
+    match skills::prune_if_empty(&layout.root().join(dir)) {
+        Ok(true) => entries.push(Entry::new(
+            provider.id(),
+            format!("{dir} config dir"),
+            Change::Removed,
+        )),
+        Ok(false) => {}
+        Err(error) => record_failure(
+            entries,
+            warnings,
+            provider.id(),
+            &format!("{dir} config dir"),
+            error.into(),
+        ),
     }
 }
 
