@@ -127,3 +127,31 @@ fn login_failed_names_a_signal_death() {
     let failure = login_failed("claude mcp login acme-figma", None);
     assert!(failure.what.contains("killed by a signal"));
 }
+
+// -- require_codex_trust ----------------------------------------------------
+
+#[test]
+fn an_untrusted_hall_refuses_codex_login_with_the_trust_code() {
+    let failure = require_codex_trust(Provider::Codex, || {
+        Err(Failure::blocked("harness.codex_project_untrusted", "no"))
+    })
+    .unwrap_err();
+    assert_eq!(failure.code, "harness.codex_project_untrusted");
+}
+
+#[test]
+fn a_trusted_hall_lets_codex_login_go_on() {
+    require_codex_trust(Provider::Codex, || Ok(())).unwrap();
+}
+
+#[test]
+fn other_providers_never_consult_codex_trust() {
+    for provider in [
+        Provider::ClaudeCode,
+        Provider::OpenCode,
+        Provider::Omp,
+        Provider::T3,
+    ] {
+        require_codex_trust(provider, || panic!("trust consulted for {provider}")).unwrap();
+    }
+}
