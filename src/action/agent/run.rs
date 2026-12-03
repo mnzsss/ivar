@@ -10,6 +10,7 @@ use super::feature_access::{self, Delivered};
 use super::notify;
 use super::record;
 use super::scripts;
+use crate::action::repo::pull::{self, PullStatus};
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::agent::container::{
     ContainerPlan, Mount, agent_run_args, proxy_run_args, tinyproxy_conf, tinyproxy_filter,
@@ -22,6 +23,7 @@ use crate::domain::agent::receipt::{
 use crate::domain::agent::spec::{Access, AgentSpec, Launch, Runtime};
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, Outcome, Report, Status, Warning, WriteHuman};
+use crate::git;
 use crate::infra::proc::{self, Finished};
 use crate::infra::{docker, fs};
 use crate::store;
@@ -162,6 +164,8 @@ pub(crate) fn run_spec(
             network::INTERVAL,
         );
     }
+    // After the DNS wait, so a run scheduled at boot fetches with the network up.
+    let fetch_warnings = smart_fetch(ctx, layout);
     let mut secret_values: Vec<String> = Vec::new();
     let attempt = (|| -> Result<Attempt, Failure> {
         let secrets = AgentSecrets::read(layout)?.select(&spec.secrets)?;
@@ -188,14 +192,38 @@ pub(crate) fn run_spec(
     })();
     let _ = fs::remove_path(&scratch);
     let values: Vec<&str> = secret_values.iter().map(String::as_str).collect();
-    let receipt = match attempt {
+    let mut receipt = match attempt {
         Err(failure) => failure_receipt(run_id, spec, trigger, started_at, &failure, &values),
         Ok(attempt) => completed(spec, run_id, trigger, started_at, &attempt, &values),
     };
+    receipt.fetch_warnings = fetch_warnings;
     let result = finish(layout, spec, receipt);
     drop(running);
     drop(lock);
     result
+}
+
+/// The Smart Fetch sweep `session start` runs, before the repos are mounted:
+/// an agent reads the default branches, so it must see what their origins
+/// gained since the last sync. Best effort: a repo that cannot refresh becomes
+/// one `code: repo: reason` line and the run reads it as it is on disk.
+fn smart_fetch(ctx: &Ctx, layout: &Layout) -> Vec<String> {
+    // An unreadable manifest fails the run later, in `workspace_for`.
+    let Ok(manifest) = read_manifest(layout) else {
+        return Vec::new();
+    };
+    pull::refresh_all(&git::System, layout, &manifest, ctx.progress())
+        .into_iter()
+        .filter_map(|(repo, status)| match status {
+            PullStatus::Refreshed | PullStatus::Resolved => None,
+            PullStatus::Failed { reason } => {
+                Some(format!("agent.smart_fetch_failed: {repo}: {reason}"))
+            }
+            PullStatus::Skipped { reason, .. } => {
+                Some(format!("agent.smart_fetch_skipped: {repo}: {reason}"))
+            }
+        })
+        .collect()
 }
 
 /// The receipt of a run that stopped on `failure`: `blocked` when `ivar`

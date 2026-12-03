@@ -121,6 +121,11 @@ pub struct AgentRunReceipt {
     /// `code: what` line each. Never changes the outcome.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sync_warnings: Vec<String>,
+    /// The repos whose default branch the fetch before the run could not
+    /// refresh, one `code: repo: reason` line each. The run read them as
+    /// they were on disk. Never changes the outcome.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fetch_warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feedback: Option<RunFeedback>,
 }
@@ -254,6 +259,7 @@ impl AgentRunReceipt {
             delivery_error: None,
             notify_error: None,
             sync_warnings: Vec::new(),
+            fetch_warnings: Vec::new(),
             feedback: None,
         }
     }
