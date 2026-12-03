@@ -318,3 +318,82 @@ fn reconcile_skips_a_disabled_skill() {
     assert!(!fs::exists(&root.join(".claude/skills/audit")).unwrap());
     assert!(fs::exists(&root.join(".claude/skills/refactor")).unwrap());
 }
+
+fn provider_entries(root: &camino::Utf8Path) -> Vec<crate::action::sync::Entry> {
+    let layout = Layout::at(root.to_path_buf());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let mut entries = Vec::new();
+    let mut warnings = Vec::new();
+    crate::action::sync::sync_providers(&layout, &manifest, &mut entries, &mut warnings);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    entries
+}
+
+#[test]
+fn a_removed_provider_with_nothing_on_disk_reports_no_lines() {
+    let (_guard, root) = seeded_hall();
+    set_providers(
+        &root,
+        vec![Provider::ClaudeCode, Provider::Codex, Provider::T3],
+    );
+
+    let entries = provider_entries(&root);
+
+    assert!(!entries.is_empty());
+    assert!(
+        entries
+            .iter()
+            .all(|e| e.surface != "opencode" && e.surface != "omp"),
+        "{entries:?}"
+    );
+}
+
+#[test]
+fn a_dropped_provider_reports_removed_files_and_its_empty_config_dir() {
+    let (_guard, root) = seeded_hall();
+    set_providers(&root, vec![Provider::ClaudeCode, Provider::Omp]);
+    provider_entries(&root);
+    fs::ensure_dir(&root.join(".omp/hooks/pre")).unwrap();
+    fs::ensure_dir(&root.join(".omp/extensions")).unwrap();
+    assert!(fs::exists(&root.join(".omp")).unwrap());
+
+    set_providers(&root, vec![Provider::ClaudeCode]);
+    let entries = provider_entries(&root);
+
+    let omp: Vec<_> = entries.iter().filter(|e| e.surface == "omp").collect();
+    assert!(!omp.is_empty());
+    assert!(
+        omp.iter()
+            .all(|e| e.change == crate::action::sync::Change::Removed),
+        "{omp:?}"
+    );
+    assert!(
+        omp.iter()
+            .any(|e| e.label.contains(".omp/hooks/pre/ivar.js"))
+    );
+    assert!(omp.iter().any(|e| e.label == ".omp config dir"));
+    assert!(!fs::exists(&root.join(".omp")).unwrap());
+}
+
+#[test]
+fn a_non_empty_config_dir_of_a_removed_provider_is_kept_without_a_line() {
+    let (_guard, root) = seeded_hall();
+    fs::ensure_dir(&root.join(".opencode")).unwrap();
+    fs::write_text(&root.join(".opencode/package.json"), "{}\n").unwrap();
+
+    let entries = provider_entries(&root);
+
+    assert!(entries.iter().all(|e| e.surface != "opencode"));
+    assert!(fs::exists(&root.join(".opencode/package.json")).unwrap());
+}
+
+#[test]
+fn the_shared_claude_dir_is_never_pruned_while_a_listed_provider_uses_it() {
+    let (_guard, root) = seeded_hall();
+    set_providers(&root, vec![Provider::ClaudeCode]);
+    fs::ensure_dir(&root.join(".claude/empty")).unwrap();
+
+    provider_entries(&root);
+
+    assert!(fs::exists(&root.join(".claude/empty")).unwrap());
+}
