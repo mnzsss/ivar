@@ -42,8 +42,17 @@ pub(crate) fn checkout() -> FeatureName {
 
 /// A git hall on `main` tracking a bare `origin`, holding the feature
 /// `checkout` (no repo) whose snapshot is on `origin` and named by its
-/// `remote.json`.
+/// `remote.json`. Built once per process and copied into each test.
 pub(crate) fn pushed_hall() -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
+    let (guard, root) = crate::test_support::copied_hall("remote:pushed", || {
+        let (guard, root, _) = build_pushed_hall();
+        (guard, root)
+    });
+    let remote = root.parent().unwrap().join("remote.git");
+    (guard, root, remote)
+}
+
+fn build_pushed_hall() -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
     let (guard, root) = hall_root();
     let base = root.parent().unwrap().to_owned();
     let remote = base.join("remote.git");

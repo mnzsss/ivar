@@ -30,7 +30,18 @@ fn git(cwd: &Utf8Path, args: &[&str]) -> String {
 
 /// A git hall on `main` with one commit and a bare `origin`, tracked only
 /// when `upstream` is true, holding the feature `checkout` with no repo.
+/// Built once per `upstream` and copied into each test.
 fn hall(upstream: bool) -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
+    let (guard, root) =
+        crate::test_support::copied_hall(&format!("remote-push:{upstream}"), || {
+            let (guard, root, _) = build_hall(upstream);
+            (guard, root)
+        });
+    let remote = root.parent().unwrap().join("remote.git");
+    (guard, root, remote)
+}
+
+fn build_hall(upstream: bool) -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
     let (guard, root) = hall_root();
     let base = root.parent().unwrap().to_owned();
     let remote = base.join("remote.git");

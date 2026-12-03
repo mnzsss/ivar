@@ -23,8 +23,27 @@ use crate::test_support::{
 };
 use camino::Utf8PathBuf;
 
-/// A hall with `api` promoted into `checkout`, plus a detached session.
+/// A hall with `api` promoted into `checkout`, plus a detached session. The
+/// hall is copied from a template; the session starts fresh in each test.
 fn hall_with_detached_session() -> (tempfile::TempDir, Utf8PathBuf) {
+    let (guard, root) = crate::test_support::copied_hall("stop:promoted", promoted_hall);
+    session_start::start(
+        &Ctx::new(root.clone()),
+        StartInput {
+            feature: Some("checkout".to_owned()),
+            resume: false,
+            provider: None,
+            detached: true,
+            relay: false,
+            prompt: None,
+        },
+    )
+    .unwrap();
+    (guard, root)
+}
+
+/// A hall with `api` promoted into `checkout`.
+fn promoted_hall() -> (tempfile::TempDir, Utf8PathBuf) {
     let (guard, root) = hall_root();
     let ctx = Ctx::new(root.clone());
     hall::init(
@@ -73,19 +92,6 @@ fn hall_with_detached_session() -> (tempfile::TempDir, Utf8PathBuf) {
             feature: "checkout".to_owned(),
             repo: "api".to_owned(),
             base: None,
-        },
-    )
-    .unwrap();
-
-    session_start::start(
-        &ctx,
-        StartInput {
-            feature: Some("checkout".to_owned()),
-            resume: false,
-            provider: None,
-            detached: true,
-            relay: false,
-            prompt: None,
         },
     )
     .unwrap();

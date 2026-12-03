@@ -72,8 +72,12 @@ pub(super) fn approve_plan_gates(root: &Utf8PathBuf) {
     }
 }
 
+/// A hall with `repos` declared and promoted onto `checkout`, each with one
+/// commit of work. Built once per repo list and copied into each test.
 pub(super) fn hall_with_promoted(repos: &[&str]) -> (tempfile::TempDir, Utf8PathBuf) {
-    hall_with_promoted_on(repos, None, |_| {})
+    crate::test_support::copied_hall(&format!("deliver:{}", repos.join(",")), || {
+        hall_with_promoted_on(repos, None, |_| {})
+    })
 }
 
 /// [`hall_with_promoted`], with `checkout` cut from `base` and each origin

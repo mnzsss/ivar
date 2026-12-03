@@ -29,7 +29,13 @@ mod resolution;
 mod set;
 mod usage;
 
+/// A hall with `api` declared and promoted onto `checkout`. Built once per
+/// process and copied into each test.
 pub(super) fn hall_with_promoted_feature() -> (tempfile::TempDir, Utf8PathBuf) {
+    crate::test_support::copied_hall("guard:promoted", build_hall_with_promoted_feature)
+}
+
+fn build_hall_with_promoted_feature() -> (tempfile::TempDir, Utf8PathBuf) {
     let (guard, root) = hall_root();
     let ctx = crate::action::Ctx::new(root.clone());
     hall::init(
