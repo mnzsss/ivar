@@ -391,3 +391,23 @@ mod observation_tests;
 #[cfg(test)]
 #[path = "../../../../tests/unit/action/memory/mcp_pages.rs"]
 mod page_tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/memory/mcp_pages_replace.rs"]
+mod page_replace_tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/memory/mcp_pages_patch.rs"]
+mod page_patch_tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/memory/mcp_pages_delete.rs"]
+mod page_delete_tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/memory/mcp_pages_confine.rs"]
+mod page_confine_tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/memory/mcp_page_tools.rs"]
+mod page_tool_tests;
