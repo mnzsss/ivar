@@ -66,7 +66,7 @@ shared by every session, in WAL mode, with writers serialised on `.ivar/memory.l
 | --- | --- |
 | `PRAGMA application_id` | `0x69766d31` (`ivm1`) |
 | Schema version | the single row of `memory_schema(version)`, mirrored in `PRAGMA user_version` |
-| Current schema | 8 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, search |
+| Current schema | 9 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, search |
 
 ### Observations (schema 2)
 
@@ -213,6 +213,14 @@ decision that no fingerprint of the 90-day window matches any more, and deletes 
 decision the day after its `until`. An `accepted` decision never expires. One whose artifact no
 longer exists is ignored by matching, so its group is a candidate again, and `ivar doctor`
 reports it as `automation.artifact_missing`. `ivar memory clean` deletes the whole database.
+
+### Request fingerprints and the provider session (schema 9)
+
+Schema 9 adds `request_fingerprints.native_session_id`, the provider's own session id of the
+prompt, copied from its observation. A prompt typed outside an `ivar` session has an empty
+`session_id`, and the scan counts it as a session by this id instead. The migration fills the
+column from each fingerprint's observation; a fingerprint whose observation the retention already
+removed keeps it empty.
 
 ### Script approvals (schema 8)
 

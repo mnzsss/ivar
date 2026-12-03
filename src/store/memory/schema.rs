@@ -8,7 +8,7 @@ use super::fingerprints;
 pub const APPLICATION_ID: i32 = 0x6976_6d31;
 
 /// The memory schema this binary migrates to.
-pub const MEMORY_SCHEMA_VERSION: i64 = 8;
+pub const MEMORY_SCHEMA_VERSION: i64 = 9;
 
 /// Every schema object a memory database up to [`MEMORY_SCHEMA_VERSION`]
 /// owns. Anything else in the file was put there by another program.
@@ -290,6 +290,18 @@ CREATE TABLE script_approvals (
 );
 ";
 
+// The provider's session id of the prompt, so a prompt typed outside an `ivar`
+// session still counts as a session. Rows whose observation is gone keep ''.
+pub(crate) const MIGRATION_V9: &str = "
+ALTER TABLE request_fingerprints ADD COLUMN native_session_id TEXT NOT NULL DEFAULT '';
+UPDATE request_fingerprints
+   SET native_session_id = COALESCE(
+       (SELECT o.native_session_id FROM observations o
+         WHERE o.id = request_fingerprints.observation_id
+           AND o.session_id = request_fingerprints.session_id
+           AND o.source_event = 'session.prompted' AND o.origin = 'user'), '');
+";
+
 pub(crate) fn migrate(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
     if from < 1 {
         tx.execute_batch(MIGRATION_V1)?;
@@ -308,13 +320,19 @@ pub(crate) fn migrate(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
     }
     if from < 6 {
         tx.execute_batch(MIGRATION_V6)?;
-        fingerprints::backfill(tx)?;
     }
     if from < 7 {
         tx.execute_batch(MIGRATION_V7)?;
     }
     if from < 8 {
         tx.execute_batch(MIGRATION_V8)?;
+    }
+    if from < 9 {
+        tx.execute_batch(MIGRATION_V9)?;
+        if from < 6 {
+            // The prompts already stored, now that the table has every column.
+            fingerprints::backfill(tx)?;
+        }
     }
     tx.execute(
         "UPDATE memory_schema SET version = ?1",

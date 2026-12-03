@@ -728,7 +728,6 @@ fn schema_seven_migrates_to_eight_with_script_approvals_and_keeps_its_rows() {
     let db = MemoryDb::open(&path).unwrap();
 
     assert_eq!(db.schema_version().unwrap(), MEMORY_SCHEMA_VERSION);
-    assert_eq!(MEMORY_SCHEMA_VERSION, 8);
     let kept: i64 = db
         .conn()
         .query_row("SELECT count(*) FROM automation_decisions", [], |r| {
@@ -837,4 +836,44 @@ fn a_missing_database_does_not_open_for_reading() {
     assert!(open_for_reading(&path).is_err());
     assert!(MemoryDb::inspect(&path).is_err());
     assert!(!path.exists(), "a read must not create it");
+}
+
+#[test]
+fn schema_eight_migrates_to_nine_giving_fingerprints_their_provider_session() {
+    let (_dir, path) = temp_db();
+    crate::test_support::memory_db_at_schema_eight(camino::Utf8Path::from_path(&path).unwrap());
+    let old = Connection::open(&path).unwrap();
+    old.execute(
+        "INSERT INTO observations
+           (event_id, source_event, occurred_at, session_id, native_session_id, provider,
+            ivar_version, feature, parent_feature, repo, origin, importance, attempt_id, body)
+         VALUES ('e1', 'session.prompted', '2026-11-05T00:00:00Z', '', 'native-1', '', '', '', '', '', 'user', 1, '', 'fix it')",
+        [],
+    )
+    .unwrap();
+    let kept = old.last_insert_rowid();
+    for observation in [kept, 9999] {
+        old.execute(
+            "INSERT INTO request_fingerprints (observation_id, session_id, feature, day, normalized, created_at)
+             VALUES (?1, '', '', '2026-11-05', 'fix it', 't')",
+            [observation],
+        )
+        .unwrap();
+    }
+    drop(old);
+
+    let db = MemoryDb::open(&path).unwrap();
+
+    assert_eq!(db.schema_version().unwrap(), 9);
+    let natives: Vec<String> = db
+        .conn()
+        .prepare("SELECT native_session_id FROM request_fingerprints ORDER BY id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(natives, ["native-1", ""]);
+    drop(db);
+    assert_eq!(object_names(&path), memory_objects());
 }

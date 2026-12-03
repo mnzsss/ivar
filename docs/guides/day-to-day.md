@@ -273,6 +273,12 @@ automation at a time (a script, a skill, a scheduled agent or a procedure), and
 creates it only after your yes. Each answer is recorded, so a declined request is
 not proposed again while it keeps recurring and a deferred one waits 30 days.
 
+A session is the `ivar` session the prompt was typed in. A prompt typed outside
+one (an agent another tool opened at the hall root) counts by the provider's own
+session id instead, so repeats inside one provider session count once; a prompt
+with neither counts as no session. A group whose every text has fewer than 3
+tokens (an answer such as "ok" or "yes") is never proposed.
+
 ```sh
 ivar automation scan              # the candidates and the existing automations, read-only
 ivar automation decisions         # what you accepted, declined and deferred

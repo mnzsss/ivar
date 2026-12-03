@@ -50,6 +50,7 @@ pub fn insert_batch(
                     &tx,
                     tx.last_insert_rowid(),
                     &o.session_id,
+                    &o.native_session_id,
                     &o.feature,
                     &o.occurred_at,
                     &o.body,
@@ -195,6 +196,34 @@ pub struct FeatureObservation {
     pub feature: String,
     pub importance: u8,
     pub body: String,
+}
+
+/// The provider session ids of the rows [`feature_observations_on`] selects:
+/// the other way into a feature for a prompt that carries no `ivar` session.
+///
+/// # Errors
+///
+/// Returns the `SQLite` error when the query fails.
+pub fn feature_native_sessions_on(
+    conn: &Connection,
+    features: &[String],
+) -> rusqlite::Result<Vec<String>> {
+    if features.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = serde_json::to_string(features).unwrap_or_else(|_| "[]".to_owned());
+    conn.prepare(
+        "WITH wanted(name) AS (SELECT value FROM json_each(?1)),
+              sessions(id) AS (
+                SELECT DISTINCT session_id FROM observations
+                 WHERE session_id <> '' AND feature IN (SELECT name FROM wanted))
+         SELECT DISTINCT native_session_id FROM observations
+          WHERE native_session_id <> ''
+            AND (feature IN (SELECT name FROM wanted)
+                 OR session_id IN (SELECT id FROM sessions))",
+    )?
+    .query_map([list], |row| row.get(0))?
+    .collect()
 }
 
 /// The rows of `features`, plus every row of a session that touched one of

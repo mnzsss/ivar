@@ -22,6 +22,9 @@ pub const MIN_SIMILARITY: f64 = 0.6;
 pub const MIN_SESSIONS: usize = 3;
 /// Distinct days those sessions must span.
 pub const MIN_DAYS: usize = 2;
+/// Tokens a text needs to be worth proposing. A group whose every text is
+/// shorter ("ok", "yes") is an answer, not a request.
+pub const MIN_TOKENS: usize = 3;
 /// The most sample texts a candidate carries.
 pub const MAX_SAMPLES: usize = 3;
 
@@ -36,6 +39,8 @@ pub struct Fingerprint {
     pub observation_id: i64,
     /// Empty when the prompt was typed outside an `ivar` session.
     pub session_id: String,
+    /// The provider's own session id; empty when unknown.
+    pub native_session_id: String,
     pub feature: String,
     /// The UTC date of the prompt, `YYYY-MM-DD`.
     pub day: String,
@@ -45,6 +50,15 @@ pub struct Fingerprint {
 impl Fingerprint {
     /// Orders fingerprints by how recent they are: the day, then the id, which
     /// grows with every insert.
+    /// What counts as the session of this prompt: the `ivar` session, else the
+    /// provider's own. `None` when the prompt names neither.
+    #[must_use]
+    pub fn session_key(&self) -> Option<&str> {
+        [self.session_id.as_str(), self.native_session_id.as_str()]
+            .into_iter()
+            .find(|id| !id.is_empty())
+    }
+
     #[must_use]
     pub fn recency(&self) -> (&str, i64) {
         (self.day.as_str(), self.id)
@@ -125,16 +139,19 @@ impl Group {
         self.members.first()
     }
 
-    /// The prompts that were typed in an `ivar` session. A prompt outside one
-    /// cannot be told apart from another, so it is no evidence of a session.
+    /// The prompts that name a session, `ivar`'s or the provider's. A prompt
+    /// naming neither cannot be told apart from another, so it is no evidence
+    /// of a session.
     fn in_sessions(&self) -> impl Iterator<Item = &Fingerprint> {
-        self.members.iter().filter(|f| !f.session_id.is_empty())
+        self.members.iter().filter(|f| f.session_key().is_some())
     }
 
     /// The distinct sessions, sorted.
     #[must_use]
     pub fn sessions(&self) -> BTreeSet<&str> {
-        self.in_sessions().map(|f| f.session_id.as_str()).collect()
+        self.in_sessions()
+            .filter_map(Fingerprint::session_key)
+            .collect()
     }
 
     /// The distinct days those sessions' prompts were typed on, sorted.
@@ -172,10 +189,16 @@ impl Group {
     }
 
     /// Whether the group recurred: [`MIN_SESSIONS`] distinct sessions on at
-    /// least [`MIN_DAYS`] distinct days.
+    /// least [`MIN_DAYS`] distinct days, with at least one text of
+    /// [`MIN_TOKENS`] tokens.
     #[must_use]
     pub fn is_candidate(&self) -> bool {
-        self.sessions().len() >= MIN_SESSIONS && self.days().len() >= MIN_DAYS
+        self.sessions().len() >= MIN_SESSIONS
+            && self.days().len() >= MIN_DAYS
+            && self
+                .members
+                .iter()
+                .any(|f| tokens(&f.normalized).len() >= MIN_TOKENS)
     }
 }
 
