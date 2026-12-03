@@ -1,16 +1,16 @@
-use std::collections::BTreeSet;
-
 use camino::Utf8Path;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
+use super::page_args::{apply_metadata, body_arg, patched_fields, render, replace_once};
+use super::page_number::{next_page_number, numbered_matches};
+use super::page_similarity::{overlap, words};
+use super::page_slug::{kebab, validate_slug};
 use super::{MemoryCaller, SIMILAR_TITLE_THRESHOLD, confine, to_text};
 use crate::action::memory::events::{MemoryEventScope, report_memory_event};
 use crate::action::memory::page_file::{SESSION_PAGES_DIR, publish, render_meta};
 use crate::action::memory::reindex;
 use crate::action::memory::review::owns_page_locked;
-use crate::domain::memory_page::{
-    PageIssue, PageKind, PageMeta, Relation, has_number_prefix, is_kebab,
-};
+use crate::domain::memory_page::{PageIssue, PageKind, PageMeta};
 use crate::domain::observation::SourceEvent;
 use crate::infra::{frontmatter, fs, hash};
 use crate::store::layout::Layout;
@@ -51,7 +51,7 @@ pub(super) fn write(
     } else if replace {
         replaced_file(layout, caller, kind, &dir, &slug)?
     } else {
-        format!("{:03}-{slug}.md", next_page_number(&dir))
+        format!("{:03}-{slug}.md", next_page_number(&file_names(&dir)))
     };
     let rel = format!("docs/memory/{}/{file}", kind.as_str());
     let target = confine::resolve_durable(layout, &rel)?;
@@ -98,14 +98,8 @@ pub(super) fn patch(
 
     let mut body = page.body.clone();
     if let Some(old) = old {
-        let found = body.matches(old).count();
-        if found != 1 {
-            return Err(format!(
-                "`old` must appear exactly once in the body (found {found})"
-            ));
-        }
         let new = args.get("new").and_then(Value::as_str).unwrap_or("");
-        body = body.replacen(old, new, 1);
+        body = replace_once(&body, old, new)?;
     }
     let metadata_changed = ["tags", "pinned", "relations", "expires_at"]
         .iter()
@@ -233,11 +227,12 @@ fn replaced_file(
     dir: &Utf8Path,
     slug: &str,
 ) -> Result<String, String> {
-    let mut matches = numbered_matches(dir, slug);
+    let names = file_names(dir);
+    let mut matches = numbered_matches(&names, slug);
     if kind != PageKind::Update {
         return Ok(matches
             .pop()
-            .unwrap_or_else(|| format!("{:03}-{slug}.md", next_page_number(dir))));
+            .unwrap_or_else(|| format!("{:03}-{slug}.md", next_page_number(&names))));
     }
     let feature = caller
         .feature
@@ -259,156 +254,15 @@ fn replaced_file(
     ))
 }
 
-/// The files `NNN-{slug}.md` of `dir`, in number order.
-fn numbered_matches(dir: &Utf8Path, slug: &str) -> Vec<String> {
-    let tail = format!("{slug}.md");
-    let mut files: Vec<String> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let (digits, rest) = name.split_once('-')?;
-            (digits.len() == 3 && digits.bytes().all(|b| b.is_ascii_digit()) && rest == tail)
-                .then_some(name)
-        })
-        .collect();
-    files.sort();
-    files
-}
-
-fn patched_fields(source: &str, meta: &PageMeta) -> Result<Map<String, Value>, String> {
-    let mut fields: Map<String, Value> =
-        frontmatter::parse(source).map_err(|error| error.to_string())?;
-    let mut set = |key: &str, value: Option<Value>| match value {
-        Some(value) => fields.insert(key.to_owned(), value),
-        None => fields.remove(key),
-    };
-    set("tags", (!meta.tags.is_empty()).then(|| json!(meta.tags)));
-    set("pinned", meta.pinned.then_some(Value::Bool(true)));
-    set(
-        "relations",
-        (!meta.relations.is_empty()).then(|| {
-            meta.relations
-                .iter()
-                .map(|relation| json!({"type": relation.kind, "target": relation.target}))
-                .collect()
-        }),
-    );
-    set("expires_at", meta.expires_at.as_ref().map(|at| json!(at)));
-    Ok(fields)
-}
-
 fn invalid(rel: &str, issues: &[PageIssue]) -> String {
     let messages: Vec<&str> = issues.iter().map(|issue| issue.message.as_str()).collect();
     format!("`{rel}` is not a valid page: {}", messages.join("; "))
-}
-
-fn next_page_number(dir: &Utf8Path) -> u32 {
-    let highest = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let (digits, _) = name.split_once('-')?;
-            if digits.len() == 3 {
-                digits.parse::<u32>().ok()
-            } else {
-                None
-            }
-        })
-        .max()
-        .unwrap_or(0);
-    highest + 1
 }
 
 pub(super) fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("`{key}` is required"))
-}
-
-fn body_arg(args: &Value) -> String {
-    let body = args.get("body").and_then(Value::as_str).unwrap_or("");
-    if body.is_empty() || body.ends_with('\n') {
-        body.to_owned()
-    } else {
-        format!("{body}\n")
-    }
-}
-
-fn kebab(title: &str) -> String {
-    title
-        .to_ascii_lowercase()
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
-}
-
-fn validate_slug(slug: &str, kind: PageKind) -> Result<(), String> {
-    if !is_kebab(slug) {
-        return Err(format!("`{slug}` is not a kebab-case ASCII slug"));
-    }
-    if kind.numbered() && has_number_prefix(slug) {
-        return Err("`slug` must not carry the NNN- prefix; the tool assigns it".to_owned());
-    }
-    Ok(())
-}
-
-pub(super) fn apply_metadata(meta: &mut PageMeta, args: &Value) {
-    if let Some(tags) = args.get("tags").and_then(Value::as_array) {
-        meta.tags = tags
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
-    }
-    if let Some(pinned) = args.get("pinned").and_then(Value::as_bool) {
-        meta.pinned = pinned;
-    }
-    if let Some(relations) = args.get("relations").and_then(Value::as_array) {
-        meta.relations = relations
-            .iter()
-            .filter_map(|relation| {
-                Some(Relation {
-                    kind: relation.get("type")?.as_str()?.to_owned(),
-                    target: relation.get("target")?.as_str()?.to_owned(),
-                })
-            })
-            .collect();
-    }
-    match args.get("expires_at") {
-        Some(Value::String(expires_at)) => meta.expires_at = Some(expires_at.clone()),
-        Some(Value::Null) => meta.expires_at = None,
-        _ => {}
-    }
-}
-
-fn render(title: &str, args: &Value, body: &str) -> String {
-    let mut meta = PageMeta::default();
-    apply_metadata(&mut meta, args);
-    render_meta(Some(title), &meta, body)
-}
-
-fn words(title: &str) -> BTreeSet<String> {
-    title
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-fn overlap(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f64 {
-    let either = a.union(b).count();
-    if either == 0 {
-        return 0.0;
-    }
-    #[allow(clippy::cast_precision_loss)]
-    let ratio = a.intersection(b).count() as f64 / either as f64;
-    ratio
 }
 
 fn similar_titles(dir: &Utf8Path, kind: PageKind, title: &str, skip: Option<&str>) -> Vec<Value> {
@@ -432,6 +286,16 @@ fn similar_titles(dir: &Utf8Path, kind: PageKind, title: &str, skip: Option<&str
             (overlap(&wanted, &words(&page.title)) >= SIMILAR_TITLE_THRESHOLD)
                 .then(|| json!({ "path": rel, "title": page.title }))
         })
+        .collect()
+}
+
+/// The names of the entries of `dir`; none when it cannot be read.
+fn file_names(dir: &Utf8Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect()
 }
 

@@ -2,6 +2,10 @@ mod confine;
 mod coordination;
 mod instructions;
 mod observations;
+mod page_args;
+mod page_number;
+mod page_similarity;
+mod page_slug;
 mod pages;
 mod tools;
 
