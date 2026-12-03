@@ -175,12 +175,7 @@ fn file_stem(path: &str) -> &str {
 }
 
 fn unnumbered(stem: &str) -> &str {
-    match stem.split_once('-') {
-        Some((number, rest)) if number.len() == 3 && number.bytes().all(|b| b.is_ascii_digit()) => {
-            rest
-        }
-        _ => stem,
-    }
+    crate::domain::memory_page::number_prefix(stem).map_or(stem, |(_, rest)| rest)
 }
 
 fn names_slug(path: &str, slug: &str) -> bool {

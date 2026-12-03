@@ -223,3 +223,12 @@ opt-level = 3
 
 [profile.dev.package.tree-sitter-md]
 opt-level = 3
+
+# The secret patterns of the sanitizer compile on the first event a process
+# records. Unoptimized, that took about 80 ms in every test process and every
+# `ivar` the CLI tests spawn; optimized, a few milliseconds.
+[profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.regex-syntax]
+opt-level = 3

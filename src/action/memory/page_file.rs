@@ -47,11 +47,14 @@ fn temp_path(dir: &Utf8Path) -> Utf8PathBuf {
 /// When the file cannot be written, or `path` exists and `replace` is false.
 pub fn publish(path: &Utf8Path, rel: &str, content: &str, replace: bool) -> Result<(), String> {
     let dir = path.parent().ok_or("page path has no directory")?;
-    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(dir)
+        .map_err(|error| format!("could not create the directory of `{rel}`: {error}"))?;
     let temp = temp_path(dir);
     if let Err(error) = std::fs::write(&temp, content) {
         let _ = std::fs::remove_file(&temp);
-        return Err(error.to_string());
+        return Err(format!(
+            "could not write a temporary file for `{rel}`: {error}"
+        ));
     }
     // hard_link fails with AlreadyExists instead of replacing, so a page another writer created first is never clobbered; rename would overwrite it.
     let placed = if replace {
@@ -64,7 +67,7 @@ pub fn publish(path: &Utf8Path, rel: &str, content: &str, replace: bool) -> Resu
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             format!("`{rel}` already exists; pass `replace: true` to overwrite it")
         } else if replace {
-            error.to_string()
+            format!("could not replace `{rel}`: {error}")
         } else {
             format!("could not write `{rel}` without overwriting; the filesystem may not support hard links: {error}")
         }

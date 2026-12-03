@@ -29,7 +29,9 @@ use crate::store::memory::retention::{
 };
 use crate::store::memory::usage::{self, USAGE_RETENTION_DAYS};
 
-const BATCH: usize = 1000;
+/// Rows deleted per statement. A test build uses two, so a backlog that spans
+/// batches stays a handful of rows.
+const BATCH: usize = if cfg!(test) { 2 } else { 1000 };
 const STATE_FILE: &str = "_sweep.json";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,3 +282,15 @@ fn mtime_epoch(path: &Utf8Path) -> Option<i64> {
 #[cfg(test)]
 #[path = "../../../tests/unit/action/memory/sweep.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/memory/sweep_pages.rs"]
+mod pages_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/memory/sweep_queues.rs"]
+mod queues_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/memory/sweep_decisions.rs"]
+mod decisions_tests;

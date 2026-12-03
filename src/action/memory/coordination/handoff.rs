@@ -57,13 +57,7 @@ pub(super) fn render(handoff: &Handoff) -> Value {
 ///
 /// When the queue filter is invalid or the memory database cannot be read.
 pub fn list(layout: &Layout, caller: &CoordinationCaller, args: &Value) -> Result<Value, String> {
-    let limit = args
-        .get("limit")
-        .and_then(Value::as_u64)
-        .map_or(HANDOFF_LIST_DEFAULT, |n| {
-            usize::try_from(n).unwrap_or(usize::MAX)
-        })
-        .min(HANDOFF_LIST_MAX);
+    let limit = super::limit::list_limit(args, HANDOFF_LIST_DEFAULT, HANDOFF_LIST_MAX);
     let filter = if args.get("feature").is_some() || args.get("hall").is_some() {
         Some(resolve_queue(layout, caller, args)?)
     } else {

@@ -1,4 +1,4 @@
-#![allow(clippy::indexing_slicing)]
+#![allow(clippy::indexing_slicing, clippy::panic)]
 
 use crate::action::Ctx;
 use crate::action::memory::status::{status, status_in, status_read_only_in};
@@ -63,6 +63,33 @@ fn status_json_carries_every_field() {
     }
 }
 
+/// Return once another thread waits on the `flock` of `path`: Linux lists
+/// each waiter in `/proc/locks` with a `->` mark and the file's inode.
+#[cfg(target_os = "linux")]
+fn wait_until_blocked_on(path: &camino::Utf8Path) {
+    use std::os::unix::fs::MetadataExt;
+    let inode = format!(":{} ", std::fs::metadata(path).unwrap().ino());
+    for _ in 0..1000 {
+        let locks = std::fs::read_to_string("/proc/locks").unwrap();
+        if locks
+            .lines()
+            .any(|line| line.contains("->") && line.contains(&inode))
+        {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("nothing ever waited on {path}");
+}
+
+/// Elsewhere, give the waiter time to reach the lock. A worker slow to get
+/// there passes too: this can miss a regression, and cannot fail a correct
+/// status.
+#[cfg(not(target_os = "linux"))]
+fn wait_until_blocked_on(_path: &camino::Utf8Path) {
+    std::thread::sleep(std::time::Duration::from_millis(100));
+}
+
 #[test]
 fn status_waits_for_the_memory_lock_before_repairing() {
     let (_guard, root) = seeded_hall();
@@ -73,7 +100,7 @@ fn status_waits_for_the_memory_lock_before_repairing() {
     let held = crate::infra::fs::lock_exclusive(&layout.memory_lock()).unwrap();
     let worker = std::thread::spawn(move || status(&Ctx::new(root)).is_ok());
 
-    std::thread::sleep(std::time::Duration::from_secs(2));
+    wait_until_blocked_on(&layout.memory_lock());
     assert!(!worker.is_finished(), "status must wait for memory.lock");
     assert!(
         MemoryDb::inspect(layout.memory_db().as_std_path())

@@ -87,13 +87,7 @@ pub fn list(layout: &Layout, caller: &CoordinationCaller, args: &Value) -> Resul
         Some("outbox") => true,
         Some(_) => return Err("`box` must be inbox or outbox".to_owned()),
     };
-    let limit = args
-        .get("limit")
-        .and_then(Value::as_u64)
-        .map_or(MESSAGE_LIST_DEFAULT, |n| {
-            usize::try_from(n).unwrap_or(usize::MAX)
-        })
-        .min(MESSAGE_LIST_MAX);
+    let limit = super::limit::list_limit(args, MESSAGE_LIST_DEFAULT, MESSAGE_LIST_MAX);
     let filter = if args.get("feature").is_some() || args.get("hall").is_some() {
         Some(resolve_queue(layout, caller, args)?)
     } else {

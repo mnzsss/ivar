@@ -145,6 +145,20 @@ fn the_outbox_lists_only_what_this_session_sent() {
 }
 
 #[test]
+fn list_returns_at_most_its_limit() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    let sender = hall_session("s-send", "claude-code");
+    for body in ["m0", "m1", "m2"] {
+        send(&layout, &sender, &json!({"body": body})).unwrap();
+    }
+
+    let outbox = list(&layout, &sender, &json!({"box": "outbox", "limit": 2})).unwrap();
+
+    assert_eq!(outbox["messages"].as_array().unwrap().len(), 2);
+}
+
+#[test]
 fn message_observations_never_carry_the_body() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root);

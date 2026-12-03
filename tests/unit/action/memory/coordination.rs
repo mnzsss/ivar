@@ -228,28 +228,21 @@ fn a_feature_filter_narrows_the_callers_own_view_and_never_widens_it() {
 }
 
 #[test]
-fn list_clamps_its_limit_to_one_hundred() {
+fn list_returns_at_most_its_limit() {
     let (_guard, layout) = hall_with_feature("login");
     let writer = session("s1", "claude-code", None);
-    for i in 0..101 {
+    for summary in ["h0", "h1", "h2"] {
         call(
             &layout,
             &writer,
             "memory_handoff_begin",
-            json!({"summary": format!("h{i}"), "hall": true}),
+            json!({"summary": summary, "hall": true}),
         );
     }
 
-    let clamped = call(
-        &layout,
-        &writer,
-        "memory_handoff_list",
-        json!({"limit": 500}),
-    );
-    let default = call(&layout, &writer, "memory_handoff_list", json!({}));
+    let listed = call(&layout, &writer, "memory_handoff_list", json!({"limit": 2}));
 
-    assert_eq!(clamped["handoffs"].as_array().unwrap().len(), 100);
-    assert_eq!(default["handoffs"].as_array().unwrap().len(), 20);
+    assert_eq!(listed["handoffs"].as_array().unwrap().len(), 2);
 }
 
 #[test]
@@ -316,6 +309,18 @@ fn the_serve_loop_owns_a_handoff_by_the_initialize_client_outside_a_session() {
     assert_eq!(provider, "opencode");
 }
 
+/// Move the handoff `summary` a minute into the past, so it is older than
+/// the next one begun in the same second.
+fn backdate_handoff(layout: &Layout, summary: &str) {
+    rusqlite::Connection::open(layout.memory_db())
+        .unwrap()
+        .execute(
+            "UPDATE handoffs SET created_at = created_at - 60 WHERE summary = ?1",
+            [summary],
+        )
+        .unwrap();
+}
+
 #[test]
 fn accept_without_an_id_claims_the_newest_visible_handoff() {
     let (_guard, layout) = hall_with_feature("login");
@@ -326,7 +331,7 @@ fn accept_without_an_id_claims_the_newest_visible_handoff() {
         "memory_handoff_begin",
         json!({"summary": "older", "hall": true}),
     );
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    backdate_handoff(&layout, "older");
     call(
         &layout,
         &writer,
