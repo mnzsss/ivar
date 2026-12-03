@@ -25,7 +25,17 @@ use crate::test_support::{git as test_git, hall_root, seeded_repo};
 use camino::Utf8PathBuf;
 use std::fs::remove_dir_all;
 
+/// A hall with `repos` declared and promoted onto `checkout`, on `branch` when
+/// given. Built once per inputs and copied into each test.
 fn hall_with_feature(repos: &[&str], branch: Option<&str>) -> (tempfile::TempDir, Utf8PathBuf) {
+    let key = format!("cleanup:{}:{}", repos.join(","), branch.unwrap_or(""));
+    crate::test_support::copied_hall(&key, || build_hall_with_feature(repos, branch))
+}
+
+fn build_hall_with_feature(
+    repos: &[&str],
+    branch: Option<&str>,
+) -> (tempfile::TempDir, Utf8PathBuf) {
     let (guard, root) = hall_root();
     let ctx = Ctx::new(root.clone());
     hall::init(
