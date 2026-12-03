@@ -34,3 +34,39 @@ fn a_failed_temp_write_leaves_no_temp_file_behind() {
     let stray: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
     assert!(stray.is_empty(), "{stray:?}");
 }
+
+#[test]
+fn a_failed_replace_names_the_page_and_the_step() {
+    let (_guard, root) = crate::test_support::seeded_hall();
+    let target = root.join("docs/memory/decision/busy.md");
+    std::fs::create_dir_all(target.join("inside")).unwrap();
+
+    let error = publish(&target, "docs/memory/decision/busy.md", "x\n", true).unwrap_err();
+
+    assert!(
+        error.starts_with("could not replace `docs/memory/decision/busy.md`: "),
+        "{error}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_temp_write_names_the_page_and_the_step() {
+    let (_guard, root) = crate::test_support::seeded_hall();
+    let dir = root.join("docs/memory/decision");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink("/dev/full", temp_path(&dir)).unwrap();
+
+    let error = publish(
+        &dir.join("full.md"),
+        "docs/memory/decision/full.md",
+        "x\n",
+        true,
+    )
+    .unwrap_err();
+
+    assert!(
+        error.starts_with("could not write a temporary file for `docs/memory/decision/full.md`: "),
+        "{error}"
+    );
+}
