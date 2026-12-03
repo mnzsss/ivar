@@ -89,6 +89,25 @@ fn replace_overwrites_the_page_and_reports_no_similar_page() {
 }
 
 #[test]
+fn replace_finds_a_page_numbered_past_999() {
+    let (_guard, layout) = hall();
+    page(&layout, "docs/memory/product/999-pricing.md", "# Pricing\n");
+    page(
+        &layout,
+        "docs/memory/product/1000-pricing.md",
+        "# Pricing\n",
+    );
+
+    let out = call_json(
+        &layout,
+        "memory_write_page",
+        json!({"kind": "product", "title": "Pricing", "body": "v2\n", "replace": true}),
+    );
+
+    assert_eq!(out["path"], "docs/memory/product/1000-pricing.md");
+}
+
+#[test]
 fn replace_on_a_product_page_overwrites_the_page_with_the_same_slug() {
     let (_guard, layout) = hall();
     let args = json!({"kind": "product", "title": "Pricing", "body": "v1\n"});

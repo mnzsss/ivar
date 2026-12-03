@@ -139,6 +139,19 @@ fn links_resolve_by_slug_and_by_kind_and_slug_in_both_directions() {
 }
 
 #[test]
+fn a_link_by_slug_resolves_to_an_update_numbered_past_999() {
+    let (_dir, mut db) = open();
+    put(&mut db, "docs/memory/gotcha/a.md", "# A\nsee [[login]]\n");
+    put(&mut db, "docs/memory/update/1000-login.md", "# Login\n");
+    resolve(&mut db);
+
+    assert_eq!(
+        linked_paths(&db, &["docs/memory/gotcha/a.md".into()]).unwrap(),
+        ["docs/memory/update/1000-login.md"]
+    );
+}
+
+#[test]
 fn links_and_relations_resolve_to_session_pages_under_the_ephemeral_root() {
     let (_dir, mut db) = open();
     put(

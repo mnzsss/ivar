@@ -32,8 +32,13 @@ mod next_page_number {
     }
 
     #[test]
-    fn prefixes_of_two_and_four_digits() {
-        assert_eq!(next_page_number(&names(&["12-a.md", "0042-b.md"])), 1);
+    fn a_prefix_of_two_digits() {
+        assert_eq!(next_page_number(&names(&["12-a.md"])), 1);
+    }
+
+    #[test]
+    fn a_prefix_of_four_digits() {
+        assert_eq!(next_page_number(&names(&["0042-b.md"])), 43);
     }
 
     #[test]
@@ -52,14 +57,21 @@ mod next_page_number {
     }
 
     #[test]
-    fn a_page_past_999_today_repeats_its_number() {
-        assert_eq!(next_page_number(&names(&["999-a.md", "1000-b.md"])), 1000);
+    fn a_page_past_999() {
+        assert_eq!(next_page_number(&names(&["999-a.md", "1000-b.md"])), 1001);
     }
 
     #[test]
-    #[ignore = "bug: a four-digit page is not counted, so page 1000 is handed out twice"]
-    fn a_page_past_999_should_get_the_next_number() {
-        assert_eq!(next_page_number(&names(&["999-a.md", "1000-b.md"])), 1001);
+    fn the_highest_number_a_page_can_carry() {
+        assert_eq!(
+            next_page_number(&names(&["4294967295-a.md"])),
+            4_294_967_295
+        );
+    }
+
+    #[test]
+    fn a_number_too_large_to_read() {
+        assert_eq!(next_page_number(&names(&["4294967296-a.md"])), 1);
     }
 }
 
@@ -82,6 +94,21 @@ mod numbered_matches {
     }
 
     #[test]
+    fn pages_of_the_slug_either_side_of_999() {
+        let dir = names(&["1000-pricing.md", "999-pricing.md"]);
+        assert_eq!(
+            numbered_matches(&dir, "pricing"),
+            ["999-pricing.md", "1000-pricing.md"]
+        );
+    }
+
+    #[test]
+    fn a_page_of_the_slug_with_four_digits() {
+        let dir = names(&["0001-pricing.md"]);
+        assert_eq!(numbered_matches(&dir, "pricing"), ["0001-pricing.md"]);
+    }
+
+    #[test]
     fn no_page_of_the_slug() {
         let dir = names(&["001-other.md"]);
         assert_eq!(numbered_matches(&dir, "pricing"), Vec::<String>::new());
@@ -101,12 +128,7 @@ mod numbered_matches {
 
     #[test]
     fn the_slug_without_a_number_or_with_a_wrong_one() {
-        let dir = names(&[
-            "pricing.md",
-            "01-pricing.md",
-            "0001-pricing.md",
-            "abc-pricing.md",
-        ]);
+        let dir = names(&["pricing.md", "01-pricing.md", "abc-pricing.md"]);
         assert_eq!(numbered_matches(&dir, "pricing"), Vec::<String>::new());
     }
 }

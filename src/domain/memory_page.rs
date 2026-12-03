@@ -195,11 +195,20 @@ pub fn is_kebab(slug: &str) -> bool {
         })
 }
 
+/// The number of a name that starts `NNN-`, three digits or more, and what
+/// follows the dash.
+#[must_use]
+pub fn number_prefix(name: &str) -> Option<(u32, &str)> {
+    let (digits, rest) = name.split_once('-')?;
+    if digits.len() < 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((digits.parse().ok()?, rest))
+}
+
 #[must_use]
 pub fn has_number_prefix(slug: &str) -> bool {
-    slug.split_once('-').is_some_and(|(number, rest)| {
-        number.len() == 3 && number.bytes().all(|b| b.is_ascii_digit()) && !rest.is_empty()
-    })
+    number_prefix(slug).is_some_and(|(_, rest)| !rest.is_empty())
 }
 
 fn locate(rel_path: &str) -> Result<(PageKind, String), PageIssue> {

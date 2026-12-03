@@ -23,6 +23,12 @@ fn a_page_without_frontmatter_is_valid_and_titled_by_its_h1() {
 }
 
 #[test]
+fn an_update_numbered_past_999_is_valid() {
+    let page = parse_page("docs/memory/update/1000-login.md", "# Login\n").unwrap();
+    assert_eq!(page.slug, "1000-login");
+}
+
+#[test]
 fn the_title_falls_back_to_the_slug() {
     let page = parse_page("docs/memory/gotcha/fts-shadow-tables.md", "no heading\n").unwrap();
     assert_eq!(page.title, "fts-shadow-tables");

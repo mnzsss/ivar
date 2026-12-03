@@ -116,6 +116,38 @@ fn an_update_gets_the_next_number_counting_cleanup_records_and_is_queryable_at_o
 }
 
 #[test]
+fn a_page_after_page_999_gets_number_1000() {
+    let (_guard, layout) = hall();
+    page(&layout, "docs/memory/product/999-last.md", "# Last\n");
+
+    let out = call_json(
+        &layout,
+        "memory_write_page",
+        json!({"kind": "product", "title": "Pricing"}),
+    );
+
+    assert_eq!(out["path"], "docs/memory/product/1000-pricing.md");
+}
+
+#[test]
+fn a_page_after_page_1000_gets_number_1001() {
+    let (_guard, layout) = hall();
+    page(
+        &layout,
+        "docs/memory/product/1000-pricing.md",
+        "# Pricing\n",
+    );
+
+    let out = call_json(
+        &layout,
+        "memory_write_page",
+        json!({"kind": "product", "title": "Billing"}),
+    );
+
+    assert_eq!(out["path"], "docs/memory/product/1001-billing.md");
+}
+
+#[test]
 fn an_existing_page_is_refused_with_its_path() {
     let (_guard, layout) = hall();
     let first = json!({"kind": "gotcha", "title": "Shadow tables", "body": "v1\n"});

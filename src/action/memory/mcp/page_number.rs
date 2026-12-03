@@ -1,37 +1,32 @@
 //! The `NNN-` number of a page in a numbered kind, from the names in its
 //! directory.
 
+use crate::domain::memory_page::number_prefix;
+
 /// The files `NNN-{slug}.md` among `names`, in number order.
 pub(super) fn numbered_matches(names: &[String], slug: &str) -> Vec<String> {
     let tail = format!("{slug}.md");
-    let mut files: Vec<String> = names
+    let mut files: Vec<(u32, &String)> = names
         .iter()
         .filter_map(|name| {
-            let (digits, rest) = name.split_once('-')?;
-            (digits.len() == 3 && digits.bytes().all(|b| b.is_ascii_digit()) && rest == tail)
-                .then(|| name.clone())
+            let (number, rest) = number_prefix(name)?;
+            (rest == tail).then_some((number, name))
         })
         .collect();
     files.sort();
-    files
+    files.into_iter().map(|(_, name)| name.clone()).collect()
 }
 
-/// One past the highest three-digit `NNN-` prefix among `names`, whatever
-/// their extension; 1 when there is none.
+/// One past the highest `NNN-` prefix among `names`, whatever their
+/// extension; 1 when there is none.
 pub(super) fn next_page_number(names: &[String]) -> u32 {
-    let highest = names
+    names
         .iter()
-        .filter_map(|name| {
-            let (digits, _) = name.split_once('-')?;
-            if digits.len() == 3 {
-                digits.parse::<u32>().ok()
-            } else {
-                None
-            }
-        })
+        .filter_map(|name| number_prefix(name))
+        .map(|(number, _)| number)
         .max()
-        .unwrap_or(0);
-    highest + 1
+        .unwrap_or(0)
+        .saturating_add(1)
 }
 
 #[cfg(test)]
