@@ -56,6 +56,88 @@ fn stored(root: &Utf8PathBuf, receipt: &AgentRunReceipt) -> AgentRunReceipt {
         .unwrap()
 }
 
+fn git(cwd: &Utf8Path, args: &[&str]) {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// `hall_with_agent` plus one synced repo, `api`, whose origin is returned.
+fn hall_with_agent_and_repo(frontmatter: &str) -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
+    use crate::domain::name::{BranchName, HallName, RepoName};
+    use crate::domain::provider::Provider;
+    use crate::store::manifest::{Providers, Repo};
+
+    let (guard, root) = hall_with_agent(frontmatter);
+    let origin = crate::test_support::seeded_repo(
+        &root.parent().unwrap().join("origins").join("api"),
+        "main",
+    );
+    let manifest = Manifest::new(
+        HallName::new("acme").unwrap(),
+        Providers::new(vec![Provider::ClaudeCode], Provider::ClaudeCode),
+        vec![Repo::new(
+            RepoName::new("api").unwrap(),
+            origin.as_str(),
+            BranchName::new("main").unwrap(),
+        )],
+    )
+    .unwrap();
+    Manifest::write(&Layout::at(root.clone()), &manifest).unwrap();
+    crate::action::sync::sync(&Ctx::new(root.clone()), &Default::default()).unwrap();
+    (guard, root, origin)
+}
+
+/// An agent reads the default branches, so a run sees what the origin gained
+/// after the last sync, the same Smart Fetch `session start` does.
+#[test]
+fn a_run_refreshes_the_default_branches_before_it_starts() {
+    let (_guard, root, origin) = hall_with_agent_and_repo("tool: claude\n");
+    std::fs::write(origin.join("CHANGELOG.md"), "v1\n").unwrap();
+    git(&origin, &["add", "CHANGELOG.md"]);
+    git(&origin, &["commit", "-m", "v1"]);
+    let fake = FakeDocker::install(&root);
+    let _r = redirect_on_this_thread("docker", fake_docker_command(&fake));
+
+    let receipt = run_manual(&root);
+
+    assert_eq!(receipt.outcome, AgentRunOutcome::Succeeded);
+    assert_eq!(
+        std::fs::read_to_string(root.join(".ivar/repos/api/main/CHANGELOG.md")).unwrap(),
+        "v1\n"
+    );
+    assert!(receipt.fetch_warnings.is_empty());
+}
+
+/// Best effort: a repo that cannot refresh is named on the receipt and the run
+/// goes on with what is on disk.
+#[test]
+fn a_repo_that_cannot_refresh_is_named_on_the_receipt_and_the_run_goes_on() {
+    let (_guard, root, origin) = hall_with_agent_and_repo("tool: claude\n");
+    std::fs::remove_dir_all(&origin).unwrap();
+    let fake = FakeDocker::install(&root);
+    let _r = redirect_on_this_thread("docker", fake_docker_command(&fake));
+
+    let receipt = run_manual(&root);
+
+    assert_eq!(receipt.outcome, AgentRunOutcome::Succeeded);
+    assert_eq!(receipt.fetch_warnings.len(), 1);
+    assert!(
+        receipt.fetch_warnings[0].starts_with("agent.smart_fetch_failed: api: "),
+        "{:?}",
+        receipt.fetch_warnings
+    );
+    assert_eq!(stored(&root, &receipt), receipt);
+}
+
 #[test]
 fn a_successful_run_is_recorded_scrubbed_and_cleaned_up() {
     let (_guard, root) =
