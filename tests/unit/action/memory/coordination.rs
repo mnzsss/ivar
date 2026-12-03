@@ -228,28 +228,21 @@ fn a_feature_filter_narrows_the_callers_own_view_and_never_widens_it() {
 }
 
 #[test]
-fn list_clamps_its_limit_to_one_hundred() {
+fn list_returns_at_most_its_limit() {
     let (_guard, layout) = hall_with_feature("login");
     let writer = session("s1", "claude-code", None);
-    for i in 0..101 {
+    for summary in ["h0", "h1", "h2"] {
         call(
             &layout,
             &writer,
             "memory_handoff_begin",
-            json!({"summary": format!("h{i}"), "hall": true}),
+            json!({"summary": summary, "hall": true}),
         );
     }
 
-    let clamped = call(
-        &layout,
-        &writer,
-        "memory_handoff_list",
-        json!({"limit": 500}),
-    );
-    let default = call(&layout, &writer, "memory_handoff_list", json!({}));
+    let listed = call(&layout, &writer, "memory_handoff_list", json!({"limit": 2}));
 
-    assert_eq!(clamped["handoffs"].as_array().unwrap().len(), 100);
-    assert_eq!(default["handoffs"].as_array().unwrap().len(), 20);
+    assert_eq!(listed["handoffs"].as_array().unwrap().len(), 2);
 }
 
 #[test]

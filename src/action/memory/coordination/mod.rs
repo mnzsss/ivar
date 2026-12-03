@@ -2,6 +2,7 @@
 
 pub mod cli;
 pub mod handoff;
+pub mod limit;
 pub mod message;
 
 use rusqlite::Connection;
