@@ -183,13 +183,17 @@ fn project_trust_alone_passes_without_the_guard_and_names_the_caller_step() {
     };
     let trusted = trusted_project();
     let ok = inputs(Some(&trusted));
-    let doc = parse_config(&ok, "x").unwrap();
-    require_project_trust(&ok, &doc, "/h/hall", "x").unwrap();
+    project_trust(&ok, Then::McpAuth).unwrap();
 
     let none = inputs(None);
-    let doc = parse_config(&none, "x").unwrap();
-    let failure =
-        require_project_trust(&none, &doc, "/h/hall", "run `ivar mcp auth` again").unwrap_err();
+    let failure = project_trust(&none, Then::McpAuth).unwrap_err();
     assert_eq!(failure.code, "harness.codex_project_untrusted");
-    assert!(format!("{:?}", failure.fix_actions).contains("run `ivar mcp auth` again"));
+    assert!(
+        failure
+            .fix_actions
+            .iter()
+            .any(|fix| fix.what.contains("run `ivar mcp auth` again")),
+        "{:?}",
+        failure.fix_actions
+    );
 }

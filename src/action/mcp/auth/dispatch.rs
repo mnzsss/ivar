@@ -71,12 +71,16 @@ fn attempt(
     if let Err(failure) = require_codex_trust(provider, || {
         crate::providers::codex::trust::require_project_trusted(
             layout.root(),
-            "run `ivar mcp auth` again",
+            crate::providers::codex::trust::Then::McpAuth,
         )
     }) {
+        // The command that would have run, so the record names it.
+        let command = crate::providers::login_subcommand(provider)
+            .map(|subcommand| auth_command(provider, subcommand, materialised_name, None).display())
+            .unwrap_or_default();
         return Attempt {
             preregistration: Preregistration::NotNeeded,
-            command: String::new(),
+            command,
             auth_method: AuthMethod::ProviderCommand,
             outcome: Err(failure),
         };

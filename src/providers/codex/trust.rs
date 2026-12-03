@@ -97,14 +97,13 @@ pub fn preflight(hall_root: &Utf8Path, cwd: &Utf8Path) -> Result<(), Failure> {
 /// Refuse unless Codex trusts the hall at `hall_root` as a project, which is
 /// what makes it load the hall's `.codex/config.toml` (MCP servers included).
 /// Reads `$CODEX_HOME/config.toml` as [`preflight`] does, and asks nothing of
-/// the guard hook. `then` finishes the fix's sentence ("run `ivar mcp auth`
-/// again").
+/// the guard hook. `then` says what the fix leads back to.
 ///
 /// # Errors
 ///
 /// Returns [`Failure`] when the hall is not a trusted Codex project or the
 /// Codex config is not valid TOML.
-pub fn require_project_trusted(hall_root: &Utf8Path, then: &str) -> Result<(), Failure> {
+pub fn require_project_trusted(hall_root: &Utf8Path, then: Then) -> Result<(), Failure> {
     let config_path = codex_home()
         .unwrap_or_else(|| Utf8PathBuf::from(".codex"))
         .join("config.toml");
@@ -117,9 +116,25 @@ pub fn require_project_trusted(hall_root: &Utf8Path, then: &str) -> Result<(), F
         hooks: None,
         bypass: false,
     };
-    let hall = hall_name(&inputs);
-    let document = parse_config(&inputs, then)?;
-    require_project_trust(&inputs, &document, &hall, then)
+    project_trust(&inputs, then).map(|_| ())
+}
+
+/// What the user does after a trust fix, finishing the fix's sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Then {
+    /// "start the session again".
+    StartSession,
+    /// "run `ivar mcp auth` again".
+    McpAuth,
+}
+
+impl Then {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::StartSession => "start the session again",
+            Self::McpAuth => "run `ivar mcp auth` again",
+        }
+    }
 }
 
 /// The hall root as written, then canonical when that differs.
@@ -158,10 +173,7 @@ pub(crate) struct Inputs<'a> {
 }
 
 pub(crate) fn check(inputs: &Inputs<'_>) -> Result<(), Failure> {
-    const THEN: &str = "start the session again";
-    let hall = hall_name(inputs);
-    let config = parse_config(inputs, THEN)?;
-    require_project_trust(inputs, &config, &hall, THEN)?;
+    let (config, hall) = project_trust(inputs, Then::StartSession)?;
     if inputs.bypass {
         return Ok(());
     }
@@ -176,7 +188,18 @@ fn hall_name(inputs: &Inputs<'_>) -> String {
         .map_or_else(String::new, ToString::to_string)
 }
 
-fn parse_config(inputs: &Inputs<'_>, then: &str) -> Result<DocumentMut, Failure> {
+/// The parsed Codex config and hall name, once the hall is a trusted project.
+pub(crate) fn project_trust(
+    inputs: &Inputs<'_>,
+    then: Then,
+) -> Result<(DocumentMut, String), Failure> {
+    let hall = hall_name(inputs);
+    let config = parse_config(inputs, then)?;
+    require_project_trust(inputs, &config, &hall, then)?;
+    Ok((config, hall))
+}
+
+fn parse_config(inputs: &Inputs<'_>, then: Then) -> Result<DocumentMut, Failure> {
     match inputs.config {
         Some(text) => text.parse::<DocumentMut>().map_err(|error| {
             Failure::blocked(
@@ -185,7 +208,7 @@ fn parse_config(inputs: &Inputs<'_>, then: &str) -> Result<DocumentMut, Failure>
             )
             .fix(FixAction::safe(
                 "harness.fix_codex_home_config",
-                format!("Fix `{}`, then {then}.", inputs.config_path),
+                format!("Fix `{}`, then {}.", inputs.config_path, then.as_str()),
             ))
         }),
         None => Ok(DocumentMut::new()),
@@ -197,7 +220,7 @@ pub(crate) fn require_project_trust(
     inputs: &Inputs<'_>,
     config: &DocumentMut,
     hall: &str,
-    then: &str,
+    then: Then,
 ) -> Result<(), Failure> {
     let project_trusted = inputs.roots.iter().any(|root| {
         config
@@ -220,7 +243,7 @@ pub(crate) fn require_project_trust(
     .actual("no trusted entry for the hall root")
     .fix(FixAction::safe(
         "harness.trust_codex_project",
-        format!("Run `codex` in `{hall}` once and trust the folder when it asks, then {then}."),
+        format!("Run `codex` in `{hall}` once and trust the folder when it asks, then {}.", then.as_str()),
     )))
 }
 
