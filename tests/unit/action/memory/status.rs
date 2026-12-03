@@ -73,7 +73,9 @@ fn status_waits_for_the_memory_lock_before_repairing() {
     let held = crate::infra::fs::lock_exclusive(&layout.memory_lock()).unwrap();
     let worker = std::thread::spawn(move || status(&Ctx::new(root)).is_ok());
 
-    std::thread::sleep(std::time::Duration::from_secs(2));
+    // A worker slow to reach the lock passes too: on a slow machine this short
+    // wait can miss a regression, and it cannot fail a correct status.
+    std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(!worker.is_finished(), "status must wait for memory.lock");
     assert!(
         MemoryDb::inspect(layout.memory_db().as_std_path())

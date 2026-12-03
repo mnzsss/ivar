@@ -181,22 +181,29 @@ fn discovery_env(root: &camino::Utf8Path) -> CaptureEnv {
     }
 }
 
-/// Make `ivar` a script that records its arguments and its directory in
-/// `marker`, after `delay_secs`, and returns the guard that undoes it.
-fn fake_ivar(marker: &camino::Utf8Path, delay_secs: u32) -> crate::infra::proc::Redirect {
-    let script = format!("sleep {delay_secs}; echo \"$@ in $(pwd)\" > '{marker}'; echo logged");
+/// Make `ivar` a script that waits for `gate` to exist, then records its
+/// arguments and its directory in `marker`; returns the guard that undoes it.
+/// The gate gives up after ten seconds, so a capture that waited for its
+/// child still ends, and fails on the marker instead of hanging.
+fn fake_ivar(marker: &camino::Utf8Path, gate: &camino::Utf8Path) -> crate::infra::proc::Redirect {
+    let script = format!(
+        "for _ in $(seq 200); do [ -f '{gate}' ] && break; sleep 0.05; done; \
+         echo \"$@ in $(pwd)\" > '{marker}'; echo logged"
+    );
     crate::infra::proc::redirect_on_this_thread(
         TEST_IVAR_PROGRAM,
         crate::infra::proc::Command::new("sh").args(["-c", &script, "ivar"]),
     )
 }
 
-fn wait_for(path: &camino::Utf8Path) -> String {
+fn wait_for(path: &camino::Utf8Path, wanted: impl Fn(&str) -> bool) -> String {
     for _ in 0..200 {
-        if let Ok(text) = std::fs::read_to_string(path) {
+        if let Ok(text) = std::fs::read_to_string(path)
+            && wanted(&text)
+        {
             return text;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
     panic!("{path} never appeared");
 }
@@ -206,31 +213,27 @@ fn a_session_end_without_a_feature_starts_a_detached_hall_sync_and_returns() {
     let (_guard, root) = crate::test_support::seeded_hall();
     let layout = Layout::at(root.clone());
     let marker = root.join("marker.txt");
-    let _ivar = fake_ivar(&marker, 2);
+    let gate = root.join("gate");
+    let _ivar = fake_ivar(&marker, &gate);
 
-    let started = std::time::Instant::now();
     capture(Provider::ClaudeCode, SESSION_END, &discovery_env(&root));
 
-    assert!(
-        !marker.exists(),
-        "capture must not wait for the sync (took {:?})",
-        started.elapsed()
-    );
-    let ran = wait_for(&marker);
-    assert!(ran.starts_with("hall sync in "), "was: {ran}");
+    assert!(!marker.exists(), "capture must not wait for the sync");
+    std::fs::write(&gate, "").unwrap();
+    let ran = wait_for(&marker, |text| text.ends_with('\n'));
     assert_eq!(
-        std::fs::canonicalize(ran.trim_start_matches("hall sync in ").trim()).unwrap(),
+        ran.trim()
+            .strip_prefix("hall sync in ")
+            .map(std::fs::canonicalize)
+            .unwrap()
+            .unwrap(),
         std::fs::canonicalize(&root).unwrap(),
         "the sync runs in the hall"
     );
-    let log = layout.hall_sync_log();
-    for _ in 0..200 {
-        if std::fs::read_to_string(&log).is_ok_and(|text| text.contains("logged")) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "logged");
+    assert_eq!(
+        wait_for(&layout.hall_sync_log(), |text| text.ends_with('\n')),
+        "logged\n"
+    );
     assert_eq!(
         spooled(&layout, "sess-1")[0]["source_event"],
         "session.ended",
@@ -238,33 +241,29 @@ fn a_session_end_without_a_feature_starts_a_detached_hall_sync_and_returns() {
     );
 }
 
+// `detach_to_log` creates the sync log before it spawns: a log missing once
+// `capture` returns proves capture started no sync, with no wait.
+
 #[test]
 fn a_session_end_with_a_feature_starts_nothing() {
     let (_guard, root) = crate::test_support::seeded_hall();
-    let marker = root.join("marker.txt");
-    let _ivar = fake_ivar(&marker, 0);
 
     capture(Provider::ClaudeCode, SESSION_END, &env_in(&root));
-    std::thread::sleep(std::time::Duration::from_millis(500));
 
-    assert!(!marker.exists());
-    assert!(!Layout::at(root.clone()).hall_sync_log().exists());
+    assert!(!Layout::at(root).hall_sync_log().exists());
 }
 
 #[test]
 fn other_events_without_a_feature_start_nothing() {
     let (_guard, root) = crate::test_support::seeded_hall();
-    let marker = root.join("marker.txt");
-    let _ivar = fake_ivar(&marker, 0);
 
     capture(
         Provider::ClaudeCode,
         r#"{"hook_event_name":"UserPromptSubmit","session_id":"native-1","prompt":"hi"}"#,
         &discovery_env(&root),
     );
-    std::thread::sleep(std::time::Duration::from_millis(500));
 
-    assert!(!marker.exists());
+    assert!(!Layout::at(root).hall_sync_log().exists());
 }
 
 #[test]
@@ -275,15 +274,13 @@ fn auto_commit_off_starts_no_sync() {
         serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
     manifest["auto_commit"] = serde_json::json!(false);
     std::fs::write(&manifest_path, manifest.to_string()).unwrap();
-    let marker = root.join("marker.txt");
-    let _ivar = fake_ivar(&marker, 0);
 
     capture(Provider::ClaudeCode, SESSION_END, &discovery_env(&root));
-    std::thread::sleep(std::time::Duration::from_millis(500));
 
-    assert!(!marker.exists());
+    let layout = Layout::at(root);
+    assert!(!layout.hall_sync_log().exists());
     assert_eq!(
-        spooled(&Layout::at(root), "sess-1").len(),
+        spooled(&layout, "sess-1").len(),
         1,
         "the end is still captured"
     );
