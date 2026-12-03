@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0](https://github.com/mnzsss/ivar/compare/v0.21.0...v0.22.0) - 2026-12-02
+
+### Added
+
+- install skills by category with skill add ([#357](https://github.com/mnzsss/ivar/pull/357))
+- continue a feature on another machine through the hall remote ([#349](https://github.com/mnzsss/ivar/pull/349))
+
+### Changed
+
+- *(plan)* [**breaking**] bind approval and execution to the plan bundle ([#341](https://github.com/mnzsss/ivar/pull/341))
+
+### Documentation
+
+- *(readme)* Animate the agent session through delivery ([#343](https://github.com/mnzsss/ivar/pull/343))
+
+### Fixed
+
+- guard config layers opencode and omp load outside the hall ([#359](https://github.com/mnzsss/ivar/pull/359))
+- *(sync)* Ignore Codex's .agents/skills in the hall gitignore ([#358](https://github.com/mnzsss/ivar/pull/358))
+- tell deliver option mismatches apart from state drift ([#354](https://github.com/mnzsss/ivar/pull/354))
+- count forge-extended merged heads as delivered in cleanup ([#353](https://github.com/mnzsss/ivar/pull/353))
+- adopt branches that exist only on origin when promoting ([#351](https://github.com/mnzsss/ivar/pull/351))
+- refuse an empty deliver fingerprint as preview_required ([#352](https://github.com/mnzsss/ivar/pull/352))
+- deliver replaces a remote tip the preview named ([#356](https://github.com/mnzsss/ivar/pull/356))
+- record large memory review confirmations in parts ([#355](https://github.com/mnzsss/ivar/pull/355))
+
+### Other
+
+- Add Codex as a session provider ([#340](https://github.com/mnzsss/ivar/pull/340))
+
 ## [0.21.0](https://github.com/mnzsss/ivar/compare/v0.20.0...v0.21.0) - 2026-11-28
 
 ### Added
