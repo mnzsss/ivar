@@ -10,7 +10,7 @@
 //! The templates' temp dirs live until the process ends.
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use tempfile::TempDir;
@@ -22,7 +22,9 @@ struct Template {
     root: Utf8PathBuf,
 }
 
-static TEMPLATES: LazyLock<Mutex<HashMap<String, Template>>> =
+/// One slot per key. The map's lock is held only to find the slot, so a
+/// `build` may itself ask for the template of another key.
+static TEMPLATES: LazyLock<Mutex<HashMap<String, Arc<OnceLock<Template>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// A copy of the hall `build` makes for `key`, as `hall_root` lays it out:
@@ -33,17 +35,19 @@ pub(crate) fn copied(
     key: &str,
     build: impl FnOnce() -> (TempDir, Utf8PathBuf),
 ) -> (TempDir, Utf8PathBuf) {
-    let template = {
-        let mut templates = TEMPLATES.lock().unwrap_or_else(PoisonError::into_inner);
-        templates
+    let slot = Arc::clone(
+        TEMPLATES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .entry(key.to_owned())
-            .or_insert_with(|| {
-                let (dir, root) = build();
-                Template { _dir: dir, root }
-            })
-            .root
-            .clone()
-    };
+            .or_default(),
+    );
+    let template = &slot
+        .get_or_init(|| {
+            let (dir, root) = build();
+            Template { _dir: dir, root }
+        })
+        .root;
     let (guard, root) = hall_root();
     let from = template.parent().unwrap();
     let to = root.parent().unwrap();
@@ -105,6 +109,11 @@ fn replaced(bytes: &[u8], old: &[u8], new: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn template_root(key: &str) -> Utf8PathBuf {
+        let slot = Arc::clone(TEMPLATES.lock().unwrap().get(key).unwrap());
+        slot.get().unwrap().root.clone()
+    }
 
     mod replaced {
         use super::replaced;
@@ -177,10 +186,7 @@ mod tests {
             .unwrap()
             .permissions()
             .mode();
-        for locked in [root.clone(), {
-            let templates = TEMPLATES.lock().unwrap();
-            templates.get("read-only-test").unwrap().root.clone()
-        }] {
+        for locked in [root.clone(), template_root("read-only-test")] {
             std::fs::set_permissions(
                 locked.join("locked"),
                 std::fs::Permissions::from_mode(0o755),
@@ -188,6 +194,25 @@ mod tests {
             .unwrap();
         }
         assert_eq!(mode & 0o777, 0o555);
+    }
+
+    #[test]
+    fn a_template_can_be_built_from_the_copy_of_another() {
+        let (_inner_guard, inner) = copied("template-inner", || {
+            let (dir, root) = hall_root();
+            std::fs::write(root.join("inner.txt"), "inner").unwrap();
+            (dir, root)
+        });
+        drop(inner);
+
+        let (_guard, root) = copied("template-outer", || {
+            copied("template-inner", || unreachable!())
+        });
+
+        assert_eq!(
+            std::fs::read_to_string(root.join("inner.txt")).unwrap(),
+            "inner"
+        );
     }
 
     #[test]
@@ -200,13 +225,7 @@ mod tests {
             (dir, root)
         };
         let (_template_guard, template) = copied("template-test", build);
-        let template_root = TEMPLATES
-            .lock()
-            .unwrap()
-            .get("template-test")
-            .unwrap()
-            .root
-            .clone();
+        let template_root = template_root("template-test");
 
         let (_guard, root) = copied("template-test", || unreachable!());
 
