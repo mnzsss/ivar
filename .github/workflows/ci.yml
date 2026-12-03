@@ -78,7 +78,10 @@ jobs:
       matrix:
         # macOS and Linux only. Windows is unsupported: the view dir is built
         # entirely from symlinks, which need Developer Mode or admin rights.
-        os: [ubuntu-latest, macos-latest]
+        # macOS runs only on pushes to main: its runner is 3-5x slower, so
+        # pull requests gate on Linux and the main run (which release-plz.yml
+        # waits on) still catches platform-specific breakage before publishing.
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       # rust-toolchain.toml pins the version; no toolchain input here on purpose.
@@ -99,7 +102,11 @@ jobs:
           git config --global user.name "ivar ci"
           git config --global user.email "ci@ivar.invalid"
 
+      # shell scripts, fmt, clippy and the graph simulation give the same
+      # answer on both platforms, so only Linux runs them; macOS runs the tests,
+      # which compile its cfg(target_os) code paths anyway.
       - name: shell scripts
+        if: matrix.os == 'ubuntu-latest'
         run: |
           sh -n scripts/install.sh
           sh scripts/install.test.sh
@@ -111,9 +118,11 @@ jobs:
           sh scripts/test-timings.test.sh
 
       - name: fmt
+        if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all --check
 
       - name: clippy
+        if: matrix.os == 'ubuntu-latest'
         run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: test
@@ -123,6 +132,7 @@ jobs:
       # by coverage, so it runs here explicitly. On pull requests too: gated to
       # pushes on main, it let #122's dirty-worktree regression merge green.
       - name: test graph
+        if: matrix.os == 'ubuntu-latest'
         run: cargo test --profile e2e --test graph --all-features -- --ignored simulation
 
   # The persona suite also runs inside the gate's `cargo test`; this job runs it
