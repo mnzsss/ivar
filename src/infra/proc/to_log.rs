@@ -42,7 +42,7 @@ pub enum Finished {
     Stopped,
 }
 
-/// [`to_log`] with a deadline and a watcher: every 100 ms the log so far is
+/// [`to_log`] with a deadline and a watcher: at each look the log so far is
 /// passed to `stop_when`, and `true` kills the child ([`Finished::Stopped`]);
 /// reaching `deadline` kills it too ([`Finished::TimedOut`]).
 ///
@@ -84,6 +84,7 @@ pub(crate) fn to_log_with_deadline_and_grace(
         .map_err(|source| spawn_error(command, source))?;
     let started = std::time::Instant::now();
     let group = cfg!(target_os = "linux") && command.process_group;
+    let mut pause = POLL_FIRST;
     loop {
         if group {
             if is_zombie(child.id()) {
@@ -116,9 +117,16 @@ pub(crate) fn to_log_with_deadline_and_grace(
             let _ = child.wait();
             return Ok(verdict);
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(POLL_MAX);
     }
 }
+
+/// The first wait between two looks at a running child. Each wait doubles up
+/// to [`POLL_MAX`], so a child that ends at once is seen within a few
+/// milliseconds and a long one is still looked at ten times a second.
+const POLL_FIRST: std::time::Duration = std::time::Duration::from_millis(1);
+const POLL_MAX: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// `state` and `pgrp` of `/proc/<pid>/stat`; `None` once the entry is gone.
 fn proc_stat(pid: &str) -> Option<(char, String)> {
@@ -152,16 +160,18 @@ fn group_has_live_member(pgid: u32) -> bool {
 /// TERM, grace, then KILL to the group `leader` leads. The caller reaps the
 /// leader only after this returns: until then the kernel cannot hand its pid
 /// to a new group, so every signal here reaches the original group.
-// ponytail: a full /proc scan every 100 ms of the grace; a pidfd or cgroup when groups get large.
+// ponytail: a full /proc scan at each look, up to every 100 ms of the grace; a pidfd or cgroup when groups get large.
 fn stop_group(leader: u32, grace: std::time::Duration) {
     let pgid = format!("-{leader}");
     let _ = capture(&Command::new("kill").args(["-TERM", "--", &pgid]));
     let since = std::time::Instant::now();
+    let mut pause = POLL_FIRST;
     while since.elapsed() < grace {
         if !group_has_live_member(leader) {
             return;
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(POLL_MAX);
     }
     let _ = capture(&Command::new("kill").args(["-KILL", "--", &pgid]));
 }
