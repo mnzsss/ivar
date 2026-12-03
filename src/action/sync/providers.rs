@@ -60,6 +60,8 @@ fn sync_provider_steps(
 
 /// Delete a removed provider's config dir (and its empty subdirectories) when
 /// nothing else lives in it. Another provider's or the user's files keep it.
+/// Empty subdirectories count as nothing: they hold no content to lose, and
+/// ivar cannot tell the ones it created from the ones the user made.
 fn prune_config_dir(
     layout: &Layout,
     provider: Provider,

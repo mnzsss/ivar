@@ -27,7 +27,7 @@ fn set_providers(root: &camino::Utf8Path, available: Vec<Provider>) {
     let layout = Layout::at(root.to_path_buf());
     let manifest = Manifest::read(&layout).unwrap().unwrap();
     let updated = manifest
-        .with_providers(Providers::new(available, Provider::ClaudeCode))
+        .with_providers(Providers::new(available.clone(), available[0]))
         .unwrap();
     Manifest::write(&layout, &updated).unwrap();
 }
@@ -396,4 +396,56 @@ fn the_shared_claude_dir_is_never_pruned_while_a_listed_provider_uses_it() {
     provider_entries(&root);
 
     assert!(fs::exists(&root.join(".claude/empty")).unwrap());
+}
+
+#[test]
+fn two_removed_providers_sharing_a_config_dir_report_it_once() {
+    let (_guard, root) = seeded_hall();
+    set_providers(&root, vec![Provider::Codex]);
+    fs::ensure_dir(&root.join(".claude/empty")).unwrap();
+
+    let entries = provider_entries(&root);
+
+    let lines = entries
+        .iter()
+        .filter(|e| e.label == ".claude config dir")
+        .count();
+    assert_eq!(lines, 1, "{entries:?}");
+    assert!(!fs::exists(&root.join(".claude")).unwrap());
+}
+
+#[test]
+fn an_unprunable_config_dir_becomes_a_failed_line_and_a_warning() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_guard, root) = seeded_hall();
+    set_providers(&root, vec![Provider::ClaudeCode]);
+    let locked = root.join(".omp/locked");
+    fs::ensure_dir(&locked).unwrap();
+    std::fs::set_permissions(locked.as_std_path(), std::fs::Permissions::from_mode(0o000)).unwrap();
+    let restore = || {
+        std::fs::set_permissions(locked.as_std_path(), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+    };
+    if std::fs::read_dir(locked.as_std_path()).is_ok() {
+        // Permission bits are not enforced (running as root): no way to fail.
+        restore();
+        return;
+    }
+
+    let layout = Layout::at(root.clone());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let mut entries = Vec::new();
+    let mut warnings = Vec::new();
+    crate::action::sync::sync_providers(&layout, &manifest, &mut entries, &mut warnings);
+    restore();
+
+    assert!(
+        entries.iter().any(|e| e.surface == "omp"
+            && e.label == ".omp config dir"
+            && e.change == crate::action::sync::Change::Failed),
+        "{entries:?}"
+    );
+    assert!(!warnings.is_empty());
+    assert!(fs::exists(&root.join(".omp")).unwrap());
 }
