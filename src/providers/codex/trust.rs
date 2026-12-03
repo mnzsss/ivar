@@ -84,12 +84,7 @@ pub fn preflight(hall_root: &Utf8Path, cwd: &Utf8Path) -> Result<(), Failure> {
     let config = read(&config_path)?;
     let hooks_path = hall_root.join(crate::domain::provider::Provider::CODEX_HOOKS);
     let hooks = read(&hooks_path)?;
-    let mut roots = vec![hall_root.to_path_buf()];
-    if let Ok(canonical) = hall_root.canonicalize_utf8()
-        && canonical != hall_root
-    {
-        roots.push(canonical);
-    }
+    let roots = hall_roots(hall_root);
     check(&Inputs {
         roots: &roots,
         config_path: &config_path,
@@ -97,6 +92,60 @@ pub fn preflight(hall_root: &Utf8Path, cwd: &Utf8Path) -> Result<(), Failure> {
         hooks: hooks.as_deref(),
         bypass: super::launch::trust_opted_in(),
     })
+}
+
+/// Refuse unless Codex trusts the hall at `hall_root` as a project, which is
+/// what makes it load the hall's `.codex/config.toml` (MCP servers included).
+/// Reads `$CODEX_HOME/config.toml` as [`preflight`] does, and asks nothing of
+/// the guard hook. `then` says what the fix leads back to.
+///
+/// # Errors
+///
+/// Returns [`Failure`] when the hall is not a trusted Codex project or the
+/// Codex config is not valid TOML.
+pub fn require_project_trusted(hall_root: &Utf8Path, then: Then) -> Result<(), Failure> {
+    let config_path = codex_home()
+        .unwrap_or_else(|| Utf8PathBuf::from(".codex"))
+        .join("config.toml");
+    let config = read(&config_path)?;
+    let roots = hall_roots(hall_root);
+    let inputs = Inputs {
+        roots: &roots,
+        config_path: &config_path,
+        config: config.as_deref(),
+        hooks: None,
+        bypass: false,
+    };
+    project_trust(&inputs, then).map(|_| ())
+}
+
+/// What the user does after a trust fix, finishing the fix's sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Then {
+    /// "start the session again".
+    StartSession,
+    /// "run `ivar mcp auth` again".
+    McpAuth,
+}
+
+impl Then {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::StartSession => "start the session again",
+            Self::McpAuth => "run `ivar mcp auth` again",
+        }
+    }
+}
+
+/// The hall root as written, then canonical when that differs.
+fn hall_roots(hall_root: &Utf8Path) -> Vec<Utf8PathBuf> {
+    let mut roots = vec![hall_root.to_path_buf()];
+    if let Ok(canonical) = hall_root.canonicalize_utf8()
+        && canonical != hall_root
+    {
+        roots.push(canonical);
+    }
+    roots
 }
 
 /// Every Codex config file in a dir from `cwd` up to, not including, the hall
@@ -124,11 +173,34 @@ pub(crate) struct Inputs<'a> {
 }
 
 pub(crate) fn check(inputs: &Inputs<'_>) -> Result<(), Failure> {
-    let hall = inputs
+    let (config, hall) = project_trust(inputs, Then::StartSession)?;
+    if inputs.bypass {
+        return Ok(());
+    }
+
+    require_guard_trust(inputs, &config, &hall)
+}
+
+fn hall_name(inputs: &Inputs<'_>) -> String {
+    inputs
         .roots
         .first()
-        .map_or_else(String::new, ToString::to_string);
-    let config = match inputs.config {
+        .map_or_else(String::new, ToString::to_string)
+}
+
+/// The parsed Codex config and hall name, once the hall is a trusted project.
+pub(crate) fn project_trust(
+    inputs: &Inputs<'_>,
+    then: Then,
+) -> Result<(DocumentMut, String), Failure> {
+    let hall = hall_name(inputs);
+    let config = parse_config(inputs, then)?;
+    require_project_trust(inputs, &config, &hall, then)?;
+    Ok((config, hall))
+}
+
+fn parse_config(inputs: &Inputs<'_>, then: Then) -> Result<DocumentMut, Failure> {
+    match inputs.config {
         Some(text) => text.parse::<DocumentMut>().map_err(|error| {
             Failure::blocked(
                 "harness.codex_home_config_invalid",
@@ -136,15 +208,20 @@ pub(crate) fn check(inputs: &Inputs<'_>) -> Result<(), Failure> {
             )
             .fix(FixAction::safe(
                 "harness.fix_codex_home_config",
-                format!(
-                    "Fix `{}`, then start the session again.",
-                    inputs.config_path
-                ),
+                format!("Fix `{}`, then {}.", inputs.config_path, then.as_str()),
             ))
-        })?,
-        None => DocumentMut::new(),
-    };
+        }),
+        None => Ok(DocumentMut::new()),
+    }
+}
 
+/// Refuse unless `config` marks one of the hall's roots `trusted`.
+pub(crate) fn require_project_trust(
+    inputs: &Inputs<'_>,
+    config: &DocumentMut,
+    hall: &str,
+    then: Then,
+) -> Result<(), Failure> {
     let project_trusted = inputs.roots.iter().any(|root| {
         config
             .get("projects")
@@ -153,27 +230,21 @@ pub(crate) fn check(inputs: &Inputs<'_>) -> Result<(), Failure> {
             .and_then(Item::as_str)
             == Some("trusted")
     });
-    if !project_trusted {
-        return Err(Failure::blocked(
-            "harness.codex_project_untrusted",
-            format!(
-                "Codex does not trust the hall `{hall}`, so it would load none of its `.codex/` config: no guard, no MCP servers"
-            ),
-        )
-        .expected(format!("`[projects.\"{hall}\"]` with `trust_level = \"trusted\"` in `{}`", inputs.config_path))
-        .actual("no trusted entry for the hall root")
-        .fix(FixAction::safe(
-            "harness.trust_codex_project",
-            format!(
-                "Run `codex` in `{hall}` once and trust the folder when it asks, then start the session again."
-            ),
-        )));
-    }
-    if inputs.bypass {
+    if project_trusted {
         return Ok(());
     }
-
-    require_guard_trust(inputs, &config, &hall)
+    Err(Failure::blocked(
+        "harness.codex_project_untrusted",
+        format!(
+            "Codex does not trust the hall `{hall}`, so it would load none of its `.codex/` config: no guard, no MCP servers"
+        ),
+    )
+    .expected(format!("`[projects.\"{hall}\"]` with `trust_level = \"trusted\"` in `{}`", inputs.config_path))
+    .actual("no trusted entry for the hall root")
+    .fix(FixAction::safe(
+        "harness.trust_codex_project",
+        format!("Run `codex` in `{hall}` once and trust the folder when it asks, then {}.", then.as_str()),
+    )))
 }
 
 /// Refuse unless every guard hook in `hooks.json` carries a current,

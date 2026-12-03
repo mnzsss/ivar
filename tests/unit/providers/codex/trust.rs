@@ -170,3 +170,30 @@ fn a_config_layer_between_the_session_and_the_hall_root_is_found() {
     assert_eq!(failure.code, "harness.codex_stray_config_layer");
     assert!(failure.what.contains(planted.as_str()), "{}", failure.what);
 }
+
+#[test]
+fn project_trust_alone_passes_without_the_guard_and_names_the_caller_step() {
+    let roots = roots();
+    let inputs = |config| Inputs {
+        roots: &roots,
+        config_path: Utf8Path::new("/h/.codex/config.toml"),
+        config,
+        hooks: None,
+        bypass: false,
+    };
+    let trusted = trusted_project();
+    let ok = inputs(Some(&trusted));
+    project_trust(&ok, Then::McpAuth).unwrap();
+
+    let none = inputs(None);
+    let failure = project_trust(&none, Then::McpAuth).unwrap_err();
+    assert_eq!(failure.code, "harness.codex_project_untrusted");
+    assert!(
+        failure
+            .fix_actions
+            .iter()
+            .any(|fix| fix.what.contains("run `ivar mcp auth` again")),
+        "{:?}",
+        failure.fix_actions
+    );
+}

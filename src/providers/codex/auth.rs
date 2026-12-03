@@ -8,4 +8,6 @@
 //! from files: `live_states` (`codex mcp list --json`) is the probe.
 
 /// The subcommand after the binary: `codex mcp login <materialised name>`.
+/// It reads the server from the project's `.codex/config.toml`, which Codex
+/// loads only when it trusts the hall; `ivar mcp auth` checks that first.
 pub(crate) const LOGIN_SUBCOMMAND: [&str; 2] = ["mcp", "login"];

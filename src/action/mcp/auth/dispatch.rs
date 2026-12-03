@@ -67,6 +67,25 @@ fn attempt(
         return attempt_internal_flow(layout, manifest, server, materialised_name, provider);
     }
 
+    // `codex mcp login` finds the server only in a hall Codex trusts.
+    if let Err(failure) = require_codex_trust(provider, || {
+        crate::providers::codex::trust::require_project_trusted(
+            layout.root(),
+            crate::providers::codex::trust::Then::McpAuth,
+        )
+    }) {
+        // The command that would have run, so the record names it.
+        let command = crate::providers::login_subcommand(provider)
+            .map(|subcommand| auth_command(provider, subcommand, materialised_name, None).display())
+            .unwrap_or_default();
+        return Attempt {
+            preregistration: Preregistration::NotNeeded,
+            command,
+            auth_method: AuthMethod::ProviderCommand,
+            outcome: Err(failure),
+        };
+    }
+
     // All other paths: use the original provider-owned path via
     // `proc::inherit`.
     let Preregistered {
@@ -124,6 +143,19 @@ fn attempt(
         command: display,
         auth_method: AuthMethod::ProviderCommand,
         outcome,
+    }
+}
+
+/// Refuse a Codex login, before anything is spawned, when `trust` says Codex
+/// does not trust the hall. Every other provider passes untouched.
+fn require_codex_trust(
+    provider: Provider,
+    trust: impl FnOnce() -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    if provider == Provider::Codex {
+        trust()
+    } else {
+        Ok(())
     }
 }
 
