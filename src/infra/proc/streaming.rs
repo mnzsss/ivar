@@ -110,13 +110,7 @@ pub struct Stream {
     /// and [`inherit`](super::inherit) already produce, rather than a second
     /// error type.
     command: Command,
-    /// `pub(super)` rather than private: `tests/unit/infra/proc.rs` is
-    /// `#[path]`-linked as a child of `proc`, not of `proc::streaming`, and
-    /// reaches into this field directly (`child_stream.child.try_wait()`) to
-    /// prove a line was read *while the child was still running* — the one
-    /// assertion `stream`'s whole reason for existing depends on. `pub(super)`
-    /// keeps that test whole instead of splitting it into a second file.
-    pub(super) child: Child,
+    child: Child,
     stdout: BufReader<ChildStdout>,
     /// The drain thread started by [`stream`], not the pipe itself. Taken by
     /// the first [`Self::wait`], which joins it for the bytes it collected;
@@ -192,3 +186,7 @@ impl Stream {
         &self.captured_stderr
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/infra/proc_streaming.rs"]
+mod tests;

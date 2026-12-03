@@ -53,268 +53,28 @@
 //! this crate does with captured output is put it in a message. Failing there
 //! would replace a readable error with an unreadable one.
 
-use std::ffi::OsStr;
 use std::io;
 use std::io::Write;
-use std::process::{Command as StdCommand, Stdio};
+use std::process::Stdio;
 
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
 
-use camino::Utf8PathBuf;
-
 use crate::error::{Failure, FixAction};
 
 mod alive;
+mod command;
 mod cwd;
 mod streaming;
+mod to_log;
 
 pub use alive::{is_alive, start_time};
+pub use command::Command;
+#[cfg(test)]
+pub(crate) use command::{Redirect, redirect_on_this_thread};
 pub use cwd::is_program_running_in;
 pub use streaming::{Stream, stream};
-
-/// A program to run: what, with which arguments, from where, with which
-/// environment overrides.
-///
-/// Built with the chaining setters, then handed to [`capture`] or [`inherit`].
-/// Holding the invocation as a value (rather than driving
-/// `std::process::Command` in place) is what lets both runners share one
-/// [`Command::display`] — the string that ends up in an error message has to be
-/// the command the user can read back, and deriving it separately at each call
-/// site is how it stops matching what actually ran.
-#[derive(Debug, Clone)]
-pub struct Command {
-    program: String,
-    args: Vec<String>,
-    cwd: Option<Utf8PathBuf>,
-    env: Vec<(String, String)>,
-    stdin: Option<String>,
-    clear_env: bool,
-    process_group: bool,
-}
-
-impl Command {
-    /// A command that runs `program`, inheriting the parent environment.
-    #[must_use]
-    pub fn new(program: impl Into<String>) -> Self {
-        Self {
-            program: program.into(),
-            args: Vec::new(),
-            cwd: None,
-            env: Vec::new(),
-            stdin: None,
-            clear_env: false,
-            process_group: false,
-        }
-    }
-
-    /// Append one argument.
-    #[must_use]
-    pub fn arg(mut self, arg: impl Into<String>) -> Self {
-        self.args.push(arg.into());
-        self
-    }
-
-    /// Append several arguments, in order.
-    #[must_use]
-    pub fn args<I, S>(mut self, args: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        self.args.extend(args.into_iter().map(Into::into));
-        self
-    }
-
-    /// Run from `dir` instead of the parent's working directory.
-    ///
-    /// Every caller in this crate sets this. Inheriting the process's working
-    /// directory would reintroduce exactly the ambient dependency
-    /// [`crate::action::Ctx`] exists to remove.
-    #[must_use]
-    pub fn cwd(mut self, dir: impl Into<Utf8PathBuf>) -> Self {
-        self.cwd = Some(dir.into());
-        self
-    }
-
-    /// Set one environment variable, on top of the inherited environment.
-    ///
-    /// Setting a variable to the empty string is meaningful and is *not* the
-    /// same as unsetting it — `GIT_ASKPASS=` is how git is told to stop looking
-    /// for an askpass helper, and it is why this module offers no `env_remove`.
-    #[must_use]
-    pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
-        self.env.push((key.into(), value.into()));
-        self
-    }
-
-    /// Start the child from an empty environment; only the variables set
-    /// with [`Self::env`] reach it.
-    #[must_use]
-    pub fn env_clear(mut self) -> Self {
-        self.clear_env = true;
-        self
-    }
-
-    /// Make the child lead its own process group, so a stop reaches every
-    /// process it started.
-    #[must_use]
-    pub fn process_group(mut self) -> Self {
-        self.process_group = true;
-        self
-    }
-
-    /// Feed `text` to the program on standard input, then close it.
-    ///
-    /// For an argument that is really *input* rather than a flag: a prompt
-    /// long enough, or punctuated enough, that argv is the wrong channel for
-    /// it. `opencode run` is the case this exists for — it reads stdin to EOF
-    /// and uses it as the message, verbatim, where the same text passed as a
-    /// positional argument comes back wrapped in the CLI's own quoting.
-    ///
-    /// Honoured by [`stream`] only. [`capture`] keeps stdin on `/dev/null`
-    /// and [`inherit`] keeps it on the terminal, deliberately — neither runs a
-    /// program this crate has input to give, and neither will notice this
-    /// field being set.
-    #[must_use]
-    pub fn stdin(mut self, text: impl Into<String>) -> Self {
-        self.stdin = Some(text.into());
-        self
-    }
-
-    /// The invocation as a human reads it back, for error messages.
-    ///
-    /// Deliberately not shell-quoted: it names the program and its arguments
-    /// for someone reading a failure, and quoting would suggest it is safe to
-    /// paste into a shell verbatim when an argument contains a space.
-    #[must_use]
-    pub fn display(&self) -> String {
-        let mut rendered = self.program.clone();
-        for arg in &self.args {
-            rendered.push(' ');
-            rendered.push_str(arg);
-        }
-        rendered
-    }
-
-    /// The program to run. Exposed so a consumer that spawns through its own
-    /// mechanism (e.g. `portable-pty`, which is not a `std::process` runner)
-    /// can rebuild the invocation from the same value this module would have
-    /// run — the one source of truth for what runs.
-    #[must_use]
-    pub fn program(&self) -> &str {
-        &self.program
-    }
-
-    /// The working directory the runners set, if any. Exposed for the same
-    /// reason as [`Self::program`]: a caller that builds a launch has to be
-    /// able to assert where it runs.
-    #[must_use]
-    pub fn working_dir(&self) -> Option<&camino::Utf8Path> {
-        self.cwd.as_deref()
-    }
-
-    /// The arguments, in order.
-    #[must_use]
-    pub fn arguments(&self) -> &[String] {
-        &self.args
-    }
-
-    /// The environment overrides.
-    #[must_use]
-    pub fn envs(&self) -> &[(String, String)] {
-        &self.env
-    }
-
-    /// The text to feed the program on standard input, if any. Never part of
-    /// [`Self::display`]: the whole reason a caller uses it is that the text
-    /// is too big, or too punctuated, to read back on one line.
-    #[must_use]
-    pub fn stdin_text(&self) -> Option<&str> {
-        self.stdin.as_deref()
-    }
-
-    /// Everything both runners configure identically.
-    ///
-    /// Setting the working directory also rewrites `PWD`, because
-    /// [`StdCommand::current_dir`] does not: the child would otherwise inherit
-    /// this process's `PWD` and read back a directory it is not in. A shell
-    /// keeps the two in step on every `cd`; a spawned process has to be told.
-    /// Programs that trust `$PWD` over `getcwd` are not exotic — an OpenCode
-    /// executor spawned in a Feature Session View Dir with `PWD` still naming
-    /// the hall rooted its whole session at the hall: the hall's config, the
-    /// hall's plugins, and every path its tools resolved. Applied before the
-    /// explicit overrides, so a caller that really means to set `PWD` itself
-    /// still wins.
-    fn to_std(&self) -> StdCommand {
-        let redirect = redirected(&self.program);
-        let target = redirect.as_ref().unwrap_or(self);
-        let mut command = StdCommand::new(&target.program);
-        if let Some(redirect) = &redirect {
-            command.args(redirect.args.iter().map(OsStr::new));
-        }
-        command.args(self.args.iter().map(OsStr::new));
-        if let Some(dir) = &self.cwd {
-            command.current_dir(dir);
-            command.env("PWD", dir);
-        }
-        if self.clear_env {
-            command.env_clear();
-            if let Some(dir) = &self.cwd {
-                command.env("PWD", dir);
-            }
-        }
-        #[cfg(target_os = "linux")]
-        if self.process_group {
-            std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        }
-        for (key, value) in redirect.iter().flat_map(|r| &r.env).chain(&self.env) {
-            command.env(key, value);
-        }
-        command
-    }
-}
-
-/// The program a test registered in place of `program` on this thread.
-#[cfg(not(test))]
-fn redirected(_program: &str) -> Option<Command> {
-    None
-}
-
-#[cfg(test)]
-fn redirected(program: &str) -> Option<Command> {
-    REDIRECT.with(|slot| slot.borrow().get(program).cloned())
-}
-
-#[cfg(test)]
-thread_local! {
-    static REDIRECT: std::cell::RefCell<std::collections::HashMap<String, Command>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-/// Run `to` wherever this thread would spawn `program`, until the guard
-/// drops. Thread-scoped because tests run in parallel threads that share one
-/// process environment, and `unsafe_code` is forbidden, so `PATH` cannot be
-/// changed instead. Test-only: an external program is swapped for its fake
-/// and nothing internal is replaced. A second redirect for the same program
-/// replaces the first, and dropping either clears it.
-#[cfg(test)]
-pub(crate) fn redirect_on_this_thread(program: &str, to: Command) -> Redirect {
-    REDIRECT.with(|slot| slot.borrow_mut().insert(program.to_owned(), to));
-    Redirect(program.to_owned())
-}
-
-/// Clears this thread's redirect for its program when dropped.
-#[cfg(test)]
-#[derive(Debug)]
-pub(crate) struct Redirect(String);
-
-#[cfg(test)]
-impl Drop for Redirect {
-    fn drop(&mut self) {
-        REDIRECT.with(|slot| slot.borrow_mut().remove(&self.0));
-    }
-}
+pub use to_log::{Finished, last_log_line, to_log, to_log_with_deadline};
 
 /// What a program said by finishing.
 ///
@@ -371,7 +131,7 @@ impl Output {
 /// on.
 pub fn capture(command: &Command) -> Result<Output, Error> {
     let mut std_command = command.to_std();
-    let output = match &command.stdin {
+    let output = match command.stdin_text() {
         Some(text) => {
             std_command
                 .stdin(Stdio::piped())
@@ -425,195 +185,6 @@ pub fn inherit(command: &Command) -> Result<Option<i32>, Error> {
 
     Ok(status.code())
 }
-
-/// Run `command` to completion with stdout and stderr written to `log`
-/// (truncated first) and stdin at `/dev/null`. Returns the exit code
-/// (`None` for a signal death).
-///
-/// For a long child that must outlive whatever reads this process's output:
-/// with inherited streams, a caller piping `ivar` into `head` closes the pipe
-/// and the child dies of `SIGPIPE` halfway through its work.
-///
-/// # Errors
-///
-/// Returns [`Error::Spawn`] if `log` cannot be created, or `command`
-/// cannot be spawned or waited on.
-pub fn to_log(command: &Command, log: &camino::Utf8Path) -> Result<Option<i32>, Error> {
-    let stdout =
-        std::fs::File::create(log.as_std_path()).map_err(|source| spawn_error(command, source))?;
-    let stderr = stdout
-        .try_clone()
-        .map_err(|source| spawn_error(command, source))?;
-    let status = command
-        .to_std()
-        .stdin(Stdio::null())
-        .stdout(stdout)
-        .stderr(stderr)
-        .status()
-        .map_err(|source| spawn_error(command, source))?;
-
-    Ok(status.code())
-}
-
-/// How a [`to_log_with_deadline`] child ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Finished {
-    Exited(Option<i32>),
-    TimedOut,
-    Stopped,
-}
-
-/// [`to_log`] with a deadline and a watcher: every 100 ms the log so far is
-/// passed to `stop_when`, and `true` kills the child ([`Finished::Stopped`]);
-/// reaching `deadline` kills it too ([`Finished::TimedOut`]).
-///
-/// # Errors
-///
-/// Returns [`Error::Spawn`] if `log` cannot be created, or `command`
-/// cannot be spawned or waited on.
-pub fn to_log_with_deadline(
-    command: &Command,
-    log: &camino::Utf8Path,
-    deadline: std::time::Duration,
-    stop_when: &dyn Fn(&str) -> bool,
-) -> Result<Finished, Error> {
-    to_log_with_deadline_and_grace(command, log, deadline, stop_when, GROUP_STOP_GRACE)
-}
-
-const GROUP_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// [`to_log_with_deadline`] with the time a process group gets between
-/// `SIGTERM` and `SIGKILL`.
-pub(crate) fn to_log_with_deadline_and_grace(
-    command: &Command,
-    log: &camino::Utf8Path,
-    deadline: std::time::Duration,
-    stop_when: &dyn Fn(&str) -> bool,
-    grace: std::time::Duration,
-) -> Result<Finished, Error> {
-    let stdout =
-        std::fs::File::create(log.as_std_path()).map_err(|source| spawn_error(command, source))?;
-    let stderr = stdout
-        .try_clone()
-        .map_err(|source| spawn_error(command, source))?;
-    let mut child = command
-        .to_std()
-        .stdin(Stdio::null())
-        .stdout(stdout)
-        .stderr(stderr)
-        .spawn()
-        .map_err(|source| spawn_error(command, source))?;
-    let started = std::time::Instant::now();
-    let group = cfg!(target_os = "linux") && command.process_group;
-    loop {
-        if group {
-            if is_zombie(child.id()) {
-                stop_group(child.id(), grace);
-                let status = child
-                    .wait()
-                    .map_err(|source| spawn_error(command, source))?;
-                return Ok(Finished::Exited(status.code()));
-            }
-        } else if let Some(status) = child
-            .try_wait()
-            .map_err(|source| spawn_error(command, source))?
-        {
-            return Ok(Finished::Exited(status.code()));
-        }
-        let seen = std::fs::read(log.as_std_path()).unwrap_or_default();
-        let verdict = if stop_when(&String::from_utf8_lossy(&seen)) {
-            Some(Finished::Stopped)
-        } else if started.elapsed() >= deadline {
-            Some(Finished::TimedOut)
-        } else {
-            None
-        };
-        if let Some(verdict) = verdict {
-            if group {
-                stop_group(child.id(), grace);
-            } else {
-                let _ = child.kill();
-            }
-            let _ = child.wait();
-            return Ok(verdict);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-}
-
-/// `state` and `pgrp` of `/proc/<pid>/stat`; `None` once the entry is gone.
-fn proc_stat(pid: &str) -> Option<(char, String)> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let (_, rest) = stat.rsplit_once(')')?;
-    let mut fields = rest.split_whitespace();
-    let state = fields.next()?.chars().next()?;
-    let pgrp = fields.nth(1)?.to_owned();
-    Some((state, pgrp))
-}
-
-/// Exited but not yet reaped: the pid, and the group it leads, stay reserved.
-fn is_zombie(pid: u32) -> bool {
-    proc_stat(&pid.to_string()).is_some_and(|(state, _)| state == 'Z')
-}
-
-fn group_has_live_member(pgid: u32) -> bool {
-    let pgid = pgid.to_string();
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return false;
-    };
-    entries.flatten().any(|entry| {
-        entry
-            .file_name()
-            .to_str()
-            .and_then(proc_stat)
-            .is_some_and(|(state, pgrp)| state != 'Z' && pgrp == pgid)
-    })
-}
-
-/// TERM, grace, then KILL to the group `leader` leads. The caller reaps the
-/// leader only after this returns: until then the kernel cannot hand its pid
-/// to a new group, so every signal here reaches the original group.
-// ponytail: a full /proc scan every 100 ms of the grace; a pidfd or cgroup when groups get large.
-fn stop_group(leader: u32, grace: std::time::Duration) {
-    let pgid = format!("-{leader}");
-    let _ = capture(&Command::new("kill").args(["-TERM", "--", &pgid]));
-    let since = std::time::Instant::now();
-    while since.elapsed() < grace {
-        if !group_has_live_member(leader) {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    let _ = capture(&Command::new("kill").args(["-KILL", "--", &pgid]));
-}
-
-/// The last non-blank line of the log [`to_log`] wrote, if any — the line a
-/// failing script most likely ended on. Only the log's tail is read, control
-/// characters (terminal colour codes) are dropped, and the line is cut to
-/// [`LAST_LINE_MAX`] characters, because it is stored and printed as-is.
-#[must_use]
-pub fn last_log_line(log: &camino::Utf8Path) -> Option<String> {
-    use std::io::{Read, Seek, SeekFrom};
-
-    let mut file = std::fs::File::open(log.as_std_path()).ok()?;
-    let len = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(LOG_TAIL_BYTES)))
-        .ok()?;
-    let mut tail = Vec::new();
-    file.read_to_end(&mut tail).ok()?;
-    String::from_utf8_lossy(&tail)
-        .lines()
-        .rev()
-        .map(|line| line.chars().filter(|c| !c.is_control()).collect::<String>())
-        .find(|line| !line.trim().is_empty())
-        .map(|line| line.trim().chars().take(LAST_LINE_MAX).collect())
-}
-
-/// How much of a log's end [`last_log_line`] reads.
-const LOG_TAIL_BYTES: u64 = 4096;
-
-/// The longest line [`last_log_line`] returns, in characters.
-const LAST_LINE_MAX: usize = 200;
 
 /// Spawn `command` and return the moment it is running, without waiting for
 /// it and without giving it any stream.
@@ -736,7 +307,7 @@ fn resolve_shell(shell: Option<&str>) -> String {
 fn spawn_error(command: &Command, source: io::Error) -> Error {
     Error::Spawn {
         command: command.display(),
-        program: command.program.clone(),
+        program: command.program().to_owned(),
         source,
     }
 }
