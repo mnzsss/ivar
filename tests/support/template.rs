@@ -64,6 +64,9 @@ fn copy_tree(from: &Utf8Path, to: &Utf8Path, old: &[u8], new: &[u8]) {
         let kind = entry.file_type().unwrap();
         if kind.is_dir() {
             copy_tree(entry.path(), &target, old, new);
+            // After its entries: a read-only directory takes no new files.
+            let permissions = std::fs::metadata(entry.path()).unwrap().permissions();
+            std::fs::set_permissions(&target, permissions).unwrap();
         } else if kind.is_symlink() {
             let link = std::fs::read_link(entry.path()).unwrap();
             let link = replaced(link.as_os_str().as_encoded_bytes(), old, new);
@@ -153,6 +156,38 @@ mod tests {
             }
         }
         found
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_directory_stays_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let build = || {
+            let (dir, root) = hall_root();
+            std::fs::create_dir(root.join("locked")).unwrap();
+            std::fs::write(root.join("locked/file"), "x").unwrap();
+            std::fs::set_permissions(root.join("locked"), std::fs::Permissions::from_mode(0o555))
+                .unwrap();
+            (dir, root)
+        };
+
+        let (_guard, root) = copied("read-only-test", build);
+
+        let mode = std::fs::metadata(root.join("locked"))
+            .unwrap()
+            .permissions()
+            .mode();
+        for locked in [root.clone(), {
+            let templates = TEMPLATES.lock().unwrap();
+            templates.get("read-only-test").unwrap().root.clone()
+        }] {
+            std::fs::set_permissions(
+                locked.join("locked"),
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
+        }
+        assert_eq!(mode & 0o777, 0o555);
     }
 
     #[test]
