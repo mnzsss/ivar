@@ -209,7 +209,7 @@ fn ivar_doc(capture: bool) -> serde_json::Value {
     // harness.
     let mut hooks = serde_json::Map::new();
     let mut session_start_hooks =
-        vec![serde_json::json!({ "type": "command", "command": "ivar session env" })];
+        vec![serde_json::json!({ "type": "command", "command": "ivar session env || true" })];
     if capture {
         session_start_hooks.push(serde_json::json!({
             "type": "command",
