@@ -30,7 +30,7 @@ const DEFAULT_PROVIDER: Provider = Provider::ClaudeCode;
 ///
 /// `name` and `provider` are plain, unvalidated strings — not yet
 /// [`HallName`] / [`Provider`] — because `cli` cannot import `domain` (see
-/// docs/architecture/layering.md's table) and therefore cannot validate them
+/// the layering table in `tests/static_checks/architecture.rs`) and therefore cannot validate them
 /// itself. Validating them is this module's job; see [`init`].
 #[derive(Debug, Clone)]
 pub struct InitInput {
@@ -98,7 +98,7 @@ impl WriteHuman for InitOutcome {
 /// [`Layout::gitignore_lines`]), and materialise the selected provider's
 /// shipped workflow commands into its native command directory. Nothing else —
 /// no git clone, no harness config materialisation, no skill home. Those are
-/// `ivar sync`'s job (see docs/architecture/build-order.md).
+/// `ivar sync`'s job.
 ///
 /// The commands are attempted only after the manifest and skeleton are
 /// durable, and their failure is a **warning**, not a rollback: a hall that

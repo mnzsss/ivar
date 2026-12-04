@@ -38,8 +38,7 @@
 //!    entry, so a symlink is silently invisible to `Hash.tree` on both sides.
 //! 3. Every remaining regular file contributes one line:
 //!    `"<path-relative-to-root>:<sha256-hex-of-the-files-bytes>"`. The relative
-//!    path uses `/` separators (this crate does not ship for Windows; see
-//!    `docs/architecture/build-order.md`), matching Node's `path.relative` on POSIX.
+//!    path uses `/` separators (this crate does not ship for Windows), matching Node's `path.relative` on POSIX.
 //! 4. The lines are sorted lexicographically by their relative path (the
 //!    TypeScript side sorts the file list before mapping it to lines) and joined
 //!    with `"\n"` — no trailing newline before hashing.

@@ -32,22 +32,12 @@ pre-tool hook.
 
 ## Where things are
 
-The rest of this document lives in `docs/architecture/`, one page per topic:
-
-- **[Module map](docs/architecture/module-map.md)** and its
-  **[second part](docs/architecture/module-map-support.md)** — the source tree,
-  file by file: entrypoint, `app`, `cli`, `action`, then `domain`, `store`, `git`,
-  `providers`, `harness`, `tui`, `infra` and `error.rs`.
-- **[Test layout and retained large files](docs/architecture/testing.md)** — where
-  tests live and which files are deliberately over the 300-line review trigger.
-- **[Layering](docs/architecture/layering.md)** — the table of which layer may
-  reach which.
-- **[The seams that carry the design](docs/architecture/seams.md)** — seams 1 to 8:
-  the action output shape, versioned stores, the canonical writer, `git::Git`, the
-  providers facade, the TUI, derived lifecycle (7, 7b, 7c) and CLI conversion.
-- **[On-disk layout](docs/architecture/on-disk-layout.md)** — what `ivar` writes
+- The layering rule, the test layout and the provider boundary are enforced in
+  `tests/static_checks/architecture.rs`; its failure messages say what to change.
+- **[The seams that carry the design](docs/architecture/seams.md)**: the action
+  output shape, versioned stores, the canonical writer, `git::Git`, the providers
+  facade, the TUI, derived lifecycle and CLI conversion.
+- **[On-disk layout](docs/architecture/on-disk-layout.md)**: what `ivar` writes
   and where.
-- **[Environment contract](docs/architecture/environment-contract.md)** — the
+- **[Environment contract](docs/architecture/environment-contract.md)**: the
   `IVAR_*` variables, who sets them, and the two scripts with their lifetimes.
-- **[Build order and non-goals](docs/architecture/build-order.md)** — the order the
-  crate was built in, and what is deliberately not here.

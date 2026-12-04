@@ -7,7 +7,6 @@ fn the_memory_mcp_documents_fit_the_commit_hook_limit() {
         "docs/reference/mcp-tools.md",
         "docs/reference/limitations-memory.md",
         "docs/adr/0011-one-mcp-server-for-graph-and-memory.md",
-        "docs/architecture/module-map.md",
         "docs/architecture/seams.md",
         "README.md",
     ] {

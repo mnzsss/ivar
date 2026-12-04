@@ -12,7 +12,7 @@ use crate::store::memory::db::MemoryDb;
 fn line(event_id: &str, body: &str) -> String {
     serde_json::json!({
         "event_id": event_id, "source_event": "session.prompted",
-        "occurred_at": "2026-11-04T10:00:00.000000000Z", "session_id": "s1",
+        "occurred_at": crate::domain::session::rfc3339_now(), "session_id": "s1",
         "native_session_id": "n1", "provider": "claude-code", "ivar_version": "0.19.0",
         "feature": "", "parent_feature": "", "repo": "", "origin": "user",
         "importance": 5, "attempt_id": "", "body": body
@@ -349,7 +349,7 @@ fn a_user_prompt_gets_one_fingerprint_and_a_harness_prompt_none() {
         vec![(
             "a".to_owned(),
             "login".to_owned(),
-            "2026-11-04".to_owned(),
+            crate::domain::session::rfc3339_now()[..10].to_owned(),
             "fix issue <id> <path>".to_owned()
         )]
     );

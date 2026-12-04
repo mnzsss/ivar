@@ -1,11 +1,6 @@
 //! The root command surface.
 //!
-//! The settled v1 surface (docs/architecture/module-map.md):
-//! `ivar init · sync · status · doctor · cleanup · migrate · repo · feature ·
-//! session · provider · plan · skill · mcp · upgrade`. Every verb dispatches to an action file that
-//! returns `Failure::blocked("…not implemented yet")` — never a silent success
-//! and never `todo!()`. See docs/architecture/build-order.md: those verbs land in
-//! later slices, not stubbed 40-deep now.
+//! Every verb converts its args into an `action` input; `app::run` dispatches.
 
 use camino::Utf8PathBuf;
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -293,7 +288,7 @@ pub use skill::{
 ///
 /// `name` and `provider` stay plain strings here — validating them into
 /// `HallName` / `Provider` needs `domain`, which `cli` may not import (see
-/// the table in docs/architecture/layering.md). That validation is
+/// layering table in `tests/static_checks/architecture.rs`). That validation is
 /// `action::hall::init`'s job; this type only carries what clap parsed.
 #[derive(Debug, Args)]
 pub struct InitArgs {
@@ -371,8 +366,8 @@ pub struct DoctorArgs {
 // line in each impl. Do not replace it with field access.
 //
 // No validation happens here, and none may: turning a `String` into a
-// `FeatureName` needs `domain`, which `cli` must not import (see the layering
-// table in docs/architecture/layering.md). These are shape conversions only.
+// `FeatureName` needs `domain`, which `cli` must not import (see
+// the layering table in `tests/static_checks/architecture.rs`). These are shape conversions only.
 
 impl From<InitArgs> for InitInput {
     fn from(args: InitArgs) -> Self {

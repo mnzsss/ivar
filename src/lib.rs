@@ -68,8 +68,7 @@
     )
 )]
 
-// Module tree, declared as each vertical slice lands. Order is deliberate:
-// see the build order in docs/architecture/build-order.md.
+// Module tree.
 //
 pub mod error;
 pub mod infra;

@@ -1,4 +1,4 @@
-//! The architectural rules from `docs/architecture/layering.md`, enforced.
+//! The architectural rules, enforced. `ALLOWED` below is the layering table.
 //!
 //! A convention nobody remembers is not a boundary. This walks `src/` and its
 //! mirrored unit-test tree, groups files by their top-level module, and fails
@@ -54,6 +54,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// `(module, modules it may import)`. Anything not listed is forbidden.
+///
+/// `domain` and `tui` carry the strictest rows. `domain` is pure: it holds the types
+/// and the invariants, so they test without a temp directory and the rules do
+/// not scatter into the verbs. `tui` cannot reach `action` or `store`: the host
+/// loop pushes state into the driver, so two renders of one snapshot produce
+/// byte-identical cells and the widget tests headless against a `TestBackend`.
 /// `error` is importable from everywhere and is therefore omitted from the lists.
 const ALLOWED: &[(&str, &[&str])] = &[
     ("cli", &["action"]),
@@ -102,8 +108,8 @@ fn module_imports_respect_the_layering_rule() {
 
     assert!(
         violations.is_empty(),
-        "layering violations ({}):\n  {}\n\nSee the table in docs/architecture/layering.md. \
-         If the rule is wrong, change the rule in a commit that says so.",
+        "layering violations ({}):\n  {}\n\nThe rule is `ALLOWED` in tests/static_checks/architecture.rs. \
+         If the rule is wrong, change it in a commit that says so.",
         violations.len(),
         violations.join("\n  ")
     );
@@ -410,14 +416,14 @@ fn the_scanner_reports_test_attributes_and_inline_bodies() {
 }
 
 /// The path under the manifest, for readable failure messages.
-fn display_path(manifest: &Path, file: &Path) -> String {
+pub(crate) fn display_path(manifest: &Path, file: &Path) -> String {
     file.strip_prefix(manifest)
         .unwrap_or(file)
         .display()
         .to_string()
 }
 
-fn rust_files(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn rust_files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {
@@ -467,47 +473,4 @@ fn session_env_decisions_are_on_record() {
             "missing decision/limitation document: {path}"
         );
     }
-}
-
-#[test]
-fn action_modules_do_not_import_concrete_providers() {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let action_dir = manifest.join("src/action");
-    let unit_action_dir = manifest.join("tests/unit/action");
-
-    let mut violations = Vec::new();
-    for dir in [action_dir, unit_action_dir] {
-        if !dir.is_dir() {
-            continue;
-        }
-        for file in rust_files(&dir) {
-            let content = std::fs::read_to_string(&file).unwrap();
-            for (line_idx, line) in content.lines().enumerate() {
-                let trimmed = line.trim();
-                if trimmed.starts_with("//")
-                    || trimmed.starts_with("/*")
-                    || trimmed.starts_with('*')
-                {
-                    continue;
-                }
-                if trimmed.contains("crate::providers::claude_code")
-                    || trimmed.contains("crate::providers::opencode")
-                    || trimmed.contains("crate::providers::omp")
-                {
-                    violations.push(format!(
-                        "{}:{}: direct import of concrete provider module is forbidden; use crate::providers facade",
-                        file.strip_prefix(manifest).unwrap().display(),
-                        line_idx + 1
-                    ));
-                }
-            }
-        }
-    }
-
-    assert!(
-        violations.is_empty(),
-        "Found direct concrete provider imports in action modules ({}):\n  {}",
-        violations.len(),
-        violations.join("\n  ")
-    );
 }
