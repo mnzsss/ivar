@@ -198,6 +198,18 @@ pub struct FeatureObservation {
     pub body: String,
 }
 
+/// The features asked for (`?1`, a JSON array) and the sessions that touched
+/// one of them: the selection both feature reads share.
+const WANTED_FEATURES_CTE: &str = "WITH wanted(name) AS (SELECT value FROM json_each(?1)),
+      sessions(id) AS (
+        SELECT DISTINCT session_id FROM observations
+         WHERE session_id <> '' AND feature IN (SELECT name FROM wanted))";
+
+/// The rows of a feature, or of a session that touched one: the `WHERE` both
+/// feature reads share, after [`WANTED_FEATURES_CTE`].
+const WANTED_ROWS: &str =
+    "(feature IN (SELECT name FROM wanted) OR session_id IN (SELECT id FROM sessions))";
+
 /// The provider session ids of the rows [`feature_observations_on`] selects:
 /// the other way into a feature for a prompt that carries no `ivar` session.
 ///
@@ -212,16 +224,11 @@ pub fn feature_native_sessions_on(
         return Ok(Vec::new());
     }
     let list = serde_json::to_string(features).unwrap_or_else(|_| "[]".to_owned());
-    conn.prepare(
-        "WITH wanted(name) AS (SELECT value FROM json_each(?1)),
-              sessions(id) AS (
-                SELECT DISTINCT session_id FROM observations
-                 WHERE session_id <> '' AND feature IN (SELECT name FROM wanted))
+    conn.prepare(&format!(
+        "{WANTED_FEATURES_CTE}
          SELECT DISTINCT native_session_id FROM observations
-          WHERE native_session_id <> ''
-            AND (feature IN (SELECT name FROM wanted)
-                 OR session_id IN (SELECT id FROM sessions))",
-    )?
+          WHERE native_session_id <> '' AND {WANTED_ROWS}"
+    ))?
     .query_map([list], |row| row.get(0))?
     .collect()
 }
@@ -253,17 +260,13 @@ pub fn feature_observations_on(
         return Ok(Vec::new());
     }
     let list = serde_json::to_string(features).unwrap_or_else(|_| "[]".to_owned());
-    let mut stmt = conn.prepare(
-        "WITH wanted(name) AS (SELECT value FROM json_each(?1)),
-              sessions(id) AS (
-                SELECT DISTINCT session_id FROM observations
-                 WHERE session_id <> '' AND feature IN (SELECT name FROM wanted))
+    let mut stmt = conn.prepare(&format!(
+        "{WANTED_FEATURES_CTE}
          SELECT id, source_event, occurred_at, session_id, feature, importance, body
            FROM observations
-          WHERE feature IN (SELECT name FROM wanted)
-             OR session_id IN (SELECT id FROM sessions)
-          ORDER BY occurred_at, id",
-    )?;
+          WHERE {WANTED_ROWS}
+          ORDER BY occurred_at, id"
+    ))?;
     stmt.query_map([list], |row| {
         Ok(FeatureObservation {
             id: row.get(0)?,

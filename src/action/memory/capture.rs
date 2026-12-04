@@ -79,7 +79,10 @@ fn try_capture(provider: Provider, stdin: &str, env: &CaptureEnv) -> Option<()> 
 /// failure leaves `env` as it was: no session.
 fn resolve_by_cwd(env: &CaptureEnv, cwd: Option<&Utf8Path>, layout: &Layout) -> CaptureEnv {
     let mut resolved = env.clone();
+    // Every view dir and worktree of a session lies under the hall: a cwd
+    // outside it needs no manifest or filesystem walk.
     let found = cwd
+        .filter(|cwd| within_hall(cwd, layout.root()))
         .and_then(|cwd| SessionEnv::resolve_for_agent(cwd, None).ok().flatten())
         .filter(|found| same_hall(&found.hall, layout.root()));
     if let Some(found) = found {
@@ -93,6 +96,15 @@ fn resolve_by_cwd(env: &CaptureEnv, cwd: Option<&Utf8Path>, layout: &Layout) -> 
         resolved.session_path = resolved.session_path.or(Some(found.view_dir));
     }
     resolved
+}
+
+/// Whether `cwd` lies under the hall `root`, compared canonically so a
+/// symlinked path still matches. An unresolvable path does not.
+fn within_hall(cwd: &Utf8Path, root: &Utf8Path) -> bool {
+    match (cwd.canonicalize_utf8(), root.canonicalize_utf8()) {
+        (Ok(cwd), Ok(root)) => cwd.starts_with(root),
+        _ => false,
+    }
 }
 
 /// The program that runs `ivar hall sync`: this very binary.

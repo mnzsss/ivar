@@ -48,8 +48,6 @@ pub struct Fingerprint {
 }
 
 impl Fingerprint {
-    /// Orders fingerprints by how recent they are: the day, then the id, which
-    /// grows with every insert.
     /// What counts as the session of this prompt: the `ivar` session, else the
     /// provider's own. `None` when the prompt names neither.
     #[must_use]
@@ -59,6 +57,8 @@ impl Fingerprint {
             .find(|id| !id.is_empty())
     }
 
+    /// Orders fingerprints by how recent they are: the day, then the id, which
+    /// grows with every insert.
     #[must_use]
     pub fn recency(&self) -> (&str, i64) {
         (self.day.as_str(), self.id)
