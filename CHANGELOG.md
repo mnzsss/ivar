@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0](https://github.com/mnzsss/ivar/compare/v0.22.0...v0.23.0) - 2026-12-04
+
+### Added
+
+- *(agent)* refresh default branches before every run ([#363](https://github.com/mnzsss/ivar/pull/363))
+
+### Changed
+
+- poll git children sooner and copy test halls from templates ([#361](https://github.com/mnzsss/ivar/pull/361))
+
+### Fixed
+
+- allow session env hook to fail outside session ([#369](https://github.com/mnzsss/ivar/pull/369))
+- count provider sessions when a prompt has no ivar session ([#367](https://github.com/mnzsss/ivar/pull/367))
+- refuse codex mcp login in a hall codex does not trust ([#365](https://github.com/mnzsss/ivar/pull/365))
+- stop reporting removed providers and prune their empty config dirs ([#364](https://github.com/mnzsss/ivar/pull/364))
+- number memory pages past 999 and speed up the memory tests ([#360](https://github.com/mnzsss/ivar/pull/360))
+
 ## [0.22.0](https://github.com/mnzsss/ivar/compare/v0.21.0...v0.22.0) - 2026-12-02
 
 ### Added
