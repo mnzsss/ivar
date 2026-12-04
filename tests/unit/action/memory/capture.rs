@@ -296,3 +296,66 @@ fn a_sync_that_cannot_be_started_never_fails_the_capture() {
 
     assert_eq!(spooled(&layout, "sess-1").len(), 1);
 }
+
+#[test]
+fn a_cwd_in_a_session_view_dir_resolves_the_session_without_the_variable() {
+    let (_guard, root) = crate::test_support::seeded_hall();
+    let layout = Layout::at(root.clone());
+    let id = crate::domain::name::SessionId::new("6f0c9d5f-0000-4000-8000-00000000000a").unwrap();
+    let view = crate::test_support::graph_session_view(&root, &id);
+    let env = CaptureEnv {
+        hall: Some(root.clone()),
+        ..CaptureEnv::default()
+    };
+    let payload = format!(
+        r#"{{"hook_event_name":"UserPromptSubmit","session_id":"native-3","cwd":"{view}","prompt":"hello there"}}"#
+    );
+
+    capture(Provider::ClaudeCode, &payload, &env);
+
+    let lines = spooled(&layout, id.as_str());
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["session_id"], id.as_str());
+    assert_eq!(lines[0]["native_session_id"], "native-3");
+}
+
+#[test]
+fn a_session_of_another_hall_is_never_used() {
+    let (_guard, root) = crate::test_support::seeded_hall();
+    let (_other_guard, other_root) = crate::test_support::seeded_hall();
+    let layout = Layout::at(root.clone());
+    let id = crate::domain::name::SessionId::new("6f0c9d5f-0000-4000-8000-00000000000b").unwrap();
+    let their_view = crate::test_support::graph_session_view(&other_root, &id);
+    let env = CaptureEnv {
+        hall: Some(root.clone()),
+        ..CaptureEnv::default()
+    };
+    let payload = format!(
+        r#"{{"hook_event_name":"UserPromptSubmit","session_id":"native-4","cwd":"{their_view}","prompt":"hello there"}}"#
+    );
+
+    capture(Provider::ClaudeCode, &payload, &env);
+
+    let lines = spooled(&layout, "native-4");
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["session_id"], "");
+}
+
+#[test]
+fn a_cwd_at_the_hall_root_records_no_session() {
+    let (_guard, root) = crate::test_support::seeded_hall();
+    let layout = Layout::at(root.clone());
+    let env = CaptureEnv {
+        hall: Some(root.clone()),
+        ..CaptureEnv::default()
+    };
+    let payload = format!(
+        r#"{{"hook_event_name":"UserPromptSubmit","session_id":"native-5","cwd":"{root}","prompt":"hello there"}}"#
+    );
+
+    capture(Provider::ClaudeCode, &payload, &env);
+
+    let lines = spooled(&layout, "native-5");
+    assert_eq!(lines[0]["session_id"], "");
+    assert_eq!(lines[0]["feature"], "");
+}

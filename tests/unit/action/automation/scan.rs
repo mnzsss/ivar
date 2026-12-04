@@ -33,6 +33,7 @@ fn hall() -> (tempfile::TempDir, Layout) {
 /// One user prompt: its observation (when `stored`) and its fingerprint.
 struct Prompt<'a> {
     session: &'a str,
+    native: &'a str,
     feature: &'a str,
     days_ago: u64,
     text: &'a str,
@@ -42,6 +43,7 @@ struct Prompt<'a> {
 fn prompt<'a>(session: &'a str, days_ago: u64, text: &'a str) -> Prompt<'a> {
     Prompt {
         session,
+        native: "",
         feature: "",
         days_ago,
         text,
@@ -60,17 +62,17 @@ fn plant(layout: &Layout, prompts: &[Prompt<'_>]) -> Vec<i64> {
                 "INSERT INTO observations
                    (event_id, source_event, occurred_at, session_id, native_session_id, provider,
                     ivar_version, feature, parent_feature, repo, origin, importance, attempt_id, body)
-                 VALUES (?1, 'session.prompted', ?2, ?3, '', '', '', ?4, '', '', 'user', 1, '', ?5)",
-                params![format!("e{}", base + n as i64), occurred_at, p.session, p.feature, p.text],
+                 VALUES (?1, 'session.prompted', ?2, ?3, ?6, '', '', ?4, '', '', 'user', 1, '', ?5)",
+                params![format!("e{}", base + n as i64), occurred_at, p.session, p.feature, p.text, p.native],
             )
             .unwrap();
         let observation_id = db.conn().last_insert_rowid();
         db.conn()
             .execute(
                 "INSERT INTO request_fingerprints
-                   (observation_id, session_id, feature, day, normalized, created_at)
-                 VALUES (?1, ?2, ?3, substr(?4, 1, 10), ?5, ?4)",
-                params![observation_id, p.session, p.feature, occurred_at, p.text],
+                   (observation_id, session_id, native_session_id, feature, day, normalized, created_at)
+                 VALUES (?1, ?2, ?6, ?3, substr(?4, 1, 10), ?5, ?4)",
+                params![observation_id, p.session, p.feature, occurred_at, p.text, p.native],
             )
             .unwrap();
         observation_ids.push(observation_id);
@@ -218,16 +220,16 @@ fn candidates_are_ordered_by_sessions_and_then_recency() {
     plant(
         &layout,
         &[
-            prompt("a1", 9, "alpha alpha"),
-            prompt("a2", 8, "alpha alpha"),
-            prompt("a3", 7, "alpha alpha"),
-            prompt("b1", 9, "bravo bravo"),
-            prompt("b2", 8, "bravo bravo"),
-            prompt("b3", 7, "bravo bravo"),
-            prompt("b4", 1, "bravo bravo"),
-            prompt("c1", 9, "charlie charlie"),
-            prompt("c2", 8, "charlie charlie"),
-            prompt("c3", 2, "charlie charlie"),
+            prompt("a1", 9, "alpha alpha one two"),
+            prompt("a2", 8, "alpha alpha one two"),
+            prompt("a3", 7, "alpha alpha one two"),
+            prompt("b1", 9, "bravo bravo one two"),
+            prompt("b2", 8, "bravo bravo one two"),
+            prompt("b3", 7, "bravo bravo one two"),
+            prompt("b4", 1, "bravo bravo one two"),
+            prompt("c1", 9, "charlie charlie one two"),
+            prompt("c2", 8, "charlie charlie one two"),
+            prompt("c3", 2, "charlie charlie one two"),
         ],
     );
 
@@ -241,9 +243,9 @@ fn candidates_are_ordered_by_sessions_and_then_recency() {
     assert_eq!(
         first,
         [
-            ("bravo bravo", 4),
-            ("charlie charlie", 3),
-            ("alpha alpha", 3)
+            ("bravo bravo one two", 4),
+            ("charlie charlie one two", 3),
+            ("alpha alpha one two", 3)
         ]
     );
 }
@@ -265,6 +267,88 @@ fn a_candidate_names_at_most_three_samples() {
 
     assert_eq!(outcome.candidates.len(), 1);
     assert_eq!(outcome.candidates[0].samples.len(), 3);
+}
+
+fn native<'a>(native: &'a str, days_ago: u64, text: &'a str) -> Prompt<'a> {
+    Prompt {
+        native,
+        ..prompt("", days_ago, text)
+    }
+}
+
+#[test]
+fn provider_sessions_make_a_candidate_when_no_prompt_has_an_ivar_session() {
+    let (_guard, layout) = hall();
+    plant(
+        &layout,
+        &[
+            native("n1", 5, "update changelog entry"),
+            native("n1", 4, "update changelog entry"),
+            native("n2", 5, "update changelog entry"),
+            native("n3", 2, "update changelog entry"),
+        ],
+    );
+
+    let outcome = scanned(&layout);
+
+    assert_eq!(outcome.candidates.len(), 1);
+    assert_eq!(outcome.candidates[0].sessions, ["n1", "n2", "n3"]);
+    assert_eq!(outcome.candidates[0].days.len(), 3);
+}
+
+#[test]
+fn a_prompt_with_no_session_at_all_counts_for_nothing() {
+    let (_guard, layout) = hall();
+    plant(
+        &layout,
+        &[
+            native("n1", 5, "update changelog entry"),
+            native("n2", 3, "update changelog entry"),
+            native("", 2, "update changelog entry"),
+        ],
+    );
+
+    assert!(scanned(&layout).candidates.is_empty());
+}
+
+#[test]
+fn a_group_of_short_answers_is_not_proposed() {
+    let (_guard, layout) = hall();
+    plant(
+        &layout,
+        &[
+            native("n1", 5, "ok"),
+            native("n2", 4, "ok"),
+            native("n3", 1, "ok"),
+        ],
+    );
+
+    assert!(scanned(&layout).candidates.is_empty());
+}
+
+#[test]
+fn a_feature_cut_recognises_provider_sessions_of_the_feature() {
+    let (_guard, layout) = hall();
+    create_feature(&layout, "checkout", None);
+    plant(
+        &layout,
+        &[
+            Prompt {
+                feature: "checkout",
+                ..native("n1", 5, "bump the version now")
+            },
+            native("n2", 4, "bump the version now"),
+            native("n3", 1, "bump the version now"),
+            native("x1", 5, "refresh the fixtures please"),
+            native("x2", 4, "refresh the fixtures please"),
+            native("x3", 1, "refresh the fixtures please"),
+        ],
+    );
+
+    let outcome = scan_with(&layout, Some("checkout"), false).value;
+
+    assert_eq!(outcome.candidates.len(), 1);
+    assert_eq!(outcome.candidates[0].sessions, ["n1", "n2", "n3"]);
 }
 
 #[test]
@@ -522,9 +606,9 @@ fn a_scan_without_a_drain_changes_no_file() {
     plant(
         &layout,
         &[
-            prompt("s1", 5, "stable request"),
-            prompt("s2", 4, "stable request"),
-            prompt("s3", 1, "stable request"),
+            prompt("s1", 5, "stable request again"),
+            prompt("s2", 4, "stable request again"),
+            prompt("s3", 1, "stable request again"),
         ],
     );
     spool_user_prompt(&layout, "spooled-1", "s9");
@@ -565,9 +649,9 @@ fn a_current_schema_is_read_with_a_read_only_ivar_dir() {
     plant(
         &layout,
         &[
-            prompt("s1", 5, "stable request"),
-            prompt("s2", 4, "stable request"),
-            prompt("s3", 1, "stable request"),
+            prompt("s1", 5, "stable request again"),
+            prompt("s2", 4, "stable request again"),
+            prompt("s3", 1, "stable request again"),
         ],
     );
     let dir = layout.memory_db().parent().unwrap().to_owned();
@@ -590,7 +674,7 @@ fn a_current_schema_is_read_with_a_read_only_ivar_dir() {
 #[test]
 fn an_outdated_schema_is_refused_with_the_command_to_run() {
     let (_guard, layout) = hall();
-    plant(&layout, &[prompt("s1", 1, "request")]);
+    plant(&layout, &[prompt("s1", 1, "request for review")]);
     let db = MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
     db.conn()
         .execute_batch("UPDATE memory_schema SET version = 5;")
@@ -626,7 +710,7 @@ fn an_outdated_schema_is_refused_with_the_command_to_run() {
 #[test]
 fn a_newer_schema_is_refused() {
     let (_guard, layout) = hall();
-    plant(&layout, &[prompt("s1", 1, "request")]);
+    plant(&layout, &[prompt("s1", 1, "request for review")]);
     let db = MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
     db.conn()
         .execute_batch("UPDATE memory_schema SET version = 999;")
@@ -653,9 +737,9 @@ fn the_json_outcome_carries_the_candidates_and_an_empty_suppressed_list() {
     plant(
         &layout,
         &[
-            prompt("s1", 5, "stable request"),
-            prompt("s2", 4, "stable request"),
-            prompt("s3", 1, "stable request"),
+            prompt("s1", 5, "stable request again"),
+            prompt("s2", 4, "stable request again"),
+            prompt("s3", 1, "stable request again"),
         ],
     );
 
@@ -667,7 +751,7 @@ fn the_json_outcome_carries_the_candidates_and_an_empty_suppressed_list() {
     assert_eq!(json["threshold"]["sessions"], 3);
     assert_eq!(json["suppressed"], serde_json::json!([]));
     let candidate = &json["candidates"][0];
-    assert_eq!(candidate["samples"][0]["text"], "stable request");
+    assert_eq!(candidate["samples"][0]["text"], "stable request again");
     assert_eq!(candidate["samples"][0]["untrusted"], true);
     assert_eq!(candidate["sessions"], serde_json::json!(["s1", "s2", "s3"]));
     for field in ["group_ref", "days", "features", "observation_ids"] {

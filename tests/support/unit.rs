@@ -207,6 +207,38 @@ pub(crate) fn memory_db_at_schema_seven(path: &Utf8Path) {
     tx.commit().unwrap();
 }
 
+/// Replaces the file at `path` with a hall memory database at schema 8, the
+/// last schema before fingerprints carried the provider session.
+pub(crate) fn memory_db_at_schema_eight(path: &Utf8Path) {
+    use crate::store::memory::schema::{
+        APPLICATION_ID, MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5,
+        MIGRATION_V6, MIGRATION_V7, MIGRATION_V8,
+    };
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{path}{suffix}"));
+    }
+    let mut conn = rusqlite::Connection::open(path.as_std_path()).unwrap();
+    conn.execute_batch(&format!("PRAGMA application_id = {APPLICATION_ID};"))
+        .unwrap();
+    let tx = conn.transaction().unwrap();
+    for migration in [
+        MIGRATION_V1,
+        MIGRATION_V2,
+        MIGRATION_V3,
+        MIGRATION_V4,
+        MIGRATION_V5,
+        MIGRATION_V6,
+        MIGRATION_V7,
+        MIGRATION_V8,
+    ] {
+        tx.execute_batch(migration).unwrap();
+    }
+    tx.execute("UPDATE memory_schema SET version = 8", [])
+        .unwrap();
+    tx.execute_batch("PRAGMA user_version = 8;").unwrap();
+    tx.commit().unwrap();
+}
+
 /// A canonicalised hall root with a freshly initialised hall named `acme`.
 ///
 /// Shared by every action-layer unit-test module that needs a real hall to

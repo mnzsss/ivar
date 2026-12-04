@@ -28,7 +28,7 @@ use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::store::layout::Layout;
 use crate::store::memory::automation as decisions_store;
 use crate::store::memory::fingerprints;
-use crate::store::memory::observations::feature_observations_on;
+use crate::store::memory::observations::{feature_native_sessions_on, feature_observations_on};
 use crate::store::memory::retention::cutoff_day_before;
 
 /// What `ivar automation scan` takes.
@@ -274,7 +274,10 @@ impl FeatureCut<'_> {
     /// A fingerprint outlives its observation, so the feature it recorded is
     /// the other way in for a session whose observations are gone.
     fn keeps(&self, member: &crate::domain::repetition::Fingerprint) -> bool {
-        self.sessions.contains(&member.session_id) || self.features.contains(&member.feature)
+        member
+            .session_key()
+            .is_some_and(|key| self.sessions.contains(key))
+            || self.features.contains(&member.feature)
     }
 }
 
@@ -295,6 +298,7 @@ fn read(
                 .into_iter()
                 .map(|row| row.session_id)
                 .filter(|session| !session.is_empty())
+                .chain(feature_native_sessions_on(conn, features)?)
                 .collect(),
             features,
         }),

@@ -10,7 +10,9 @@
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::classify;
+use super::mcp::same_hall;
 use crate::action::read_manifest;
+use crate::action::session::env::SessionEnv;
 use crate::domain::observation::{Importance, Observation, SourceEvent, event_id};
 use crate::domain::provider::Provider;
 use crate::domain::sanitize::{SanitizeContext, Sanitized};
@@ -22,7 +24,7 @@ use crate::store::memory::spool::{self, SpoolKey};
 
 const MIN_REDACTED_ENV_VALUE_CHARS: usize = 6;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct CaptureEnv {
     pub hall: Option<Utf8PathBuf>,
     pub session_id: Option<String>,
@@ -55,6 +57,13 @@ fn try_capture(provider: Provider, stdin: &str, env: &CaptureEnv) -> Option<()> 
         Some(hall) => Layout::at(hall.clone()),
         None => Layout::discover(event.cwd.as_deref()?).ok()??,
     };
+    let resolved;
+    let env = if env.session_id.is_none() {
+        resolved = resolve_by_cwd(env, event.cwd.as_deref(), &layout);
+        &resolved
+    } else {
+        env
+    };
     let observation = build_observation(provider, &event, env, &layout);
     let sanitized = Sanitized::sanitize(observation, &sanitize_context(&layout)).ok()?;
     let key = SpoolKey::new(env.session_id.as_deref(), &event.native_session_id);
@@ -63,6 +72,39 @@ fn try_capture(provider: Provider, stdin: &str, env: &CaptureEnv) -> Option<()> 
         sync_hall_detached(&layout);
     }
     Some(())
+}
+
+/// `env` with the session, feature, provider and view dir of the `ivar`
+/// session whose view dir holds `cwd`, when it is a session of this hall. Any
+/// failure leaves `env` as it was: no session.
+fn resolve_by_cwd(env: &CaptureEnv, cwd: Option<&Utf8Path>, layout: &Layout) -> CaptureEnv {
+    let mut resolved = env.clone();
+    // Every view dir and worktree of a session lies under the hall: a cwd
+    // outside it needs no manifest or filesystem walk.
+    let found = cwd
+        .filter(|cwd| within_hall(cwd, layout.root()))
+        .and_then(|cwd| SessionEnv::resolve_for_agent(cwd, None).ok().flatten())
+        .filter(|found| same_hall(&found.hall, layout.root()));
+    if let Some(found) = found {
+        resolved.session_id = Some(found.session_id);
+        resolved.feature = resolved
+            .feature
+            .or_else(|| found.feature.map(|feature| feature.to_string()));
+        resolved.provider = resolved
+            .provider
+            .or_else(|| Some(found.provider.id().to_owned()));
+        resolved.session_path = resolved.session_path.or(Some(found.view_dir));
+    }
+    resolved
+}
+
+/// Whether `cwd` lies under the hall `root`, compared canonically so a
+/// symlinked path still matches. An unresolvable path does not.
+fn within_hall(cwd: &Utf8Path, root: &Utf8Path) -> bool {
+    match (cwd.canonicalize_utf8(), root.canonicalize_utf8()) {
+        (Ok(cwd), Ok(root)) => cwd.starts_with(root),
+        _ => false,
+    }
 }
 
 /// The program that runs `ivar hall sync`: this very binary.

@@ -14,6 +14,7 @@ fn print(id: i64, session: &str, day: &str, text: &str) -> Fingerprint {
         id,
         observation_id: id * 10,
         session_id: session.to_owned(),
+        native_session_id: String::new(),
         feature: String::new(),
         day: day.to_owned(),
         normalized: text.to_owned(),
@@ -163,7 +164,7 @@ fn candidate_of(rows: &[(&str, &str)]) -> bool {
     let prints = rows
         .iter()
         .zip(1..)
-        .map(|((session, day), id)| print(id, session, day, "same request"))
+        .map(|((session, day), id)| print(id, session, day, "same request again"))
         .collect();
     let groups = grouped(prints);
     assert_eq!(groups.len(), 1);
@@ -201,6 +202,52 @@ fn repeats_inside_one_session_count_once() {
         ("s1", "2026-01-03"),
         ("s2", "2026-01-04"),
     ]));
+}
+
+fn native(id: i64, native: &str, day: &str, text: &str) -> Fingerprint {
+    Fingerprint {
+        native_session_id: native.to_owned(),
+        ..print(id, "", day, text)
+    }
+}
+
+#[test]
+fn provider_sessions_count_when_there_is_no_ivar_session() {
+    let group = Group::new(vec![
+        native(1, "n1", "2026-01-01", "same request again"),
+        native(2, "n1", "2026-01-02", "same request again"),
+        native(3, "n2", "2026-01-01", "same request again"),
+        native(4, "n3", "2026-01-02", "same request again"),
+    ]);
+
+    assert_eq!(group.sessions(), BTreeSet::from(["n1", "n2", "n3"]));
+    assert_eq!(group.days(), BTreeSet::from(["2026-01-01", "2026-01-02"]));
+    assert!(group.is_candidate());
+}
+
+#[test]
+fn the_ivar_session_wins_over_the_provider_session() {
+    let mut both = print(1, "s1", "2026-01-01", "same request again");
+    both.native_session_id = "n1".to_owned();
+
+    assert_eq!(both.session_key(), Some("s1"));
+}
+
+#[test]
+fn a_group_of_short_texts_is_not_a_candidate() {
+    let prints = vec![
+        native(1, "n1", "2026-01-01", "ok"),
+        native(2, "n2", "2026-01-01", "ok"),
+        native(3, "n3", "2026-01-02", "ok"),
+    ];
+    assert!(!Group::new(prints).is_candidate());
+
+    let prints = vec![
+        native(1, "n1", "2026-01-01", "ok"),
+        native(2, "n2", "2026-01-01", "ok"),
+        native(3, "n3", "2026-01-02", "ok do it now"),
+    ];
+    assert!(Group::new(prints).is_candidate());
 }
 
 #[test]

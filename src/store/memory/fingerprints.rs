@@ -36,18 +36,20 @@ pub fn insert(
     conn: &Connection,
     observation_id: i64,
     session_id: &str,
+    native_session_id: &str,
     feature: &str,
     occurred_at: &str,
     body: &str,
 ) -> rusqlite::Result<()> {
     conn.prepare_cached(
         "INSERT INTO request_fingerprints
-           (observation_id, session_id, feature, day, normalized, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+           (observation_id, session_id, native_session_id, feature, day, normalized, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )?
     .execute(params![
         observation_id,
         session_id,
+        native_session_id,
         feature,
         day_of(occurred_at),
         normalize(body),
@@ -58,10 +60,11 @@ pub fn insert(
 
 /// One fingerprint for every retained `User` prompt.
 pub(super) fn backfill(conn: &Connection) -> rusqlite::Result<()> {
-    type Row = (i64, String, String, String, String);
+    type Row = (i64, String, String, String, String, String);
     let rows: Vec<Row> = {
         let mut stmt = conn.prepare(
-            "SELECT id, session_id, feature, occurred_at, body FROM observations
+            "SELECT id, session_id, native_session_id, feature, occurred_at, body
+               FROM observations
               WHERE source_event = ?1 AND origin = ?2 ORDER BY id",
         )?;
         stmt.query_map(
@@ -73,13 +76,22 @@ pub(super) fn backfill(conn: &Connection) -> rusqlite::Result<()> {
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
+                    row.get(5)?,
                 ))
             },
         )?
         .collect::<Result<_, _>>()?
     };
-    for (id, session_id, feature, occurred_at, body) in rows {
-        insert(conn, id, &session_id, &feature, &occurred_at, &body)?;
+    for (id, session_id, native, feature, occurred_at, body) in rows {
+        insert(
+            conn,
+            id,
+            &session_id,
+            &native,
+            &feature,
+            &occurred_at,
+            &body,
+        )?;
     }
     Ok(())
 }
@@ -92,7 +104,7 @@ pub(super) fn backfill(conn: &Connection) -> rusqlite::Result<()> {
 /// When the query fails.
 pub fn since(conn: &Connection, since_day: &str) -> rusqlite::Result<Vec<Fingerprint>> {
     conn.prepare(
-        "SELECT id, observation_id, session_id, feature, day, normalized
+        "SELECT id, observation_id, session_id, native_session_id, feature, day, normalized
            FROM request_fingerprints WHERE day >= ?1 ORDER BY id",
     )?
     .query_map([since_day], |row| {
@@ -100,9 +112,10 @@ pub fn since(conn: &Connection, since_day: &str) -> rusqlite::Result<Vec<Fingerp
             id: row.get(0)?,
             observation_id: row.get(1)?,
             session_id: row.get(2)?,
-            feature: row.get(3)?,
-            day: row.get(4)?,
-            normalized: row.get(5)?,
+            native_session_id: row.get(3)?,
+            feature: row.get(4)?,
+            day: row.get(5)?,
+            normalized: row.get(6)?,
         })
     })?
     .collect()

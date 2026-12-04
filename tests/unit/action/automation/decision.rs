@@ -92,9 +92,9 @@ fn code(result: Outcome<impl std::fmt::Debug>) -> &'static str {
 #[test]
 fn a_decline_stores_the_groups_current_texts_and_suppresses_it() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
-    plant(&layout, &[("s4", 1, "update changelog entry")]);
-    let reference = group_ref(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
+    plant(&layout, &[("s4", 1, "update changelog entry typo")]);
+    let reference = group_ref(&layout, "update changelog entry");
 
     let report = decide_at(&layout, reference, declined("changelog"), NOW).unwrap();
 
@@ -125,7 +125,7 @@ fn a_decline_stores_the_groups_current_texts_and_suppresses_it() {
 #[test]
 fn the_ref_may_be_any_fingerprint_of_the_group() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
     let oldest = {
         let db = MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
         db.conn()
@@ -141,16 +141,16 @@ fn the_ref_may_be_any_fingerprint_of_the_group() {
 #[test]
 fn a_decline_survives_the_group_gaining_new_texts() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
     decide_at(
         &layout,
-        group_ref(&layout, "update changelog"),
+        group_ref(&layout, "update changelog entry"),
         declined("changelog"),
         NOW,
     )
     .unwrap();
 
-    plant(&layout, &[("s4", 0, "update changelog quickly")]);
+    plant(&layout, &[("s4", 0, "update changelog entry typo")]);
 
     let outcome = scanned(&layout, NOW);
     assert!(outcome.candidates.is_empty());
@@ -160,9 +160,9 @@ fn a_decline_survives_the_group_gaining_new_texts() {
 #[test]
 fn a_deferral_defaults_to_thirty_days_and_takes_a_given_date() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
     recurring(&layout, "rotate the keys");
-    let changelog = group_ref(&layout, "update changelog");
+    let changelog = group_ref(&layout, "update changelog entry");
     let keys = group_ref(&layout, "rotate the keys");
 
     let default = decide_at(&layout, changelog, deferred("changelog", None), NOW).unwrap();
@@ -177,10 +177,10 @@ fn a_deferral_defaults_to_thirty_days_and_takes_a_given_date() {
 #[test]
 fn a_deferral_stops_suppressing_the_day_after_its_date() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
     decide_at(
         &layout,
-        group_ref(&layout, "update changelog"),
+        group_ref(&layout, "update changelog entry"),
         deferred("changelog", Some("2027-01-20")),
         NOW,
     )
@@ -195,7 +195,7 @@ fn a_deferral_stops_suppressing_the_day_after_its_date() {
 #[test]
 fn an_accepted_group_is_no_candidate_and_is_not_reported_as_suppressed() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
     std::fs::create_dir_all(layout.root().join(".ivar/scripts").as_std_path()).unwrap();
     std::fs::write(
         layout
@@ -208,7 +208,7 @@ fn an_accepted_group_is_no_candidate_and_is_not_reported_as_suppressed() {
 
     let report = decide_at(
         &layout,
-        group_ref(&layout, "update changelog"),
+        group_ref(&layout, "update changelog entry"),
         Answer::Accepted {
             intent: "changelog".to_owned(),
             form: Form::Script,
@@ -230,11 +230,11 @@ fn an_accepted_group_is_no_candidate_and_is_not_reported_as_suppressed() {
 #[test]
 fn an_accepted_decision_whose_artifact_is_missing_is_ignored_and_warned_about() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
 
     let report = decide_at(
         &layout,
-        group_ref(&layout, "update changelog"),
+        group_ref(&layout, "update changelog entry"),
         Answer::Accepted {
             intent: "changelog".to_owned(),
             form: Form::Skill,
@@ -251,11 +251,11 @@ fn an_accepted_decision_whose_artifact_is_missing_is_ignored_and_warned_about() 
 #[test]
 fn same_as_extends_a_decision_and_keeps_its_kind_and_until() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
     recurring(&layout, "write release notes");
     let first = decide_at(
         &layout,
-        group_ref(&layout, "update changelog"),
+        group_ref(&layout, "update changelog entry"),
         deferred("docs", Some("2027-03-01")),
         NOW,
     )
@@ -289,11 +289,11 @@ fn same_as_extends_a_decision_and_keeps_its_kind_and_until() {
 #[test]
 fn same_as_refuses_an_accepted_or_unknown_decision() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
     recurring(&layout, "write release notes");
     let accepted = decide_at(
         &layout,
-        group_ref(&layout, "update changelog"),
+        group_ref(&layout, "update changelog entry"),
         Answer::Accepted {
             intent: "changelog".to_owned(),
             form: Form::Agent,
@@ -323,7 +323,7 @@ fn same_as_refuses_an_accepted_or_unknown_decision() {
 #[test]
 fn a_ref_that_no_longer_exists_fails_with_a_clear_message() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
 
     let failure = decide_at(&layout, 999, declined("x"), NOW).unwrap_err();
 
@@ -335,8 +335,8 @@ fn a_ref_that_no_longer_exists_fails_with_a_clear_message() {
 #[test]
 fn a_ref_that_aged_out_of_the_window_fails() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
-    let reference = group_ref(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
+    let reference = group_ref(&layout, "update changelog entry");
 
     let result = decide_at(&layout, reference, declined("x"), NOW + 100 * DAY);
 
@@ -363,8 +363,8 @@ fn a_hall_without_a_memory_database_has_no_ref_and_gets_none_created() {
 #[test]
 fn invalid_answers_are_refused_before_anything_is_written() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
-    let reference = group_ref(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
+    let reference = group_ref(&layout, "update changelog entry");
 
     for answer in [
         declined(""),
@@ -395,10 +395,10 @@ fn invalid_answers_are_refused_before_anything_is_written() {
 #[test]
 fn undo_makes_the_group_a_candidate_again() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
     let id = decide_at(
         &layout,
-        group_ref(&layout, "update changelog"),
+        group_ref(&layout, "update changelog entry"),
         declined("changelog"),
         NOW,
     )
@@ -426,11 +426,11 @@ fn undo_makes_the_group_a_candidate_again() {
 #[test]
 fn renew_rewrites_updated_at_of_an_accepted_decision_only() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
     recurring(&layout, "rotate the keys");
     let accepted = decide_at(
         &layout,
-        group_ref(&layout, "update changelog"),
+        group_ref(&layout, "update changelog entry"),
         Answer::Accepted {
             intent: "changelog".to_owned(),
             form: Form::Procedure,
@@ -475,11 +475,11 @@ fn renew_rewrites_updated_at_of_an_accepted_decision_only() {
 #[test]
 fn decisions_lists_every_kind_oldest_first() {
     let (_guard, layout) = hall();
-    recurring(&layout, "update changelog");
+    recurring(&layout, "update changelog entry");
     recurring(&layout, "rotate the keys");
     decide_at(
         &layout,
-        group_ref(&layout, "update changelog"),
+        group_ref(&layout, "update changelog entry"),
         declined("changelog"),
         NOW,
     )
