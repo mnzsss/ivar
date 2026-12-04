@@ -1,8 +1,7 @@
 //! The terminal-emulator seam — the swap point for how PTY output becomes
 //! screen text.
 //!
-//! docs/architecture/module-map-support.md: `screen.rs` is "the Screen seam over vt100 —
-//! the emulator swap point". The agent's PTY writes raw ANSI bytes; something
+//! `screen.rs` is the Screen seam over vt100, the emulator swap point. The agent's PTY writes raw ANSI bytes; something
 //! has to turn those into the cells the widget can render. This module owns
 //! that something.
 //!

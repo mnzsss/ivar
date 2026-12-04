@@ -166,7 +166,9 @@ not a lower bar. A breaking change is the exception that is never omitted, whate
 its type.
 
 `Other` is not a category to aim for. A commit landing there means its message
-did not parse as a conventional commit.
+did not parse as a conventional commit. The PR title becomes the squash commit,
+so `scripts/check-pr.sh` refuses a title that does not parse, and a
+`CHANGELOG.md` edit outside release-plz's own branch.
 
 ## How a release happens
 
@@ -231,10 +233,7 @@ gh workflow run release-aur.yml      -f tag=vX.Y.Z
 ```
 
 Every third-party action in `.github/workflows/` is pinned to a full commit
-SHA with the tag or branch it came from in a trailing comment. A tag is
-mutable; the SHA is what actually runs. Move one by resolving the new ref
-yourself (`gh api repos/<owner>/<repo>/commits/<ref> --jq .sha`) and updating
-the comment in the same edit — never by loosening the pin back to a tag.
+SHA; `tests/static_checks/workflows.rs` checks it and says how to move a pin.
 
 ## Code of Conduct
 

@@ -1,5 +1,5 @@
 //! `hall`: the verbs that act on the hall itself — `init · status · doctor ·
-//! cleanup · migrate · sync`. See docs/architecture/module-map.md.
+//! cleanup · migrate · sync`.
 //!
 //! Each verb lives in its own file (`init.rs`, `status.rs`, `doctor.rs`,
 //! `migrate.rs`, `cleanup.rs`, `sync.rs`); this facade owns what they share — the

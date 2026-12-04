@@ -1,5 +1,5 @@
 //! The update notice and `ivar upgrade`. The one place `ivar` makes a network
-//! call nobody asked for; see docs/architecture/build-order.md.
+//! call nobody asked for.
 
 pub mod cache;
 pub mod command;
