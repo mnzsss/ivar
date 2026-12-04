@@ -1,0 +1,25 @@
+name: pr rules
+
+# The PR title becomes the squash commit release-plz reads, and only
+# release-plz writes CHANGELOG.md. Its own workflow so that fixing a title
+# (`edited`) reruns this check and not the whole gate.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    name: pr rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+      - name: title and changelog
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          HEAD: ${{ github.event.pull_request.head.ref }}
+        run: git diff --name-only HEAD^ HEAD | sh scripts/check-pr.sh "$TITLE" "$HEAD"

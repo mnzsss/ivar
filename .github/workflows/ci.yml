@@ -116,6 +116,8 @@ jobs:
           sh scripts/compress-release-assets.test.sh
           sh -n scripts/test-timings.sh
           sh scripts/test-timings.test.sh
+          sh -n scripts/check-pr.sh
+          sh scripts/check-pr.test.sh
 
       - name: fmt
         if: matrix.os == 'ubuntu-latest'
