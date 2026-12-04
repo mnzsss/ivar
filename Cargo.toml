@@ -28,7 +28,6 @@ license = "Apache-2.0"
 description = "Multi-repo worktrees for coding agents: one feature across repos, on one branch, one PR per repo."
 repository = "https://github.com/mnzsss/ivar"
 homepage = "https://ivar.run"
-documentation = "https://ivar.run"
 readme = "README.md"
 keywords = ["git-worktree", "multi-repo", "claude-code", "opencode", "coding-agents"]
 categories = ["command-line-utilities", "development-tools"]
