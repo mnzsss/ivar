@@ -11,6 +11,9 @@ mod architecture;
 #[path = "static_checks/automate_skill_text.rs"]
 mod automate_skill_text;
 
+#[path = "static_checks/boundaries.rs"]
+mod boundaries;
+
 #[path = "static_checks/checkpoint_skill_text.rs"]
 mod checkpoint_skill_text;
 
@@ -28,6 +31,9 @@ mod cross_machine_docs;
 
 #[path = "static_checks/deliver_skill_text.rs"]
 mod deliver_skill_text;
+
+#[path = "static_checks/doc_citations.rs"]
+mod doc_citations;
 
 #[path = "static_checks/docs_reference.rs"]
 mod docs_reference;
@@ -55,3 +61,6 @@ mod subfeatures_skill_text;
 
 #[path = "static_checks/t3_boundary.rs"]
 mod t3_boundary;
+
+#[path = "static_checks/workflows.rs"]
+mod workflows;
