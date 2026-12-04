@@ -15,7 +15,7 @@ fn the_leader_reindexes_on_its_own_five_second_clock() {
 fn spooled_line() -> String {
     serde_json::json!({
         "event_id": "a", "source_event": "session.prompted",
-        "occurred_at": "2026-11-04T10:00:00.000000000Z", "session_id": "s1",
+        "occurred_at": crate::domain::session::rfc3339_now(), "session_id": "s1",
         "native_session_id": "n1", "provider": "claude-code", "ivar_version": "0.19.0",
         "feature": "", "parent_feature": "", "repo": "", "origin": "user",
         "importance": 5, "attempt_id": "", "body": "one"

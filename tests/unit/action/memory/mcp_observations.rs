@@ -104,7 +104,7 @@ fn memory_read_session_observations_needs_a_session() {
 fn spool_line(event_id: &str, body: &str) -> String {
     json!({
         "event_id": event_id, "source_event": "session.prompted",
-        "occurred_at": "2026-11-04T10:00:00.000000000Z", "session_id": "s1",
+        "occurred_at": crate::domain::session::rfc3339_now(), "session_id": "s1",
         "native_session_id": "n1", "provider": "claude-code", "ivar_version": "0.19.0",
         "feature": "", "parent_feature": "", "repo": "", "origin": "user",
         "importance": 5, "attempt_id": "", "body": body

@@ -125,7 +125,7 @@ fn status_drains_the_spool_before_it_reads_and_reports_counts_and_spool_state() 
     std::fs::create_dir_all(layout.memory_spool_dir()).unwrap();
     let event = serde_json::json!({
         "event_id": "a", "source_event": "session.started",
-        "occurred_at": "2026-11-04T10:00:00.000000000Z", "session_id": "",
+        "occurred_at": crate::domain::session::rfc3339_now(), "session_id": "",
         "native_session_id": "n1", "provider": "claude-code", "ivar_version": "0.19.0",
         "feature": "", "parent_feature": "", "repo": "", "origin": "",
         "importance": 1, "attempt_id": "", "body": "{}"

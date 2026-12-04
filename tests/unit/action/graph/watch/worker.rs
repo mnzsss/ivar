@@ -521,7 +521,7 @@ fn observation_line(event_id: &str) -> String {
         "{}\n",
         serde_json::json!({
             "event_id": event_id, "source_event": "session.started",
-            "occurred_at": "2026-11-04T10:00:00.000000000Z", "session_id": "",
+            "occurred_at": crate::domain::session::rfc3339_now(), "session_id": "",
             "native_session_id": "n1", "provider": "claude-code", "ivar_version": "0.19.0",
             "feature": "", "parent_feature": "", "repo": "", "origin": "",
             "importance": 1, "attempt_id": "", "body": "{}"
