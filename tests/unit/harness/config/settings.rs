@@ -387,7 +387,7 @@ fn capture_adds_the_four_events_and_one_session_start_entry() {
     assert_eq!(
         commands(&doc, "SessionStart"),
         vec![
-            "ivar session env".to_owned(),
+            "ivar session env || true".to_owned(),
             CAPTURE.to_owned(),
             BRIEF.to_owned()
         ]
@@ -428,7 +428,7 @@ fn turning_capture_off_removes_every_capture_entry_on_the_next_sync() {
     }
     assert_eq!(
         commands(&doc, "SessionStart"),
-        vec!["ivar session env".to_owned(), BRIEF.to_owned()]
+        vec!["ivar session env || true".to_owned(), BRIEF.to_owned()]
     );
 
     materialise_settings_with(&path, &acme(), &[], true).unwrap();
