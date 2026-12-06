@@ -368,7 +368,11 @@ pub fn sync(ctx: &Ctx, input: &SyncInput) -> Outcome<SyncOutcome> {
     // Built once, not once per provider: the block every provider gets is the
     // same bytes, and `Provider::ALL` will only grow.
     sync_providers(&layout, &manifest, &mut entries, &mut warnings);
-    match crate::action::skill::sync::reconcile(&layout, &manifest, &mut warnings) {
+    match crate::action::skill::sync::reconcile_preserving_untracked(
+        &layout,
+        &manifest,
+        &mut warnings,
+    ) {
         Ok(steps) => entries.push(Entry::new(
             "hall",
             "hall skills",
