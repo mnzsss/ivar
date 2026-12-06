@@ -27,7 +27,6 @@ fn skill(repo: &str, name: &str) -> RepoSkill {
         repo: repo.to_owned(),
         name: name.to_owned(),
         source_rel: Utf8PathBuf::from(format!(".claude/skills/{name}")),
-        hall_dir: None,
     }
 }
 
@@ -252,7 +251,7 @@ fn planned(name: &str, placement: Placement) -> Planned {
         Placement::Prefixed => format!("valhalla--{name}"),
     };
     Planned {
-        skill: skill("valhalla", name),
+        source: Source::Repo(skill("valhalla", name)),
         dest_name,
         placement,
     }

@@ -54,19 +54,8 @@ pub(crate) fn materialise(
     }
     let mut plan = plan(skills, &reserved);
     for skill in hall_skills {
-        let name = skill.id.as_str().to_owned();
-        plan.entries.push(naming::Planned {
-            skill: scan::RepoSkill {
-                repo: "hall".to_owned(),
-                name: name.clone(),
-                source_rel: skill.dir.clone(),
-                hall_dir: Some(skill.dir),
-            },
-            dest_name: name,
-            placement: naming::Placement::Bare,
-        });
+        plan.add_hall(skill.id.as_str().to_owned(), skill.dir);
     }
-    plan.entries.sort_by(|a, b| a.dest_name.cmp(&b.dest_name));
     warnings.extend(
         plan.warnings
             .iter()

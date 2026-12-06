@@ -100,8 +100,8 @@ Show skill installation state — which are external, authored, or stale
 
 Health diagnostics for skills: find broken links, missing refs, and suggest fix_actions
 
-
 A skill with `repos:` is not expected at the hall root, so a missing root target is not reported for it; a `repos:` name that is not in `ivar.json` is reported as `skill.unknown_repo`.
+
 
 ## Repo-scoped skills
 

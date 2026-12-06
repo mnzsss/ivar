@@ -29,8 +29,6 @@ pub(crate) struct RepoSkill {
     pub repo: String,
     pub name: String,
     pub source_rel: Utf8PathBuf,
-    /// Set for a hall skill scoped with `repos:`: its directory, linked as is.
-    pub hall_dir: Option<Utf8PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -72,7 +70,6 @@ pub(crate) fn scan_repo(repo: &str, repo_root: &Utf8Path) -> Scan {
                             repo: repo.to_owned(),
                             name,
                             source_rel: rel,
-                            hall_dir: None,
                         });
                     }
                 },
