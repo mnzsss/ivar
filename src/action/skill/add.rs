@@ -179,7 +179,15 @@ pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSk
 /// Install external skill(s) from a GitHub repository or subpath URL.
 pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
     let layout = discover_hall(ctx)?;
-    check_repos(&read_manifest(&layout)?, &input.repos)?;
+    let mut repos: Vec<String> = Vec::with_capacity(input.repos.len());
+    for name in &input.repos {
+        if !repos.contains(name) {
+            repos.push(name.clone());
+        }
+    }
+    if !repos.is_empty() {
+        check_repos(&read_manifest(&layout)?, &repos)?;
+    }
 
     let mut ext = parse_source(&input.repo, input.path.as_deref(), input.ref_.as_deref())?;
     let temp_dir = fetch_and_extract(ctx, &ext)?;
@@ -203,7 +211,7 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
     };
     let mut installed = Vec::new();
     for c in chosen {
-        installed.push(install_skill(&target_root, &ext, c, &input.repos)?);
+        installed.push(install_skill(&target_root, &ext, c, &repos)?);
     }
 
     Ok(Report::new(AddOutcome {
