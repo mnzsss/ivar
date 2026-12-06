@@ -168,10 +168,9 @@ use crate::domain::mcp::CredentialState;
 use crate::domain::provider::Provider;
 use crate::error::{Outcome, Report};
 use crate::providers;
+use crate::store::layout::Layout;
 
 use std::collections::BTreeMap;
-
-use crate::store::layout::Layout;
 
 use super::super::{discover_hall, read_manifest};
 use super::{resolve_provider, resolve_server};
@@ -227,40 +226,58 @@ pub fn auth(ctx: &Ctx, input: &AuthInput) -> Outcome<AuthOutcome> {
 }
 
 /// The credential state of each of `providers` for a server, read before any
-/// login. Codex has no local source, so it gets one live probe for all of them;
-/// a failed probe or a missing entry is `unknown`.
+/// login. Codex has no local source, so it gets a live probe, run once however
+/// many providers are asked about; a failed probe or a missing entry is
+/// `unknown`.
 fn prior_states(
     layout: &Layout,
     providers: &[Provider],
     materialised_name: &str,
     server_url: &str,
 ) -> BTreeMap<Provider, CredentialState> {
-    let mut states = BTreeMap::new();
-    for &provider in providers {
-        let state = if provider == Provider::Codex {
-            match providers::live_states(provider, layout.root()) {
-                Some(Ok(map)) => map
-                    .get(materialised_name)
-                    .copied()
-                    .unwrap_or(CredentialState::Unknown),
-                _ => CredentialState::Unknown,
-            }
-        } else {
-            providers::credential_state(provider, materialised_name, server_url)
-        };
-        states.insert(provider, state);
-    }
-    states
+    let codex_live = providers
+        .contains(&Provider::Codex)
+        .then(|| providers::live_states(Provider::Codex, layout.root()));
+    providers
+        .iter()
+        .map(|&provider| {
+            let state = if provider == Provider::Codex {
+                match &codex_live {
+                    Some(Some(Ok(map))) => map
+                        .get(materialised_name)
+                        .copied()
+                        .unwrap_or(CredentialState::Unknown),
+                    _ => CredentialState::Unknown,
+                }
+            } else {
+                // OMP is read through its per-hall credential id, the same one
+                // `.omp/mcp.json` declares, so a skip matches the rendered config.
+                providers::credential_state(provider, materialised_name, server_url)
+            };
+            (provider, state)
+        })
+        .collect()
 }
 
-/// Whether `provider`'s login can be skipped: not forced, and already holding
-/// a valid token.
-fn can_skip(
+/// The states that decide skipping: none under `--force`, which skips nothing.
+fn skip_states(
     input: &AuthInput,
-    states: &BTreeMap<Provider, CredentialState>,
-    provider: Provider,
-) -> bool {
-    !input.force && states.get(&provider) == Some(&CredentialState::Authenticated)
+    probe: impl Fn(&Layout, &[Provider], &str, &str) -> BTreeMap<Provider, CredentialState>,
+    layout: &Layout,
+    providers: &[Provider],
+    materialised_name: &str,
+    server_url: &str,
+) -> BTreeMap<Provider, CredentialState> {
+    if input.force {
+        BTreeMap::new()
+    } else {
+        probe(layout, providers, materialised_name, server_url)
+    }
+}
+
+/// Whether `provider` already holds a valid token, so its login can be skipped.
+fn can_skip(states: &BTreeMap<Provider, CredentialState>, provider: Provider) -> bool {
+    states.get(&provider) == Some(&CredentialState::Authenticated)
 }
 
 /// [`auth`] with the pre-login credential probe injected, so tests run no
@@ -283,15 +300,18 @@ fn auth_with(
         let owners: Vec<Provider> = manifest.providers().config_owners().collect();
         let ordered = provider_order(&owners);
         let server_url = server.url.as_deref().unwrap_or_default();
-        let states = if input.force {
-            BTreeMap::new()
-        } else {
-            probe(&layout, &ordered, &materialised_name, server_url)
-        };
+        let states = skip_states(
+            input,
+            &probe,
+            &layout,
+            &ordered,
+            &materialised_name,
+            server_url,
+        );
         let runs: Vec<ProviderRun> = ordered
             .iter()
             .map(|&provider| {
-                if can_skip(input, &states, provider) {
+                if can_skip(&states, provider) {
                     skipped_run(provider)
                 } else {
                     run_provider(&layout, &manifest, server, &materialised_name, provider)
@@ -338,17 +358,15 @@ fn auth_with(
     }
 
     let provider = resolve_provider(&manifest, input.provider.as_deref())?;
-    let states = if input.force {
-        BTreeMap::new()
-    } else {
-        probe(
-            &layout,
-            &[provider],
-            &materialised_name,
-            server.url.as_deref().unwrap_or_default(),
-        )
-    };
-    let run = if can_skip(input, &states, provider) {
+    let states = skip_states(
+        input,
+        &probe,
+        &layout,
+        &[provider],
+        &materialised_name,
+        server.url.as_deref().unwrap_or_default(),
+    );
+    let run = if can_skip(&states, provider) {
         skipped_run(provider)
     } else {
         try_run_provider(&layout, &manifest, server, &materialised_name, provider)?

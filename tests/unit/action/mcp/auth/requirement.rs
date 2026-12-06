@@ -287,3 +287,19 @@ fn marking_a_server_that_left_the_manifest_is_a_no_op() {
 
     assert!(!mark_oauth_required(&layout, "ghost").unwrap());
 }
+
+#[test]
+fn a_skipped_run_with_a_valid_token_still_marks_the_server_as_requiring_auth() {
+    let (_guard, root) = seeded_hall();
+    declare_server(&root, cimd_server());
+    let layout = Layout::at(root.clone());
+    let runs = [super::super::dispatch::skipped_run(Provider::ClaudeCode)];
+
+    let warning =
+        record_auth_requirement(&layout, &runs, &cimd_server(), "acme-prisda", |_, _, _| {
+            CredentialState::Authenticated
+        });
+
+    assert!(warning.is_none());
+    assert_eq!(declared_server(&root).auth, Some(McpAuth::Oauth));
+}
