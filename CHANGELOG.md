@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.1](https://github.com/mnzsss/ivar/compare/v0.23.0...v0.23.1) - 2026-12-06
+
+### Added
+
+- keep repos scope on skill update and add --repos to skill add ([#375](https://github.com/mnzsss/ivar/pull/375))
+
 ## [0.23.0](https://github.com/mnzsss/ivar/compare/v0.22.0...v0.23.0) - 2026-12-06
 
 ### Added
