@@ -317,3 +317,88 @@ pub fn diagnose_mcp_auth(
 
     findings
 }
+
+/// Check the user-owned Codex configuration without changing it.
+pub(super) fn diagnose_codex_trust(manifest: &Manifest, layout: &Layout) -> Vec<Diagnosis> {
+    if !manifest.providers().available().contains(&Provider::Codex) {
+        return Vec::new();
+    }
+    let Some(home) = providers::codex::trust::codex_home() else {
+        return vec![codex_trust_warning("Codex home is unknown")];
+    };
+    codex_trust_at(layout.root(), &home.join("config.toml"))
+}
+
+fn codex_trust_warning(reason: &str) -> Diagnosis {
+    Diagnosis {
+        code: "codex.trust_unverified",
+        what: format!("could not verify Codex hall trust: {reason}"),
+        fix: "Check the Codex configuration, then run `ivar doctor` again.".to_owned(),
+    }
+}
+
+fn codex_trust_at(root: &Utf8Path, path: &Utf8Path) -> Vec<Diagnosis> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            return vec![codex_trust_warning(&format!(
+                "cannot read `{path}`: {error}"
+            ))];
+        }
+    };
+    let config = match text.parse::<toml_edit::DocumentMut>() {
+        Ok(config) => config,
+        Err(error) => {
+            return vec![codex_trust_warning(&format!(
+                "invalid TOML in `{path}`: {error}"
+            ))];
+        }
+    };
+    let roots = [Some(root.to_path_buf()), root.canonicalize_utf8().ok()];
+    if roots.into_iter().flatten().any(|root| {
+        config
+            .get("projects")
+            .and_then(|projects| projects.get(root.as_str()))
+            .and_then(|project| project.get("trust_level"))
+            .and_then(toml_edit::Item::as_str)
+            == Some("trusted")
+    }) {
+        return Vec::new();
+    }
+    let key = serde_json::to_string(root.as_str()).expect("string serialization cannot fail");
+    vec![Diagnosis {
+        code: "codex.hall_untrusted",
+        what: "Codex does not trust the hall, so its MCP servers and guard and capture hooks do not load".to_owned(),
+        fix: format!("Add `[projects.{key}]` and `trust_level = \"trusted\"` to `{path}`, then run `ivar doctor` to verify."),
+    }]
+}
+
+#[cfg(test)]
+mod codex_trust_tests {
+    use super::*;
+
+    #[test]
+    fn checks_trust_in_user_config() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(temp.path()).unwrap();
+        let config = root.join("config.toml");
+        let missing = codex_trust_at(root, &config);
+        assert_eq!(missing[0].severity(), Some("warning"));
+        std::fs::write(&config, "").unwrap();
+        let absent = codex_trust_at(root, &config);
+        assert_eq!(absent[0].code, "codex.hall_untrusted");
+        assert_eq!(absent[0].severity(), Some("error"));
+        assert!(absent[0].fix.contains(root.as_str()));
+        let entry = format!(
+            "[projects.{}]\ntrust_level = ",
+            serde_json::to_string(root.as_str()).unwrap()
+        );
+        std::fs::write(&config, format!("{entry}\"untrusted\"\n")).unwrap();
+        assert_eq!(
+            codex_trust_at(root, &config)[0].code,
+            "codex.hall_untrusted"
+        );
+        std::fs::write(&config, format!("{entry}\"trusted\"\n")).unwrap();
+        assert!(codex_trust_at(root, &config).is_empty());
+    }
+}
