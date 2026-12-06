@@ -202,6 +202,18 @@ warning in `ivar skill sync` and a problem in `ivar skill doctor`. To have a
 skill in every session, leave `repos:` out. A repo skill with the same name as
 a scoped hall skill is prefixed `<repo>--<name>`, as for any hall skill.
 
+To scope skills as you install them, pass `--repos` (repeatable) to
+`ivar skill add`; every skill that call installs gets those repos:
+
+```bash
+ivar skill add owner/skills --path skills/ui --repos api --repos web
+```
+
+A `--repos` name that is not in `ivar.json` is refused with
+`skill.add.unknown_repo`, and nothing is installed. `ivar skill update` keeps a
+skill's local `repos:`: an upstream `SKILL.md` that declares its own `repos:`
+never replaces it, and a skill with no local `repos:` stays hall-wide.
+
 ## Repo skills in sessions
 
 A repo can ship its own skills in `.omp/skills/`, `.agents/skills/`,

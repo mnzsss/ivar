@@ -1,4 +1,4 @@
-//! `ivar skill add <source> [--path] [--ref] [--category] [--hall]` — install external skills.
+//! `ivar skill add <source> [--path] [--ref] [--category] [--repos] [--hall]` — install external skills.
 //!
 //! Downloads the repository tarball from GitHub, scans for candidate skills
 //! (folders directly containing a `SKILL.md`), keeps the skills at or under `--path`
@@ -25,8 +25,9 @@ use crate::domain::skill::ExternalRef;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
 use crate::infra::frontmatter;
 use crate::infra::fs;
+use crate::store::manifest::Manifest;
 
-use super::super::discover_hall;
+use super::super::{discover_hall, read_manifest};
 use super::source::parse_source;
 
 /// What `ivar skill add` needs.
@@ -38,6 +39,9 @@ pub struct AddInput {
     /// Categories to install, from `--category`. Empty asks (or refuses, when
     /// nobody can be asked) if the repo declares categories.
     pub categories: Vec<String>,
+    /// Repos every installed skill is scoped to, from `--repos`. Each must be
+    /// a repo of the hall's `ivar.json`. Empty leaves the skills hall-wide.
+    pub repos: Vec<String>,
     /// Install into the committed hall root instead of the personal one.
     pub hall: bool,
 }
@@ -175,6 +179,7 @@ pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSk
 /// Install external skill(s) from a GitHub repository or subpath URL.
 pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
     let layout = discover_hall(ctx)?;
+    check_repos(&read_manifest(&layout)?, &input.repos)?;
 
     let mut ext = parse_source(&input.repo, input.path.as_deref(), input.ref_.as_deref())?;
     let temp_dir = fetch_and_extract(ctx, &ext)?;
@@ -198,7 +203,7 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
     };
     let mut installed = Vec::new();
     for c in chosen {
-        installed.push(install_skill(&target_root, &ext, c)?);
+        installed.push(install_skill(&target_root, &ext, c, &input.repos)?);
     }
 
     Ok(Report::new(AddOutcome {
@@ -206,6 +211,29 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
         skills: installed,
         skipped,
     }))
+}
+
+/// Refuse a `--repos` name that is not a repo of the hall's manifest.
+fn check_repos(manifest: &Manifest, repos: &[String]) -> Result<(), Failure> {
+    let known: Vec<&str> = manifest.repos().iter().map(|r| r.name().as_str()).collect();
+    let Some(missing) = repos.iter().find(|name| !known.contains(&name.as_str())) else {
+        return Ok(());
+    };
+    let list = if known.is_empty() {
+        "none (ivar.json declares no repos)".to_owned()
+    } else {
+        known.join(", ")
+    };
+    Err(Failure::blocked(
+        "skill.add.unknown_repo",
+        format!("`ivar.json` has no repo `{missing}`; available: {list}"),
+    )
+    .expected(format!("one of the repos in ivar.json: {list}"))
+    .actual(format!("repo `{missing}`"))
+    .fix(FixAction::safe(
+        "skill.add.specify_repos",
+        format!("Pass --repos with one of: {list}"),
+    )))
 }
 
 fn fetch_and_extract(ctx: &Ctx, ext: &ExternalRef) -> Result<fs::TempDir, Failure> {
@@ -469,6 +497,7 @@ pub(super) fn install_skill(
     target_root: &Utf8Path,
     ext: &ExternalRef,
     c: &CandidateSkill,
+    repos: &[String],
 ) -> Result<InstalledSkill, Failure> {
     let target_dir = target_root.join(&c.id);
     fs::copy_dir(&c.dir, &target_dir).map_err(|e| {
@@ -497,6 +526,9 @@ pub(super) fn install_skill(
             git_ref: ext.git_ref.clone(),
             categories: ext.categories.clone(),
         });
+        if !repos.is_empty() {
+            fm.repos = repos.to_vec();
+        }
 
         let new_raw = frontmatter::replace(&raw, &fm).map_err(|e| {
             Failure::failed(

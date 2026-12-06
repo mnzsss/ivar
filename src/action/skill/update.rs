@@ -261,7 +261,7 @@ fn install_new_in_categories(
                 continue;
             }
         }
-        match super::add::install_skill(target_root, ext, &candidate) {
+        match super::add::install_skill(target_root, ext, &candidate, &[]) {
             Ok(_) => added.push(candidate.id),
             Err(e) => fail(&candidate.id, e.to_string()),
         }
@@ -315,6 +315,8 @@ fn try_download_and_extract(
             .flatten()
             .unwrap_or_else(|| fm.clone());
         updated_fm.source = Some(ext.clone());
+        // The scope is the hall's choice: the local value wins, even when empty.
+        updated_fm.repos.clone_from(&fm.repos);
         if let Ok(new_raw) = frontmatter::replace(&raw, &updated_fm) {
             let _ = fs::write_text(&skill_file, &new_raw);
         }
