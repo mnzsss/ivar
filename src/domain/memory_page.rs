@@ -4,6 +4,9 @@ use serde::Deserialize;
 
 pub const DURABLE_ROOT: &str = "docs/memory/";
 pub const EPHEMERAL_ROOT: &str = ".ivar/memory/";
+/// Where personal pages live: gitignored by the hall's `.ivar/*`, never committed.
+/// Only the `preference` kind may be personal.
+pub const PERSONAL_ROOT: &str = ".ivar/memory-local/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageKind {
@@ -13,17 +16,19 @@ pub enum PageKind {
     Gotcha,
     Procedure,
     Concept,
+    Preference,
     Session,
 }
 
 impl PageKind {
-    pub const DURABLE: [PageKind; 6] = [
+    pub const DURABLE: [PageKind; 7] = [
         PageKind::Product,
         PageKind::Update,
         PageKind::Decision,
         PageKind::Gotcha,
         PageKind::Procedure,
         PageKind::Concept,
+        PageKind::Preference,
     ];
 
     #[must_use]
@@ -35,6 +40,7 @@ impl PageKind {
             Self::Gotcha => "gotcha",
             Self::Procedure => "procedure",
             Self::Concept => "concept",
+            Self::Preference => "preference",
             Self::Session => "session",
         }
     }
@@ -48,6 +54,7 @@ impl PageKind {
             "gotcha" => Some(Self::Gotcha),
             "procedure" => Some(Self::Procedure),
             "concept" => Some(Self::Concept),
+            "preference" => Some(Self::Preference),
             "session" => Some(Self::Session),
             _ => None,
         }
@@ -66,7 +73,7 @@ impl PageKind {
     #[must_use]
     pub const fn tier(self) -> Tier {
         match self {
-            Self::Product | Self::Decision | Self::Concept => Tier::Semantic,
+            Self::Product | Self::Decision | Self::Concept | Self::Preference => Tier::Semantic,
             Self::Gotcha | Self::Procedure => Tier::Procedural,
             Self::Update | Self::Session => Tier::Episodic,
         }
@@ -216,10 +223,14 @@ fn locate(rel_path: &str) -> Result<(PageKind, String), PageIssue> {
         (DURABLE_ROOT, rest, true)
     } else if let Some(rest) = rel_path.strip_prefix(EPHEMERAL_ROOT) {
         (EPHEMERAL_ROOT, rest, false)
+    } else if let Some(rest) = rel_path.strip_prefix(PERSONAL_ROOT) {
+        (PERSONAL_ROOT, rest, true)
     } else {
         return Err(issue(
             PageIssueCode::Misplaced,
-            format!("`{rel_path}` is outside `docs/memory/` and `.ivar/memory/`"),
+            format!(
+                "`{rel_path}` is outside `docs/memory/`, `.ivar/memory/` and `.ivar/memory-local/`"
+            ),
         ));
     };
     let (dir, file) = rest.split_once('/').ok_or_else(|| {
@@ -230,6 +241,7 @@ fn locate(rel_path: &str) -> Result<(PageKind, String), PageIssue> {
     })?;
     let kind = PageKind::parse(dir)
         .filter(|kind| kind.is_durable() == durable_root)
+        .filter(|kind| root != PERSONAL_ROOT || *kind == PageKind::Preference)
         .ok_or_else(|| {
             issue(
                 PageIssueCode::KindUnknown,

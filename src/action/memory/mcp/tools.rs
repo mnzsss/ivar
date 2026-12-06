@@ -14,7 +14,7 @@ fn read_only(name: &str, description: &str, properties: &Value, required: &[&str
 pub(super) fn definitions() -> Vec<Value> {
     let mut query = read_only(
         "memory_query",
-        "Search the hall's memory pages (decisions, gotchas, procedures, concepts, product and update pages) and, as a fallback in a separate section, captured observations. Call it before proposing architecture or when the user refers to earlier work.",
+        "Search the hall's memory pages (decisions, gotchas, procedures, concepts, preferences, product and update pages) and, as a fallback in a separate section, captured observations. Call it before proposing architecture or when the user refers to earlier work.",
         &json!({
             "query": { "type": "string", "description": "What to look for" },
             "kind": { "type": "array", "items": { "type": "string" }, "description": "Restrict to these page kinds" },
@@ -109,7 +109,7 @@ fn review() -> Value {
 fn write_page() -> Value {
     json!({
         "name": "memory_write_page",
-        "description": format!("Write a page under docs/memory/<kind>/. Never commits. Kinds: {KIND_DEFINITIONS}. `replace: true` on an `update` is refused after delivery, for another feature's page and without a feature. The kind `session` is refused: only the consolidation writes it."),
+        "description": format!("Write a page under docs/memory/<kind>/. Never commits; with no ivar session a shared page starts `ivar hall sync` in the background. A `preference` is personal by default (.ivar/memory-local/preference/, never committed); pass `visibility: \"shared\"` for docs/memory/preference/. Kinds: {KIND_DEFINITIONS}. `replace: true` on an `update` is refused after delivery, for another feature's page and without a feature. The kind `session` is refused: only the consolidation writes it."),
         "annotations": { "readOnlyHint": false },
         "inputSchema": {
             "type": "object",
@@ -129,6 +129,7 @@ fn write_page() -> Value {
                     }
                 },
                 "expires_at": { "type": "string", "description": "RFC 3339 expiry" },
+                "visibility": { "type": "string", "enum": ["personal", "shared"], "description": "Only for `preference`: `personal` (default) writes .ivar/memory-local/preference/<slug>.md outside git, `shared` writes docs/memory/preference/<slug>.md" },
                 "replace": { "type": "boolean", "description": "Overwrite an existing page of the same path (default false). For product and update pages it overwrites the page with the same slug, whatever its number. An `update` is replaceable only by the feature that wrote it, before that feature is delivered" },
                 "feature": { "type": "string", "description": "The feature this call belongs to. Needed only when the MCP server was started outside a feature session; a bound session keeps its own feature and a different value is an error" }
             },
@@ -140,12 +141,12 @@ fn write_page() -> Value {
 fn patch_page() -> Value {
     json!({
         "name": "memory_patch_page",
-        "description": "Edit one durable or session page in place. Replace one exact piece of the body with old/new, and/or change tags, pinned, relations or expires_at. Kind and title cannot change. `new` needs `old`. Refuses `update` pages. On a .ivar/memory/session/<id>.md page only pinned and expires_at may change. Never commits.",
+        "description": "Edit one durable or session page in place. Replace one exact piece of the body with old/new, and/or change tags, pinned, relations or expires_at. Kind and title cannot change. `new` needs `old`. Refuses `update` pages. On a .ivar/memory/session/<id>.md page only pinned and expires_at may change. Never commits; with no ivar session a shared page starts `ivar hall sync` in the background.",
         "annotations": { "readOnlyHint": false },
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "Page path (docs/memory/<kind>/<slug>.md or .ivar/memory/session/<id>.md)" },
+                "path": { "type": "string", "description": "Page path (docs/memory/<kind>/<slug>.md, .ivar/memory-local/preference/<slug>.md or .ivar/memory/session/<id>.md)" },
                 "old": { "type": "string", "description": "Body text to replace; must appear exactly once" },
                 "new": { "type": "string", "description": "Replacement text (default empty)" },
                 "tags": { "type": "array", "items": { "type": "string" } },
@@ -169,12 +170,12 @@ fn patch_page() -> Value {
 fn delete_page() -> Value {
     json!({
         "name": "memory_delete_page",
-        "description": "Delete one durable page file. Never commits. Refuses `update` pages, which belong to the delivery record.",
+        "description": "Delete one durable page file, shared or personal. Never commits; with no ivar session a shared page starts `ivar hall sync` in the background. Refuses `update` pages, which belong to the delivery record.",
         "annotations": { "readOnlyHint": false, "destructiveHint": true },
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "Page path (docs/memory/<kind>/<slug>.md)" },
+                "path": { "type": "string", "description": "Page path (docs/memory/<kind>/<slug>.md or .ivar/memory-local/preference/<slug>.md)" },
                 "feature": { "type": "string", "description": "The feature this call belongs to. Needed only when the MCP server was started outside a feature session; a bound session keeps its own feature and a different value is an error" }
             },
             "required": ["path"]

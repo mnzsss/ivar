@@ -10,6 +10,7 @@ pub mod delivery;
 pub mod drain;
 pub mod eval;
 pub mod events;
+pub(crate) mod hall_sync;
 pub(crate) mod legacy;
 pub mod lint;
 pub mod mcp;

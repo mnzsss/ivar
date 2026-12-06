@@ -68,10 +68,18 @@ Both observation tools drain the capture spool before they read. A failed drain 
 
 ### Writing
 
-- `kind` is one of `product`, `update`, `decision`, `gotcha`, `procedure` or `concept`.
+- `kind` is one of `product`, `update`, `decision`, `gotcha`, `procedure`, `concept` or `preference`.
   `session` is refused: only the consolidation writes it, one page per provider
   conversation in `.ivar/memory/session/<id>.md`. The tool description and the
   server instructions carry the definition of each kind.
+- A `preference` is personal by default: `.ivar/memory-local/preference/<slug>.md`, outside
+  git. `visibility: "shared"` writes `docs/memory/preference/<slug>.md` instead; the argument
+  is accepted only for `preference`. `memory_patch_page` and `memory_delete_page` take either
+  path. `ivar memory brief` lists both kinds, cut at 10 lines with `+N` pointing at
+  `memory_query`.
+- With no `ivar` session (a T3 thread, an unbound server), a write, patch or delete of a
+  shared page starts `ivar hall sync` in the background, unless `auto_commit` is off. A
+  personal page, and any call with a session, starts none.
 - `slug` defaults to the kebab-case form of the title. For `product` and `update` the
   tool adds the `NNN-` prefix: the highest number in the directory plus one, counting
   `*.md` and `*.cleanup.json`. A `slug` that already starts with `NNN-` is refused.
@@ -100,16 +108,17 @@ Both observation tools drain the capture spool before they read. A failed drain 
   and without a feature, it is refused as part of the delivery record.
 - Every write parses the result as a page before it publishes, then refreshes the index
   and reports it in `indexed`. The `hash` is the SHA-256 of the file content.
-- The tools never commit. A written page stays uncommitted until you commit it, and
-  `ivar doctor` keeps reporting `memory.page_uncommitted`.
+- The tools never commit themselves. A written page stays uncommitted until you commit it
+  (or the sync above runs), and `ivar doctor` keeps reporting `memory.page_uncommitted`.
 
 ### Confinement
 
 The server runs outside the session write guard, so the tools confine themselves.
 `memory_write_page`, `memory_patch_page` and `memory_delete_page`:
 
-- accept only `docs/memory/<durable kind>/<slug>.md`, and refuse `session`, `.ivar/memory/`
-  and any other path, except that `memory_patch_page` also accepts
+- accept only `docs/memory/<durable kind>/<slug>.md` or
+  `.ivar/memory-local/preference/<slug>.md`, and refuse `session`, `.ivar/memory/` and
+  any other path, except that `memory_patch_page` also accepts
   `.ivar/memory/session/<id>.md`;
 - refuse an absolute path, `..`, a backslash, a hidden file name and any component that is a
   symlink;

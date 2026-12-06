@@ -97,27 +97,27 @@ const REFUSED: [(&str, &str, &str); 5] = [
     (
         ".ivar/memory/session/s.md",
         "a `session` page takes only `pinned` and `expires_at`; the consolidation owns its body",
-        "`.ivar/memory/session/s.md` is not docs/memory/<durable kind>/<slug>.md",
+        "`.ivar/memory/session/s.md` is not docs/memory/<durable kind>/<slug>.md or .ivar/memory-local/preference/<slug>.md",
     ),
     (
         "docs/memory/session/s.md",
-        "`docs/memory/session/s.md` is not docs/memory/<durable kind>/<slug>.md",
-        "`docs/memory/session/s.md` is not docs/memory/<durable kind>/<slug>.md",
+        "`docs/memory/session/s.md` is not docs/memory/<durable kind>/<slug>.md or .ivar/memory-local/preference/<slug>.md",
+        "`docs/memory/session/s.md` is not docs/memory/<durable kind>/<slug>.md or .ivar/memory-local/preference/<slug>.md",
     ),
     (
         "../x.md",
-        "`../x.md` is not docs/memory/<durable kind>/<slug>.md",
-        "`../x.md` is not docs/memory/<durable kind>/<slug>.md",
+        "`../x.md` is not docs/memory/<durable kind>/<slug>.md or .ivar/memory-local/preference/<slug>.md",
+        "`../x.md` is not docs/memory/<durable kind>/<slug>.md or .ivar/memory-local/preference/<slug>.md",
     ),
     (
         "/etc/passwd",
-        "`/etc/passwd` is not docs/memory/<durable kind>/<slug>.md",
-        "`/etc/passwd` is not docs/memory/<durable kind>/<slug>.md",
+        "`/etc/passwd` is not docs/memory/<durable kind>/<slug>.md or .ivar/memory-local/preference/<slug>.md",
+        "`/etc/passwd` is not docs/memory/<durable kind>/<slug>.md or .ivar/memory-local/preference/<slug>.md",
     ),
     (
         "ivar.json",
-        "`ivar.json` is not docs/memory/<durable kind>/<slug>.md",
-        "`ivar.json` is not docs/memory/<durable kind>/<slug>.md",
+        "`ivar.json` is not docs/memory/<durable kind>/<slug>.md or .ivar/memory-local/preference/<slug>.md",
+        "`ivar.json` is not docs/memory/<durable kind>/<slug>.md or .ivar/memory-local/preference/<slug>.md",
     ),
 ];
 

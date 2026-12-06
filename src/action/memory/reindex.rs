@@ -108,6 +108,7 @@ pub fn walk_pages(layout: &Layout) -> Vec<PageFile> {
     let mut paths = Vec::new();
     collect(&layout.docs_memory_dir(), &mut paths);
     collect(&layout.ivar_dir().join("memory"), &mut paths);
+    collect(&layout.memory_local_dir(), &mut paths);
     let mut files: Vec<PageFile> = paths
         .into_iter()
         .filter_map(|path| {

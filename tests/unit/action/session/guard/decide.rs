@@ -595,7 +595,8 @@ fn claude_auto_memory_denial_directs_outside_hall() {
         out.body
             .contains("auto-memory writes outside the hall are not permitted")
     );
-    assert!(out.body.contains("hall docs or .ivar/skills"));
+    assert!(out.body.contains("memory_write_page"));
+    assert!(out.body.contains("kind: \\\"preference\\\""));
 }
 
 #[test]
