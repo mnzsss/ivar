@@ -344,3 +344,121 @@ fn duplicate_ids_in_the_candidates_are_refused() {
     let err = select_candidates(&ext_at(""), dup).unwrap_err();
     assert_eq!(err.code, "skill.add.duplicate_id");
 }
+
+/// A tarball holding `skills/<id>/SKILL.md` for each id.
+fn tarball_of(ids: &[&str]) -> Vec<u8> {
+    let temp = fs::TempDir::new().unwrap();
+    let repo = temp.path().join("toolkit-abc");
+    for id in ids {
+        let dir = repo.join("skills").join(id);
+        fs::ensure_dir(&dir).unwrap();
+        fs::write_text(
+            &dir.join("SKILL.md"),
+            &format!("---\nname: {id}\ndescription: upstream {id}\n---\n\nbody\n"),
+        )
+        .unwrap();
+    }
+    let out = std::process::Command::new("tar")
+        .args(["czf", "-", "-C", temp.path().as_str(), "toolkit-abc"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    out.stdout
+}
+
+fn two_skills(_repo: &str, _ref: &str) -> Result<Vec<u8>, Failure> {
+    Ok(tarball_of(&["lint", "fmt"]))
+}
+
+fn hall_with_repos(names: &[&str]) -> (tempfile::TempDir, Utf8PathBuf) {
+    let (guard, root) = crate::test_support::seeded_hall();
+    let layout = crate::store::layout::Layout::at(root.clone());
+    let mut manifest = Manifest::read(&layout).unwrap().unwrap();
+    for name in names {
+        manifest = manifest
+            .with_repo_added(crate::store::manifest::Repo::new(
+                RepoName::new(*name).unwrap(),
+                format!("/tmp/origins/{name}"),
+                crate::domain::name::BranchName::new("main").unwrap(),
+            ))
+            .unwrap();
+    }
+    Manifest::write(&layout, &manifest).unwrap();
+    (guard, root)
+}
+
+fn add_input(path: Option<&str>, repos: &[&str]) -> AddInput {
+    AddInput {
+        repo: "owner/toolkit".to_owned(),
+        path: path.map(str::to_owned),
+        ref_: None,
+        categories: Vec::new(),
+        repos: repos.iter().map(|r| (*r).to_owned()).collect(),
+        hall: false,
+    }
+}
+
+fn skill_md(root: &Utf8Path, id: &str) -> String {
+    let layout = crate::store::layout::Layout::at(root.to_path_buf());
+    fs::read_text(&layout.hall_skills_local().join(id).join("SKILL.md"))
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn repos_flag_scopes_a_single_installed_skill() {
+    let (_guard, root) = hall_with_repos(&["a", "b"]);
+    let ctx = Ctx::new(root.clone()).with_tarball_fetcher(two_skills);
+
+    add(&ctx, &add_input(Some("skills/lint"), &["a", "b"])).unwrap();
+
+    let md = skill_md(&root, "lint");
+    let fm = crate::store::skill::parse_frontmatter(&md)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fm.repos, ["a", "b"], "{md}");
+}
+
+#[test]
+fn repos_flag_scopes_every_skill_under_a_folder() {
+    let (_guard, root) = hall_with_repos(&["a", "b"]);
+    let ctx = Ctx::new(root.clone())
+        .with_tarball_fetcher(two_skills)
+        .with_confirm(fixed_select(true, vec![0, 1]));
+
+    let report = add(&ctx, &add_input(Some("skills"), &["a", "b"])).unwrap();
+
+    assert_eq!(report.value.skills.len(), 2);
+    for id in ["lint", "fmt"] {
+        let md = skill_md(&root, id);
+        let fm = crate::store::skill::parse_frontmatter(&md)
+            .unwrap()
+            .unwrap();
+        assert_eq!(fm.repos, ["a", "b"], "{md}");
+    }
+}
+
+#[test]
+fn without_repos_flag_the_skill_stays_hall_wide() {
+    let (_guard, root) = hall_with_repos(&["a"]);
+    let ctx = Ctx::new(root.clone()).with_tarball_fetcher(two_skills);
+
+    add(&ctx, &add_input(Some("skills/lint"), &[])).unwrap();
+
+    assert!(!skill_md(&root, "lint").contains("repos"));
+}
+
+#[test]
+fn an_unknown_repo_is_refused_and_nothing_is_installed() {
+    let (_guard, root) = hall_with_repos(&["a", "b"]);
+    let ctx = Ctx::new(root.clone()).with_tarball_fetcher(two_skills);
+
+    let err = add(&ctx, &add_input(Some("skills/lint"), &["a", "missing"])).unwrap_err();
+
+    assert_eq!(err.code, "skill.add.unknown_repo");
+    assert!(err.what.contains("missing"), "{}", err.what);
+    assert!(err.what.contains("a, b"), "{}", err.what);
+    let layout = crate::store::layout::Layout::at(root);
+    assert!(!fs::exists(&layout.hall_skills_local().join("lint")).unwrap());
+    assert!(!fs::exists(&layout.hall_skills().join("lint")).unwrap());
+}

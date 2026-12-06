@@ -73,6 +73,10 @@ pub struct SkillAddArgs {
     /// fails when nobody can be asked.
     #[arg(long = "category", value_name = "NAME")]
     pub categories: Vec<String>,
+    /// Scope every installed skill to this repo of the hall; repeat for
+    /// several. Without it the skills are hall-wide.
+    #[arg(long = "repos", value_name = "REPO")]
+    pub repos: Vec<String>,
     /// Install into the hall's committed skills directory, shared with
     /// everyone who clones the hall. Without this it stays personal to you.
     #[arg(long)]
@@ -122,6 +126,7 @@ impl From<SkillAddArgs> for skill_add::AddInput {
             path,
             r#ref,
             categories,
+            repos,
             hall,
         } = args;
         Self {
@@ -129,6 +134,7 @@ impl From<SkillAddArgs> for skill_add::AddInput {
             path,
             ref_: r#ref,
             categories,
+            repos,
             hall,
         }
     }

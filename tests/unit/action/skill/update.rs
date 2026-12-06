@@ -199,3 +199,98 @@ fn update_without_chosen_categories_adds_nothing() {
     assert!(report.value.added.is_empty());
     assert!(!fs::exists(&Layout::at(root).hall_skills_local().join("fmt")).unwrap());
 }
+
+/// An upstream whose `lint` declares `repos: [y]`.
+fn upstream_with_repos(_repo: &str, _ref: &str) -> Result<Vec<u8>, crate::error::Failure> {
+    let temp = fs::TempDir::new().unwrap();
+    let dir = temp.path().join("toolkit-abc/skills/rust/lint");
+    fs::ensure_dir(&dir).unwrap();
+    fs::write_text(
+        &dir.join("SKILL.md"),
+        "---\nname: lint\ndescription: upstream lint\nrepos: [y]\n---\n\nnew body\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new("tar")
+        .args(["czf", "-", "-C", temp.path().as_str(), "toolkit-abc"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    Ok(out.stdout)
+}
+
+fn write_scoped(root: &camino::Utf8Path, id: &str, repos: Option<&str>) {
+    let dir = Layout::at(root.to_path_buf()).hall_skills_local().join(id);
+    fs::ensure_dir(&dir).unwrap();
+    let repos = repos.map(|r| format!("repos: {r}\n")).unwrap_or_default();
+    fs::write_text(
+        &dir.join("SKILL.md"),
+        &format!(
+            "---\nname: {id}\ndescription: old\n{repos}source:\n  repo: owner/toolkit\n  path: skills/rust/{id}\n  ref: main\n---\n\nold body\n"
+        ),
+    )
+    .unwrap();
+}
+
+fn refreshed_lint(root: &camino::Utf8Path, fetcher: crate::action::TarballFetcher) -> String {
+    let ctx = Ctx::new(root.to_path_buf()).with_tarball_fetcher(fetcher);
+    let report = update(
+        &ctx,
+        &UpdateInput {
+            skills: vec!["lint".to_owned()],
+        },
+    )
+    .unwrap();
+    assert!(report.is_clean(), "{:?}", report.warnings);
+    fs::read_text(
+        &Layout::at(root.to_path_buf())
+            .hall_skills_local()
+            .join("lint")
+            .join("SKILL.md"),
+    )
+    .unwrap()
+    .unwrap()
+}
+
+#[test]
+fn update_keeps_the_local_repos_scope() {
+    let (_guard, root) = seeded_hall();
+    write_scoped(&root, "lint", Some("[x]"));
+
+    let md = refreshed_lint(&root, upstream);
+
+    let fm = crate::store::skill::parse_frontmatter(&md)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fm.repos, ["x"], "{md}");
+    assert!(
+        md.contains("upstream lint") && md.contains("source"),
+        "{md}"
+    );
+}
+
+#[test]
+fn update_prefers_the_local_repos_over_upstream() {
+    let (_guard, root) = seeded_hall();
+    write_scoped(&root, "lint", Some("[x]"));
+
+    let md = refreshed_lint(&root, upstream_with_repos);
+
+    let fm = crate::store::skill::parse_frontmatter(&md)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fm.repos, ["x"], "{md}");
+    assert!(md.contains("new body"), "{md}");
+}
+
+#[test]
+fn update_keeps_a_hall_wide_skill_hall_wide() {
+    let (_guard, root) = seeded_hall();
+    write_scoped(&root, "lint", None);
+
+    let md = refreshed_lint(&root, upstream_with_repos);
+
+    let fm = crate::store::skill::parse_frontmatter(&md)
+        .unwrap()
+        .unwrap();
+    assert!(fm.repos.is_empty(), "{md}");
+}
