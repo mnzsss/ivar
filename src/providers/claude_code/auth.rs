@@ -41,10 +41,18 @@ struct ClaudeOAuthEntry {
 #[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "Claude Code-credentials";
 
+/// How long to wait on `security` before giving up on the Keychain.
+#[cfg(target_os = "macos")]
+const KEYCHAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Read the credentials JSON from the macOS Keychain.
 ///
 /// Any failure (non-zero exit, empty output, access denied) is `None`, so the
 /// caller reports `unknown`. The output holds tokens and is never logged.
+///
+/// `security` can raise a Keychain access dialog and wait for an answer, so the
+/// call is bounded by [`KEYCHAIN_TIMEOUT`]; stdin is `/dev/null`, so a
+/// non-interactive run times out to `unknown` instead of hanging.
 #[cfg(target_os = "macos")]
 pub(crate) fn keychain_credentials() -> Option<String> {
     let cmd = crate::infra::proc::Command::new("security").args([
@@ -53,7 +61,7 @@ pub(crate) fn keychain_credentials() -> Option<String> {
         KEYCHAIN_SERVICE,
         "-w",
     ]);
-    let out = crate::infra::proc::capture(&cmd).ok()?;
+    let out = crate::infra::proc::capture_with_timeout(&cmd, KEYCHAIN_TIMEOUT).ok()??;
     (out.code == Some(0) && !out.stdout.trim().is_empty()).then_some(out.stdout)
 }
 

@@ -112,23 +112,18 @@ pub(crate) fn status_report(rows: Vec<StatusRow>) -> Report<StatusOutcome> {
     let mut warnings = Vec::new();
     for row in &rows {
         if row.state.needs_attention() {
-            let what = if row.state == CredentialState::Unknown {
+            let (server, provider) = (&row.server, row.provider.id());
+            let what = if row.state != CredentialState::Unknown {
                 format!(
-                    "`{}` could not be inspected locally for {}; run `ivar mcp status {} --provider {} --live`",
-                    row.server,
-                    row.provider.id(),
-                    row.server,
-                    row.provider.id()
+                    "`{server}` is {} for {provider}; run `ivar mcp auth {server} --provider {provider}`",
+                    row.state.as_str()
+                )
+            } else if row.provider.has_live_status() && row.source != StateSource::Live {
+                format!(
+                    "`{server}` could not be inspected locally for {provider}; run `ivar mcp status {server} --provider {provider} --live`"
                 )
             } else {
-                format!(
-                    "`{}` is {} for {}; run `ivar mcp auth {} --provider {}`",
-                    row.server,
-                    row.state.as_str(),
-                    row.provider.id(),
-                    row.server,
-                    row.provider.id()
-                )
+                format!("`{server}` could not be inspected for {provider}")
             };
             warnings.push(Warning::new(
                 "mcp.auth_needs_attention",
