@@ -91,6 +91,7 @@ pub fn detach(ctx: &Ctx, input: &DetachInput) -> Outcome<DetachOutcome> {
         name: fm.name,
         description: fm.description,
         source: None, // Drop the source — this is the detach.
+        repos: fm.repos,
     };
 
     // Re-emit with frontmatter replaced, body byte-for-byte identical.

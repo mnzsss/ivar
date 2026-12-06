@@ -226,3 +226,148 @@ fn a_missing_hall_settings_file_warns_and_links_nothing() {
         fs::SymlinkTarget::Absent
     );
 }
+
+fn write_scoped_hall_skill(root: &camino::Utf8Path, name: &str, repos: &str) {
+    let dir = Layout::at(root.to_path_buf()).hall_skills().join(name);
+    fs::ensure_dir(&dir).unwrap();
+    fs::write_text(
+        &dir.join("SKILL.md"),
+        &format!("---\nname: {name}\ndescription: d\nrepos: {repos}\n---\n# body\n"),
+    )
+    .unwrap();
+}
+
+fn release_view(root: &camino::Utf8Path) -> Utf8PathBuf {
+    let layout = Layout::at(root.to_path_buf());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let name = FeatureName::new("release").unwrap();
+    let feature = Feature::read(&layout, &name).unwrap().unwrap();
+    let view_dir = layout.feature_session(
+        &name,
+        &crate::domain::name::SessionId::new(uuid::Uuid::new_v4().to_string()).unwrap(),
+    );
+    crate::action::session::view::materialise(
+        &layout,
+        &manifest,
+        Some(&feature),
+        Provider::ClaudeCode,
+        &view_dir,
+    )
+    .unwrap();
+    view_dir
+}
+
+#[test]
+fn a_feature_session_skips_the_skills_of_a_repo_it_does_not_promote() {
+    let (_guard, root) = hall_with_based_feature("main");
+    let worktree = Layout::at(root.clone()).repo_worktree(
+        &RepoName::new("api").unwrap(),
+        &BranchName::new("main").unwrap(),
+    );
+    fs::restore_write_bits(&worktree).unwrap();
+    write_repo_skill(&worktree.join(".claude/skills/api-only"), "api-only");
+    write_scoped_hall_skill(&root, "api-hall", "[api]");
+
+    let view_dir = release_view(&root);
+
+    let skills = view_dir.join(".claude/skills");
+    assert!(!fs::exists(&skills.join("api-only")).unwrap());
+    assert!(!fs::exists(&skills.join("api-hall")).unwrap());
+    // The repo itself stays linked for reading.
+    assert!(fs::exists(&view_dir.join("api")).unwrap());
+}
+
+#[test]
+fn a_promoted_repo_projects_its_skills_and_the_hall_skills_scoped_to_it() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let worktree = Layout::at(root.clone()).repo_worktree(
+        &RepoName::new("api").unwrap(),
+        &BranchName::new("checkout").unwrap(),
+    );
+    write_repo_skill(&worktree.join(".claude/skills/api-only"), "api-only");
+    write_scoped_hall_skill(&root, "api-hall", "[api, web]");
+    write_scoped_hall_skill(&root, "web-hall", "[web]");
+
+    let view_dir = checkout_view(&root, Provider::ClaudeCode);
+
+    let skills = view_dir.join(".claude/skills");
+    assert!(fs::is_file(&skills.join("api-only/SKILL.md")).unwrap());
+    assert!(fs::is_file(&skills.join("api-hall/SKILL.md")).unwrap());
+    assert!(!fs::exists(&skills.join("web-hall")).unwrap());
+}
+
+#[test]
+fn a_repo_skill_named_like_a_scoped_hall_skill_is_prefixed() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let worktree = Layout::at(root.clone()).repo_worktree(
+        &RepoName::new("api").unwrap(),
+        &BranchName::new("checkout").unwrap(),
+    );
+    write_repo_skill(&worktree.join(".claude/skills/shared"), "shared");
+    write_scoped_hall_skill(&root, "shared", "[api]");
+
+    let view_dir = checkout_view(&root, Provider::ClaudeCode);
+
+    let skills = view_dir.join(".claude/skills");
+    let hall = fs::read_text(&skills.join("shared/SKILL.md"))
+        .unwrap()
+        .unwrap();
+    assert!(hall.contains("repos: [api]"), "{hall}");
+    assert!(fs::is_file(&skills.join("api--shared/SKILL.md")).unwrap());
+}
+
+#[test]
+fn a_discovery_session_projects_every_repo_skill_and_every_scoped_hall_skill() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let layout = Layout::at(root.clone());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let worktree = layout.repo_worktree(
+        &RepoName::new("api").unwrap(),
+        &BranchName::new("main").unwrap(),
+    );
+    fs::restore_write_bits(&worktree).unwrap();
+    write_repo_skill(&worktree.join(".claude/skills/api-only"), "api-only");
+    write_scoped_hall_skill(&root, "web-hall", "[web]");
+    let view_dir = layout.discovery_session(
+        &crate::domain::name::SessionId::new(uuid::Uuid::new_v4().to_string()).unwrap(),
+    );
+
+    crate::action::session::view::materialise(
+        &layout,
+        &manifest,
+        None,
+        Provider::ClaudeCode,
+        &view_dir,
+    )
+    .unwrap();
+
+    let skills = view_dir.join(".claude/skills");
+    assert!(fs::is_file(&skills.join("api-only/SKILL.md")).unwrap());
+    assert!(fs::is_file(&skills.join("web-hall/SKILL.md")).unwrap());
+}
+
+#[test]
+fn reconnecting_after_promotion_swaps_the_projected_skills() {
+    let (_guard, root) = hall_with_promoted_feature();
+    write_scoped_hall_skill(&root, "api-hall", "[api]");
+    let layout = Layout::at(root.clone());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let feature = checkout_feature(&layout);
+    let view_dir = checkout_view(&root, Provider::ClaudeCode);
+    let skills = view_dir.join(".claude/skills");
+    assert!(fs::exists(&skills.join("api-hall")).unwrap());
+
+    // The same view dir, now materialised for a feature promoting nothing.
+    let mut unpromoted = feature;
+    unpromoted.promotions.clear();
+    crate::action::session::view::materialise(
+        &layout,
+        &manifest,
+        Some(&unpromoted),
+        Provider::ClaudeCode,
+        &view_dir,
+    )
+    .unwrap();
+
+    assert!(!fs::exists(&skills.join("api-hall")).unwrap());
+}

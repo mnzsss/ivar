@@ -72,6 +72,8 @@
 //! symlink that already points at the right place (each rename opens a
 //! transient resolution race — see `infra::fs`).
 
+use std::collections::BTreeSet;
+
 use camino::Utf8Path;
 
 use crate::action::session::{base_view, instructions, repo_skills};
@@ -117,7 +119,10 @@ pub(crate) struct MaterialiseReport {
 /// `.claude/skills`, `.opencode/skills`) are projected into the config dir's
 /// `skills/`, linked through the repo symlink so promotion retargets them; a
 /// name the hall or the user already uses is prefixed `<repo>--<name>` instead
-/// of shadowing it.
+/// of shadowing it. A feature session projects only the repos it works on
+/// (promoted by the feature or an ancestor), plus the hall skills scoped to
+/// them with `repos:`; a discovery session projects every repo and every
+/// scoped hall skill.
 pub(crate) fn materialise(
     layout: &Layout,
     manifest: &Manifest,
@@ -134,6 +139,9 @@ pub(crate) fn materialise(
     // a path named in a message has to exist.
     fs::ensure_dir(&Layout::session_scratch(view_dir))?;
 
+    // The repos this session works on: promoted by the feature or an ancestor.
+    // `None` for a discovery session, which has no repo in focus.
+    let mut focus: Option<BTreeSet<String>> = feature.map(|_| BTreeSet::new());
     for repo in manifest.repos() {
         // `guard`: whether this session clears the worktree's write bits.
         // A promoted repo is the session's own (writable); an unpromoted one
@@ -143,10 +151,18 @@ pub(crate) fn materialise(
         // keep this session out of it).
         let (worktree, guard) = match feature {
             Some(feature) if feature.is_promoted(repo.name()) => {
+                focus
+                    .get_or_insert_default()
+                    .insert(repo.name().as_str().to_owned());
                 (layout.repo_worktree(repo.name(), &feature.branch), false)
             }
             Some(feature) => {
                 let (view, worktree) = base_view::resolve_on_disk(layout, repo, feature)?;
+                if matches!(view, base_view::BaseView::Parent { .. }) {
+                    focus
+                        .get_or_insert_default()
+                        .insert(repo.name().as_str().to_owned());
+                }
                 (worktree, view.guards_read_only())
             }
             None => (
@@ -197,7 +213,14 @@ pub(crate) fn materialise(
 
     let mut report = MaterialiseReport::default();
     materialise_session_settings(layout, provider, view_dir, &mut report);
-    materialise_repo_skills(layout, manifest, provider, view_dir, &mut report);
+    materialise_repo_skills(
+        layout,
+        manifest,
+        provider,
+        view_dir,
+        focus.as_ref(),
+        &mut report,
+    );
     materialise_session_instructions(layout, manifest, provider, feature, view_dir, &mut report)?;
     // Opening a session is the first command most halls run after an
     // upgrade, so it finishes the split; a legacy database still held by an
@@ -261,6 +284,7 @@ fn materialise_repo_skills(
     manifest: &Manifest,
     provider: Provider,
     view_dir: &Utf8Path,
+    focus: Option<&BTreeSet<String>>,
     report: &mut MaterialiseReport,
 ) {
     let home = match crate::providers::user_home() {
@@ -274,7 +298,7 @@ fn materialise_repo_skills(
             None
         }
     };
-    match repo_skills::materialise(layout, manifest, provider, view_dir, home.as_deref()) {
+    match repo_skills::materialise(layout, manifest, provider, view_dir, home.as_deref(), focus) {
         Ok(warnings) => report.warnings.extend(warnings),
         Err(failure) => report.warnings.push(Warning::new(
             "skill.repo_unreadable",

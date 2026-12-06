@@ -108,6 +108,35 @@ pub fn enabled(skills: Vec<Skill>, disabled: &skill::DisabledSkills) -> Vec<Skil
         .collect()
 }
 
+/// Drop the skills scoped to repos (`repos:`): they never materialise at the
+/// hall root, only in sessions that work on a listed repo.
+pub fn hall_wide(skills: Vec<Skill>) -> Vec<Skill> {
+    skills
+        .into_iter()
+        .filter(|skill| !skill.is_repo_scoped())
+        .collect()
+}
+
+/// A warning per `repos:` entry that names no repo of the manifest.
+pub fn unknown_repo_warnings(
+    skills: &[Skill],
+    manifest: &crate::store::manifest::Manifest,
+) -> Vec<Warning> {
+    let mut out = Vec::new();
+    for skill in skills {
+        for name in &skill.repos {
+            if !manifest.repos().iter().any(|r| r.name().as_str() == name) {
+                out.push(Warning::new(
+                    "skill.unknown_repo",
+                    skill.id.as_str().to_owned(),
+                    format!("`repos:` names `{name}`, which is not in ivar.json"),
+                ));
+            }
+        }
+    }
+    out
+}
+
 /// Locate a skill by id across both roots, returning its directory and the
 /// root that owns it.
 ///

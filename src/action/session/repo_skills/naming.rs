@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use camino::Utf8PathBuf;
+
 use crate::error::Warning;
 
 use super::scan::RepoSkill;
@@ -15,9 +17,28 @@ pub(crate) enum Placement {
     Prefixed,
 }
 
+/// Where a planned skill comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// A skill a repo ships, reached through the view's repo link.
+    Repo(RepoSkill),
+    /// A hall skill scoped with `repos:`: its directory in the hall.
+    Hall(Utf8PathBuf),
+}
+
+impl Source {
+    /// What a warning about this skill names.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Repo(s) => format!("{}/{}", s.repo, s.source_rel),
+            Self::Hall(dir) => dir.to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Planned {
-    pub skill: RepoSkill,
+    pub source: Source,
     pub dest_name: String,
     pub placement: Placement,
 }
@@ -26,6 +47,18 @@ pub(crate) struct Planned {
 pub(crate) struct Plan {
     pub entries: Vec<Planned>,
     pub warnings: Vec<Warning>,
+}
+
+impl Plan {
+    /// Add a scoped hall skill under its own name (already reserved by the caller).
+    pub(crate) fn add_hall(&mut self, name: String, dir: Utf8PathBuf) {
+        self.entries.push(Planned {
+            source: Source::Hall(dir),
+            dest_name: name,
+            placement: Placement::Bare,
+        });
+        self.entries.sort_by(|a, b| a.dest_name.cmp(&b.dest_name));
+    }
 }
 
 pub(crate) fn plan(skills: Vec<RepoSkill>, reserved: &BTreeSet<String>) -> Plan {
@@ -52,7 +85,7 @@ pub(crate) fn plan(skills: Vec<RepoSkill>, reserved: &BTreeSet<String>) -> Plan 
             out.entries.push(Planned {
                 dest_name: skill.name.clone(),
                 placement: Placement::Bare,
-                skill,
+                source: Source::Repo(skill),
             });
             continue;
         }
@@ -80,7 +113,7 @@ pub(crate) fn plan(skills: Vec<RepoSkill>, reserved: &BTreeSet<String>) -> Plan 
         out.entries.push(Planned {
             dest_name: prefixed,
             placement: Placement::Prefixed,
-            skill,
+            source: Source::Repo(skill),
         });
     }
     out.entries.sort_by(|a, b| a.dest_name.cmp(&b.dest_name));

@@ -9,8 +9,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use crate::error::{Failure, Warning};
 use crate::infra::{fs, hash, json};
 
-use super::naming::{Placement, Plan};
-use super::scan::RepoSkill;
+use super::naming::{Placement, Plan, Source};
 use super::skill_md::rename_frontmatter;
 
 pub(crate) const RECORD_FILE: &str = ".ivar-repo-skills.json";
@@ -34,10 +33,38 @@ pub(crate) struct Record {
     pub entries: Vec<Owned>,
 }
 
-fn link_target(skill: &RepoSkill) -> Utf8PathBuf {
-    Utf8PathBuf::from("../..")
-        .join(&skill.repo)
-        .join(&skill.source_rel)
+/// The symlink text for a bare skill placed in `skills_dir`: relative, so the
+/// view survives moving the hall.
+fn link_target(skills_dir: &Utf8Path, source: &Source) -> Utf8PathBuf {
+    match source {
+        Source::Repo(skill) => Utf8PathBuf::from("../..")
+            .join(&skill.repo)
+            .join(&skill.source_rel),
+        Source::Hall(dir) => relative_from(skills_dir, dir),
+    }
+}
+
+/// `to` as a path relative to the directory `from` (both absolute); `to`
+/// unchanged when they share no root.
+fn relative_from(from: &Utf8Path, to: &Utf8Path) -> Utf8PathBuf {
+    let from_parts: Vec<_> = from.components().collect();
+    let to_parts: Vec<_> = to.components().collect();
+    let common = from_parts
+        .iter()
+        .zip(&to_parts)
+        .take_while(|(a, b)| a == b)
+        .count();
+    if common == 0 {
+        return to.to_owned();
+    }
+    let mut out = Utf8PathBuf::new();
+    for _ in common..from_parts.len() {
+        out.push("..");
+    }
+    for part in to_parts.iter().skip(common) {
+        out.push(part.as_str());
+    }
+    out
 }
 
 fn owned_name(o: &Owned) -> &str {
@@ -95,7 +122,7 @@ pub(crate) fn apply(
         if occupied && !ours {
             warnings.push(Warning::new(
                 "skill.repo_skipped",
-                format!("{}/{}", entry.skill.repo, entry.skill.source_rel),
+                entry.source.label(),
                 format!("skipped: {dest} exists and was not created by ivar (or was edited)"),
             ));
             // Dropped from the record: an edited copy is the user's from now on.
@@ -103,7 +130,7 @@ pub(crate) fn apply(
         }
         let owned = match entry.placement {
             Placement::Bare => {
-                let target = link_target(&entry.skill);
+                let target = link_target(skills_dir, &entry.source);
                 if occupied && matches!(prior, Some(Owned::Copy { .. })) {
                     fs::remove_path(&dest)?;
                 }
@@ -114,9 +141,10 @@ pub(crate) fn apply(
                 }
             }
             Placement::Prefixed => {
-                let source = view_dir
-                    .join(&entry.skill.repo)
-                    .join(&entry.skill.source_rel);
+                let Source::Repo(skill) = &entry.source else {
+                    continue;
+                };
+                let source = view_dir.join(&skill.repo).join(&skill.source_rel);
                 if occupied {
                     fs::remove_path(&dest)?;
                 }
@@ -131,7 +159,7 @@ pub(crate) fn apply(
                 )?;
                 Owned::Copy {
                     name: entry.dest_name.clone(),
-                    source: format!("{}/{}", entry.skill.repo, entry.skill.source_rel),
+                    source: entry.source.label(),
                     hash: hash::tree(&dest)?,
                 }
             }

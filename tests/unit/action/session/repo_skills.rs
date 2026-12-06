@@ -251,7 +251,7 @@ fn planned(name: &str, placement: Placement) -> Planned {
         Placement::Prefixed => format!("valhalla--{name}"),
     };
     Planned {
-        skill: skill("valhalla", name),
+        source: Source::Repo(skill("valhalla", name)),
         dest_name,
         placement,
     }
@@ -438,8 +438,15 @@ fn materialise_suppresses_skill_repo_prefixed_while_keeping_other_warnings() {
     )
     .unwrap();
 
-    let warnings =
-        super::materialise(&layout, &manifest, Provider::ClaudeCode, &view_dir, None).unwrap();
+    let warnings = super::materialise(
+        &layout,
+        &manifest,
+        Provider::ClaudeCode,
+        &view_dir,
+        None,
+        None,
+    )
+    .unwrap();
 
     // skill.repo_prefixed for "prefix-me" is suppressed
     assert!(

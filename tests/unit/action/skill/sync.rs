@@ -449,3 +449,42 @@ fn an_unprunable_config_dir_becomes_a_failed_line_and_a_warning() {
     assert!(!warnings.is_empty());
     assert!(fs::exists(&root.join(".omp")).unwrap());
 }
+
+fn write_scoped_skill(root: &camino::Utf8Path, id: &str, repos: &str) {
+    let dir = Layout::at(root.to_path_buf()).hall_skills().join(id);
+    fs::ensure_dir(&dir).unwrap();
+    fs::write_text(
+        &dir.join("SKILL.md"),
+        &format!("---\nname: {id}\ndescription: d\nrepos: {repos}\n---\n\nBody.\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_skill_with_repos_gets_no_root_target_and_loses_an_existing_one() {
+    let (_guard, root) = seeded_hall();
+    write_skill(&root, "audit", "Review a codebase");
+    sync(&Ctx::new(root.clone())).unwrap();
+    assert!(fs::exists(&root.join(".claude/skills/audit")).unwrap());
+
+    write_scoped_skill(&root, "audit", "[api]");
+    sync(&Ctx::new(root.clone())).unwrap();
+
+    assert!(!fs::exists(&root.join(".claude/skills/audit")).unwrap());
+}
+
+#[test]
+fn repos_naming_an_unknown_repo_warns_without_failing() {
+    let (_guard, root) = seeded_hall();
+    write_scoped_skill(&root, "audit", "[ghost]");
+    let layout = Layout::at(root.clone());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let mut warnings = Vec::new();
+
+    reconcile(&layout, &manifest, &mut warnings).unwrap();
+
+    assert!(
+        warnings.iter().any(|w| w.code == "skill.unknown_repo"),
+        "{warnings:?}"
+    );
+}

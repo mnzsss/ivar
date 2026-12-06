@@ -295,3 +295,41 @@ fn a_disabled_skill_is_not_a_missing_target() {
         "{problems:?}"
     );
 }
+
+fn write_scoped_skill(root: &camino::Utf8Path, id: &str, repos: &str) {
+    let dir = crate::store::layout::Layout::at(root.to_path_buf())
+        .hall_skills()
+        .join(id);
+    fs::ensure_dir(&dir).unwrap();
+    fs::write_text(
+        &dir.join("SKILL.md"),
+        &format!("---\nname: {id}\ndescription: d\nrepos: {repos}\n---\n\nBody.\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_skill_with_repos_is_not_a_missing_target() {
+    let (_guard, root) = seeded_hall();
+    write_scoped_skill(&root, "audit", "[api]");
+
+    let problems = doctor(&Ctx::new(root)).unwrap().value.problems;
+
+    assert!(
+        problems.iter().all(|p| p.code != "skill.target_missing"),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn repos_naming_an_unknown_repo_is_a_problem() {
+    let (_guard, root) = seeded_hall();
+    write_scoped_skill(&root, "audit", "[ghost]");
+
+    let problems = doctor(&Ctx::new(root)).unwrap().value.problems;
+
+    assert!(
+        problems.iter().any(|p| p.code == "skill.unknown_repo"),
+        "{problems:?}"
+    );
+}

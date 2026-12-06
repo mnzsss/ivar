@@ -116,6 +116,10 @@ fn reconcile_with_paths(
     warnings.extend(enumerate_warnings);
     let disabled = skill::read_disabled(layout.root())?;
     let skills = enumerate::enabled(skills, &disabled);
+    warnings.extend(enumerate::unknown_repo_warnings(&skills, manifest));
+    // A repo-scoped skill has no target at the hall root; its stale target
+    // becomes an orphan and is removed.
+    let skills = enumerate::hall_wide(skills);
 
     let hall_state = read_state(layout, SkillRoot::Hall);
     let local_state = read_state(layout, SkillRoot::Local);
