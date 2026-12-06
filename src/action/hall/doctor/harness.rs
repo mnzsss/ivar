@@ -317,3 +317,62 @@ pub fn diagnose_mcp_auth(
 
     findings
 }
+
+/// Check the user-owned Codex configuration without changing it.
+pub(super) fn diagnose_codex_trust(manifest: &Manifest, layout: &Layout) -> Vec<Diagnosis> {
+    if !manifest.providers().available().contains(&Provider::Codex) {
+        return Vec::new();
+    }
+    let Some(home) = providers::codex_config_home() else {
+        return vec![codex_trust_warning("Codex home is unknown")];
+    };
+    codex_trust_at(layout.root(), &home.join("config.toml"))
+}
+
+fn codex_trust_warning(reason: &str) -> Diagnosis {
+    Diagnosis {
+        code: "codex.trust_unverified",
+        what: format!("could not verify Codex hall trust: {reason}"),
+        fix: "Check the Codex configuration, then run `ivar doctor` again.".to_owned(),
+    }
+}
+
+fn codex_trust_at(root: &Utf8Path, path: &Utf8Path) -> Vec<Diagnosis> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            return vec![codex_trust_warning(&format!(
+                "cannot read `{path}`: {error}"
+            ))];
+        }
+    };
+    let config = match text.parse::<toml_edit::DocumentMut>() {
+        Ok(config) => config,
+        Err(error) => {
+            return vec![codex_trust_warning(&format!(
+                "invalid TOML in `{path}`: {error}"
+            ))];
+        }
+    };
+    let roots = [Some(root.to_path_buf()), root.canonicalize_utf8().ok()];
+    if roots.into_iter().flatten().any(|root| {
+        config
+            .get("projects")
+            .and_then(|projects| projects.get(root.as_str()))
+            .and_then(|project| project.get("trust_level"))
+            .and_then(toml_edit::Item::as_str)
+            == Some("trusted")
+    }) {
+        return Vec::new();
+    }
+    let key = toml_edit::Value::from(root.as_str()).to_string();
+    vec![Diagnosis {
+        code: "codex.hall_untrusted",
+        what: "Codex does not trust the hall, so its MCP servers and guard and capture hooks do not load".to_owned(),
+        fix: format!("Set `trust_level = \"trusted\"` in `[projects.{key}]` in `{path}` (create the table if needed), then run `ivar doctor` to verify."),
+    }]
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/hall/doctor/harness.rs"]
+mod tests;

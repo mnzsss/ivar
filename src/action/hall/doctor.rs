@@ -62,7 +62,7 @@ use orphans::{OrphanScan, OrphanSite, orphan_diagnosis};
 use repos::diagnose_repos;
 
 /// One diagnosed problem.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct Diagnosis {
     /// A stable code for the problem, e.g. `repo.bare_missing`.
     pub code: &'static str,
@@ -70,6 +70,30 @@ pub struct Diagnosis {
     pub what: String,
     /// The suggested fix.
     pub fix: String,
+}
+
+impl Serialize for Diagnosis {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("Diagnosis", 4)?;
+        state.serialize_field("code", self.code)?;
+        state.serialize_field("what", &self.what)?;
+        state.serialize_field("fix", &self.fix)?;
+        if let Some(severity) = self.severity() {
+            state.serialize_field("severity", severity)?;
+        }
+        state.end()
+    }
+}
+
+impl Diagnosis {
+    fn severity(&self) -> Option<&'static str> {
+        match self.code {
+            "codex.hall_untrusted" => Some("error"),
+            "codex.trust_unverified" => Some("warning"),
+            _ => None,
+        }
+    }
 }
 
 /// What `ivar doctor` found.
@@ -104,7 +128,11 @@ impl WriteHuman for DoctorOutcome {
         }
         writeln!(w, "Problems in {}:", self.root)?;
         for finding in &self.findings {
-            writeln!(w, "  - {} — {}", finding.code, finding.what)?;
+            if let Some(severity) = finding.severity() {
+                writeln!(w, "  - {} ({severity}) — {}", finding.code, finding.what)?;
+            } else {
+                writeln!(w, "  - {} — {}", finding.code, finding.what)?;
+            }
             writeln!(w, "    fix: {}", finding.fix)?;
         }
         if let Some(pid) = self.graph_watch_leader {
@@ -190,6 +218,7 @@ pub fn doctor_with(
     findings.extend(diagnose_mcp_auth(&manifest, &providers::credential_state));
     findings.extend(mcp::mcp_name_diagnoses(&layout, &manifest));
     findings.extend(diagnose_t3_host(&manifest, &layout));
+    findings.extend(harness::diagnose_codex_trust(&manifest, &layout));
     let agent_files = crate::store::agent::list_files(&layout)?;
     let agent_specs: Vec<_> = agent_files
         .iter()
