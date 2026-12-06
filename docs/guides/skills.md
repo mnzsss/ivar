@@ -179,18 +179,40 @@ ivar skill remove rust-review
 
 ## A note on scope
 
-Hall skills apply to **every repo reached in a session**, because they materialise
-at the hall root and harnesses find them by walking up from the view dir. That is
-the right scope for "how this team works" and the wrong scope for "how this one
-repo builds" — repo-specific instructions belong in the repo.
+A hall skill without `repos:` applies to **every repo reached in a session**,
+because it materialises at the hall root and harnesses find it by walking up from
+the view dir. That is the right scope for "how this team works".
+
+For "how this one repo builds", list the repos in the `SKILL.md` frontmatter:
+
+```yaml
+---
+name: api-release
+description: Cut an api release
+repos: [api, web]
+---
+```
+
+A skill with `repos:` (in `.ivar/skills/` or `.ivar/skills-local/`) is not
+materialised at the hall root, and `ivar skill sync` removes a root target that
+already existed. It is projected into the skills dir of a feature session when
+any listed repo is promoted by the feature or by an ancestor, and into every
+discovery session. A repo name that is not in `ivar.json` is a `skill.unknown_repo`
+warning in `ivar skill sync` and a problem in `ivar skill doctor`. To have a
+skill in every session, leave `repos:` out. A repo skill with the same name as
+a scoped hall skill is prefixed `<repo>--<name>`, as for any hall skill.
 
 ## Repo skills in sessions
 
 A repo can ship its own skills in `.omp/skills/`, `.agents/skills/`,
-`.claude/skills/` or `.opencode/skills/`. Every session projects them into its
-own config dir (`<view>/.claude/skills/`, `.omp/skills/`, `.opencode/skills/`),
-linked through the session's repo symlink — so a promoted repo shows its
-feature branch's skills and every other repo its default branch's.
+`.claude/skills/` or `.opencode/skills/`. A feature session projects the skills of
+the repos it works on — those the feature promotes and those an ancestor
+promotes (seen through the parent's worktree) — into its own config dir
+(`<view>/.claude/skills/`, `.omp/skills/`, `.opencode/skills/`), linked through
+the session's repo symlink. The other repos stay linked for reading, but their
+skills are not projected. A discovery session has no repo in focus and projects
+the skills of every repo. Connecting again after promoting a repo projects its
+skills and removes the entries ivar created that no longer apply.
 
 - Repo skills never shadow a hall or user skill. On a name clash the repo skill
   is copied in as `<repo>--<name>`, with its frontmatter `name` rewritten.

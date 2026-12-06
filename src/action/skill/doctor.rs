@@ -80,6 +80,8 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
         super::enumerate::enumerate_both(&layout.hall_skills(), &layout.hall_skills_local())?;
     let disabled = crate::store::skill::read_disabled(layout.root())?;
     let skills = super::enumerate::enabled(skills, &disabled);
+    let unknown_repos = super::enumerate::unknown_repo_warnings(&skills, &manifest);
+    let skills = super::enumerate::hall_wide(skills);
 
     // Read each root's state and merge; the diagnostics below reconcile one
     // view of what is declared against one view of what is recorded.
@@ -91,6 +93,7 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
     let targets = build_doctor_targets(&skills, &layout, &available);
 
     let mut problems = collision_problems(collisions);
+    problems.extend(unknown_repo_problems(unknown_repos));
     let home = crate::providers::user_home().ok();
     problems.extend(repo_skill_problems(&layout, home.as_deref()));
     problems.extend(target_status_problems(&skills, &targets, &available));
@@ -150,6 +153,21 @@ fn collision_problems(collisions: Vec<crate::error::Warning>) -> Vec<Problem> {
         });
     }
     problems
+}
+
+fn unknown_repo_problems(warnings: Vec<crate::error::Warning>) -> Vec<Problem> {
+    warnings
+        .into_iter()
+        .map(|w| Problem {
+            code: w.code,
+            subject: w.subject,
+            what: w.what,
+            fix_action: FixAction::unsafe_(
+                "skill.fix_repos",
+                "Fix the `repos:` field of the skill, or add the repo to ivar.json.",
+            ),
+        })
+        .collect()
 }
 
 fn repo_skill_problems(layout: &Layout, home: Option<&Utf8Path>) -> Vec<Problem> {

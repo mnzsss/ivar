@@ -18,6 +18,7 @@ fn authored_skill_has_no_source() {
             name: "alpha".to_owned(),
             description: None,
             source: None,
+            repos: Vec::new(),
         },
         SkillRoot::Hall,
     );
@@ -38,6 +39,7 @@ fn external_skill_has_an_external_source() {
                 git_ref: "main".to_owned(),
                 categories: Vec::new(),
             }),
+            repos: Vec::new(),
         },
         SkillRoot::Hall,
     );
@@ -53,6 +55,7 @@ fn default_description_is_generated_from_id() {
             name: "gamma".to_owned(),
             description: None,
             source: None,
+            repos: Vec::new(),
         },
         SkillRoot::Hall,
     );
@@ -69,6 +72,7 @@ fn serialize_and_deserialize_authored_skill() {
         source: Source::Authored,
         root: SkillRoot::Hall,
         dir: camino::Utf8PathBuf::from("/skills/roundtrip"),
+        repos: Vec::new(),
     };
 
     let json = serde_json::to_string(&original).unwrap();
@@ -90,6 +94,7 @@ fn serialize_and_deserialize_external_skill() {
         }),
         root: SkillRoot::Hall,
         dir: camino::Utf8PathBuf::from("/skills/ext-rt"),
+        repos: Vec::new(),
     };
 
     let json = serde_json::to_string(&original).unwrap();
@@ -106,6 +111,7 @@ fn render_mode_matches_source_type() {
         source: Source::Authored,
         root: SkillRoot::Hall,
         dir: camino::Utf8PathBuf::from("/a"),
+        repos: Vec::new(),
     };
     assert_eq!(authored.render_mode(), RenderMode::Symlink);
 
@@ -120,6 +126,7 @@ fn render_mode_matches_source_type() {
         }),
         root: SkillRoot::Hall,
         dir: camino::Utf8PathBuf::from("/b"),
+        repos: Vec::new(),
     };
     assert_eq!(external.render_mode(), RenderMode::Copy);
 }

@@ -488,6 +488,7 @@ pub(super) fn install_skill(
                 name: c.id.clone(),
                 description: c.description.clone(),
                 source: None,
+                repos: Vec::new(),
             });
 
         fm.source = Some(ExternalRef {

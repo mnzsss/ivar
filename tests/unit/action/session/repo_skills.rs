@@ -27,6 +27,7 @@ fn skill(repo: &str, name: &str) -> RepoSkill {
         repo: repo.to_owned(),
         name: name.to_owned(),
         source_rel: Utf8PathBuf::from(format!(".claude/skills/{name}")),
+        hall_dir: None,
     }
 }
 
@@ -438,8 +439,15 @@ fn materialise_suppresses_skill_repo_prefixed_while_keeping_other_warnings() {
     )
     .unwrap();
 
-    let warnings =
-        super::materialise(&layout, &manifest, Provider::ClaudeCode, &view_dir, None).unwrap();
+    let warnings = super::materialise(
+        &layout,
+        &manifest,
+        Provider::ClaudeCode,
+        &view_dir,
+        None,
+        None,
+    )
+    .unwrap();
 
     // skill.repo_prefixed for "prefix-me" is suppressed
     assert!(

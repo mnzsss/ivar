@@ -91,6 +91,9 @@ pub struct SkillFrontmatter {
     /// External source, if any. `None` means the skill is authored locally.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<ExternalRef>,
+    /// Repos the skill is scoped to. Empty means hall-wide.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
 }
 
 impl SkillFrontmatter {
@@ -101,6 +104,7 @@ impl SkillFrontmatter {
             name: name.to_owned(),
             description: Some(description.into()),
             source: None,
+            repos: Vec::new(),
         }
     }
 }
@@ -125,6 +129,11 @@ pub struct Skill {
     pub root: SkillRoot,
     /// The absolute path to the directory containing this skill's files.
     pub dir: camino::Utf8PathBuf,
+    /// Repos this skill is scoped to (`repos:` in the frontmatter). Empty for
+    /// a hall-wide skill; a scoped skill is projected into the sessions that
+    /// work on one of these repos instead of the hall root.
+    #[serde(default)]
+    pub repos: Vec<String>,
 }
 
 impl Skill {
@@ -147,6 +156,7 @@ impl Skill {
             .description
             .unwrap_or_else(|| format!("The {} skill", id.as_str()));
 
+        let repos = frontmatter.repos;
         let source = match frontmatter.source {
             Some(ext) => Source::External(ext),
             None => Source::Authored,
@@ -158,7 +168,14 @@ impl Skill {
             source,
             root,
             dir,
+            repos,
         }
+    }
+
+    /// Whether the skill is scoped to repos instead of hall-wide.
+    #[must_use]
+    pub fn is_repo_scoped(&self) -> bool {
+        !self.repos.is_empty()
     }
 
     /// How this skill should be materialised at targets.

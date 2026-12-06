@@ -169,6 +169,7 @@ fn build_skill(g: &GoldenSkill) -> Skill {
         source,
         root: SkillRoot::Hall,
         dir: g.dir.clone(),
+        repos: Vec::new(),
     }
 }
 

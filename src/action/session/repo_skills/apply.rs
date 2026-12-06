@@ -35,6 +35,9 @@ pub(crate) struct Record {
 }
 
 fn link_target(skill: &RepoSkill) -> Utf8PathBuf {
+    if let Some(dir) = &skill.hall_dir {
+        return dir.clone();
+    }
     Utf8PathBuf::from("../..")
         .join(&skill.repo)
         .join(&skill.source_rel)
