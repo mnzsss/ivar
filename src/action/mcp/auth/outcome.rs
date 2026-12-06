@@ -78,6 +78,8 @@ pub enum AuthMethod {
     /// Ivar performed the OAuth authorization-code flow itself, printing
     /// the authorization URL and running a temporary loopback listener.
     InternalOAuthFlow,
+    /// The provider already held a valid token, so no login ran.
+    AlreadyAuthenticated,
 }
 
 /// What `ivar mcp auth` did: one [`ProviderRun`] per provider attempted.
@@ -173,6 +175,11 @@ impl ProviderRun {
                     w,
                     "[{provider}] authenticated `{server}` via Ivar's OAuth flow.",
                 ),
+                AuthMethod::AlreadyAuthenticated => writeln!(
+                    w,
+                    "[{provider}] `{server}` is already authenticated — login skipped \
+                     (use --force to log in again).",
+                ),
             }
         } else {
             writeln!(
@@ -221,6 +228,7 @@ pub(super) fn dropped_grants(
     let mut warnings = Vec::new();
     for run in runs {
         if run.authenticated
+            && run.auth_method != AuthMethod::AlreadyAuthenticated
             && let Some(&state) = after.get(&run.provider)
             && state == crate::domain::mcp::CredentialState::Missing
         {

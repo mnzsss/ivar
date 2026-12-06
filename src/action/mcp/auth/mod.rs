@@ -93,15 +93,28 @@
 //! by [`attempt`] is reliable. `authenticated: true` now means that check
 //! passed, not merely that the child returned.
 //!
-//! # Rejected: skip a provider that is already authenticated
+//! # Skip a provider that already holds a valid token
 //!
-//! Considered and turned down — see the Analysis's "Authenticating every
-//! provider" section. `ivar` can read OpenCode's `tokens`, but Claude Code's
-//! credential store is opaque to it, so the check would exist for one
-//! provider and not the other; and `claude mcp login` was measured
-//! (2026-08-26) to restart its flow regardless of existing credentials, so
-//! the redundant round-trip cannot be avoided for that provider anyway. An
-//! asymmetric skip would buy inconsistency, not savings.
+//! Before a provider's login runs, [`prior_states`] reads its credential
+//! state for the server. Only [`CredentialState::Authenticated`] skips: the
+//! run is recorded as [`AuthMethod::AlreadyAuthenticated`] with
+//! `authenticated: true` and no command, so it is a success — no warning, a
+//! clean [`Report`]. `expired`, `missing` and `unknown` log in as before, and
+//! `--force` logs in without checking. `unknown` logs in so a provider is never
+//! skipped by mistake.
+//!
+//! The state comes from [`providers::credential_state`] (the local store, no
+//! network) for every provider but Codex, whose credential state is always
+//! `unknown` locally; for Codex it comes from one `codex mcp list --json`
+//! ([`providers::live_states`]) per `auth` run, and a probe failure counts as
+//! `unknown`. `claude mcp list` is not used: it connects to every server and
+//! takes seconds. On macOS Claude Code's token is in the Keychain, so its state
+//! stays `unknown` and it logs in.
+//!
+//! This replaces an earlier rejection of the skip, which held because ivar
+//! could not read Claude Code's store and had no Codex probe; both exist now,
+//! and a skipped provider never reaches `claude mcp login`, which restarts its
+//! flow regardless of existing credentials.
 //!
 //! # Rejected: caching whether a server needs pre-registration
 //!
@@ -151,9 +164,13 @@
 //! confusing `client_secret_basic` error.
 
 use crate::action::Ctx;
+use crate::domain::mcp::CredentialState;
 use crate::domain::provider::Provider;
 use crate::error::{Outcome, Report};
 use crate::providers;
+use crate::store::layout::Layout;
+
+use std::collections::BTreeMap;
 
 use super::super::{discover_hall, read_manifest};
 use super::{resolve_provider, resolve_server};
@@ -164,7 +181,7 @@ mod outcome;
 mod preregister;
 mod requirement;
 
-use dispatch::{run_provider, try_run_provider};
+use dispatch::{run_provider, skipped_run, try_run_provider};
 pub use outcome::{AuthMethod, AuthOutcome, Preregistration, ProviderRun};
 use outcome::{all_providers_report, dropped_grants};
 use requirement::record_auth_requirement;
@@ -182,6 +199,8 @@ pub struct AuthInput {
     /// (`R-ALL-SEQUENTIAL`), reporting each one's result even after an
     /// earlier one failed (`R-ALL-PARTIAL`).
     pub all_providers: bool,
+    /// Run every login even for a provider that already holds a valid token.
+    pub force: bool,
 }
 
 pub(super) fn provider_order(available: &[Provider]) -> Vec<Provider> {
@@ -203,6 +222,71 @@ pub(super) fn provider_order(available: &[Provider]) -> Vec<Provider> {
 /// See the module doc comment for the steps, the sequential/partial-failure
 /// contract of `--all-providers`, and what each failure mode means.
 pub fn auth(ctx: &Ctx, input: &AuthInput) -> Outcome<AuthOutcome> {
+    auth_with(ctx, input, prior_states)
+}
+
+/// The credential state of each of `providers` for a server, read before any
+/// login. Codex has no local source, so it gets a live probe, run once however
+/// many providers are asked about; a failed probe or a missing entry is
+/// `unknown`.
+fn prior_states(
+    layout: &Layout,
+    providers: &[Provider],
+    materialised_name: &str,
+    server_url: &str,
+) -> BTreeMap<Provider, CredentialState> {
+    let codex_live = providers
+        .contains(&Provider::Codex)
+        .then(|| providers::live_states(Provider::Codex, layout.root()));
+    providers
+        .iter()
+        .map(|&provider| {
+            let state = if provider == Provider::Codex {
+                match &codex_live {
+                    Some(Some(Ok(map))) => map
+                        .get(materialised_name)
+                        .copied()
+                        .unwrap_or(CredentialState::Unknown),
+                    _ => CredentialState::Unknown,
+                }
+            } else {
+                // OMP is read through its per-hall credential id, the same one
+                // `.omp/mcp.json` declares, so a skip matches the rendered config.
+                providers::credential_state(provider, materialised_name, server_url)
+            };
+            (provider, state)
+        })
+        .collect()
+}
+
+/// The states that decide skipping: none under `--force`, which skips nothing.
+fn skip_states(
+    input: &AuthInput,
+    probe: impl Fn(&Layout, &[Provider], &str, &str) -> BTreeMap<Provider, CredentialState>,
+    layout: &Layout,
+    providers: &[Provider],
+    materialised_name: &str,
+    server_url: &str,
+) -> BTreeMap<Provider, CredentialState> {
+    if input.force {
+        BTreeMap::new()
+    } else {
+        probe(layout, providers, materialised_name, server_url)
+    }
+}
+
+/// Whether `provider` already holds a valid token, so its login can be skipped.
+fn can_skip(states: &BTreeMap<Provider, CredentialState>, provider: Provider) -> bool {
+    states.get(&provider) == Some(&CredentialState::Authenticated)
+}
+
+/// [`auth`] with the pre-login credential probe injected, so tests run no
+/// process. Not called at all under `--force`.
+fn auth_with(
+    ctx: &Ctx,
+    input: &AuthInput,
+    probe: impl Fn(&Layout, &[Provider], &str, &str) -> BTreeMap<Provider, CredentialState>,
+) -> Outcome<AuthOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
 
@@ -216,9 +300,23 @@ pub fn auth(ctx: &Ctx, input: &AuthInput) -> Outcome<AuthOutcome> {
         let owners: Vec<Provider> = manifest.providers().config_owners().collect();
         let ordered = provider_order(&owners);
         let server_url = server.url.as_deref().unwrap_or_default();
+        let states = skip_states(
+            input,
+            &probe,
+            &layout,
+            &ordered,
+            &materialised_name,
+            server_url,
+        );
         let runs: Vec<ProviderRun> = ordered
             .iter()
-            .map(|&provider| run_provider(&layout, &manifest, server, &materialised_name, provider))
+            .map(|&provider| {
+                if can_skip(&states, provider) {
+                    skipped_run(provider)
+                } else {
+                    run_provider(&layout, &manifest, server, &materialised_name, provider)
+                }
+            })
             .collect();
         let ran = runs.len();
 
@@ -260,7 +358,19 @@ pub fn auth(ctx: &Ctx, input: &AuthInput) -> Outcome<AuthOutcome> {
     }
 
     let provider = resolve_provider(&manifest, input.provider.as_deref())?;
-    let run = try_run_provider(&layout, &manifest, server, &materialised_name, provider)?;
+    let states = skip_states(
+        input,
+        &probe,
+        &layout,
+        &[provider],
+        &materialised_name,
+        server.url.as_deref().unwrap_or_default(),
+    );
+    let run = if can_skip(&states, provider) {
+        skipped_run(provider)
+    } else {
+        try_run_provider(&layout, &manifest, server, &materialised_name, provider)?
+    };
     let runs = vec![run];
     let recorded = record_auth_requirement(
         &layout,
