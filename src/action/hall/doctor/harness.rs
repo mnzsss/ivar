@@ -340,7 +340,6 @@ fn codex_trust_warning(reason: &str) -> Diagnosis {
 fn codex_trust_at(root: &Utf8Path, path: &Utf8Path) -> Vec<Diagnosis> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => {
             return vec![codex_trust_warning(&format!(
                 "cannot read `{path}`: {error}"
@@ -366,7 +365,7 @@ fn codex_trust_at(root: &Utf8Path, path: &Utf8Path) -> Vec<Diagnosis> {
     }) {
         return Vec::new();
     }
-    let key = serde_json::to_string(root.as_str()).expect("string serialization cannot fail");
+    let key = toml_edit::Value::from(root.as_str()).to_string();
     vec![Diagnosis {
         code: "codex.hall_untrusted",
         what: "Codex does not trust the hall, so its MCP servers and guard and capture hooks do not load".to_owned(),
@@ -375,33 +374,5 @@ fn codex_trust_at(root: &Utf8Path, path: &Utf8Path) -> Vec<Diagnosis> {
 }
 
 #[cfg(test)]
-mod codex_trust_tests {
-    use super::*;
-
-    #[test]
-    fn checks_trust_in_user_config() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = Utf8Path::from_path(temp.path()).unwrap();
-        let config = root.join("config.toml");
-        let missing = codex_trust_at(root, &config);
-        assert_eq!(missing[0].code, "codex.hall_untrusted");
-        assert_eq!(missing[0].severity(), Some("error"));
-        std::fs::write(&config, "").unwrap();
-        let absent = codex_trust_at(root, &config);
-        assert_eq!(absent[0].code, "codex.hall_untrusted");
-        assert_eq!(absent[0].severity(), Some("error"));
-        assert!(absent[0].fix.contains(root.as_str()));
-        let entry = format!(
-            "[projects.{}]\ntrust_level = ",
-            serde_json::to_string(root.as_str()).unwrap()
-        );
-        std::fs::write(&config, format!("{entry}\"untrusted\"\n")).unwrap();
-        let untrusted = codex_trust_at(root, &config);
-        assert_eq!(untrusted[0].code, "codex.hall_untrusted");
-        assert!(untrusted[0].fix.contains("Set `trust_level"));
-        assert!(untrusted[0].fix.contains("create the table if needed"));
-        assert_eq!(codex_trust_at(root, root)[0].code, "codex.trust_unverified");
-        std::fs::write(&config, format!("{entry}\"trusted\"\n")).unwrap();
-        assert!(codex_trust_at(root, &config).is_empty());
-    }
-}
+#[path = "../../../../tests/unit/action/hall/doctor/harness.rs"]
+mod tests;
