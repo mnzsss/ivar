@@ -44,6 +44,7 @@
 //!     skills-local/                    personal skills (gitignored)
 //!     scripts/                         hall scripts the team shares — COMMITTED
 //!     scripts-local/                   personal hall scripts (gitignored)
+//!     memory-local/preference/         personal preference pages (gitignored)
 //!   docs/                              flat topic documentation (product/, updates/,
 //!                                      repo-relations/) — COMMITTED
 //!   .claude/  .opencode/               harness-dictated. These are the TARGET of the

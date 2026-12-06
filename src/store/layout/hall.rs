@@ -196,6 +196,13 @@ impl Layout {
         base.join(kind.as_str())
     }
 
+    /// `<hall>/.ivar/memory-local/` — personal memory pages, one directory per
+    /// kind (only `preference`). Ignored by the hall's `.ivar/*`, never committed.
+    #[must_use]
+    pub fn memory_local_dir(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("memory-local")
+    }
+
     #[must_use]
     pub fn update_pages_dir(&self) -> Utf8PathBuf {
         self.page_dir(crate::domain::memory_page::PageKind::Update)

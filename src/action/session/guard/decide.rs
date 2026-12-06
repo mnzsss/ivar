@@ -148,7 +148,7 @@ pub(super) fn denial_guidance(
     };
 
     if target.is_some_and(is_auto_memory) || original.is_some_and(is_auto_memory) {
-        return "auto-memory writes outside the hall are not permitted; durable notes belong in hall docs or .ivar/skills".to_owned();
+        return "auto-memory writes outside the hall are not permitted; to save how the user wants agents to work, call memory_write_page with kind: \"preference\"".to_owned();
     }
 
     let scratch_suffix = match set {

@@ -7,7 +7,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::db::MemoryDb;
 use crate::domain::memory_page::links::{Link, LinkKind, LinkTarget};
-use crate::domain::memory_page::{DURABLE_ROOT, EPHEMERAL_ROOT, Page, PageKind, Tier};
+use crate::domain::memory_page::{
+    DURABLE_ROOT, EPHEMERAL_ROOT, PERSONAL_ROOT, Page, PageKind, Tier,
+};
 
 const BM25: &str = "bm25(pages_fts, 10.0, 5.0, 1.0)";
 const SNIPPET: &str = "snippet(pages_fts, 2, '', '', '...', 24)";
@@ -188,20 +190,23 @@ fn resolve_target(paths: &[String], target_text: &str) -> Option<String> {
         Some((kind, slug)) => (Some(kind), slug),
         None => (None, target_text),
     };
-    let directory = kind.map(|kind| {
-        let root = match PageKind::parse(kind) {
-            Some(kind) if !kind.is_durable() => EPHEMERAL_ROOT,
-            _ => DURABLE_ROOT,
+    let directories: Option<Vec<String>> = kind.map(|kind| {
+        let roots: &[&str] = match PageKind::parse(kind) {
+            Some(kind) if !kind.is_durable() => &[EPHEMERAL_ROOT],
+            Some(PageKind::Preference) => &[DURABLE_ROOT, PERSONAL_ROOT],
+            _ => &[DURABLE_ROOT],
         };
-        format!("{root}{kind}/")
+        roots.iter().map(|root| format!("{root}{kind}/")).collect()
     });
     paths
         .iter()
         .find(|path| {
             names_slug(path, slug)
-                && directory
-                    .as_deref()
-                    .is_none_or(|directory| path.starts_with(directory))
+                && directories.as_ref().is_none_or(|directories| {
+                    directories
+                        .iter()
+                        .any(|directory| path.starts_with(directory.as_str()))
+                })
         })
         .cloned()
 }

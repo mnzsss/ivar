@@ -8,8 +8,14 @@ them is described in [databases](on-disk-format-databases.md#pages-and-search-sc
 
 | Root | Holds | Committed |
 | --- | --- | --- |
-| `docs/memory/<kind>/` | durable kinds: `product`, `update`, `decision`, `gotcha`, `procedure`, `concept` | yes |
+| `docs/memory/<kind>/` | durable kinds: `product`, `update`, `decision`, `gotcha`, `procedure`, `concept`, `preference` | yes |
+| `.ivar/memory-local/preference/` | personal `preference` pages | no, `.ivar/*` is ignored |
 | `.ivar/memory/<kind>/` | the ephemeral kind: `session`, as `.ivar/memory/session/<id>.md` | no, `.ivar/*` is ignored |
+
+A `preference` records how the user wants agents to work. It lives in `docs/memory/preference/`
+(shared) or `.ivar/memory-local/preference/` (personal, never committed, like
+`.ivar/skills-local/`); no other kind may use the personal root. Indexing, lint, reindex and
+review read both, and the personal root is not a session page root.
 
 A page's identity is its path relative to the hall. `ivar` does not create these
 directories; the first page written does. A kind directory of the wrong root (for
@@ -24,6 +30,7 @@ The tier follows the kind and is not written in the file.
 | `product` | semantic | yes |
 | `decision` | semantic | no |
 | `concept` | semantic | no |
+| `preference` | semantic | no |
 | `gotcha` | procedural | no |
 | `procedure` | procedural | no |
 | `update` | episodic | yes |

@@ -7,10 +7,11 @@ use super::page_similarity::{overlap, words};
 use super::page_slug::{kebab, validate_slug};
 use super::{MemoryCaller, SIMILAR_TITLE_THRESHOLD, confine, to_text};
 use crate::action::memory::events::{MemoryEventScope, report_memory_event};
+use crate::action::memory::hall_sync::sync_hall_detached;
 use crate::action::memory::page_file::{SESSION_PAGES_DIR, publish, render_meta};
 use crate::action::memory::reindex;
 use crate::action::memory::review::owns_page_locked;
-use crate::domain::memory_page::{PageIssue, PageKind, PageMeta};
+use crate::domain::memory_page::{DURABLE_ROOT, PERSONAL_ROOT, PageIssue, PageKind, PageMeta};
 use crate::domain::observation::SourceEvent;
 use crate::infra::{frontmatter, fs, hash};
 use crate::store::layout::Layout;
@@ -42,7 +43,12 @@ pub(super) fn write(
     if replace && kind == PageKind::Update && caller.feature.is_none() {
         return Err(refuse_update("replaced"));
     }
-    let dir = layout.page_dir(kind);
+    let personal = personal_visibility(args, kind)?;
+    let (root, dir) = if personal {
+        (PERSONAL_ROOT, layout.memory_local_dir().join(kind.as_str()))
+    } else {
+        (DURABLE_ROOT, layout.page_dir(kind))
+    };
     confine::refuse_symlinks(layout.root(), &dir)?;
 
     let lock = fs::lock_exclusive(&layout.memory_lock()).map_err(|error| error.to_string())?;
@@ -53,9 +59,15 @@ pub(super) fn write(
     } else {
         format!("{:03}-{slug}.md", next_page_number(&file_names(&dir)))
     };
-    let rel = format!("docs/memory/{}/{file}", kind.as_str());
+    let rel = format!("{root}{}/{file}", kind.as_str());
     let target = confine::resolve_durable(layout, &rel)?;
-    let similar = similar_titles(&dir, target.kind, title, replace.then_some(rel.as_str()));
+    let similar = similar_titles(
+        &dir,
+        root,
+        target.kind,
+        title,
+        replace.then_some(rel.as_str()),
+    );
     let content = render(title, args, &body_arg(args));
     parse_page(&rel, &content).map_err(|issues| {
         let messages: Vec<&str> = issues.iter().map(|issue| issue.message.as_str()).collect();
@@ -64,6 +76,7 @@ pub(super) fn write(
     publish(&target.path, &rel, &content, replace)?;
     drop(lock);
     page_written(layout, caller, &rel, kind, "written", &hash::text(&content));
+    sync_unattended(layout, caller, personal);
 
     let indexed = reindex::refresh(layout).is_ok();
     to_text(&json!({
@@ -133,6 +146,7 @@ pub(super) fn patch(
         "patched",
         &hash::text(&content),
     );
+    sync_unattended(layout, caller, target.personal);
 
     let indexed = reindex::refresh(layout).is_ok();
     to_text(&json!({ "path": rel, "hash": hash::text(&content), "indexed": indexed }))
@@ -192,6 +206,7 @@ pub(super) fn delete(
         .map_err(|error| format!("could not delete `{rel}`: {error}"))?;
     drop(lock);
     page_written(layout, caller, rel, target.kind, "deleted", "");
+    sync_unattended(layout, caller, target.personal);
     let indexed = reindex::refresh(layout).is_ok();
     to_text(&json!({ "path": rel, "indexed": indexed }))
 }
@@ -210,6 +225,31 @@ fn page_written(
         SourceEvent::MemoryPageWritten,
         &json!({"path": rel, "kind": kind.as_str(), "action": action, "sha256": sha256}),
     );
+}
+
+/// Whether `memory_write_page` files the page in `.ivar/memory-local/`:
+/// `visibility` is `personal` or `shared`, and only a `preference` may be
+/// personal (the default). Every other kind is shared.
+fn personal_visibility(args: &Value, kind: PageKind) -> Result<bool, String> {
+    let personal = match args.get("visibility") {
+        None | Some(Value::Null) => kind == PageKind::Preference,
+        Some(Value::String(value)) if value == "personal" => true,
+        Some(Value::String(value)) if value == "shared" => false,
+        Some(_) => return Err("`visibility` must be `personal` or `shared`".to_owned()),
+    };
+    if personal && kind != PageKind::Preference {
+        return Err("only a `preference` page can be personal; omit `visibility`".to_owned());
+    }
+    Ok(personal)
+}
+
+/// A shared page changed by a caller with no `ivar` session has no session end
+/// to commit it: start `ivar hall sync` in the background. A personal page is
+/// never committed, and a session's own end syncs its pages.
+fn sync_unattended(layout: &Layout, caller: &MemoryCaller, personal: bool) {
+    if !personal && caller.session.is_none() {
+        sync_hall_detached(layout);
+    }
 }
 
 fn refuse_update(action: &str) -> String {
@@ -265,7 +305,13 @@ pub(super) fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String>
         .ok_or_else(|| format!("`{key}` is required"))
 }
 
-fn similar_titles(dir: &Utf8Path, kind: PageKind, title: &str, skip: Option<&str>) -> Vec<Value> {
+fn similar_titles(
+    dir: &Utf8Path,
+    root: &str,
+    kind: PageKind,
+    title: &str,
+    skip: Option<&str>,
+) -> Vec<Value> {
     let wanted = words(title);
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -278,7 +324,7 @@ fn similar_titles(dir: &Utf8Path, kind: PageKind, title: &str, skip: Option<&str
             if !name.ends_with(".md") {
                 return None;
             }
-            let rel = format!("docs/memory/{}/{name}", kind.as_str());
+            let rel = format!("{root}{}/{name}", kind.as_str());
             if skip == Some(rel.as_str()) {
                 return None;
             }

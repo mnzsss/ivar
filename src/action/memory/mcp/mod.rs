@@ -411,3 +411,7 @@ mod page_confine_tests;
 #[cfg(test)]
 #[path = "../../../../tests/unit/action/memory/mcp_page_tools.rs"]
 mod page_tool_tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/memory/mcp_preferences.rs"]
+mod preference_tests;

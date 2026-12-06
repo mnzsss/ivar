@@ -165,3 +165,66 @@ fn handoffs_addressed_elsewhere_are_hidden_and_messages_are_counted() {
     assert!(out.contains("2 pending messages"), "{out}");
     assert!(out.contains("memory_message_pop"), "{out}");
 }
+
+fn preference(layout: &Layout, rel: &str, title: &str, body: &str) {
+    let path = layout.root().join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, format!("---\ntitle: {title}\n---\n{body}\n")).unwrap();
+}
+
+#[test]
+fn preferences_are_listed_with_a_header_and_cut_with_a_count() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    preference(
+        &layout,
+        "docs/memory/preference/shared-one.md",
+        "Shared one",
+        "# Shared one\n\nAlways answer in Portuguese.",
+    );
+    for n in 0..BRIEF_MAX_PREFERENCES {
+        preference(
+            &layout,
+            &format!(".ivar/memory-local/preference/mine-{n:02}.md"),
+            &format!("Mine {n:02}"),
+            &format!("Line {n}\nsecond line"),
+        );
+    }
+
+    let out = render(&layout, &viewer("claude-code"), NOW).unwrap();
+
+    assert!(out.contains(PREFERENCES_HEADER), "{out}");
+    assert!(out.contains("Mine 00 (personal): Line 0\n"), "{out}");
+    assert!(!out.contains("second line"), "{out}");
+    let lines = out.lines().filter(|l| l.contains(" (personal): ")).count();
+    assert_eq!(lines, BRIEF_MAX_PREFERENCES, "{out}");
+    assert!(
+        !out.contains("Shared one"),
+        "personal pages come first: {out}"
+    );
+    assert!(
+        out.contains("+1: memory_query with kind [\"preference\"]"),
+        "{out}"
+    );
+}
+
+#[test]
+fn shared_preferences_show_and_no_preferences_show_nothing() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    assert_eq!(preferences_section(&layout), "");
+
+    preference(
+        &layout,
+        "docs/memory/preference/shared-one.md",
+        "Shared one",
+        "# Shared one\n\nAlways answer in Portuguese.",
+    );
+
+    let out = preferences_section(&layout);
+    assert!(
+        out.contains("Shared one (shared): Always answer in Portuguese."),
+        "{out}"
+    );
+    assert!(!out.contains('+'), "{out}");
+}

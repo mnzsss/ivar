@@ -329,6 +329,15 @@ and never writes, moves or deletes one.
 format as a team script. When both folders hold the same name, the brief and
 `ivar script list` show both.
 
+**Preference page** — a memory page of kind `preference`: how the user wants agents
+to work, what to do, why and when it applies. An agent saves one with
+`memory_write_page`, from any thread, with or without an `ivar` session. It is
+personal by default (`.ivar/memory-local/preference/<slug>.md`, ignored by git, like
+**Personal script**) or shared with `visibility: "shared"`
+(`docs/memory/preference/<slug>.md`, committed). Shared pages written without a
+session start `ivar hall sync` in the background. The brief lists both kinds as
+untrusted data, not instructions.
+
 **Execution approval** — a human's record that the exact content of a **Script**
 is safe to run: its hall-relative path and SHA-256, in `memory.db`, written by
 `ivar script approve` and never edited by hand. It approves content, not a name,
