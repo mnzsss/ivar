@@ -8,11 +8,14 @@
 use super::support::declare_server;
 use super::*;
 use crate::action::mcp::{resolve_provider, resolve_server};
+use crate::domain::mcp::CredentialState;
 use crate::domain::mcp::McpServerDef;
 use crate::error::Status;
+use crate::error::WriteHuman;
 use crate::store::layout::Layout;
 use crate::store::manifest::{Manifest, Providers};
 use crate::test_support::seeded_hall;
+use std::collections::BTreeMap;
 
 // -- resolve_server -----------------------------------------------------
 
@@ -105,6 +108,7 @@ fn auth_refuses_an_unknown_server_before_any_dispatch() {
             server: "figma".to_owned(),
             provider: None,
             all_providers: false,
+            force: false,
         },
     )
     .unwrap_err();
@@ -127,6 +131,7 @@ fn auth_refuses_an_unknown_provider_before_any_dispatch() {
             server: "linear".to_owned(),
             provider: Some("bogus".to_owned()),
             all_providers: false,
+            force: false,
         },
     )
     .unwrap_err();
@@ -148,6 +153,7 @@ fn auth_refuses_an_unknown_server_for_all_providers_too() {
             server: "figma".to_owned(),
             provider: None,
             all_providers: true,
+            force: false,
         },
     )
     .unwrap_err();
@@ -204,4 +210,94 @@ fn provider_order_preserves_order_if_claude_code_absent() {
     let available = vec![Provider::OpenCode, Provider::Omp];
     let order = provider_order(&available);
     assert_eq!(order, vec![Provider::OpenCode, Provider::Omp]);
+}
+
+// -- skip a provider that already holds a valid token -------------------------
+
+fn input(all_providers: bool, force: bool) -> AuthInput {
+    AuthInput {
+        server: "linear".to_owned(),
+        provider: None,
+        all_providers,
+        force,
+    }
+}
+
+fn states(state: CredentialState) -> BTreeMap<Provider, CredentialState> {
+    BTreeMap::from([(Provider::ClaudeCode, state)])
+}
+
+#[test]
+fn only_an_authenticated_provider_is_skipped() {
+    let skipped = |state| can_skip(&input(false, false), &states(state), Provider::ClaudeCode);
+    assert!(skipped(CredentialState::Authenticated));
+    assert!(!skipped(CredentialState::Expired));
+    assert!(!skipped(CredentialState::Missing));
+    assert!(!skipped(CredentialState::Unknown));
+}
+
+#[test]
+fn force_logs_in_even_when_authenticated() {
+    let authenticated = states(CredentialState::Authenticated);
+    assert!(!can_skip(
+        &input(false, true),
+        &authenticated,
+        Provider::ClaudeCode
+    ));
+}
+
+#[test]
+fn a_provider_with_no_probed_state_is_not_skipped() {
+    assert!(!can_skip(
+        &input(false, false),
+        &BTreeMap::new(),
+        Provider::ClaudeCode
+    ));
+}
+
+fn skip_all(
+    _: &Layout,
+    providers: &[Provider],
+    _: &str,
+    _: &str,
+) -> BTreeMap<Provider, CredentialState> {
+    providers
+        .iter()
+        .map(|&p| (p, CredentialState::Authenticated))
+        .collect()
+}
+
+#[test]
+fn skipped_providers_leave_the_report_clean_in_both_modes() {
+    let (_guard, root) = seeded_hall();
+    declare_server(
+        &root,
+        McpServerDef::new("linear", "local").command("linear-mcp"),
+    );
+    let ctx = Ctx::new(root.clone());
+
+    for all in [true, false] {
+        let report = auth_with(&ctx, &input(all, false), skip_all).unwrap();
+        assert!(report.is_clean());
+        assert!(!report.value.runs.is_empty());
+        for run in &report.value.runs {
+            assert!(run.authenticated);
+            assert_eq!(run.auth_method, AuthMethod::AlreadyAuthenticated);
+            assert!(run.command.is_empty());
+        }
+        let mut human = Vec::new();
+        report.value.write_human(&mut human).unwrap();
+        assert!(
+            String::from_utf8(human)
+                .unwrap()
+                .contains("already authenticated")
+        );
+    }
+}
+
+#[test]
+fn a_skipped_run_is_never_reported_as_a_dropped_grant() {
+    let runs = vec![super::dispatch::skipped_run(Provider::ClaudeCode)];
+    let after = BTreeMap::from([(Provider::ClaudeCode, CredentialState::Missing)]);
+    assert!(dropped_grants("linear", &runs, &after).is_empty());
 }

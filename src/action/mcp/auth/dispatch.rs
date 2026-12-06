@@ -247,6 +247,19 @@ pub(super) fn run_provider(
     }
 }
 
+/// A provider whose credential was already valid: no login ran, so there is
+/// no command, and the leg counts as a success.
+pub(super) fn skipped_run(provider: Provider) -> ProviderRun {
+    ProviderRun {
+        provider,
+        preregistration: Preregistration::NotNeeded,
+        command: String::new(),
+        auth_method: AuthMethod::AlreadyAuthenticated,
+        authenticated: true,
+        error: None,
+    }
+}
+
 /// The harness's own login command for `materialised_name` - the whole of
 /// step 3. The materialised name, not the canonical one: it is what the
 /// provider's own config keys this server by, so it is what the login

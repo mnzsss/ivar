@@ -50,6 +50,8 @@ pub enum McpCommand {
     /// `oauth` or `auth` is not rewritten. With `--all-providers`, every
     /// provider is attempted even after an earlier one fails, and the command
     /// reports which succeeded and which failed rather than stopping at the first problem.
+    /// A provider that already holds a valid token for the server is skipped
+    /// and reported as already authenticated, unless `--force` is given.
     Auth(McpAuthArgs),
     /// Report credential status across declared MCP servers and available providers.
     Status(McpStatusArgs),
@@ -154,6 +156,11 @@ pub struct McpAuthArgs {
     /// them does. Conflicts with `--provider`.
     #[arg(long)]
     pub all_providers: bool,
+    /// Run the login even for a provider that already holds a valid token.
+    /// Without it, a provider whose credential for the server is already
+    /// authenticated is skipped and reported as such.
+    #[arg(long)]
+    pub force: bool,
 }
 
 impl From<McpAuthArgs> for mcp_auth::AuthInput {
@@ -162,11 +169,13 @@ impl From<McpAuthArgs> for mcp_auth::AuthInput {
             server,
             provider,
             all_providers,
+            force,
         } = args;
         Self {
             server,
             provider,
             all_providers,
+            force,
         }
     }
 }
