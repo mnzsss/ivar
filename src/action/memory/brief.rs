@@ -12,7 +12,7 @@ use crate::domain::coordination::{Handoff, Viewer};
 use crate::domain::feature::Feature;
 use crate::domain::memory_page::{Page, PageKind};
 use crate::domain::script::Script;
-use crate::domain::session::rfc3339_now;
+use crate::domain::session::{epoch_secs_from_rfc3339, rfc3339_now};
 use crate::store::layout::Layout;
 use crate::store::memory::approvals;
 use crate::store::memory::coordination::{open_handoffs, pending_messages};
@@ -202,18 +202,22 @@ fn format_brief(handoffs: &[Handoff], messages: usize, now: i64) -> String {
 /// from their files, so the brief needs no index; the text is agent-written
 /// and each line is flattened.
 fn preferences_section(layout: &Layout) -> String {
-    let now = rfc3339_now();
+    let now = epoch_secs_from_rfc3339(&rfc3339_now());
     let mut pages = preference_pages(layout, &layout.memory_local_dir(), ".ivar/memory-local");
     pages.extend(preference_pages(
         layout,
         &layout.docs_memory_dir(),
         "docs/memory",
     ));
+    // Same rule as `consolidate::is_expired`: expired at or after `expires_at`;
+    // an unparseable value is not an expiry.
     pages.retain(|page| {
-        page.meta
+        let at = page
+            .meta
             .expires_at
             .as_deref()
-            .is_none_or(|at| at >= now.as_str())
+            .and_then(epoch_secs_from_rfc3339);
+        !matches!((at, now), (Some(at), Some(now)) if at <= now)
     });
     if pages.is_empty() {
         return String::new();

@@ -116,8 +116,9 @@ Both observation tools drain the capture spool before they read. A failed drain 
 The server runs outside the session write guard, so the tools confine themselves.
 `memory_write_page`, `memory_patch_page` and `memory_delete_page`:
 
-- accept only `docs/memory/<durable kind>/<slug>.md` or `.ivar/memory-local/preference/<slug>.md`, and refuse `session`, `.ivar/memory/`
-  and any other path, except that `memory_patch_page` also accepts
+- accept only `docs/memory/<durable kind>/<slug>.md` or
+  `.ivar/memory-local/preference/<slug>.md`, and refuse `session`, `.ivar/memory/` and
+  any other path, except that `memory_patch_page` also accepts
   `.ivar/memory/session/<id>.md`;
 - refuse an absolute path, `..`, a backslash, a hidden file name and any component that is a
   symlink;

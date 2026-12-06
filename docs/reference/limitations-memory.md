@@ -151,8 +151,9 @@ The tools are in [MCP tools](mcp-tools.md).
   The sync a shared page starts without a session is best-effort and silent when it
   cannot run.
 - The MCP server runs outside the session write guard. The write tools confine themselves
-  to `docs/memory/<durable kind>/` and `.ivar/memory-local/preference/`, plus `.ivar/memory/session/` for `memory_patch_page`,
-  and no hook checks the files a call touches.
+  to `docs/memory/<durable kind>/` and `.ivar/memory-local/preference/`, plus
+  `.ivar/memory/session/` for `memory_patch_page`, and no hook checks the files a call
+  touches.
 - Claude Code approves the server, not single tools. Approving `<hall>-ivar` approves
   `memory_write_page`, `memory_patch_page` and `memory_delete_page` with the read tools.
 - Title similarity is a word overlap of 0.8 or more within one kind. A reworded title can
