@@ -197,6 +197,24 @@ fn status_report_generates_warnings_for_attention_states() {
 }
 
 #[test]
+fn status_report_unknown_suggests_live_not_auth() {
+    let rows = vec![StatusRow {
+        server: "linear".to_owned(),
+        materialised_name: "acme-linear".to_owned(),
+        provider: Provider::Codex,
+        state: CredentialState::Unknown,
+        source: StateSource::Local,
+    }];
+    let report = status_report(rows);
+    let [warning] = report.warnings.as_slice() else {
+        panic!("expected 1 warning, got {:?}", report.warnings);
+    };
+    assert_eq!(warning.code, "mcp.auth_needs_attention");
+    assert!(warning.what.as_str().contains("--live"));
+    assert!(!warning.what.as_str().contains("ivar mcp auth"));
+}
+
+#[test]
 fn no_token_or_secret_appears_in_serialized_or_debug_output() {
     let row = StatusRow {
         server: "figma".to_owned(),

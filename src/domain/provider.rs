@@ -165,6 +165,12 @@ impl Provider {
         }
     }
 
+    /// Whether the harness has a command `ivar mcp status --live` can query.
+    #[must_use]
+    pub const fn has_live_status(&self) -> bool {
+        !matches!(self, Self::Omp)
+    }
+
     /// The stable wire string: as it appears in `ivar.json` and in
     /// `--provider`. Kebab-case, never reworded.
     pub const fn id(&self) -> &'static str {

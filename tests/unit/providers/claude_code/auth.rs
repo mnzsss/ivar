@@ -13,8 +13,47 @@ fn absent_credentials_file_returns_unknown() {
         "acme-linear",
         "https://mcp.linear.app/mcp",
         1_700_000_000_000,
+        &|| None,
     );
     assert_eq!(state, CredentialState::Unknown);
+}
+
+#[test]
+fn absent_file_with_keychain_reader_uses_reader() {
+    let (_dir, root) = utf8_temp_dir();
+    let json = serde_json::json!({"mcpOAuth": {"acme-linear|h": {
+        "serverUrl": "https://mcp.linear.app/mcp",
+        "accessToken": "t",
+        "expiresAt": null
+    }}})
+    .to_string();
+    let state = credential_state_under(
+        &root,
+        "acme-linear",
+        "https://mcp.linear.app/mcp",
+        1_700_000_000_000,
+        &|| Some(json.clone()),
+    );
+    assert_eq!(state, CredentialState::Authenticated);
+}
+
+#[test]
+fn present_file_takes_precedence_over_reader() {
+    let (_dir, root) = utf8_temp_dir();
+    crate::infra::fs::write_text(&root.join(".credentials.json"), "{}").unwrap();
+    let called = std::cell::Cell::new(false);
+    let state = credential_state_under(
+        &root,
+        "acme-linear",
+        "https://mcp.linear.app/mcp",
+        1_700_000_000_000,
+        &|| {
+            called.set(true);
+            None
+        },
+    );
+    assert_eq!(state, CredentialState::Missing);
+    assert!(!called.get());
 }
 
 #[test]
@@ -27,6 +66,7 @@ fn unparseable_credentials_file_returns_unknown() {
         "acme-linear",
         "https://mcp.linear.app/mcp",
         1_700_000_000_000,
+        &|| None,
     );
     assert_eq!(state, CredentialState::Unknown);
 }
@@ -47,6 +87,7 @@ fn missing_entry_returns_missing() {
         "acme-linear",
         "https://mcp.linear.app/mcp",
         1_700_000_000_000,
+        &|| None,
     );
     assert_eq!(state, CredentialState::Missing);
 }
@@ -75,6 +116,7 @@ fn empty_access_token_returns_missing() {
         "acme-linear",
         "https://mcp.linear.app/mcp",
         1_700_000_000_000,
+        &|| None,
     );
     assert_eq!(state, CredentialState::Missing);
 }
@@ -102,6 +144,7 @@ fn valid_unexpired_entry_returns_authenticated() {
         "acme-linear",
         "https://mcp.linear.app/mcp",
         1_700_000_000_000,
+        &|| None,
     );
     assert_eq!(state, CredentialState::Authenticated);
 }
@@ -129,6 +172,7 @@ fn null_expires_at_never_expires_and_returns_authenticated() {
         "acme-linear",
         "https://mcp.linear.app/mcp",
         1_700_000_000_000,
+        &|| None,
     );
     assert_eq!(state, CredentialState::Authenticated);
 }
@@ -157,6 +201,7 @@ fn expired_entry_with_refresh_token_returns_expired() {
         "acme-linear",
         "https://mcp.linear.app/mcp",
         1_700_000_000_000,
+        &|| None,
     );
     assert_eq!(state, CredentialState::Expired);
 }
@@ -185,6 +230,7 @@ fn expired_entry_without_refresh_token_returns_missing() {
         "acme-linear",
         "https://mcp.linear.app/mcp",
         1_700_000_000_000,
+        &|| None,
     );
     assert_eq!(state, CredentialState::Missing);
 }
@@ -219,6 +265,7 @@ fn best_matching_entry_is_selected_when_multiple_hashes_present() {
         "acme-linear",
         "https://mcp.linear.app/mcp",
         1_700_000_000_000,
+        &|| None,
     );
     assert_eq!(state, CredentialState::Authenticated);
 }

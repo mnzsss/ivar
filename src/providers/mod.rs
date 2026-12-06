@@ -367,6 +367,16 @@ pub fn install_credentials(
     }
 }
 
+/// Keychain fallback for Claude Code credentials: macOS only, and not when
+/// `CLAUDE_CONFIG_DIR` is set.
+fn claude_keychain_reader() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("CLAUDE_CONFIG_DIR").is_none() {
+        return claude_code::auth::keychain_credentials();
+    }
+    None
+}
+
 /// Inspect the credential state for a given provider × server name × URL tuple.
 #[must_use]
 pub fn credential_state(provider: Provider, name: &str, server_url: &str) -> CredentialState {
@@ -379,7 +389,13 @@ pub fn credential_state(provider: Provider, name: &str, server_url: &str) -> Cre
 
     match provider {
         Provider::ClaudeCode | Provider::T3 => match claude_code::auth::config_dir() {
-            Ok(dir) => claude_code::auth::credential_state_under(&dir, name, server_url, now_ms),
+            Ok(dir) => claude_code::auth::credential_state_under(
+                &dir,
+                name,
+                server_url,
+                now_ms,
+                &claude_keychain_reader,
+            ),
             Err(_) => CredentialState::Unknown,
         },
         Provider::OpenCode => match fs::data_dir() {

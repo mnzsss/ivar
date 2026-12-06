@@ -163,6 +163,60 @@ pub fn capture(command: &Command) -> Result<Output, Error> {
     })
 }
 
+/// [`capture`] with a deadline: a child still running after `timeout` is
+/// killed and `Ok(None)` comes back. For programs that may block on a prompt
+/// nobody can answer, such as a Keychain access dialog.
+///
+/// # Errors
+///
+/// Returns [`Error::Spawn`] if `command` cannot be spawned or waited on.
+pub fn capture_with_timeout(
+    command: &Command,
+    timeout: std::time::Duration,
+) -> Result<Option<Output>, Error> {
+    use std::io::Read;
+
+    let mut child = command
+        .to_std()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|source| spawn_error(command, source))?;
+    let drain = |stream: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut stream) = stream {
+                let _ = stream.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let out = drain(child.stdout.take().map(|s| Box::new(s) as _));
+    let err = drain(child.stderr.take().map(|s| Box::new(s) as _));
+
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(source) => return Err(spawn_error(command, source)),
+        }
+    };
+    let stdout = out.join().unwrap_or_default();
+    let stderr = err.join().unwrap_or_default();
+    Ok(status.map(|status| Output {
+        code: status.code(),
+        stdout: decode(&stdout),
+        stderr: decode(&stderr),
+    }))
+}
+
 /// Run `command` to completion with all three streams inherited, so the user
 /// watches it happen. Returns the exit code (`None` for a signal death).
 ///
