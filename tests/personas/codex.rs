@@ -10,6 +10,55 @@ use camino::{Utf8Path, Utf8PathBuf};
 use super::support::{home, isolated_ivar, one_repo_hall, run_ok};
 use crate::common::hall_root;
 
+#[test]
+fn cloned_hall_skills_are_ready_for_both_providers_after_sync() {
+    let (_guard, root) = hall_root();
+    run_ok(&root, &["init"]);
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&read(&root.join("ivar.json"))).unwrap();
+    manifest["providers"]["available"] = serde_json::json!(["claude-code", "codex"]);
+    std::fs::write(
+        root.join("ivar.json"),
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    for name in ["alpha", "beta"] {
+        let dir = root.join(".ivar/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Test skill\n---\nTest.\n"),
+        )
+        .unwrap();
+    }
+    crate::common::git(&root, &["init"]);
+    crate::common::git(&root, &["add", "."]);
+    crate::common::git(&root, &["commit", "-m", "fixture"]);
+    let clone = root.parent().unwrap().join("clone");
+    crate::common::git(
+        root.parent().unwrap(),
+        &["clone", root.as_str(), clone.as_str()],
+    );
+
+    let before = run_ok(&clone, &["doctor"]);
+    let text = before.to_string();
+    assert!(
+        text.contains("skill.target_missing") && text.contains("ivar skill sync"),
+        "{text}"
+    );
+    run_ok(&clone, &["sync"]);
+    for provider in [".agents/skills", ".claude/skills"] {
+        for name in ["alpha", "beta"] {
+            assert!(clone.join(provider).join(name).join("SKILL.md").is_file());
+        }
+    }
+    let after = run_ok(&clone, &["doctor"]);
+    assert!(
+        !after.to_string().contains("skill.target_missing"),
+        "{after}"
+    );
+}
+
 fn read(path: &Utf8Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
