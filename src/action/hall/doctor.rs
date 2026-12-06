@@ -159,6 +159,18 @@ pub fn doctor_with(
     let mut findings = diagnose_repos(&manifest, &layout, &git)?;
     findings.extend(diagnose_provider_commands(&manifest, &layout));
     findings.extend(diagnose_provider_skills(&manifest, &layout));
+    match crate::action::skill::doctor::doctor(ctx) {
+        Ok(report) => findings.extend(report.value.problems.into_iter().map(|problem| Diagnosis {
+            code: problem.code,
+            what: problem.what,
+            fix: problem.fix_action.what,
+        })),
+        Err(failure) => findings.push(Diagnosis {
+            code: "skill.inspect_failed",
+            what: failure.what,
+            fix: "Run `ivar skill doctor` to diagnose hall skills.".to_owned(),
+        }),
+    }
     findings.extend(diagnose_instructions(&manifest, &layout, hall_is_git));
     findings.extend(database::database_diagnoses(&layout, &manifest));
     findings.extend(memory::memory_capture_diagnoses(&layout, &manifest));

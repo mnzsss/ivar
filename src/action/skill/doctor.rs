@@ -233,7 +233,7 @@ fn target_status_problems(
                                 "skill.sync",
                                 "Run `ivar skill sync` to update the link.",
                             )
-                            .command("ivy skill sync"),
+                            .command("ivar skill sync"),
                         });
                     }
                     MaterialStatus::NotLink => {
