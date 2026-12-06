@@ -340,6 +340,7 @@ fn codex_trust_warning(reason: &str) -> Diagnosis {
 fn codex_trust_at(root: &Utf8Path, path: &Utf8Path) -> Vec<Diagnosis> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => {
             return vec![codex_trust_warning(&format!(
                 "cannot read `{path}`: {error}"
@@ -369,7 +370,7 @@ fn codex_trust_at(root: &Utf8Path, path: &Utf8Path) -> Vec<Diagnosis> {
     vec![Diagnosis {
         code: "codex.hall_untrusted",
         what: "Codex does not trust the hall, so its MCP servers and guard and capture hooks do not load".to_owned(),
-        fix: format!("Add `[projects.{key}]` and `trust_level = \"trusted\"` to `{path}`, then run `ivar doctor` to verify."),
+        fix: format!("Set `trust_level = \"trusted\"` in `[projects.{key}]` in `{path}` (create the table if needed), then run `ivar doctor` to verify."),
     }]
 }
 
@@ -383,7 +384,8 @@ mod codex_trust_tests {
         let root = Utf8Path::from_path(temp.path()).unwrap();
         let config = root.join("config.toml");
         let missing = codex_trust_at(root, &config);
-        assert_eq!(missing[0].severity(), Some("warning"));
+        assert_eq!(missing[0].code, "codex.hall_untrusted");
+        assert_eq!(missing[0].severity(), Some("error"));
         std::fs::write(&config, "").unwrap();
         let absent = codex_trust_at(root, &config);
         assert_eq!(absent[0].code, "codex.hall_untrusted");
@@ -394,10 +396,11 @@ mod codex_trust_tests {
             serde_json::to_string(root.as_str()).unwrap()
         );
         std::fs::write(&config, format!("{entry}\"untrusted\"\n")).unwrap();
-        assert_eq!(
-            codex_trust_at(root, &config)[0].code,
-            "codex.hall_untrusted"
-        );
+        let untrusted = codex_trust_at(root, &config);
+        assert_eq!(untrusted[0].code, "codex.hall_untrusted");
+        assert!(untrusted[0].fix.contains("Set `trust_level"));
+        assert!(untrusted[0].fix.contains("create the table if needed"));
+        assert_eq!(codex_trust_at(root, root)[0].code, "codex.trust_unverified");
         std::fs::write(&config, format!("{entry}\"trusted\"\n")).unwrap();
         assert!(codex_trust_at(root, &config).is_empty());
     }
