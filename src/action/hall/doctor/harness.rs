@@ -323,7 +323,7 @@ pub(super) fn diagnose_codex_trust(manifest: &Manifest, layout: &Layout) -> Vec<
     if !manifest.providers().available().contains(&Provider::Codex) {
         return Vec::new();
     }
-    let Some(home) = providers::codex::trust::codex_home() else {
+    let Some(home) = providers::codex_config_home() else {
         return vec![codex_trust_warning("Codex home is unknown")];
     };
     codex_trust_at(layout.root(), &home.join("config.toml"))

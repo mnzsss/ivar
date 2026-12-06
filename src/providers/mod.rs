@@ -20,6 +20,7 @@ use camino::Utf8PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use capture::capture_artifacts;
+pub use codex::trust::codex_home as codex_config_home;
 
 /// A managed standalone file artifact owned by a provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
