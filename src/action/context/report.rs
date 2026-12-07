@@ -5,6 +5,7 @@ use std::io;
 
 use serde::{Serialize, Serializer};
 
+use crate::action::session::env::SessionEnv;
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::context::TokenRange;
 use crate::domain::context::usage::Harness;
@@ -170,15 +171,18 @@ pub fn run(ctx: &Ctx, input: &ReportInput) -> Outcome<ContextReport> {
 
 pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome<ContextReport> {
     let layout = discover_hall(ctx)?;
-    let active = capabilities::current_provider(ctx);
-    if let Some(provider) = active {
+    let reference = input.session.as_deref();
+    let provider = match reference {
+        Some(id) => SessionEnv::from_ambient(&layout, id).map(|env| env.provider),
+        None => capabilities::current_provider(ctx),
+    };
+    if let Some(provider) = provider {
         capabilities::require_support(provider)?;
     }
     let enabled = read_manifest(&layout)?.context_telemetry();
     let failed =
         |e: &dyn std::fmt::Display| Failure::failed("context.telemetry_failed", e.to_string());
     let mut db = MemoryDb::open(layout.memory_db().as_std_path()).map_err(|e| failed(&e))?;
-    let reference = input.session.as_deref();
     let mut missing = false;
     let mut targets = captured(db.conn(), reference);
     let unsupported = targets
@@ -226,9 +230,19 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
     let sessions = found
         .into_iter()
         .map(|t| {
-            let hosted = captured(db.conn(), Some(&t.native_session_id)).iter().any(
-                |(session, _, provider)| session == &t.session_id && provider == Provider::T3.id(),
-            );
+            let hosted = db.conn().query_row(
+                "SELECT EXISTS (
+                     SELECT 1 FROM observations
+                     WHERE session_id = ?1 AND native_session_id = ?2
+                       AND native_session_id <> '' AND provider = ?3
+                 )",
+                [
+                    t.session_id.as_str(),
+                    t.native_session_id.as_str(),
+                    Provider::T3.id(),
+                ],
+                |row| row.get(0),
+            )?;
             session(db.conn(), t, missing, hosted)
         })
         .collect::<rusqlite::Result<_>>()
