@@ -60,7 +60,7 @@ fn a_ready_rootless_machine_is_clean() {
 fn every_missing_requirement_names_its_fix_and_a_missing_client_skips_the_daemon_probes() {
     let codes: Vec<_> = diagnose_agents(&docker(), &probes(&|| false, &|| None))
         .into_iter()
-        .map(|d| (d.code, d.fix))
+        .map(|d| (d.code, d.fix.action))
         .collect();
     assert_eq!(
         codes.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
@@ -99,7 +99,7 @@ fn rootful_docker_is_reported_with_the_rootless_recommendation() {
     let findings = diagnose_agents(&docker(), &probes(&|| true, &|| Some(false)));
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].code, "agent.docker_rootful");
-    assert!(findings[0].fix.contains("rootless"));
+    assert!(findings[0].fix.action.contains("rootless"));
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn host_agents_skip_docker_and_report_their_tool_and_landlock() {
         findings.iter().map(|d| d.code).collect::<Vec<_>>(),
         ["agent.tool_missing", "agent.landlock_unavailable"]
     );
-    assert!(findings[0].what.contains("`codex`"));
+    assert!(findings[0].message.contains("`codex`"));
 }
 
 #[cfg(unix)]
@@ -195,8 +195,8 @@ fn unsupported_platform_reports_once_without_probing_any_requirements() {
         let findings = diagnose_agents_present(&specs, true, &p);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].code, "agent.unsupported_platform");
-        assert!(findings[0].what.contains("Linux with systemd"));
-        assert!(findings[0].fix.contains("Linux with systemd"));
+        assert!(findings[0].message.contains("Linux with systemd"));
+        assert!(findings[0].fix.action.contains("Linux with systemd"));
     }
     assert!(diagnose_agents(&[], &p).is_empty());
 }

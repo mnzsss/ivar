@@ -47,12 +47,13 @@ fn an_accepted_decision_whose_artifact_is_missing_is_named_with_its_fix() {
         panic!("{findings:?}");
     };
     assert_eq!(finding.code, "automation.artifact_missing");
-    assert!(finding.what.contains(".ivar/scripts/release.sh"));
-    assert!(finding.what.contains(&format!("decision {missing}")));
-    assert!(!finding.what.contains(&format!("decision {present} ")));
+    assert!(finding.message.contains(".ivar/scripts/release.sh"));
+    assert!(finding.message.contains(&format!("decision {missing}")));
+    assert!(!finding.message.contains(&format!("decision {present} ")));
     assert!(
         finding
             .fix
+            .action
             .contains(&format!("ivar automation undo {missing}"))
     );
 }

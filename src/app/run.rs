@@ -144,12 +144,15 @@ pub fn run(cli: Cli) -> ExitCode {
             &mut stderr,
         ),
         Command::Status => respond(hall::status(&ctx), json, &mut stdout, &mut stderr),
-        Command::Doctor(args) => respond(
-            hall::doctor_with(&ctx, &args.into(), &hall::GhLookup),
-            json,
-            &mut stdout,
-            &mut stderr,
-        ),
+        Command::Doctor(args) => {
+            let strict = args.strict;
+            let outcome = hall::doctor_with(&ctx, &args.into(), &hall::GhLookup);
+            let failing = outcome
+                .as_ref()
+                .is_ok_and(|report| report.value.exit_code(strict) != 0);
+            let code = respond(outcome, json, &mut stdout, &mut stderr);
+            if failing { ExitCode::FAILURE } else { code }
+        }
         Command::Cleanup => respond(hall::cleanup(&ctx), json, &mut stdout, &mut stderr),
         Command::Migrate => respond(hall::migrate(&ctx), json, &mut stdout, &mut stderr),
         Command::Hall(HallCommand::Sync) => {

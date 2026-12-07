@@ -50,7 +50,7 @@ is the scope. The read tools carry `readOnlyHint`. `memory_delete_page` carries
 | `memory_write_page` | `kind` and `title` (required), `body`, `slug`, `tags`, `pinned`, `relations[{type,target}]`, `expires_at`, `replace`, `feature` | `path`, `hash`, `indexed`, `similar`. |
 | `memory_patch_page` | `path` (required), `old`, `new`, `tags`, `pinned`, `relations`, `expires_at`, `feature`; only `pinned` and `expires_at` on a `session` page | `path`, `hash`, `indexed`. |
 | `memory_delete_page` | `path`, `feature` | `path`, `indexed`. |
-| `memory_lint` | none | `issues`: a list of `{path, code, severity, message}`. |
+| `memory_lint` | none | `issues`: a list of findings (`{subject, code, severity, message, evidence, fix, suppressible}`); `subject` is the page path. |
 | `memory_review` | `feature`, `confirm`, `stale[{path, verdict: updated \| still_valid}]`, `not_required` | `feature`, `written`, `gaps`, `stale`, `preexisting_broken`, `warnings` and `last`. Without `confirm` it only reads. With `confirm: true` it records `memory.reviewed`, and refuses while a stale page has no verdict, or when `not_required` is given and the feature wrote a page. Outside a feature session it needs `feature`. |
 | `memory_status` | none | The same block as `ivar memory status`, plus `anchors_pending` and 30-day `usage`: `queries_cli`, `queries_mcp`, `empty`, `followup`, `skipped` and `miss_rate_cli` / `miss_rate_mcp` (empty queries over queries, per source). |
 | `memory_recent` | `limit` (default 20, maximum 100), `source_event` (prefix), `feature` | Observations, newest first, each with a one-line summary, and `drain_error` when the spool drain failed. |

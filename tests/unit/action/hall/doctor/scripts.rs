@@ -33,7 +33,7 @@ fn malformed_headers_and_bad_extensions_are_named_with_their_path() {
     let findings = script_diagnoses(&layout);
     let summary: Vec<_> = findings
         .iter()
-        .map(|f| (f.code, f.what.contains(".ivar/scripts")))
+        .map(|f| (f.code, f.message.contains(".ivar/scripts")))
         .collect();
     assert_eq!(
         summary,
@@ -43,7 +43,7 @@ fn malformed_headers_and_bad_extensions_are_named_with_their_path() {
             ("script.unsupported_extension", true),
         ]
     );
-    assert!(findings.iter().all(|f| !f.fix.is_empty()));
+    assert!(findings.iter().all(|f| !f.fix.action.is_empty()));
 }
 
 const HEADER: &str = "#!/bin/bash\n# description: d\n# usage: u\n";
@@ -70,17 +70,17 @@ fn a_secret_in_a_script_is_a_warning_naming_line_and_pattern_but_not_the_secret(
     let finding = findings.first().unwrap();
     assert_eq!(finding.code, "script.secret_found");
     assert!(
-        finding.what.contains(".ivar/scripts/leak.sh"),
+        finding.message.contains(".ivar/scripts/leak.sh"),
         "{}",
-        finding.what
+        finding.message
     );
     assert!(
-        finding.what.contains("line 4 (github_token)"),
+        finding.message.contains("line 4 (github_token)"),
         "{}",
-        finding.what
+        finding.message
     );
-    assert!(!finding.what.contains(secret));
-    assert!(!finding.fix.is_empty());
+    assert!(!finding.message.contains(secret));
+    assert!(!finding.fix.action.is_empty());
 }
 
 #[test]
@@ -103,12 +103,16 @@ fn a_reference_to_an_env_file_is_a_warning_with_the_line() {
     assert_eq!(findings.len(), 1, "{findings:?}");
     let finding = findings.first().unwrap();
     assert_eq!(finding.code, "script.secret_file");
-    assert!(finding.what.contains("load.sh"), "{}", finding.what);
-    assert!(finding.what.contains("line 5 (`.env`)"), "{}", finding.what);
+    assert!(finding.message.contains("load.sh"), "{}", finding.message);
     assert!(
-        finding.what.contains("line 6 (`agents.env`)"),
+        finding.message.contains("line 5 (`.env`)"),
         "{}",
-        finding.what
+        finding.message
+    );
+    assert!(
+        finding.message.contains("line 6 (`agents.env`)"),
+        "{}",
+        finding.message
     );
 }
 

@@ -203,15 +203,15 @@ pub(super) fn check(plan: &str, packets: &[PacketSource]) -> Vec<Finding> {
                 if producer == consumer || waits.contains(&producer) {
                     continue;
                 }
-                findings.push(Finding {
-                    file: owner.get(&consumer).map_or("plan.md", |file| file).to_owned(),
-                    line: 0,
-                    code: MISSING_DEPENDENCY,
-                    what: format!(
+                findings.push(super::finding(
+                    owner.get(&consumer).map_or("plan.md", |file| file),
+                    0,
+                    MISSING_DEPENDENCY,
+                    format!(
                         "task {consumer} consumes `{}` produced by task {producer} but does not wait for it: add {producer} to its `Blocked by`",
                         interface.signature
                     ),
-                });
+                ));
             }
         }
     }

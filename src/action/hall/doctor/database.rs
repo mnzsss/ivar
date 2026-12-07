@@ -15,9 +15,9 @@ use crate::store::memory::db::{MemoryDb, MemoryDbError, open_for_reading};
 use crate::store::memory::schema::MEMORY_SCHEMA_VERSION;
 use crate::store::memory::split::{SplitError, ensure_split, probe_legacy_graph_db};
 
-use super::Diagnosis;
+use crate::domain::finding::Finding;
 
-pub(super) fn database_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Diagnosis> {
+pub(super) fn database_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Finding> {
     let graph_db = layout.graph_db();
     let memory_db = layout.memory_db();
 
@@ -27,58 +27,68 @@ pub(super) fn database_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Di
     {
         return match ensure_split(layout) {
             Ok(()) => Vec::new(),
-            Err(SplitError::Busy) => vec![Diagnosis {
-                code: "memory.split_busy",
-                what: format!(
-                    "`{memory_db}` still holds the graph and another process has it open, so it was not moved to `graph.db`"
+            Err(SplitError::Busy) => vec![Finding::new(
+                "memory.split_busy",
+                memory_db.to_string(),
+                format!(
+                    "`{memory_db}` still holds the graph and another process has it open, \
+                     so it was not moved to `graph.db`"
                 ),
-                fix: "Stop sessions and MCP servers started by an older `ivar`, then run `ivar doctor` again."
+                "Stop sessions and MCP servers started by an older `ivar`, \
+                 then run `ivar doctor` again."
                     .to_owned(),
-            }],
-            Err(error) => vec![Diagnosis {
-                code: "memory.split_failed",
-                what: format!(
-                    "could not move the legacy graph `{memory_db}` to `graph.db`: {error}"
-                ),
-                fix: "Check that `.ivar/` is writable and has free space, then run `ivar doctor` again."
+            )],
+            Err(error) => vec![Finding::new(
+                "memory.split_failed",
+                memory_db.to_string(),
+                format!("could not move the legacy graph `{memory_db}` to `graph.db`: {error}"),
+                "Check that `.ivar/` is writable and has free space, \
+                 then run `ivar doctor` again."
                     .to_owned(),
-            }],
+            )],
         };
     }
 
     let mut findings = Vec::new();
     if !graph_db.exists() && manifest.mcp_servers().iter().any(runs_graph_mcp) {
-        findings.push(Diagnosis {
-            code: "graph.db_missing",
-            what: format!("the graph MCP server is registered but `{graph_db}` does not exist"),
-            fix: "Run `ivar graph index` to rebuild it.".to_owned(),
-        });
+        findings.push(Finding::new(
+            "graph.db_missing",
+            graph_db.to_string(),
+            format!("the graph MCP server is registered but `{graph_db}` does not exist"),
+            "Run `ivar graph index` to rebuild it.".to_owned(),
+        ));
     }
     if memory_db.exists() {
         findings.extend(memory_db_diagnosis(&memory_db));
     } else if graph_db.exists() {
-        findings.push(Diagnosis {
-            code: "memory.db_missing",
-            what: format!("`{memory_db}` does not exist next to `{graph_db}`"),
-            fix: "Run `ivar memory status` to create it.".to_owned(),
-        });
+        findings.push(Finding::new(
+            "memory.db_missing",
+            memory_db.to_string(),
+            format!("`{memory_db}` does not exist next to `{graph_db}`"),
+            "Run `ivar memory status` to create it.".to_owned(),
+        ));
     }
     findings
 }
 
-fn memory_db_diagnosis(path: &Utf8Path) -> Option<Diagnosis> {
-    let corrupt = |reason: String| Diagnosis {
-        code: "memory.db_corrupt",
-        what: format!("`{path}` is not a usable memory database: {reason}"),
-        fix: "Run `ivar memory clean`, then `ivar memory status` to create it afresh.".to_owned(),
+fn memory_db_diagnosis(path: &Utf8Path) -> Option<Finding> {
+    let corrupt = |reason: String| {
+        Finding::new(
+            "memory.db_corrupt",
+            path.to_string(),
+            format!("`{path}` is not a usable memory database: {reason}"),
+            "Run `ivar memory clean`, then `ivar memory status` to create it afresh.".to_owned(),
+        )
     };
     let not_checked = |reason: String| {
-        Diagnosis {
-        code: "memory.db_not_checked",
-        what: format!("`{path}` could not be read to check it: {reason}"),
-        fix: "Run `ivar doctor` where `.ivar/` is writable, or `ivar memory status` there to fold the write-ahead log into the database."
-            .to_owned(),
-    }
+        Finding::new(
+            "memory.db_not_checked",
+            path.to_string(),
+            format!("`{path}` could not be read to check it: {reason}"),
+            "Run `ivar doctor` where `.ivar/` is writable, or `ivar memory status` there \
+             to fold the write-ahead log into the database."
+                .to_owned(),
+        )
     };
     let inspection = match MemoryDb::inspect(path.as_std_path()) {
         Ok(inspection) => inspection,
@@ -94,22 +104,25 @@ fn memory_db_diagnosis(path: &Utf8Path) -> Option<Diagnosis> {
         Err(error) => return Some(corrupt(error.to_string())),
     }
     if inspection.schema_version > MEMORY_SCHEMA_VERSION {
-        return Some(Diagnosis {
-            code: "memory.schema_newer",
-            what: format!(
+        return Some(Finding::new(
+            "memory.schema_newer",
+            path.to_string(),
+            format!(
                 "memory schema is version {}, this ivar knows up to {MEMORY_SCHEMA_VERSION}",
                 inspection.schema_version
             ),
-            fix: "Run `ivar upgrade` to a build that knows this schema.".to_owned(),
-        });
+            "Run `ivar upgrade` to a build that knows this schema.".to_owned(),
+        ));
     }
     if inspection.polluted {
-        return Some(Diagnosis {
-            code: "memory.db_polluted",
-            what: format!("an older `ivar` created graph tables inside `{path}`"),
-            fix: "Stop every process of an older `ivar`, then run `ivar memory status` with this build to repair it."
+        return Some(Finding::new(
+            "memory.db_polluted",
+            path.to_string(),
+            format!("an older `ivar` created graph tables inside `{path}`"),
+            "Stop every process of an older `ivar`, then run `ivar memory status` \
+             with this build to repair it."
                 .to_owned(),
-        });
+        ));
     }
     None
 }

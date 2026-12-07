@@ -418,7 +418,8 @@ fn legacy_updates_folder_gets_the_doctor_migration_command() {
         .into_iter()
         .find(|d| d.code == "memory.legacy_docs")
         .expect("doctor reports the legacy folder")
-        .fix;
+        .fix
+        .action;
     assert_eq!(commands[0], doctor_fix);
 }
 

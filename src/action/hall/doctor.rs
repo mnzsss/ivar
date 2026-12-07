@@ -10,6 +10,7 @@ use std::io;
 use serde::Serialize;
 
 use crate::domain::feature::{Feature, RunReceipt, RunStatus, WorktreeState};
+use crate::domain::finding::{Finding, Summary};
 use crate::domain::mcp::{AuthRequirement, CredentialState};
 use crate::domain::name::{FeatureName, RepoName};
 use crate::domain::provider::Provider;
@@ -61,54 +62,54 @@ pub use orphans::{BranchPullRequest, DoctorInput, GhLookup, PullRequestLookup, P
 use orphans::{OrphanScan, OrphanSite, orphan_diagnosis};
 use repos::diagnose_repos;
 
-/// One diagnosed problem.
-#[derive(Debug, Clone)]
-pub struct Diagnosis {
-    /// A stable code for the problem, e.g. `repo.bare_missing`.
-    pub code: &'static str,
-    /// What is wrong, in one sentence.
-    pub what: String,
-    /// The suggested fix.
-    pub fix: String,
-}
-
-impl Serialize for Diagnosis {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("Diagnosis", 4)?;
-        state.serialize_field("code", self.code)?;
-        state.serialize_field("what", &self.what)?;
-        state.serialize_field("fix", &self.fix)?;
-        if let Some(severity) = self.severity() {
-            state.serialize_field("severity", severity)?;
-        }
-        state.end()
-    }
-}
-
-impl Diagnosis {
-    fn severity(&self) -> Option<&'static str> {
-        match self.code {
-            "codex.hall_untrusted" => Some("error"),
-            "codex.trust_unverified" => Some("warning"),
-            _ => None,
-        }
-    }
-}
+/// The schema `ivar doctor --json` declares. Bumped when a field changes
+/// meaning, never for an added one.
+const SCHEMA: &str = "ivar.doctor/1";
 
 /// What `ivar doctor` found.
 #[derive(Debug, Clone, Serialize)]
 pub struct DoctorOutcome {
+    /// The JSON schema of this output, `ivar.doctor/1`.
+    pub schema: &'static str,
     /// The hall root.
     pub root: Utf8PathBuf,
-    /// Every diagnosed problem. Empty means a healthy hall.
-    pub findings: Vec<Diagnosis>,
+    /// Every finding. Empty means a healthy hall.
+    pub findings: Vec<Finding>,
+    /// How many findings of each severity.
+    pub summary: Summary,
     /// PID of the live graph watch leader, if one is running.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graph_watch_leader: Option<u32>,
     /// Orphan worktrees `--fix` removed. Empty without `--fix`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<Utf8PathBuf>,
+}
+
+impl DoctorOutcome {
+    /// The outcome for `findings`, with its schema and summary filled in.
+    #[must_use]
+    pub fn new(
+        root: Utf8PathBuf,
+        findings: Vec<Finding>,
+        graph_watch_leader: Option<u32>,
+        removed: Vec<Utf8PathBuf>,
+    ) -> Self {
+        Self {
+            schema: SCHEMA,
+            root,
+            summary: Summary::of(&findings),
+            findings,
+            graph_watch_leader,
+            removed,
+        }
+    }
+
+    /// The process exit code: 1 for an error, or for a warning under
+    /// `strict`; 0 otherwise.
+    #[must_use]
+    pub const fn exit_code(&self, strict: bool) -> u8 {
+        self.summary.exit_code(strict)
+    }
 }
 
 impl WriteHuman for DoctorOutcome {
@@ -128,12 +129,14 @@ impl WriteHuman for DoctorOutcome {
         }
         writeln!(w, "Problems in {}:", self.root)?;
         for finding in &self.findings {
-            if let Some(severity) = finding.severity() {
-                writeln!(w, "  - {} ({severity}) — {}", finding.code, finding.what)?;
-            } else {
-                writeln!(w, "  - {} — {}", finding.code, finding.what)?;
-            }
-            writeln!(w, "    fix: {}", finding.fix)?;
+            writeln!(
+                w,
+                "  - [{}] {} — {}",
+                finding.severity.as_str(),
+                finding.code,
+                finding.message
+            )?;
+            writeln!(w, "    fix: {}", finding.fix.action)?;
         }
         if let Some(pid) = self.graph_watch_leader {
             writeln!(w, "Graph watcher: leader pid {pid}.")?;
@@ -147,7 +150,7 @@ impl WriteHuman for DoctorOutcome {
 fn installed_agent_timer_diagnoses(
     layout: &Layout,
     specs: &[crate::domain::agent::spec::AgentSpec],
-) -> Vec<Diagnosis> {
+) -> Vec<Finding> {
     if !cfg!(target_os = "linux") || !specs.iter().any(|spec| spec.catchup) {
         return Vec::new();
     }
@@ -188,16 +191,13 @@ pub fn doctor_with(
     findings.extend(diagnose_provider_commands(&manifest, &layout));
     findings.extend(diagnose_provider_skills(&manifest, &layout));
     match crate::action::skill::doctor::doctor(ctx) {
-        Ok(report) => findings.extend(report.value.problems.into_iter().map(|problem| Diagnosis {
-            code: problem.code,
-            what: problem.what,
-            fix: problem.fix_action.what,
-        })),
-        Err(failure) => findings.push(Diagnosis {
-            code: "skill.inspect_failed",
-            what: failure.what,
-            fix: "Run `ivar skill doctor` to diagnose hall skills.".to_owned(),
-        }),
+        Ok(report) => findings.extend(report.value.problems),
+        Err(failure) => findings.push(Finding::new(
+            "skill.inspect_failed",
+            "skills",
+            failure.what,
+            "Run `ivar skill doctor` to diagnose hall skills.",
+        )),
     }
     findings.extend(diagnose_instructions(&manifest, &layout, hall_is_git));
     findings.extend(database::database_diagnoses(&layout, &manifest));
@@ -233,10 +233,10 @@ pub fn doctor_with(
     check_legacy_working_docs(&layout, &mut findings)?;
 
     let graph_watch_leader = crate::action::graph::watch::lease::leader_pid(&layout);
-    Ok(Report::new(DoctorOutcome {
-        root: layout.root().to_path_buf(),
+    Ok(Report::new(DoctorOutcome::new(
+        layout.root().to_path_buf(),
         findings,
         graph_watch_leader,
-        removed: orphans.removed,
-    }))
+        orphans.removed,
+    )))
 }
