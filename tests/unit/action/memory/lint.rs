@@ -104,12 +104,13 @@ fn kind_frontmatter_and_placement_problems_map_to_their_codes() {
 fn the_outcome_reports_errors_so_the_verb_can_exit_non_zero() {
     let clean = LintOutcome { issues: Vec::new() };
     let broken = LintOutcome {
-        issues: vec![LintIssue {
-            path: "p".into(),
-            code: "lint.link_broken",
-            severity: "error",
-            message: "m".into(),
-        }],
+        issues: vec![Finding::with_severity(
+            Severity::Error,
+            "lint.link_broken",
+            "p",
+            "m",
+            "",
+        )],
     };
     assert!(!clean.has_errors());
     assert!(broken.has_errors());
@@ -159,8 +160,8 @@ fn an_anchor_whose_file_left_the_graph_is_a_warning_not_an_error() {
     assert_eq!(issues.len(), 1);
     let issue = issues.first().unwrap();
     assert_eq!(issue.code, "lint.anchor_broken");
-    assert_eq!(issue.severity, "warning");
-    assert_eq!(issue.path, "docs/memory/decision/a.md");
+    assert_eq!(issue.severity, Severity::Warning);
+    assert_eq!(issue.subject, "docs/memory/decision/a.md");
     assert!(issue.message.contains("ivar:src/a.rs"));
     assert!(issue.message.contains("ivar memory reindex"));
     let outcome = LintOutcome {
@@ -198,7 +199,7 @@ fn a_failed_refresh_is_a_warning_and_not_an_error() {
         .iter()
         .find(|issue| issue.code == "lint.reindex_failed")
         .unwrap();
-    assert_eq!(issue.severity, "warning");
+    assert_eq!(issue.severity, Severity::Warning);
     assert!(!issue.message.is_empty());
     assert!(!LintOutcome { issues }.has_errors());
 }

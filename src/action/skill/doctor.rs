@@ -10,8 +10,9 @@ use serde::Serialize;
 
 use crate::action::Ctx;
 use crate::action::session::repo_skills;
+use crate::domain::finding::Finding;
 use crate::domain::skill_sync::{MaterialStatus, Target, TargetId};
-use crate::error::{FixAction, Outcome, Report, WriteHuman};
+use crate::error::{Outcome, Report, WriteHuman};
 use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
@@ -19,19 +20,6 @@ use crate::store::render;
 use crate::store::skill;
 
 use super::super::discover_hall;
-
-/// One problem found by the doctor.
-#[derive(Debug, Clone, Serialize)]
-pub struct Problem {
-    /// Stable identifier for this kind of problem.
-    pub code: &'static str,
-    /// What the problem is about (skill id).
-    pub subject: String,
-    /// Human-readable description.
-    pub what: String,
-    /// A named fix the user can run.
-    pub fix_action: FixAction,
-}
 
 /// What `ivar skill doctor` found.
 #[derive(Debug, Clone, Serialize)]
@@ -41,7 +29,7 @@ pub struct DoctorOutcome {
     /// Number of problems found.
     pub count: u64,
     /// Every problem with its fix action.
-    pub problems: Vec<Problem>,
+    pub problems: Vec<Finding>,
 }
 
 impl WriteHuman for DoctorOutcome {
@@ -57,9 +45,9 @@ impl WriteHuman for DoctorOutcome {
             if self.problems.len() == 1 { "" } else { "s" }
         )?;
         for (i, problem) in self.problems.iter().enumerate() {
-            writeln!(w, "  {}. {} ({})", i + 1, problem.what, problem.code)?;
-            writeln!(w, "     fix: {}", problem.fix_action.what)?;
-            if let Some(cmd) = &problem.fix_action.command {
+            writeln!(w, "  {}. {} ({})", i + 1, problem.message, problem.code)?;
+            writeln!(w, "     fix: {}", problem.fix.action)?;
+            if let Some(cmd) = &problem.fix.command {
                 writeln!(w, "       $ {}", cmd)?;
             }
         }
@@ -139,38 +127,34 @@ fn build_doctor_targets(
 
 // An id declared in both roots materialises nowhere. Report it first: it
 // explains why a skill the user can see on disk is absent everywhere else.
-fn collision_problems(collisions: Vec<crate::error::Warning>) -> Vec<Problem> {
+fn collision_problems(collisions: Vec<crate::error::Warning>) -> Vec<Finding> {
     let mut problems = Vec::new();
     for collision in collisions {
-        problems.push(Problem {
-            code: "skill.collision",
-            subject: collision.subject.clone(),
-            what: collision.what,
-            fix_action: FixAction::unsafe_(
-                "skill.rename_one",
-                "Rename one of the two directories so the id is unique.",
-            ),
-        });
+        problems.push(Finding::new(
+            "skill.collision",
+            collision.subject.clone(),
+            collision.what,
+            "Rename one of the two directories so the id is unique.",
+        ));
     }
     problems
 }
 
-fn unknown_repo_problems(warnings: Vec<crate::error::Warning>) -> Vec<Problem> {
+fn unknown_repo_problems(warnings: Vec<crate::error::Warning>) -> Vec<Finding> {
     warnings
         .into_iter()
-        .map(|w| Problem {
-            code: w.code,
-            subject: w.subject,
-            what: w.what,
-            fix_action: FixAction::unsafe_(
-                "skill.fix_repos",
+        .map(|w| {
+            Finding::new(
+                w.code,
+                w.subject,
+                w.what,
                 "Fix the `repos:` field of the skill, or add the repo to ivar.json.",
-            ),
+            )
         })
         .collect()
 }
 
-fn repo_skill_problems(layout: &Layout, home: Option<&Utf8Path>) -> Vec<Problem> {
+fn repo_skill_problems(layout: &Layout, home: Option<&Utf8Path>) -> Vec<Finding> {
     let Ok(Some(manifest)) = Manifest::read(layout) else {
         return Vec::new();
     };
@@ -183,14 +167,13 @@ fn repo_skill_problems(layout: &Layout, home: Option<&Utf8Path>) -> Vec<Problem>
     repo_skills::plan(skills, &reserved)
         .warnings
         .into_iter()
-        .map(|w| Problem {
-            code: w.code,
-            subject: w.subject,
-            what: w.what,
-            fix_action: FixAction::unsafe_(
-                "skill.rename_repo_skill",
+        .map(|w| {
+            Finding::new(
+                w.code,
+                w.subject,
+                w.what,
                 "Rename the repo skill or the hall/user skill so each name is unique.",
-            ),
+            )
         })
         .collect()
 }
@@ -199,7 +182,7 @@ fn target_status_problems(
     skills: &[crate::domain::skill::Skill],
     targets: &[Target],
     available: &[TargetId],
-) -> Vec<Problem> {
+) -> Vec<Finding> {
     let mut problems = Vec::new();
     for skill in skills {
         // Check each target.
@@ -210,58 +193,54 @@ fn target_status_problems(
             if let Some(t) = target {
                 match &t.status {
                     MaterialStatus::Missing => {
-                        problems.push(Problem {
-                            code: "skill.target_missing",
-                            subject: format!("{}@{}", skill.id, target_id.as_str()),
-                            what: format!(
-                                "materialised target for `{}` at `{}` is missing",
-                                skill.id, t.path
-                            ),
-                            fix_action: FixAction::safe(
-                                "skill.sync",
+                        problems.push(
+                            Finding::new(
+                                "skill.target_missing",
+                                format!("{}@{}", skill.id, target_id.as_str()),
+                                format!(
+                                    "materialised target for `{}` at `{}` is missing",
+                                    skill.id, t.path
+                                ),
                                 "Run `ivar skill sync` to repair.",
                             )
-                            .command("ivar skill sync"),
-                        });
+                            .with_command("ivar skill sync"),
+                        );
                     }
                     MaterialStatus::WrongLink => {
-                        problems.push(Problem {
-                            code: "skill.wrong_link",
-                            subject: format!("{}@{}", skill.id, target_id.as_str()),
-                            what: format!("symlink for `{}` points to the wrong target", skill.id),
-                            fix_action: FixAction::safe(
-                                "skill.sync",
+                        problems.push(
+                            Finding::new(
+                                "skill.wrong_link",
+                                format!("{}@{}", skill.id, target_id.as_str()),
+                                format!("symlink for `{}` points to the wrong target", skill.id),
                                 "Run `ivar skill sync` to update the link.",
                             )
-                            .command("ivar skill sync"),
-                        });
+                            .with_command("ivar skill sync"),
+                        );
                     }
                     MaterialStatus::NotLink => {
-                        problems.push(Problem {
-                            code: "skill.not_a_symlink",
-                            subject: format!("{}@{}", skill.id, target_id.as_str()),
-                            what: format!("target for `{}` exists but is not a symlink", skill.id),
-                            fix_action: FixAction::safe(
-                                "skill.sync",
+                        problems.push(
+                            Finding::new(
+                                "skill.not_a_symlink",
+                                format!("{}@{}", skill.id, target_id.as_str()),
+                                format!("target for `{}` exists but is not a symlink", skill.id),
                                 "Run `ivar skill sync` to replace with a symlink.",
                             )
-                            .command("ivar skill sync"),
-                        });
+                            .with_command("ivar skill sync"),
+                        );
                     }
                     MaterialStatus::BrokenSymlink => {
-                        problems.push(Problem {
-                            code: "skill.broken_symlink",
-                            subject: format!("{}@{}", skill.id, target_id.as_str()),
-                            what: format!(
-                                "symlink for `{}` points to a non-existent target",
-                                skill.id
-                            ),
-                            fix_action: FixAction::safe(
-                                "skill.sync",
+                        problems.push(
+                            Finding::new(
+                                "skill.broken_symlink",
+                                format!("{}@{}", skill.id, target_id.as_str()),
+                                format!(
+                                    "symlink for `{}` points to a non-existent target",
+                                    skill.id
+                                ),
                                 "Run `ivar skill sync` to repair the broken link.",
                             )
-                            .command("ivar skill sync"),
-                        });
+                            .with_command("ivar skill sync"),
+                        );
                     }
                     MaterialStatus::Ok => {}
                 }
@@ -278,7 +257,7 @@ fn orphaned_target_problems(
     skills: &[crate::domain::skill::Skill],
     state: &crate::domain::skill_sync::State,
     available: &[TargetId],
-) -> Vec<Problem> {
+) -> Vec<Finding> {
     let mut problems = Vec::new();
     for skill in skills {
         let Some(entry) = state.installations.get(skill.id.as_str()) else {
@@ -289,16 +268,18 @@ fn orphaned_target_problems(
             if available.contains(target_id) || !fs::exists(&path).unwrap_or(false) {
                 continue;
             }
-            problems.push(Problem {
-                code: "skill.target_orphaned",
-                subject: format!("{}@{}", skill.id, target_id.as_str()),
-                what: format!(
-                    "`{}` is materialised at `{path}` for a provider the hall no longer lists",
-                    skill.id
-                ),
-                fix_action: FixAction::safe("skill.sync", "Run `ivar skill sync` to remove it.")
-                    .command("ivar skill sync"),
-            });
+            problems.push(
+                Finding::new(
+                    "skill.target_orphaned",
+                    format!("{}@{}", skill.id, target_id.as_str()),
+                    format!(
+                        "`{}` is materialised at `{path}` for a provider the hall no longer lists",
+                        skill.id
+                    ),
+                    "Run `ivar skill sync` to remove it.",
+                )
+                .with_command("ivar skill sync"),
+            );
         }
     }
     problems.sort_by(|a, b| a.subject.cmp(&b.subject));
@@ -308,24 +289,23 @@ fn orphaned_target_problems(
 fn orphaned_state_problems(
     skills: &[crate::domain::skill::Skill],
     state: &crate::domain::skill_sync::State,
-) -> Vec<Problem> {
+) -> Vec<Finding> {
     let mut problems = Vec::new();
     let declared: std::collections::HashSet<&str> = skills.iter().map(|s| s.id.as_str()).collect();
     for (id, entry) in &state.installations {
         if !declared.contains(id.as_str()) {
             for _provider in entry.providers.values() {
-                problems.push(Problem {
-                    code: "skill.orphaned_state",
-                    subject: id.clone(),
-                    what: format!(
-                        "installation state references skill `{id}` which no longer exists",
-                    ),
-                    fix_action: FixAction::safe(
-                        "skill.sync",
+                problems.push(
+                    Finding::new(
+                        "skill.orphaned_state",
+                        id.clone(),
+                        format!(
+                            "installation state references skill `{id}` which no longer exists",
+                        ),
                         "Run `ivar skill sync` to clean up orphaned state.",
                     )
-                    .command("ivar skill sync"),
-                });
+                    .with_command("ivar skill sync"),
+                );
             }
         }
     }

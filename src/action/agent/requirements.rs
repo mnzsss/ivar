@@ -1,8 +1,8 @@
 //! What a machine needs before it can run scheduled agents.
 
-use crate::action::hall::Diagnosis;
 use crate::domain::agent::spec::{AgentSpec, Launch, Runtime};
 use crate::domain::agent::tool::Tool;
+use crate::domain::finding::Finding;
 use crate::error::Warning;
 use crate::infra::{docker, systemd};
 
@@ -71,7 +71,7 @@ fn is_executable_file(path: &std::path::Path) -> bool {
 
 /// Every missing requirement, probed only when the hall defines agents.
 #[must_use]
-pub fn diagnose_agents(specs: &[AgentSpec], probes: &Probes<'_>) -> Vec<Diagnosis> {
+pub fn diagnose_agents(specs: &[AgentSpec], probes: &Probes<'_>) -> Vec<Finding> {
     diagnose_agents_present(specs, !specs.is_empty(), probes)
 }
 
@@ -82,27 +82,19 @@ pub fn diagnose_agents_present(
     specs: &[AgentSpec],
     present: bool,
     probes: &Probes<'_>,
-) -> Vec<Diagnosis> {
+) -> Vec<Finding> {
     if !present {
         return Vec::new();
     }
     if !probes.is_linux {
-        return vec![Diagnosis {
-            code: "agent.unsupported_platform",
-            what: "Agent timers need Linux with systemd; they are not supported on this system."
-                .to_owned(),
-            fix: "Run scheduled agents on Linux with systemd; installing Docker alone does not provide agent timers."
-                .to_owned(),
-        }];
+        return vec![Finding::new("agent.unsupported_platform", "agents", "Agent timers need Linux with systemd; they are not supported on this system."
+                .to_owned(), "Run scheduled agents on Linux with systemd; installing Docker alone does not provide agent timers."
+                .to_owned())];
     }
     let mut findings = Vec::new();
     let mut need = |ok: bool, code, what: &str, fix: &str| {
         if !ok {
-            findings.push(Diagnosis {
-                code,
-                what: what.to_owned(),
-                fix: fix.to_owned(),
-            });
+            findings.push(Finding::new(code, "agents", what, fix));
         }
     };
     need(
@@ -171,10 +163,10 @@ pub fn diagnose_agents_present(
 
 /// The findings as `sync` warnings about `agents`.
 #[must_use]
-pub fn as_warnings(findings: &[Diagnosis]) -> Vec<Warning> {
+pub fn as_warnings(findings: &[Finding]) -> Vec<Warning> {
     findings
         .iter()
-        .map(|d| Warning::new(d.code, "agents", format!("{} {}", d.what, d.fix)))
+        .map(|d| Warning::new(d.code, "agents", format!("{} {}", d.message, d.fix.action)))
         .collect()
 }
 

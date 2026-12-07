@@ -19,9 +19,9 @@ fn doctor_names_a_worktree_no_feature_owns() {
     let report = doctor(&ctx).unwrap();
 
     let finding = finding(&report.value, "repo.worktree_orphaned");
-    assert!(finding.what.contains("stray"));
-    assert!(finding.what.contains("fix/stray"));
-    assert!(!finding.fix.contains("--force"));
+    assert!(finding.message.contains("stray"));
+    assert!(finding.message.contains("fix/stray"));
+    assert!(!finding.fix.action.contains("--force"));
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn doctor_names_a_worktree_on_a_feature_branch_in_a_repo_it_did_not_promote() {
 
     assert!(
         finding(&report.value, "repo.worktree_orphaned")
-            .what
+            .message
             .contains("`checkout`")
     );
 }
@@ -94,7 +94,7 @@ fn doctor_reports_an_unreadable_feature_record_instead_of_orphaning_its_worktree
 
     assert!(
         finding(&report.value, "feature.record_unreadable")
-            .what
+            .message
             .contains("checkout")
     );
     assert!(orphan_findings(&report.value).is_empty());
@@ -150,7 +150,11 @@ fn doctor_counts_a_live_features_base_worktree_as_owned() {
 
     let orphans = orphan_findings(&deleted.value);
     assert_eq!(orphans.len(), 1, "{orphans:?}");
-    assert!(orphans[0].what.contains("`develop`"), "{}", orphans[0].what);
+    assert!(
+        orphans[0].message.contains("`develop`"),
+        "{}",
+        orphans[0].message
+    );
 }
 
 #[test]
@@ -167,8 +171,8 @@ fn doctor_names_a_stray_detached_worktree() {
     let report = doctor(&Ctx::new(root)).unwrap();
 
     let finding = finding(&report.value, "repo.worktree_orphaned");
-    assert!(finding.what.contains("loose"));
-    assert!(finding.what.contains("detached"));
+    assert!(finding.message.contains("loose"));
+    assert!(finding.message.contains("detached"));
 }
 
 #[test]
@@ -213,9 +217,9 @@ fn doctor_suggests_sync_for_a_worktree_whose_directory_is_gone() {
     let report = doctor(&Ctx::new(root)).unwrap();
 
     let finding = finding(&report.value, "repo.worktree_orphaned");
-    assert!(finding.what.contains("its directory is gone"));
-    assert!(!finding.what.contains("uncommitted"));
-    assert!(finding.fix.contains("ivar sync"));
+    assert!(finding.message.contains("its directory is gone"));
+    assert!(!finding.message.contains("uncommitted"));
+    assert!(finding.fix.action.contains("ivar sync"));
 }
 
 #[test]
@@ -226,10 +230,10 @@ fn doctor_names_a_missing_bare_clone_and_its_fix() {
     let report = doctor(&ctx).unwrap();
 
     let finding = finding(&report.value, "repo.bare_missing");
-    assert!(finding.fix.contains("ivar sync"));
+    assert!(finding.fix.action.contains("ivar sync"));
 }
 
-fn unregistered_findings(report: &DoctorOutcome) -> Vec<&Diagnosis> {
+fn unregistered_findings(report: &DoctorOutcome) -> Vec<&Finding> {
     report
         .findings
         .iter()
@@ -251,7 +255,11 @@ fn doctor_tells_the_user_to_lift_the_guard_on_a_read_only_orphan() {
     let orphans = orphan_findings(&report.value);
     assert_eq!(orphans.len(), 1, "{orphans:?}");
     let chmod = format!("chmod u+w {stray} && git --git-dir {bare} worktree remove {stray}");
-    assert!(orphans[0].fix.contains(&chmod), "{}", orphans[0].fix);
+    assert!(
+        orphans[0].fix.action.contains(&chmod),
+        "{}",
+        orphans[0].fix.action
+    );
 }
 
 #[test]
@@ -267,6 +275,7 @@ fn doctor_does_not_mention_chmod_for_a_writable_orphan() {
     assert!(
         !finding(&report.value, "repo.worktree_orphaned")
             .fix
+            .action
             .contains("chmod")
     );
 }
@@ -297,10 +306,20 @@ fn doctor_names_the_directory_a_failed_worktree_remove_left_behind() {
     assert!(orphan_findings(&report.value).is_empty());
     let unregistered = unregistered_findings(&report.value);
     assert_eq!(unregistered.len(), 1, "{unregistered:?}");
-    assert!(unregistered[0].what.contains("stray"));
-    assert!(unregistered[0].fix.contains(&format!("chmod u+w {stray}")));
-    assert!(unregistered[0].fix.contains(&format!("rm -rf {stray}")));
-    assert!(!unregistered[0].fix.contains("worktree remove"));
+    assert!(unregistered[0].message.contains("stray"));
+    assert!(
+        unregistered[0]
+            .fix
+            .action
+            .contains(&format!("chmod u+w {stray}"))
+    );
+    assert!(
+        unregistered[0]
+            .fix
+            .action
+            .contains(&format!("rm -rf {stray}"))
+    );
+    assert!(!unregistered[0].fix.action.contains("worktree remove"));
 }
 
 #[test]
@@ -314,8 +333,8 @@ fn doctor_names_an_unregistered_checkout_under_a_branch_prefix() {
 
     let unregistered = unregistered_findings(&report.value);
     assert_eq!(unregistered.len(), 1, "{unregistered:?}");
-    assert!(unregistered[0].what.contains("fix/leftover"));
-    assert!(!unregistered[0].fix.contains("chmod"));
+    assert!(unregistered[0].message.contains("fix/leftover"));
+    assert!(!unregistered[0].fix.action.contains("chmod"));
 }
 
 #[test]
@@ -422,7 +441,7 @@ fn doctor_orphans(root: &Utf8Path, input: DoctorInput, prs: &FakePullRequests) -
         .value
 }
 
-fn only_orphan(report: &DoctorOutcome) -> &Diagnosis {
+fn only_orphan(report: &DoctorOutcome) -> &Finding {
     let orphans = orphan_findings(report);
     assert_eq!(orphans.len(), 1, "{orphans:?}");
     orphans[0]
@@ -444,19 +463,31 @@ fn doctor_calls_a_squash_merged_branch_deleted_on_the_remote_safe() {
     );
 
     let orphan = only_orphan(&report);
-    assert!(orphan.what.contains("safe to remove"), "{}", orphan.what);
     assert!(
-        orphan.what.contains("no uncommitted changes"),
+        orphan.message.contains("safe to remove"),
         "{}",
-        orphan.what
+        orphan.message
     );
-    assert!(orphan.what.contains("no remote branch"), "{}", orphan.what);
     assert!(
-        orphan.what.contains("already match `main`"),
+        orphan.message.contains("no uncommitted changes"),
         "{}",
-        orphan.what
+        orphan.message
     );
-    assert!(orphan.fix.contains("ivar doctor --fix"), "{}", orphan.fix);
+    assert!(
+        orphan.message.contains("no remote branch"),
+        "{}",
+        orphan.message
+    );
+    assert!(
+        orphan.message.contains("already match `main`"),
+        "{}",
+        orphan.message
+    );
+    assert!(
+        orphan.fix.action.contains("ivar doctor --fix"),
+        "{}",
+        orphan.fix.action
+    );
 }
 
 #[test]
@@ -471,13 +502,21 @@ fn doctor_calls_a_branch_with_commits_main_lacks_a_look() {
     );
 
     let orphan = only_orphan(&report);
-    assert!(orphan.what.contains("needs a look"), "{}", orphan.what);
     assert!(
-        orphan.what.contains("differ from `main`"),
+        orphan.message.contains("needs a look"),
         "{}",
-        orphan.what
+        orphan.message
     );
-    assert!(!orphan.fix.contains("--fix"), "{}", orphan.fix);
+    assert!(
+        orphan.message.contains("differ from `main`"),
+        "{}",
+        orphan.message
+    );
+    assert!(
+        !orphan.fix.action.contains("--fix"),
+        "{}",
+        orphan.fix.action
+    );
 }
 
 #[test]
@@ -497,11 +536,15 @@ fn doctor_never_calls_an_orphan_with_uncommitted_changes_safe_or_removes_it() {
     let report = doctor_orphans(&root, input, &FakePullRequests::Unreachable);
 
     let orphan = only_orphan(&report);
-    assert!(orphan.what.contains("needs a look"), "{}", orphan.what);
     assert!(
-        orphan.what.contains("2 uncommitted changes"),
+        orphan.message.contains("needs a look"),
         "{}",
-        orphan.what
+        orphan.message
+    );
+    assert!(
+        orphan.message.contains("2 uncommitted changes"),
+        "{}",
+        orphan.message
     );
     assert!(report.removed.is_empty());
     assert!(stray.join("scratch.txt").exists());
@@ -530,13 +573,17 @@ fn doctor_never_calls_an_orphan_with_unpushed_commits_safe_even_when_main_has_th
     let report = doctor_orphans(&root, input, &FakePullRequests::Unreachable);
 
     let orphan = only_orphan(&report);
-    assert!(orphan.what.contains("needs a look"), "{}", orphan.what);
+    assert!(
+        orphan.message.contains("needs a look"),
+        "{}",
+        orphan.message
+    );
     assert!(
         orphan
-            .what
+            .message
             .contains("1 commit not pushed to `origin/fix/stray`"),
         "{}",
-        orphan.what
+        orphan.message
     );
     assert!(report.removed.is_empty());
     assert!(stray.exists());
@@ -564,7 +611,7 @@ fn doctor_fix_removes_the_safe_orphans_and_only_those() {
     assert!(!clean.exists());
     assert!(work.join("new.txt").exists());
     let orphan = only_orphan(&report);
-    assert!(orphan.what.contains("fix/work"), "{}", orphan.what);
+    assert!(orphan.message.contains("fix/work"), "{}", orphan.message);
     let mut human = Vec::new();
     report.write_human(&mut human).unwrap();
     assert!(String::from_utf8(human).unwrap().contains(clean.as_str()));
@@ -605,7 +652,7 @@ fn doctor_without_fix_removes_nothing() {
 
     assert!(report.removed.is_empty());
     assert!(stray.exists());
-    assert!(only_orphan(&report).what.contains("safe to remove"));
+    assert!(only_orphan(&report).message.contains("safe to remove"));
 }
 
 #[test]
@@ -622,8 +669,16 @@ fn doctor_trusts_a_merged_pull_request_at_the_branch_head_when_asked() {
     let report = doctor_orphans(&root, input, &forge);
 
     let orphan = only_orphan(&report);
-    assert!(orphan.what.contains("safe to remove"), "{}", orphan.what);
-    assert!(orphan.what.contains("PR #12 merged"), "{}", orphan.what);
+    assert!(
+        orphan.message.contains("safe to remove"),
+        "{}",
+        orphan.message
+    );
+    assert!(
+        orphan.message.contains("PR #12 merged"),
+        "{}",
+        orphan.message
+    );
 }
 
 #[test]
@@ -642,11 +697,15 @@ fn doctor_does_not_trust_a_pull_request_merged_at_another_commit() {
     let report = doctor_orphans(&root, input, &forge);
 
     let orphan = only_orphan(&report);
-    assert!(orphan.what.contains("needs a look"), "{}", orphan.what);
     assert!(
-        orphan.what.contains("merged at a different commit"),
+        orphan.message.contains("needs a look"),
         "{}",
-        orphan.what
+        orphan.message
+    );
+    assert!(
+        orphan.message.contains("merged at a different commit"),
+        "{}",
+        orphan.message
     );
     assert!(report.removed.is_empty());
 }
@@ -665,11 +724,15 @@ fn doctor_reports_a_closed_pull_request_without_calling_it_integrated() {
     let report = doctor_orphans(&root, input, &forge);
 
     let orphan = only_orphan(&report);
-    assert!(orphan.what.contains("needs a look"), "{}", orphan.what);
     assert!(
-        orphan.what.contains("PR #12 closed without merging"),
+        orphan.message.contains("needs a look"),
         "{}",
-        orphan.what
+        orphan.message
+    );
+    assert!(
+        orphan.message.contains("PR #12 closed without merging"),
+        "{}",
+        orphan.message
     );
 }
 
@@ -687,11 +750,15 @@ fn doctor_falls_back_to_the_local_comparison_when_the_forge_cannot_be_asked() {
     let report = doctor_orphans(&root, input, &forge);
 
     let orphan = only_orphan(&report);
-    assert!(orphan.what.contains("safe to remove"), "{}", orphan.what);
     assert!(
-        orphan.what.contains("`gh` is not installed"),
+        orphan.message.contains("safe to remove"),
         "{}",
-        orphan.what
+        orphan.message
+    );
+    assert!(
+        orphan.message.contains("`gh` is not installed"),
+        "{}",
+        orphan.message
     );
 }
 
@@ -725,9 +792,9 @@ fn doctor_names_the_feature_that_owned_a_folder_named_for_another_branch() {
 
     let orphan = only_orphan(&report);
     assert!(
-        orphan.what.contains("feature `checkout`"),
+        orphan.message.contains("feature `checkout`"),
         "{}",
-        orphan.what
+        orphan.message
     );
 }
 
@@ -759,5 +826,9 @@ fn doctor_does_not_name_an_owner_when_folder_and_branch_agree() {
 
     let report = doctor(&ctx).unwrap().value;
 
-    assert!(!only_orphan(&report).what.contains("the folder was feature"));
+    assert!(
+        !only_orphan(&report)
+            .message
+            .contains("the folder was feature")
+    );
 }

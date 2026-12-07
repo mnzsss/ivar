@@ -136,12 +136,12 @@ fn a_diverged_hall_is_an_error_in_doctor_with_both_counts_and_the_fix() {
 
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0]["code"], "hall.sync_diverged");
-    let what = findings[0]["what"].as_str().unwrap();
+    let what = findings[0]["message"].as_str().unwrap();
     assert!(what.contains("main"), "{what}");
     assert!(what.contains("origin/main"), "{what}");
     assert!(what.contains("2 local commits"), "{what}");
     assert!(what.contains("3 remote commits"), "{what}");
-    let fix = findings[0]["fix"].as_str().unwrap();
+    let fix = findings[0]["fix"]["action"].as_str().unwrap();
     assert!(fix.contains("git pull --rebase"), "{fix}");
     assert!(fix.contains("git push"), "{fix}");
 }
@@ -167,7 +167,7 @@ fn a_local_commit_that_was_not_pushed_is_a_warning_in_doctor_and_silent_in_the_b
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0]["code"], "hall.sync_unpushed");
     assert!(
-        findings[0]["what"]
+        findings[0]["message"]
             .as_str()
             .unwrap()
             .contains("1 local commit"),
@@ -185,11 +185,11 @@ fn a_stopped_rebase_is_an_error_in_doctor_and_a_line_in_the_brief() {
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0]["code"], "hall.sync_in_progress");
     assert!(
-        findings[0]["what"].as_str().unwrap().contains("rebase"),
+        findings[0]["message"].as_str().unwrap().contains("rebase"),
         "{findings:?}"
     );
     assert!(
-        findings[0]["fix"]
+        findings[0]["fix"]["action"]
             .as_str()
             .unwrap()
             .contains("git rebase --continue"),

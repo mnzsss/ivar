@@ -84,10 +84,7 @@ fn doctor_reports_a_recorded_target_of_a_removed_provider() {
         .find(|p| p.code == "skill.target_orphaned")
         .expect("orphaned opencode target must be reported");
     assert_eq!(orphan.subject, "kept@opencode");
-    assert_eq!(
-        orphan.fix_action.command.as_deref(),
-        Some("ivar skill sync")
-    );
+    assert_eq!(orphan.fix.command.as_deref(), Some("ivar skill sync"));
     assert!(
         !outcome
             .value
@@ -160,13 +157,15 @@ fn the_human_surface_reports_problems_with_fixes() {
     let outcome = DoctorOutcome {
         root: Utf8PathBuf::from("/hall"),
         count: 1,
-        problems: vec![Problem {
-            code: "skill.target_missing",
-            subject: "audit@claude".to_owned(),
-            what: "materialised target for `audit` at `/target` is missing".to_owned(),
-            fix_action: FixAction::safe("skill.sync", "Run `ivy skill sync` to repair.")
-                .command("ivy skill sync"),
-        }],
+        problems: vec![
+            Finding::new(
+                "skill.target_missing",
+                "audit@claude",
+                "materialised target for `audit` at `/target` is missing",
+                "Run `ivy skill sync` to repair.",
+            )
+            .with_command("ivy skill sync"),
+        ],
     };
 
     let mut out = Vec::new();
@@ -240,9 +239,9 @@ fn repo_skill_problems_reports_a_repo_skill_shadowed_by_a_hall_skill() {
     assert_eq!(problems[0].code, "skill.repo_prefixed");
     assert_eq!(problems[0].subject, "api/.claude/skills/commit");
     assert!(
-        problems[0].what.contains("api--commit"),
+        problems[0].message.contains("api--commit"),
         "{}",
-        problems[0].what
+        problems[0].message
     );
 }
 

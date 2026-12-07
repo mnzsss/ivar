@@ -3,7 +3,7 @@ use super::*;
 // Shipped workflow commands: a missing or modified official command is a
 // problem worth naming, but a *convenience* one — it never changes hall
 // health and never blocks session start. `ivar sync` is the repair.
-pub(super) fn diagnose_provider_commands(manifest: &Manifest, layout: &Layout) -> Vec<Diagnosis> {
+pub(super) fn diagnose_provider_commands(manifest: &Manifest, layout: &Layout) -> Vec<Finding> {
     let mut findings = Vec::new();
     for provider in Provider::ALL {
         let enabled =
@@ -17,11 +17,12 @@ pub(super) fn diagnose_provider_commands(manifest: &Manifest, layout: &Layout) -
                     }
                 }
             }
-            Err(error) => findings.push(Diagnosis {
-                code: "provider.commands_inspect_failed",
-                what: format!("could not inspect {provider}'s workflow commands: {error}"),
-                fix: "Run `ivar sync` to reconcile them.".to_owned(),
-            }),
+            Err(error) => findings.push(Finding::new(
+                "provider.commands_inspect_failed",
+                provider.to_string(),
+                format!("could not inspect {provider}'s workflow commands: {error}"),
+                "Run `ivar sync` to reconcile them.".to_owned(),
+            )),
         }
     }
     findings
@@ -30,7 +31,7 @@ pub(super) fn diagnose_provider_commands(manifest: &Manifest, layout: &Layout) -
 // Shipped workflow skills: a missing or modified official skill is a
 // problem worth naming, but a *convenience* one — it never changes hall
 // health and never blocks session start. `ivar sync` is the repair.
-pub(super) fn diagnose_provider_skills(manifest: &Manifest, layout: &Layout) -> Vec<Diagnosis> {
+pub(super) fn diagnose_provider_skills(manifest: &Manifest, layout: &Layout) -> Vec<Finding> {
     let mut findings = Vec::new();
     for provider in Provider::ALL {
         let enabled = manifest.providers().available().contains(&provider);
@@ -43,11 +44,12 @@ pub(super) fn diagnose_provider_skills(manifest: &Manifest, layout: &Layout) -> 
                     }
                 }
             }
-            Err(error) => findings.push(Diagnosis {
-                code: "provider.skills_inspect_failed",
-                what: format!("could not inspect {provider}'s workflow skills: {error}"),
-                fix: "Run `ivar sync` to reconcile them.".to_owned(),
-            }),
+            Err(error) => findings.push(Finding::new(
+                "provider.skills_inspect_failed",
+                provider.to_string(),
+                format!("could not inspect {provider}'s workflow skills: {error}"),
+                "Run `ivar sync` to reconcile them.".to_owned(),
+            )),
         }
     }
     findings
@@ -61,7 +63,7 @@ pub(super) fn diagnose_instructions(
     manifest: &Manifest,
     layout: &Layout,
     hall_is_git: bool,
-) -> Vec<Diagnosis> {
+) -> Vec<Finding> {
     let mut findings = Vec::new();
     let aliases = crate::action::collect_instruction_aliases(layout, manifest);
     let block = build_block(
@@ -80,11 +82,12 @@ pub(super) fn diagnose_instructions(
                 }
             }
         }
-        Err(error) => findings.push(Diagnosis {
-            code: "instructions.inspect_failed",
-            what: format!("could not inspect the hall instructions: {error}"),
-            fix: "Run `ivar sync` to reconcile them.".to_owned(),
-        }),
+        Err(error) => findings.push(Finding::new(
+            "instructions.inspect_failed",
+            "HALL.md",
+            format!("could not inspect the hall instructions: {error}"),
+            "Run `ivar sync` to reconcile them.".to_owned(),
+        )),
     }
     findings
 }
@@ -99,42 +102,44 @@ fn command_diagnosis(
     provider: Provider,
     inspection: &CommandInspection,
     enabled: bool,
-) -> Option<Diagnosis> {
+) -> Option<Finding> {
     let file_name = inspection.path.file_name().unwrap_or("file");
     match inspection.integrity {
         CommandIntegrity::Current => None,
-        CommandIntegrity::Missing => Some(Diagnosis {
-            code: "provider.command_missing",
-            what: format!(
+        CommandIntegrity::Missing => Some(Finding::new(
+            "provider.command_missing",
+            inspection.path.to_string(),
+            format!(
                 "{provider}'s `/ivar-{}` command is missing (`{file_name}`)",
                 inspection.id
             ),
-            fix: "Run `ivar sync` to restore it.".to_owned(),
-        }),
-        CommandIntegrity::Modified => Some(Diagnosis {
-            code: "provider.command_modified",
-            what: format!(
+            "Run `ivar sync` to restore it.".to_owned(),
+        )),
+        CommandIntegrity::Modified => Some(Finding::new(
+            "provider.command_modified",
+            inspection.path.to_string(),
+            format!(
                 "{provider}'s `/ivar-{}` command has been modified (`{file_name}`)",
                 inspection.id
             ),
-            fix: "Run `ivar sync` to restore it.".to_owned(),
-        }),
-        CommandIntegrity::LegacyModified => Some(Diagnosis {
-            code: "provider.legacy_command_modified",
-            what: format!(
-                "{provider}'s legacy `{file_name}` command was customised and is preserved"
-            ),
-            fix: "Review it, then rename or remove it — `ivar sync` keeps it by design.".to_owned(),
-        }),
-        CommandIntegrity::Stale => Some(Diagnosis {
-            code: "provider.command_stale",
-            what: if enabled {
+            "Run `ivar sync` to restore it.".to_owned(),
+        )),
+        CommandIntegrity::LegacyModified => Some(Finding::new(
+            "provider.legacy_command_modified",
+            inspection.path.to_string(),
+            format!("{provider}'s legacy `{file_name}` command was customised and is preserved"),
+            "Review it, then rename or remove it — `ivar sync` keeps it by design.".to_owned(),
+        )),
+        CommandIntegrity::Stale => Some(Finding::new(
+            "provider.command_stale",
+            inspection.path.to_string(),
+            if enabled {
                 format!("{provider}'s `{file_name}` is not an ivar-shipped command")
             } else {
                 format!("{provider} is no longer listed, but its `{file_name}` command remains")
             },
-            fix: "Run `ivar sync` to remove it.".to_owned(),
-        }),
+            "Run `ivar sync` to remove it.".to_owned(),
+        )),
     }
 }
 
@@ -143,29 +148,32 @@ fn skill_diagnosis(
     provider: Provider,
     inspection: &SkillInspection,
     enabled: bool,
-) -> Option<Diagnosis> {
+) -> Option<Finding> {
     let file_name = inspection.path.file_name().unwrap_or("file");
     match inspection.integrity {
         SkillIntegrity::Current => None,
-        SkillIntegrity::Missing => Some(Diagnosis {
-            code: "provider.skill_missing",
-            what: format!(
+        SkillIntegrity::Missing => Some(Finding::new(
+            "provider.skill_missing",
+            inspection.path.to_string(),
+            format!(
                 "{provider}'s `ivar-{}` skill is missing (`{}`)",
                 inspection.id, inspection.path
             ),
-            fix: "Run `ivar sync` to restore it.".to_owned(),
-        }),
-        SkillIntegrity::Modified => Some(Diagnosis {
-            code: "provider.skill_modified",
-            what: format!(
+            "Run `ivar sync` to restore it.".to_owned(),
+        )),
+        SkillIntegrity::Modified => Some(Finding::new(
+            "provider.skill_modified",
+            inspection.path.to_string(),
+            format!(
                 "{provider}'s `ivar-{}` skill has been modified (`{}`)",
                 inspection.id, inspection.path
             ),
-            fix: "Run `ivar sync` to restore it.".to_owned(),
-        }),
-        SkillIntegrity::Stale => Some(Diagnosis {
-            code: "provider.skill_stale",
-            what: if enabled {
+            "Run `ivar sync` to restore it.".to_owned(),
+        )),
+        SkillIntegrity::Stale => Some(Finding::new(
+            "provider.skill_stale",
+            inspection.path.to_string(),
+            if enabled {
                 format!("{provider}'s `{file_name}` is not an ivar-shipped skill")
             } else {
                 format!(
@@ -173,15 +181,16 @@ fn skill_diagnosis(
                     inspection.id
                 )
             },
-            fix: "Run `ivar sync` to remove it.".to_owned(),
-        }),
-        SkillIntegrity::Obsolete => Some(Diagnosis {
-            code: "provider.skill_obsolete",
-            what: format!(
+            "Run `ivar sync` to remove it.".to_owned(),
+        )),
+        SkillIntegrity::Obsolete => Some(Finding::new(
+            "provider.skill_obsolete",
+            inspection.path.to_string(),
+            format!(
                 "{provider}'s `{file_name}` in the reserved `ivar-*` skill namespace is not recognised"
             ),
-            fix: "Run `ivar sync` to remove it.".to_owned(),
-        }),
+            "Run `ivar sync` to remove it.".to_owned(),
+        )),
     }
 }
 
@@ -196,95 +205,65 @@ fn skill_diagnosis(
 fn instruction_diagnosis(
     inspection: &instructions::Inspection,
     hall_is_git: bool,
-) -> Option<Diagnosis> {
+) -> Option<Finding> {
     let name = inspection.path.file_name().unwrap_or("instructions");
     match inspection.integrity {
         instructions::Integrity::Current => None,
-        instructions::Integrity::Missing => Some(Diagnosis {
-            code: if name == instructions::CANONICAL_FILE {
+        instructions::Integrity::Missing => Some(Finding::new(if name == instructions::CANONICAL_FILE {
                 "instructions.canonical_missing"
             } else {
                 "instructions.alias_missing"
-            },
-            what: format!("`{name}` is missing"),
-            fix: "Run `ivar sync` to create it.".to_owned(),
-        }),
-        instructions::Integrity::NotRegular => Some(Diagnosis {
-            code: "instructions.canonical_not_regular",
-            what: format!("`{name}` exists but is not a regular file"),
-            fix: "Replace it with a regular file, then run `ivar sync`.".to_owned(),
-        }),
-        instructions::Integrity::ManagedBlockMissing => Some(Diagnosis {
-            code: "instructions.managed_block_missing",
-            what: format!("`{name}` has no ivar-managed block"),
-            fix: "Run `ivar sync` to add it.".to_owned(),
-        }),
-        instructions::Integrity::ManagedBlockStale => Some(Diagnosis {
-            code: "instructions.managed_block_stale",
-            what: format!("`{name}`'s managed block does not match ivar.json"),
-            fix: "Run `ivar sync` to update it.".to_owned(),
-        }),
-        instructions::Integrity::AliasIsRegular => Some(Diagnosis {
-            code: "instructions.alias_regular",
-            what: format!("`{name}` is a regular file; ivar preserves it by design"),
-            fix: if hall_is_git {
+            }, name, format!("`{name}` is missing"), "Run `ivar sync` to create it.".to_owned())),
+        instructions::Integrity::NotRegular => Some(Finding::new("instructions.canonical_not_regular", name, format!("`{name}` exists but is not a regular file"), "Replace it with a regular file, then run `ivar sync`.".to_owned())),
+        instructions::Integrity::ManagedBlockMissing => Some(Finding::new("instructions.managed_block_missing", name, format!("`{name}` has no ivar-managed block"), "Run `ivar sync` to add it.".to_owned())),
+        instructions::Integrity::ManagedBlockStale => Some(Finding::new("instructions.managed_block_stale", name, format!("`{name}`'s managed block does not match ivar.json"), "Run `ivar sync` to update it.".to_owned())),
+        instructions::Integrity::AliasIsRegular => Some(Finding::new("instructions.alias_regular", name, format!("`{name}` is a regular file; ivar preserves it by design"), if hall_is_git {
                 "Consolidate its instructions into `HALL.md`, remove it, run `ivar sync`, and review the git diff."
             } else {
                 "Consolidate its instructions into `HALL.md`, remove it, then run `ivar sync`."
             }
-            .to_owned(),
-        }),
-        instructions::Integrity::AliasBroken => Some(Diagnosis {
-            code: "instructions.alias_broken",
-            what: format!("`{name}` is a symlink whose target is missing"),
-            fix: "Run `ivar sync` to point it at `HALL.md`.".to_owned(),
-        }),
-        instructions::Integrity::AliasWrongTarget => Some(Diagnosis {
-            code: "instructions.alias_wrong_target",
-            what: format!("`{name}` points somewhere other than `HALL.md`"),
-            fix: "Run `ivar sync` to point it at `HALL.md`.".to_owned(),
-        }),
-        instructions::Integrity::DisabledAliasPresent => Some(Diagnosis {
-            code: "instructions.disabled_alias_present",
-            what: format!("`{name}` remains but its provider is no longer available"),
-            fix: "Run `ivar sync` — it removes the entry, including a regular file.".to_owned(),
-        }),
+            .to_owned())),
+        instructions::Integrity::AliasBroken => Some(Finding::new("instructions.alias_broken", name, format!("`{name}` is a symlink whose target is missing"), "Run `ivar sync` to point it at `HALL.md`.".to_owned())),
+        instructions::Integrity::AliasWrongTarget => Some(Finding::new("instructions.alias_wrong_target", name, format!("`{name}` points somewhere other than `HALL.md`"), "Run `ivar sync` to point it at `HALL.md`.".to_owned())),
+        instructions::Integrity::DisabledAliasPresent => Some(Finding::new("instructions.disabled_alias_present", name, format!("`{name}` remains but its provider is no longer available"), "Run `ivar sync` — it removes the entry, including a regular file.".to_owned())),
     }
 }
 
 /// Runs `t3` only for a hall that lists it. The probe path is never a T3 project, so a
 /// reachable server answers `ProjectNotFoundError`; the stopped-server answer is not
 /// measured and is treated as any other non-answer.
-pub(super) fn diagnose_t3_host(manifest: &Manifest, layout: &Layout) -> Vec<Diagnosis> {
+pub(super) fn diagnose_t3_host(manifest: &Manifest, layout: &Layout) -> Vec<Finding> {
     if !manifest.providers().available().contains(&Provider::T3) {
         return Vec::new();
     }
     let never_a_project = layout.ivar_dir().join("doctor-probe");
     match providers::t3::host::probe(&never_a_project) {
         providers::t3::host::Probe::Ready => Vec::new(),
-        providers::t3::host::Probe::Missing => vec![Diagnosis {
-            code: "t3.binary_missing",
-            what: "`t3` is listed as a provider but is not installed or does not run".to_owned(),
-            fix: "Install T3 Code and put `t3` on PATH, or run `ivar provider remove t3`."
-                .to_owned(),
-        }],
-        providers::t3::host::Probe::Outdated(found) => vec![Diagnosis {
-            code: "t3.version_unsupported",
-            what: providers::t3::host::unsupported_summary(&found),
-            fix: providers::t3::host::VERSION_ADVICE.to_owned(),
-        }],
-        providers::t3::host::Probe::Unreachable(reason) => vec![Diagnosis {
-            code: "t3.server_unreachable",
-            what: format!("T3 Code did not answer: {reason}"),
-            fix: "Start the T3 Code desktop app, then run `ivar doctor` again.".to_owned(),
-        }],
+        providers::t3::host::Probe::Missing => vec![Finding::new(
+            "t3.binary_missing",
+            "t3",
+            "`t3` is listed as a provider but is not installed or does not run".to_owned(),
+            "Install T3 Code and put `t3` on PATH, or run `ivar provider remove t3`.".to_owned(),
+        )],
+        providers::t3::host::Probe::Outdated(found) => vec![Finding::new(
+            "t3.version_unsupported",
+            "t3",
+            providers::t3::host::unsupported_summary(&found),
+            providers::t3::host::VERSION_ADVICE.to_owned(),
+        )],
+        providers::t3::host::Probe::Unreachable(reason) => vec![Finding::new(
+            "t3.server_unreachable",
+            "t3",
+            format!("T3 Code did not answer: {reason}"),
+            "Start the T3 Code desktop app, then run `ivar doctor` again.".to_owned(),
+        )],
     }
 }
 
 pub fn diagnose_mcp_auth(
     manifest: &Manifest,
     state_of: &dyn Fn(Provider, &str, &str) -> CredentialState,
-) -> Vec<Diagnosis> {
+) -> Vec<Finding> {
     let mut findings = Vec::new();
     let hall = manifest.name().as_str();
 
@@ -298,19 +277,20 @@ pub fn diagnose_mcp_auth(
         for provider in manifest.providers().config_owners() {
             let state = state_of(provider, &materialised, url);
             if state == CredentialState::Missing {
-                findings.push(Diagnosis {
-                    code: "mcp.auth_missing",
-                    what: format!(
+                findings.push(Finding::new(
+                    "mcp.auth_missing",
+                    server.name.clone(),
+                    format!(
                         "`{}` is not authenticated for {}",
                         server.name,
                         provider.id()
                     ),
-                    fix: format!(
+                    format!(
                         "Run `ivar mcp auth {} --provider {}`.",
                         server.name,
                         provider.id()
                     ),
-                });
+                ));
             }
         }
     }
@@ -319,7 +299,7 @@ pub fn diagnose_mcp_auth(
 }
 
 /// Check the user-owned Codex configuration without changing it.
-pub(super) fn diagnose_codex_trust(manifest: &Manifest, layout: &Layout) -> Vec<Diagnosis> {
+pub(super) fn diagnose_codex_trust(manifest: &Manifest, layout: &Layout) -> Vec<Finding> {
     if !manifest.providers().available().contains(&Provider::Codex) {
         return Vec::new();
     }
@@ -329,15 +309,16 @@ pub(super) fn diagnose_codex_trust(manifest: &Manifest, layout: &Layout) -> Vec<
     codex_trust_at(layout.root(), &home.join("config.toml"))
 }
 
-fn codex_trust_warning(reason: &str) -> Diagnosis {
-    Diagnosis {
-        code: "codex.trust_unverified",
-        what: format!("could not verify Codex hall trust: {reason}"),
-        fix: "Check the Codex configuration, then run `ivar doctor` again.".to_owned(),
-    }
+fn codex_trust_warning(reason: &str) -> Finding {
+    Finding::new(
+        "codex.trust_unverified",
+        "codex",
+        format!("could not verify Codex hall trust: {reason}"),
+        "Check the Codex configuration, then run `ivar doctor` again.".to_owned(),
+    )
 }
 
-fn codex_trust_at(root: &Utf8Path, path: &Utf8Path) -> Vec<Diagnosis> {
+fn codex_trust_at(root: &Utf8Path, path: &Utf8Path) -> Vec<Finding> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) => {
@@ -366,11 +347,15 @@ fn codex_trust_at(root: &Utf8Path, path: &Utf8Path) -> Vec<Diagnosis> {
         return Vec::new();
     }
     let key = toml_edit::Value::from(root.as_str()).to_string();
-    vec![Diagnosis {
-        code: "codex.hall_untrusted",
-        what: "Codex does not trust the hall, so its MCP servers and guard and capture hooks do not load".to_owned(),
-        fix: format!("Set `trust_level = \"trusted\"` in `[projects.{key}]` in `{path}` (create the table if needed), then run `ivar doctor` to verify."),
-    }]
+    vec![Finding::new(
+        "codex.hall_untrusted",
+        root.to_string(),
+        "Codex does not trust the hall, so its MCP servers and guard and capture hooks do not load"
+            .to_owned(),
+        format!(
+            "Set `trust_level = \"trusted\"` in `[projects.{key}]` in `{path}` (create the table if needed), then run `ivar doctor` to verify."
+        ),
+    )]
 }
 
 #[cfg(test)]

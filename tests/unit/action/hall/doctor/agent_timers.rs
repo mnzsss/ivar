@@ -67,7 +67,7 @@ impl Setup {
         .unwrap();
     }
 
-    fn findings(&self) -> Vec<Diagnosis> {
+    fn findings(&self) -> Vec<Finding> {
         let layout = Layout::at(self.root.clone());
         let specs: Vec<_> = crate::store::agent::list_files(&layout)
             .unwrap()
@@ -117,8 +117,8 @@ fn an_installed_catchup_timer_without_a_stamp_is_named_with_the_fix_and_clears_a
         panic!("{findings:?}");
     };
     assert_eq!(finding.code, "agent.catchup_stamp_missing");
-    assert!(finding.what.contains("`metrics`"));
-    assert!(finding.fix.contains("ivar agent sync"));
+    assert!(finding.message.contains("`metrics`"));
+    assert!(finding.fix.action.contains("ivar agent sync"));
 
     setup.sync();
     assert!(setup.findings().is_empty());

@@ -29,8 +29,8 @@ fn doctor_reports_a_removed_managed_file(
     let report = doctor(&ctx).unwrap();
 
     let finding = finding(&report.value, code);
-    assert!(finding.what.contains(named), "was: {}", finding.what);
-    assert!(finding.fix.contains("ivar sync"));
+    assert!(finding.message.contains(named), "was: {}", finding.message);
+    assert!(finding.fix.action.contains("ivar sync"));
 }
 
 #[rstest]
@@ -60,8 +60,8 @@ fn doctor_reports_a_modified_shipped_file(
     let report = doctor(&ctx).unwrap();
 
     let finding = finding(&report.value, code);
-    assert!(finding.what.contains(named), "was: {}", finding.what);
-    assert!(finding.fix.contains("ivar sync"));
+    assert!(finding.message.contains(named), "was: {}", finding.message);
+    assert!(finding.fix.action.contains("ivar sync"));
 }
 
 #[test]
@@ -75,14 +75,14 @@ fn doctor_reports_modified_legacy_command_with_a_preserve_fix() {
 
     let finding = finding(&report.value, "provider.legacy_command_modified");
     assert!(
-        finding.what.contains("repo-list.md"),
+        finding.message.contains("repo-list.md"),
         "was: {}",
-        finding.what
+        finding.message
     );
     assert!(
-        finding.fix.contains("rename") || finding.fix.contains("remove"),
+        finding.fix.action.contains("rename") || finding.fix.action.contains("remove"),
         "the legacy fix must tell the user to rename or remove the preserved file: {}",
-        finding.fix
+        finding.fix.action
     );
 }
 
@@ -117,8 +117,12 @@ fn doctor_reports_stale_files_for_unavailable_provider(#[case] code: &str) {
     let report = doctor(&ctx).unwrap();
 
     let finding = finding(&report.value, code);
-    assert!(finding.what.contains("opencode"), "was: {}", finding.what);
-    assert!(finding.fix.contains("ivar sync"));
+    assert!(
+        finding.message.contains("opencode"),
+        "was: {}",
+        finding.message
+    );
+    assert!(finding.fix.action.contains("ivar sync"));
 }
 
 #[rstest]
@@ -155,7 +159,11 @@ fn doctor_names_a_non_regular_canonical_file() {
     let report = doctor(&ctx).unwrap();
 
     let finding = finding(&report.value, "instructions.canonical_not_regular");
-    assert!(finding.fix.contains("regular file"), "was: {}", finding.fix);
+    assert!(
+        finding.fix.action.contains("regular file"),
+        "was: {}",
+        finding.fix.action
+    );
 }
 
 #[test]
@@ -168,7 +176,7 @@ fn doctor_names_a_missing_managed_block() {
     let report = doctor(&ctx).unwrap();
 
     let finding = finding(&report.value, "instructions.managed_block_missing");
-    assert!(finding.fix.contains("ivar sync"));
+    assert!(finding.fix.action.contains("ivar sync"));
 }
 
 #[test]
@@ -197,7 +205,7 @@ fn doctor_names_a_stale_managed_block() {
     let report = doctor(&ctx).unwrap();
 
     let finding = finding(&report.value, "instructions.managed_block_stale");
-    assert!(finding.fix.contains("ivar sync"));
+    assert!(finding.fix.action.contains("ivar sync"));
 }
 
 #[test]
@@ -221,8 +229,12 @@ fn doctor_names_a_missing_enabled_alias() {
     let report = doctor(&ctx).unwrap();
 
     let finding = finding(&report.value, "instructions.alias_missing");
-    assert!(finding.what.contains("AGENTS.md"), "was: {}", finding.what);
-    assert!(finding.fix.contains("ivar sync"));
+    assert!(
+        finding.message.contains("AGENTS.md"),
+        "was: {}",
+        finding.message
+    );
+    assert!(finding.fix.action.contains("ivar sync"));
 }
 
 #[rstest]
@@ -257,8 +269,13 @@ fn doctor_names_an_enabled_regular_alias_with_the_adoption_checklist(
     let report = doctor(&ctx).unwrap();
 
     let finding = finding(&report.value, "instructions.alias_regular");
-    assert_eq!(finding.fix, expected);
-    assert_eq!(finding.fix.contains("git"), hall_is_git, "{}", finding.fix);
+    assert_eq!(finding.fix.action, expected);
+    assert_eq!(
+        finding.fix.action.contains("git"),
+        hall_is_git,
+        "{}",
+        finding.fix.action
+    );
 }
 
 #[test]
@@ -276,7 +293,7 @@ fn doctor_names_a_broken_alias() {
     let report = doctor(&ctx).unwrap();
 
     let finding = finding(&report.value, "instructions.alias_broken");
-    assert!(finding.fix.contains("ivar sync"));
+    assert!(finding.fix.action.contains("ivar sync"));
 }
 
 #[test]
@@ -291,7 +308,11 @@ fn doctor_names_a_wrong_target_alias() {
     let report = doctor(&ctx).unwrap();
 
     let finding = finding(&report.value, "instructions.alias_wrong_target");
-    assert!(finding.fix.contains("HALL.md"), "was: {}", finding.fix);
+    assert!(
+        finding.fix.action.contains("HALL.md"),
+        "was: {}",
+        finding.fix.action
+    );
 }
 
 #[test]
@@ -326,9 +347,9 @@ fn doctor_names_a_disabled_providers_leftover_alias() {
 
     let finding = finding(&report.value, "instructions.disabled_alias_present");
     assert!(
-        finding.fix.contains("regular file"),
+        finding.fix.action.contains("regular file"),
         "the finding must say sync removes regular files: {}",
-        finding.fix
+        finding.fix.action
     );
 }
 

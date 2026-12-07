@@ -79,13 +79,21 @@ fn script_list_in_a_fresh_hall_is_empty_and_human_output_says_so() {
 }
 
 #[test]
-fn doctor_warns_about_a_malformed_script_without_failing() {
+fn doctor_names_a_malformed_script_and_exits_one_for_the_error() {
     let (_guard, root) = hall_root();
     ivar().current_dir(&root).arg("init").assert().success();
     put(&root, "scripts", "broken.sh", "echo no header\n");
     put(&root, "scripts", "notes.txt", "hello\n");
 
-    let value = json(&root, &["doctor"]);
+    let output = ivar()
+        .current_dir(&root)
+        .args(["--json", "doctor"])
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+    let value: serde_json::Value = serde_json::from_slice(&output).expect("valid json");
 
     let codes: Vec<&str> = value["findings"]
         .as_array()

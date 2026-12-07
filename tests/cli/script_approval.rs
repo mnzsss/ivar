@@ -188,11 +188,16 @@ fn doctor_warns_about_a_secret_and_about_an_env_file_reference() {
     let find = |code: &str| findings.iter().find(|f| f["code"] == code).cloned();
     let secret = find("script.secret_found").unwrap_or_else(|| panic!("{value}"));
     assert!(
-        secret["what"]
+        secret["message"]
             .as_str()
             .unwrap()
             .contains("line 6 (github_token)")
     );
     let file = find("script.secret_file").unwrap_or_else(|| panic!("{value}"));
-    assert!(file["what"].as_str().unwrap().contains("line 7 (`.env`)"));
+    assert!(
+        file["message"]
+            .as_str()
+            .unwrap()
+            .contains("line 7 (`.env`)")
+    );
 }

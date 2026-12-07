@@ -108,7 +108,7 @@ pub(super) fn orphan_diagnosis<P: PullRequestLookup>(
     scan: &OrphanScan<'_, P>,
     site: &OrphanSite<'_>,
     removed: &mut Vec<Utf8PathBuf>,
-) -> Option<Diagnosis> {
+) -> Option<Finding> {
     let OrphanSite {
         bare,
         repo,
@@ -120,13 +120,14 @@ pub(super) fn orphan_diagnosis<P: PullRequestLookup>(
     let path = &entry.path;
     let shown = branch.unwrap_or("detached");
     if entry.prunable {
-        return Some(Diagnosis {
-            code: "repo.worktree_orphaned",
-            what: format!(
+        return Some(Finding::new(
+            "repo.worktree_orphaned",
+            path.to_string(),
+            format!(
                 "`{path}` in `{repo}` is on branch `{shown}`, which no feature owns — its directory is gone"
             ),
-            fix: "Run `ivar sync` to drop the stale registration.".to_owned(),
-        });
+            "Run `ivar sync` to drop the stale registration.".to_owned(),
+        ));
     }
     let class = classify(git, scan.prs, bare, default_branch, entry, *branch);
     if class.safe && scan.fix {
@@ -160,7 +161,7 @@ pub(super) struct OrphanSite<'a> {
     pub folder_owner: Option<&'a FeatureName>,
 }
 
-fn finding(site: &OrphanSite<'_>, class: &Classification, failure: &str) -> Diagnosis {
+fn finding(site: &OrphanSite<'_>, class: &Classification, failure: &str) -> Finding {
     let path = &site.entry.path;
     let repo = site.repo;
     let shown = site.branch.unwrap_or("detached");
@@ -193,14 +194,15 @@ fn finding(site: &OrphanSite<'_>, class: &Classification, failure: &str) -> Diag
     } else {
         format!("{failure}. {fix}")
     };
-    Diagnosis {
-        code: "repo.worktree_orphaned",
-        what: format!(
+    Finding::new(
+        "repo.worktree_orphaned",
+        path.to_string(),
+        format!(
             "`{path}` in `{repo}` is on branch `{shown}`, which no feature owns — {verdict}: {}{owner}",
             class.facts.join("; ")
         ),
         fix,
-    }
+    )
 }
 
 /// Read what is cheap to know about the orphan at `entry.path` and decide.

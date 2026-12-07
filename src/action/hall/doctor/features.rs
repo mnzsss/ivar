@@ -6,25 +6,26 @@ use super::*;
 // single-run lock, so no competing run can start and nothing can finish
 // it. `blocked` and `diverged` deliberately wait on a human with no live
 // coordinator, so only `active` is orphan-checked.
-pub(super) fn diagnose_orphaned_runs(layout: &Layout) -> Result<Vec<Diagnosis>, Failure> {
+pub(super) fn diagnose_orphaned_runs(layout: &Layout) -> Result<Vec<Finding>, Failure> {
     let mut findings = Vec::new();
     for (feature, receipt) in in_flight_receipts(layout)? {
         let plan = receipt.plan_path.to_string();
         if !receipt.coordinators.iter().any(|entry| {
             fs::is_dir(&layout.feature_session(&feature, &entry.session)).unwrap_or(false)
         }) {
-            findings.push(Diagnosis {
-                code: "execute.run_orphaned",
-                what: format!(
+            findings.push(Finding::new(
+                "execute.run_orphaned",
+                feature.to_string(),
+                format!(
                     "run {} for feature `{feature}` is {} but its coordinating session is gone",
                     receipt.id, receipt.status
                 ),
-                fix: format!(
+                format!(
                     "Attach a feature session and resume it with \
                      `ivar feature execute start {feature} --plan {plan} --resume`, or abandon \
                      the run with `--restart`."
                 ),
-            });
+            ));
         }
     }
     Ok(findings)
@@ -32,7 +33,7 @@ pub(super) fn diagnose_orphaned_runs(layout: &Layout) -> Result<Vec<Diagnosis>, 
 
 /// What the scan of orphan worktrees found, and removed when asked to.
 pub(super) struct OrphanFindings {
-    pub findings: Vec<Diagnosis>,
+    pub findings: Vec<Finding>,
     /// Worktrees `--fix` removed.
     pub removed: Vec<Utf8PathBuf>,
 }
@@ -69,11 +70,12 @@ pub(super) fn diagnose_orphan_worktrees<P: PullRequestLookup>(
         let entries = match git.list_worktrees(&bare) {
             Ok(entries) => entries,
             Err(error) => {
-                findings.push(Diagnosis {
-                    code: "repo.worktree_list_failed",
-                    what: format!("could not list the worktrees of `{}`: {error}", repo.name()),
-                    fix: format!("Run `git --git-dir {bare} worktree list` to see why."),
-                });
+                findings.push(Finding::new(
+                    "repo.worktree_list_failed",
+                    repo.name().to_string(),
+                    format!("could not list the worktrees of `{}`: {error}", repo.name()),
+                    format!("Run `git --git-dir {bare} worktree list` to see why."),
+                ));
                 continue;
             }
         };
@@ -87,19 +89,20 @@ pub(super) fn diagnose_orphan_worktrees<P: PullRequestLookup>(
                 if integration_running(layout, &owner) {
                     continue;
                 }
-                findings.push(Diagnosis {
-                    code: "integrate.staging_stale",
-                    what: format!(
+                findings.push(Finding::new(
+                    "integrate.staging_stale",
+                    entry.path.to_string(),
+                    format!(
                         "`{}` is integration staging for `{}` left behind by an integrate that \
                          did not finish",
                         entry.path,
                         repo.name()
                     ),
-                    fix: format!(
+                    format!(
                         "Remove it with `git --git-dir {bare} worktree remove --force {}`.",
                         entry.path
                     ),
-                });
+                ));
                 continue;
             }
             let branch = match (&entry.branch, entry.detached) {
@@ -177,7 +180,7 @@ fn diagnose_unregistered_checkouts(
     layout: &Layout,
     repo: &RepoName,
     entries: &[WorktreeEntry],
-) -> Vec<Diagnosis> {
+) -> Vec<Finding> {
     // Git reports real paths; the hall root may be reached through a symlink.
     let registered: HashSet<Utf8PathBuf> = entries
         .iter()
@@ -201,17 +204,18 @@ fn diagnose_unregistered_checkouts(
             } else {
                 format!("rm -rf {path}")
             };
-            Diagnosis {
-                code: "repo.worktree_unregistered",
-                what: format!(
+            Finding::new(
+                "repo.worktree_unregistered",
+                path.to_string(),
+                format!(
                     "`{path}` in `{repo}` is a checkout that git does not list as a worktree — \
                      a removal that failed part-way usually leaves this behind"
                 ),
                 // Not `git worktree remove`: there is no registration for it to act on.
-                fix: format!(
+                format!(
                     "Inspect it for work you still need; if nothing is needed, run `{remove}`."
                 ),
-            }
+            )
         })
         .collect()
 }
@@ -276,7 +280,7 @@ fn integration_running(layout: &Layout, child: &FeatureName) -> bool {
 pub(crate) fn feature_worktrees(
     layout: &Layout,
     manifest: &Manifest,
-) -> Result<HashSet<(RepoName, String)>, Vec<Diagnosis>> {
+) -> Result<HashSet<(RepoName, String)>, Vec<Finding>> {
     let mut owned = HashSet::new();
     let mut unresolved = Vec::new();
     for feature in feature_records(layout)? {
@@ -292,18 +296,14 @@ pub(crate) fn feature_worktrees(
                     owned.insert((repo.name().clone(), branch.to_string()));
                 }
                 Ok(BaseView::Default | BaseView::Parent { .. }) => {}
-                Err(error) => unresolved.push(Diagnosis {
-                    code: "feature.record_unreadable",
-                    what: format!(
+                Err(error) => unresolved.push(Finding::new("feature.record_unreadable", feature.name.to_string(), format!(
                         "the base view of `{}` for feature `{}` cannot be resolved: {error}",
                         repo.name(),
                         feature.name
-                    ),
-                    fix: format!(
+                    ), format!(
                         "Repair the feature records above `{}`; orphan worktrees are not checked until then.",
                         feature.name
-                    ),
-                }),
+                    ))),
             }
         }
     }
@@ -317,7 +317,7 @@ pub(crate) fn feature_worktrees(
 /// Promotions that are failed or whose worktree is gone, and branches more
 /// than one feature records. Unreadable records are reported by
 /// [`diagnose_orphan_worktrees`], so they are skipped here.
-pub(super) fn diagnose_feature_state(layout: &Layout, git: &impl Git) -> Vec<Diagnosis> {
+pub(super) fn diagnose_feature_state(layout: &Layout, git: &impl Git) -> Vec<Finding> {
     let Ok(features) = feature_records(layout) else {
         return Vec::new();
     };
@@ -336,34 +336,37 @@ pub(super) fn diagnose_feature_state(layout: &Layout, git: &impl Git) -> Vec<Dia
             let worktree = layout.repo_worktree(repo, &feature.branch);
             if promotion.worktree == WorktreeState::Failed {
                 let reason = promotion.reason.as_deref().unwrap_or("setup script failed");
-                findings.push(Diagnosis {
-                    code: "feature.promotion_failed",
-                    what: format!(
+                findings.push(Finding::new(
+                    "feature.promotion_failed",
+                    feature.name.to_string(),
+                    format!(
                         "`{repo}` in feature `{}` failed to promote: {reason}",
                         feature.name
                     ),
-                    fix: retry,
-                });
+                    retry,
+                ));
             } else if matches!(
                 git.target_state(&worktree),
                 Ok(TargetState::Absent | TargetState::Occupied)
             ) {
-                findings.push(Diagnosis {
-                    code: "feature.promotion_worktree_missing",
-                    what: format!(
+                findings.push(Finding::new(
+                    "feature.promotion_worktree_missing",
+                    feature.name.to_string(),
+                    format!(
                         "`{repo}` is promoted into feature `{}` but `{worktree}` is not a worktree",
                         feature.name
                     ),
-                    fix: retry,
-                });
+                    retry,
+                ));
             }
         }
     }
     for (branch, names) in owners {
         if let [first, .., last] = names.as_slice() {
-            findings.push(Diagnosis {
-                code: "feature.branch_shared",
-                what: format!(
+            findings.push(Finding::new(
+                "feature.branch_shared",
+                branch.to_owned(),
+                format!(
                     "branch `{branch}` is recorded by features {}",
                     names
                         .iter()
@@ -371,13 +374,13 @@ pub(super) fn diagnose_feature_state(layout: &Layout, git: &impl Git) -> Vec<Dia
                         .collect::<Vec<_>>()
                         .join(", ")
                 ),
-                fix: format!(
+                format!(
                     "Keep the branch on one feature. If `{last}` has no promoted repos, give it \
                      its own with `ivar feature rename {last} --branch <new-branch>`; otherwise \
                      that rename moves the git branch `{first}` also uses, so decide which \
                      feature holds the work first."
                 ),
-            });
+            ));
         }
     }
     findings
@@ -385,17 +388,18 @@ pub(super) fn diagnose_feature_state(layout: &Layout, git: &impl Git) -> Vec<Dia
 
 /// Every readable feature record in the hall. Fails with one diagnosis per
 /// record that cannot be read.
-fn feature_records(layout: &Layout) -> Result<Vec<Feature>, Vec<Diagnosis>> {
+fn feature_records(layout: &Layout) -> Result<Vec<Feature>, Vec<Finding>> {
     let features_dir = layout.features_dir();
     if !fs::is_dir(&features_dir).unwrap_or(true) {
         return Ok(Vec::new());
     }
     let entries = fs::read_dir(&features_dir).map_err(|error| {
-        vec![Diagnosis {
-            code: "feature.record_unreadable",
-            what: format!("could not list the features in `{features_dir}`: {error}"),
-            fix: "Repair the directory's permissions, then rerun `ivar doctor`.".to_owned(),
-        }]
+        vec![Finding::new(
+            "feature.record_unreadable",
+            features_dir.to_string(),
+            format!("could not list the features in `{features_dir}`: {error}"),
+            "Repair the directory's permissions, then rerun `ivar doctor`.".to_owned(),
+        )]
     })?;
     let mut records = Vec::new();
     let mut unreadable = Vec::new();
@@ -406,14 +410,15 @@ fn feature_records(layout: &Layout) -> Result<Vec<Feature>, Vec<Diagnosis>> {
         match Feature::read(layout, &name) {
             Ok(Some(feature)) => records.push(feature),
             Ok(None) => {}
-            Err(error) => unreadable.push(Diagnosis {
-                code: "feature.record_unreadable",
-                what: format!("the record of feature `{name}` cannot be read: {error}"),
-                fix: format!(
+            Err(error) => unreadable.push(Finding::new(
+                "feature.record_unreadable",
+                name.to_string(),
+                format!("the record of feature `{name}` cannot be read: {error}"),
+                format!(
                     "Repair or remove `{}`; orphan worktrees are not checked until then.",
                     layout.feature_dir(&name)
                 ),
-            }),
+            )),
         }
     }
     if unreadable.is_empty() {
@@ -462,7 +467,7 @@ fn in_flight_receipts(layout: &Layout) -> Result<Vec<(FeatureName, RunReceipt)>,
 /// `docs/` if they contain a `discovery.md` file AND are not reserved topic dirs.
 pub(super) fn check_legacy_working_docs(
     layout: &Layout,
-    findings: &mut Vec<Diagnosis>,
+    findings: &mut Vec<Finding>,
 ) -> Result<(), Failure> {
     let root = layout.root();
 
@@ -474,15 +479,11 @@ pub(super) fn check_legacy_working_docs(
                 && let Some(name) = entry.file_name()
                 && FeatureName::new(name.to_owned()).is_ok()
             {
-                findings.push(Diagnosis {
-                    code: "hall.working_docs_legacy_location",
-                    what: format!(
+                findings.push(Finding::new("hall.working_docs_legacy_location", format!("plans/{name}"), format!(
                         "working documents for feature `{name}` are in committed `plans/{name}/`; ivar no longer reads this path"
-                    ),
-                    fix: format!(
+                    ), format!(
                         "Move working documents to `.ivar/features/{name}/` or delete `plans/{name}/` if no longer needed."
-                    ),
-                });
+                    )));
             }
         }
     }
@@ -498,15 +499,11 @@ pub(super) fn check_legacy_working_docs(
             {
                 let discovery = entry.join("discovery.md");
                 if fs::is_file(&discovery)? {
-                    findings.push(Diagnosis {
-                        code: "hall.working_docs_legacy_location",
-                        what: format!(
+                    findings.push(Finding::new("hall.working_docs_legacy_location", format!("docs/{name}/discovery.md"), format!(
                             "discovery document for `{name}` is at `docs/{name}/discovery.md`; ivar no longer reads this path"
-                        ),
-                        fix: format!(
+                        ), format!(
                             "Move `docs/{name}/discovery.md` to `.ivar/features/{name}/discovery.md` or delete it."
-                        ),
-                    });
+                        )));
                 }
             }
         }

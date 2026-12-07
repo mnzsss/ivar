@@ -239,8 +239,13 @@ fn doctor_reports_a_missing_host_tool_as_json() {
         .iter()
         .find(|f| f["code"] == "agent.tool_missing")
         .expect("agent.tool_missing finding");
-    assert!(finding["what"].as_str().unwrap().contains("`codex`"));
-    assert!(finding["fix"].as_str().unwrap().contains("Install `codex`"));
+    assert!(finding["message"].as_str().unwrap().contains("`codex`"));
+    assert!(
+        finding["fix"]["action"]
+            .as_str()
+            .unwrap()
+            .contains("Install `codex`")
+    );
 }
 
 #[test]

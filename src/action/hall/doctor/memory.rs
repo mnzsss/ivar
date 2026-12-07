@@ -16,14 +16,14 @@ use crate::store::memory::retention::{
 };
 use crate::store::memory::spool;
 
-use super::Diagnosis;
+use crate::domain::finding::Finding;
 
 const ORPHAN_AFTER: Duration = Duration::from_secs(3600);
 const DROP_REPORTED_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
 const RETENTION_GRACE_DAYS: u64 = 7;
 const RETENTION_OVERDUE_AFTER_DAYS: u64 = SESSION_RETENTION_DAYS + RETENTION_GRACE_DAYS;
 
-pub(super) fn memory_capture_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Diagnosis> {
+pub(super) fn memory_capture_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Finding> {
     let mut findings = spool_diagnoses(layout);
     if manifest.memory_capture() {
         findings.extend(missing_hook_diagnoses(layout, manifest));
@@ -31,7 +31,7 @@ pub(super) fn memory_capture_diagnoses(layout: &Layout, manifest: &Manifest) -> 
     findings
 }
 
-fn spool_diagnoses(layout: &Layout) -> Vec<Diagnosis> {
+fn spool_diagnoses(layout: &Layout) -> Vec<Finding> {
     let dir = layout.memory_spool_dir();
     let mut findings = Vec::new();
     for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -46,57 +46,38 @@ fn spool_diagnoses(layout: &Layout) -> Vec<Diagnosis> {
             .ok()
             .and_then(|t| t.elapsed().ok());
         if waiting && age.is_some_and(|age| age > ORPHAN_AFTER) {
-            findings.push(Diagnosis {
-                code: "memory.spool_orphan",
-                what: format!(
+            findings.push(Finding::new(
+                "memory.spool_orphan",
+                path.display().to_string(),
+                format!(
                     "`{}` has waited more than an hour to be drained",
                     path.display()
                 ),
-                fix: "Run `ivar memory status` to drain it.".to_owned(),
-            });
+                "Run `ivar memory status` to drain it.".to_owned(),
+            ));
         }
     }
     let dropped = spool::dropped_count(&dir);
     if dropped > 0 {
-        findings.push(Diagnosis {
-            code: "memory.spool_dropped",
-            what: format!(
+        findings.push(Finding::new("memory.spool_dropped", "capture spool", format!(
                 "{dropped} events were dropped since the last drain because a session spool reached 8 MiB"
-            ),
-            fix: "Run `ivar memory status` (or keep `ivar graph mcp` running) so a drain acknowledges them; a session with no drain loses events above 8 MiB.".to_owned(),
-        });
+            ), "Run `ivar memory status` (or keep `ivar graph mcp` running) so a drain acknowledges them; a session with no drain loses events above 8 MiB.".to_owned()));
     }
     let state = read_state(layout);
     if dropped == 0 {
         findings.extend(acknowledged_drop_diagnosis(&state));
     }
     if let Some(error) = state.last_error {
-        findings.push(Diagnosis {
-            code: "memory.drain_failed",
-            what: format!("the last drain of the capture spool failed: {error}"),
-            fix: "Run `ivar memory status`; if the error repeats, read the database findings of `ivar doctor`.".to_owned(),
-        });
+        findings.push(Finding::new("memory.drain_failed", "capture spool", format!("the last drain of the capture spool failed: {error}"), "Run `ivar memory status`; if the error repeats, read the database findings of `ivar doctor`.".to_owned()));
     }
     if let Some(error) = read_sweep_state(layout).last_error {
-        findings.push(Diagnosis {
-            code: "memory.sweep_failed",
-            what: format!("the last retention sweep failed: {error}"),
-            fix: "Run `ivar memory status`; if the error repeats, read the database findings of `ivar doctor`.".to_owned(),
-        });
+        findings.push(Finding::new("memory.sweep_failed", "session retention", format!("the last retention sweep failed: {error}"), "Run `ivar memory status`; if the error repeats, read the database findings of `ivar doctor`.".to_owned()));
     }
     if let Some(error) = read_consolidate_state(layout).last_error {
-        findings.push(Diagnosis {
-            code: "memory.consolidate_failed",
-            what: format!("the last consolidation of session pages failed: {error}"),
-            fix: "Run `ivar memory status`; if the error repeats, read the database findings of `ivar doctor`.".to_owned(),
-        });
+        findings.push(Finding::new("memory.consolidate_failed", "session consolidation", format!("the last consolidation of session pages failed: {error}"), "Run `ivar memory status`; if the error repeats, read the database findings of `ivar doctor`.".to_owned()));
     }
     if oldest_session_is_overdue(layout) {
-        findings.push(Diagnosis {
-            code: "memory.retention_overdue",
-            what: format!("session observations older than {RETENTION_OVERDUE_AFTER_DAYS} days are still stored"),
-            fix: "Keep `ivar graph mcp` running; its leader deletes expired session observations hourly.".to_owned(),
-        });
+        findings.push(Finding::new("memory.retention_overdue", "session retention", format!("session observations older than {RETENTION_OVERDUE_AFTER_DAYS} days are still stored"), "Keep `ivar graph mcp` running; its leader deletes expired session observations hourly.".to_owned()));
     }
     findings
 }
@@ -112,23 +93,19 @@ fn oldest_session_is_overdue(layout: &Layout) -> bool {
     oldest < cutoff_before(now, RETENTION_OVERDUE_AFTER_DAYS)
 }
 
-fn acknowledged_drop_diagnosis(state: &DrainState) -> Option<Diagnosis> {
+fn acknowledged_drop_diagnosis(state: &DrainState) -> Option<Finding> {
     let last_drop = state.dropped_last_epoch_secs?;
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .ok()?
         .as_secs();
-    (now.saturating_sub(last_drop) <= DROP_REPORTED_FOR.as_secs()).then(|| Diagnosis {
-        code: "memory.spool_dropped",
-        what: format!(
+    (now.saturating_sub(last_drop) <= DROP_REPORTED_FOR.as_secs()).then(|| Finding::new("memory.spool_dropped", "capture spool", format!(
             "{} events were dropped in total, most recently within 7 days, because a session spool reached 8 MiB",
             state.dropped_total
-        ),
-        fix: "Keep a drain running (`ivar graph mcp` or `ivar memory status`) and check how long sessions run; the finding clears after 7 days without new drops.".to_owned(),
-    })
+        ), "Keep a drain running (`ivar graph mcp` or `ivar memory status`) and check how long sessions run; the finding clears after 7 days without new drops.".to_owned()))
 }
 
-fn missing_hook_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Diagnosis> {
+fn missing_hook_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Finding> {
     let mut findings = Vec::new();
     for provider in manifest.providers().available() {
         let present = match provider {
@@ -147,13 +124,13 @@ fn missing_hook_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Diagnosis
                 .is_some_and(|text| text.contains("ivar memory capture")),
         };
         if !present {
-            findings.push(Diagnosis {
-                code: "provider.capture_hook_missing",
-                what: format!(
-                    "{provider} has no session capture hook although `memory.capture` is on"
-                ),
-                fix: "Run `ivar sync` to install it, or set `memory.capture` to false in `ivar.json`.".to_owned(),
-            });
+            findings.push(Finding::new(
+                "provider.capture_hook_missing",
+                provider.to_string(),
+                format!("{provider} has no session capture hook although `memory.capture` is on"),
+                "Run `ivar sync` to install it, or set `memory.capture` to false in `ivar.json`."
+                    .to_owned(),
+            ));
         }
     }
     findings

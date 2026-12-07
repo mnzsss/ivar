@@ -18,6 +18,7 @@ pub mod discovery;
 pub mod existing_automation;
 pub mod feature;
 pub mod feedback;
+pub mod finding;
 pub mod fingerprint;
 pub mod graph;
 pub mod guard;

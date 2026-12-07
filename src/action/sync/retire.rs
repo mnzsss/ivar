@@ -53,7 +53,7 @@ pub(super) fn retire_stale_default_checkouts(
             crate::action::hall::feature_worktrees(layout, manifest).map_err(|findings| {
                 findings
                     .into_iter()
-                    .map(|finding| finding.what)
+                    .map(|finding| finding.message)
                     .collect::<Vec<_>>()
                     .join("; ")
             })
