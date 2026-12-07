@@ -10,6 +10,14 @@ pub enum Harness {
 
 impl Harness {
     #[must_use]
+    pub const fn verified_telemetry_version(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "2.1.337",
+            Self::Codex => "0.174.0",
+        }
+    }
+
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ClaudeCode => "claude-code",

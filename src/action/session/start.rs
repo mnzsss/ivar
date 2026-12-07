@@ -259,6 +259,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     warnings.extend(crate::action::context::snapshot::on_session_start(
         &view_dir,
         session_id.as_str(),
+        provider,
     ));
 
     // 3. Session hooks, after the view dir and the record exist (a hook reads

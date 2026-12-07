@@ -67,6 +67,16 @@ fn a_warning_exits_zero_and_is_still_reported() {
     let value = doctor_json(&root, &[], 0);
 
     assert_eq!(value["schema"], "ivar.doctor/1");
+    let capabilities = &value["context_capabilities"][0];
+    assert_eq!(capabilities["harness"], "claude-code");
+    assert_eq!(
+        capabilities["features"]["telemetry_import"]["state"],
+        "verified"
+    );
+    assert_eq!(
+        capabilities["features"]["verified_telemetry_version"],
+        "2.1.337"
+    );
     assert_eq!(value["summary"]["error"], 0);
     assert_eq!(value["summary"]["warning"], 1);
     let finding = &value["findings"][0];

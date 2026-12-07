@@ -154,7 +154,12 @@ fn drain_files(layout: &Layout, dir: &Utf8Path, max_files: usize) -> DrainResult
                 .ok()
                 .inspect(|o| {
                     // A new prompt or an end: the turns before it are logged.
-                    if ["session.prompted", "session.ended"].contains(&o.source_event.as_str()) {
+                    if ["session.prompted", "session.ended"].contains(&o.source_event.as_str())
+                        && o.provider
+                            .parse()
+                            .ok()
+                            .is_none_or(crate::action::context::capabilities::supports_context)
+                    {
                         finished.insert((o.session_id.clone(), o.native_session_id.clone()));
                     }
                 })

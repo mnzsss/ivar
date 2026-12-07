@@ -1,5 +1,6 @@
 //! `ivar context`: what context a session receives, and what it costs.
 
+pub mod capabilities;
 pub mod diff;
 pub mod forget;
 pub mod inspect;
