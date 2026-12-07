@@ -43,6 +43,10 @@ fn feedback_skill_content_satisfies_all_invariants() {
     assert!(content.contains("## Cause"));
     assert!(content.contains("## What should change"));
     assert!(content.contains("## Suggested tests"));
+    let (_, rules) = content.split_once("## Critical rules").unwrap();
+    assert!(rules.contains("Omit all identifiers of projects other than ivar"));
+    assert!(rules.contains("even for public repositories"));
+    assert!(rules.contains("`hall-a`"));
 }
 #[test]
 fn feedback_skill_publishes_only_through_an_approved_preview() {

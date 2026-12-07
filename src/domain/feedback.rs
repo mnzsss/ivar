@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -174,38 +174,51 @@ fn replace_whole_word(text: &str, target: &str, replacement: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
 
-    while let Some(pos) = text.get(cursor..).and_then(|sub| sub.find(target)) {
-        let abs_pos = cursor + pos;
-        let before_ok = abs_pos == 0
-            || text
-                .get(..abs_pos)
-                .and_then(|s| s.chars().next_back())
-                .is_none_or(|c| !c.is_alphanumeric() && c != '_');
-        let after_idx = abs_pos + target.len();
-        let after_ok = after_idx == text.len()
-            || text
-                .get(after_idx..)
-                .and_then(|s| s.chars().next())
-                .is_none_or(|c| !c.is_alphanumeric() && c != '_');
-
-        if before_ok && after_ok {
-            if let Some(prefix) = text.get(cursor..abs_pos) {
-                out.push_str(prefix);
-            }
-            out.push_str(replacement);
-            cursor = after_idx;
-        } else {
-            let next_cursor = abs_pos + target.len();
-            if let Some(chunk) = text.get(cursor..next_cursor) {
-                out.push_str(chunk);
-            }
-            cursor = next_cursor;
+    for (start, end) in whole_word_matches(text, target) {
+        if let Some(prefix) = text.get(cursor..start) {
+            out.push_str(prefix);
         }
+        out.push_str(replacement);
+        cursor = end;
     }
     if let Some(rest) = text.get(cursor..) {
         out.push_str(rest);
     }
     out
+}
+
+fn whole_word_matches<'a>(
+    text: &'a str,
+    target: &'a str,
+) -> impl Iterator<Item = (usize, usize)> + 'a {
+    let is_boundary = |c: char| !c.is_alphanumeric() && c != '_';
+    text.match_indices(target)
+        .filter_map(move |(start, matched)| {
+            let end = start + matched.len();
+            let before = text.get(..start).and_then(|s| s.chars().next_back());
+            let after = text.get(end..).and_then(|s| s.chars().next());
+            (before.is_none_or(is_boundary) && after.is_none_or(is_boundary))
+                .then_some((start, end))
+        })
+}
+
+pub(crate) fn mentioned_project_names<'a>(
+    title: &str,
+    body: &str,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    names
+        .into_iter()
+        .filter(|name| {
+            !name.eq_ignore_ascii_case("ivar")
+                && name.chars().take(3).count() == 3
+                && (whole_word_matches(title, name).next().is_some()
+                    || whole_word_matches(body, name).next().is_some())
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
 }
 
 #[must_use]
