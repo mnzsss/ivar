@@ -95,6 +95,7 @@ shell commands are not inspected: pattern-matching arbitrary shell syntax is unr
 Instead, on Linux, Landlock restricts the spawned shell and all child processes
 at the syscall layer. On platforms without Landlock, shell writes outside promoted
 worktrees remain unblocked by the advisory hook layer.
+`ivar:policy` blocks are protected against file-edit tools only (`Edit`, `MultiEdit`, `Write`, `apply_patch` and their OpenCode and OMP equivalents), not against shell writes.
 **The pre-commit hook is deterministic and does not depend on the provider.**
 `ivar sync` installs a `pre-commit` hook that refuses any commit on a repo's
 default branch, however that commit is invoked — through a tool call, through

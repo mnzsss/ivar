@@ -238,12 +238,22 @@ pub fn reconcile(
     aliases: &[Alias],
     hall_is_git: bool,
 ) -> Result<Vec<Entry>, Error> {
-    let mut entries = Vec::new();
-    entries.push(reconcile_canonical(canonical, block)?);
-    for alias in aliases {
-        entries.push(reconcile_alias(alias, hall_is_git)?);
-    }
+    let mut entries = vec![reconcile_canonical(canonical, block)?];
+    entries.extend(reconcile_aliases(aliases, hall_is_git)?);
     Ok(entries)
+}
+
+/// Reconcile only the provider root aliases, leaving `HALL.md` alone. Used
+/// when the canonical file must not be rewritten (its markers are invalid).
+///
+/// # Errors
+///
+/// Returns [`Error`] if any alias cannot be read or written.
+pub fn reconcile_aliases(aliases: &[Alias], hall_is_git: bool) -> Result<Vec<Entry>, Error> {
+    aliases
+        .iter()
+        .map(|alias| reconcile_alias(alias, hall_is_git))
+        .collect()
 }
 
 /// Reconcile `HALL.md` itself. See [`reconcile`] for the placement rules.
