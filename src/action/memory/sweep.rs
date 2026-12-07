@@ -28,6 +28,7 @@ use crate::store::memory::retention::{
     FINGERPRINT_RETENTION_DAYS, SESSION_RETENTION_DAYS, cutoff_before, cutoff_day_before,
     delete_expired_fingerprints, delete_expired_sessions,
 };
+use crate::store::memory::telemetry::TELEMETRY_RETENTION_DAYS;
 use crate::store::memory::usage::{self, USAGE_RETENTION_DAYS};
 
 /// Rows deleted per statement. A test build uses two, so a backlog that spans
@@ -186,6 +187,11 @@ fn delete_all_expired(
     crate::store::memory::context::prune(
         db.conn(),
         &cutoff_before(now_epoch_secs, SNAPSHOT_RETENTION_DAYS),
+    )
+    .map_err(|e| e.to_string())?;
+    crate::store::memory::telemetry::prune(
+        db.conn(),
+        &cutoff_before(now_epoch_secs, TELEMETRY_RETENTION_DAYS),
     )
     .map_err(|e| e.to_string())?;
     if total > 0 || fingerprints_pruned > 0 {

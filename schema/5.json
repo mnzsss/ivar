@@ -14,6 +14,17 @@
       },
       "type": "object"
     },
+    "ContextSettings": {
+      "additionalProperties": false,
+      "description": "How `ivar` treats what it learns about the hall's agent context.",
+      "properties": {
+        "telemetry": {
+          "description": "Whether token usage is imported from harness logs. On unless set to `false`.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "Graph": {
       "additionalProperties": false,
       "description": "Which hall-root directories `ivar graph index` keeps in the graph.",
@@ -254,6 +265,17 @@
     "auto_resolve": {
       "description": "Whether the hall's sync may run the `hall-sync-resolver` agent on a rebase conflict the fixed rules do not cover. On unless set to `false`; the fixed rules still apply.",
       "type": "boolean"
+    },
+    "context": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ContextSettings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Agent context settings; absent means usage telemetry is on."
     },
     "graph": {
       "anyOf": [

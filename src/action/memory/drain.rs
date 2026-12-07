@@ -2,6 +2,7 @@
 //! renamed to `*.draining` before it is read and removed only after its rows
 //! commit, so a crash replays the file and `event_id` uniqueness absorbs it.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs::Metadata;
 use std::time::SystemTime;
@@ -10,6 +11,8 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::capture::sanitize_context;
+use crate::action::context::usage::{self, Roots};
+use crate::action::read_manifest;
 use crate::domain::observation::Observation;
 use crate::domain::sanitize::Sanitized;
 use crate::domain::session::rfc3339_now;
@@ -142,12 +145,19 @@ fn drain_files(layout: &Layout, dir: &Utf8Path, max_files: usize) -> DrainResult
     }
     let ctx = sanitize_context(layout);
     let mut db = MemoryDb::open(layout.memory_db().as_std_path())?;
+    let mut finished: BTreeSet<(String, String)> = BTreeSet::new();
     for file in files {
         let text = String::from_utf8_lossy(&std::fs::read(&file)?).into_owned();
         let mut batch = Vec::new();
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             let sanitized = serde_json::from_str::<Observation>(line)
                 .ok()
+                .inspect(|o| {
+                    // A new prompt or an end: the turns before it are logged.
+                    if ["session.prompted", "session.ended"].contains(&o.source_event.as_str()) {
+                        finished.insert((o.session_id.clone(), o.native_session_id.clone()));
+                    }
+                })
                 .and_then(|observation| Sanitized::sanitize(observation, &ctx).ok());
             match sanitized {
                 Some(observation) => batch.push(observation),
@@ -160,7 +170,20 @@ fn drain_files(layout: &Layout, dir: &Utf8Path, max_files: usize) -> DrainResult
         std::fs::remove_file(&file)?;
         report.files += 1;
     }
+    import_usage(layout, &mut db, &finished);
     Ok(report)
+}
+
+/// Telemetry is a by-product of a drain: a failure never fails it.
+fn import_usage(layout: &Layout, db: &mut MemoryDb, finished: &BTreeSet<(String, String)>) {
+    let enabled = read_manifest(layout).is_ok_and(|m| m.context_telemetry());
+    if !enabled {
+        return;
+    }
+    let roots = Roots::from_env();
+    for (session, native) in finished {
+        let _ = usage::import(db.conn_mut(), &roots, session, native);
+    }
 }
 
 /// The timestamp keeps a leftover from an earlier failed drain from being

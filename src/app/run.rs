@@ -296,6 +296,12 @@ pub fn run(cli: Cli) -> ExitCode {
                 &mut stdout,
                 &mut stderr,
             ),
+            crate::cli::context::ContextCommand::Report(args) => respond(
+                crate::action::context::report::run(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
             crate::cli::context::ContextCommand::Forget(args) => respond(
                 crate::action::context::forget::run(&ctx, &args.into()),
                 json,

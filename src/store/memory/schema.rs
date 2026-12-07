@@ -8,7 +8,7 @@ use super::fingerprints;
 pub const APPLICATION_ID: i32 = 0x6976_6d31;
 
 /// The memory schema this binary migrates to.
-pub const MEMORY_SCHEMA_VERSION: i64 = 10;
+pub const MEMORY_SCHEMA_VERSION: i64 = 11;
 
 /// Every schema object a memory database up to [`MEMORY_SCHEMA_VERSION`]
 /// owns. Anything else in the file was put there by another program.
@@ -69,6 +69,9 @@ pub(crate) const MEMORY_OBJECTS: &[&str] = &[
     "context_snapshots_session",
     "context_snapshot_sources",
     "context_snapshot_sources_hash",
+    "context_session_totals",
+    "context_requests",
+    "context_loads",
 ];
 
 pub(crate) const OBSERVATIONS_TABLE: &str = "observations";
@@ -336,6 +339,58 @@ CREATE TABLE context_snapshot_sources (
 CREATE INDEX context_snapshot_sources_hash ON context_snapshot_sources (hash, basis);
 ";
 
+// Telemetry imported from harness logs (ADR 0014): counts, ids and model names,
+// never content. NULL means a harness did not report it. Rows are replaced when
+// a log is imported again and pruned 30 days after the import.
+pub(crate) const MIGRATION_V11: &str = "
+CREATE TABLE context_session_totals (
+    harness           TEXT NOT NULL,
+    native_session_id TEXT NOT NULL,
+    session_id        TEXT NOT NULL DEFAULT '',
+    harness_version   TEXT,
+    host              TEXT,
+    requests          INTEGER NOT NULL,
+    input             INTEGER NOT NULL,
+    cache_read        INTEGER,
+    cache_write       INTEGER,
+    output            INTEGER NOT NULL,
+    tool_calls        INTEGER,
+    cost_usd          REAL,
+    cost_source       TEXT NOT NULL,
+    pricing_version   TEXT NOT NULL,
+    lost_lines        INTEGER NOT NULL,
+    log_bytes         INTEGER NOT NULL,
+    imported_at       TEXT NOT NULL,
+    PRIMARY KEY (harness, native_session_id)
+);
+CREATE TABLE context_requests (
+    harness           TEXT NOT NULL,
+    native_session_id TEXT NOT NULL,
+    agent_id          TEXT NOT NULL,
+    request_id        TEXT NOT NULL,
+    model             TEXT,
+    at                TEXT,
+    input             INTEGER NOT NULL,
+    cache_read        INTEGER,
+    cache_write       INTEGER,
+    output            INTEGER NOT NULL,
+    tool_calls        INTEGER,
+    context_window    INTEGER,
+    PRIMARY KEY (harness, native_session_id, agent_id, request_id)
+);
+CREATE TABLE context_loads (
+    harness           TEXT NOT NULL,
+    native_session_id TEXT NOT NULL,
+    agent_id          TEXT NOT NULL,
+    source_id         TEXT NOT NULL,
+    observability     TEXT NOT NULL,
+    tokens_min        INTEGER NOT NULL,
+    tokens_max        INTEGER NOT NULL,
+    at                TEXT NOT NULL,
+    PRIMARY KEY (harness, native_session_id, agent_id, source_id)
+);
+";
+
 pub(crate) fn migrate(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
     if from < 1 {
         tx.execute_batch(MIGRATION_V1)?;
@@ -370,6 +425,9 @@ pub(crate) fn migrate(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
     }
     if from < 10 {
         tx.execute_batch(MIGRATION_V10)?;
+    }
+    if from < 11 {
+        tx.execute_batch(MIGRATION_V11)?;
     }
     tx.execute(
         "UPDATE memory_schema SET version = ?1",

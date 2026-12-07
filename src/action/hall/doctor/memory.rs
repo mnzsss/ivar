@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use crate::action::memory::consolidate::state::read_state as read_consolidate_state;
 use crate::action::memory::drain::{DrainState, read_state};
 use crate::action::memory::sweep::read_state as read_sweep_state;
+use crate::domain::context::pricing;
 use crate::domain::provider::Provider;
 use crate::infra::fs;
 use crate::providers;
@@ -29,6 +30,23 @@ pub(super) fn memory_capture_diagnoses(layout: &Layout, manifest: &Manifest) -> 
         findings.extend(missing_hook_diagnoses(layout, manifest));
     }
     findings
+}
+
+/// The price table is only as current as the binary.
+pub(super) fn pricing_diagnosis(telemetry: bool, now_epoch_secs: u64) -> Option<Finding> {
+    let now = i64::try_from(now_epoch_secs).unwrap_or(i64::MAX);
+    (telemetry && pricing::is_stale(now)).then(|| {
+        Finding::new(
+            "context.pricing_stale",
+            "context costs",
+            format!(
+                "the price table dates from {} and is more than {} days old",
+                pricing::PRICING_VERSION,
+                pricing::STALE_AFTER_DAYS
+            ),
+            "Update `ivar`; until then treat estimated costs as old prices.",
+        )
+    })
 }
 
 fn spool_diagnoses(layout: &Layout) -> Vec<Finding> {

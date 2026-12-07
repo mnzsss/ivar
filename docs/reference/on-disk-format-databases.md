@@ -66,7 +66,7 @@ shared by every session, in WAL mode, with writers serialised on `.ivar/memory.l
 | --- | --- |
 | `PRAGMA application_id` | `0x69766d31` (`ivm1`) |
 | Schema version | the single row of `memory_schema(version)`, mirrored in `PRAGMA user_version` |
-| Current schema | 10 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, `context_snapshots`, `context_snapshot_sources`, search |
+| Current schema | 11 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, `context_snapshots`, `context_snapshot_sources`, `context_session_totals`, `context_requests`, `context_loads`, search |
 
 ### Observations (schema 2)
 
@@ -253,6 +253,18 @@ pruned after 30 days.
 | --- | --- |
 | `context_snapshots` | `id`, `name` (unique), `session_id`, `created_at`, `model`, `profile_hash` |
 | `context_snapshot_sources` | `snapshot_id` (deleted with its snapshot), `source_id`, `part`, `class`, `scope`, `hash`, `bytes`, `tokens_min`, `tokens_max`, `basis`, `counted` |
+
+### Context telemetry (schema 11)
+
+Schema 11 adds the usage [`ivar context report`](../guides/context-inspect.md#session-usage)
+imports from harness logs: counts, ids and model names, never content. `NULL` means the
+harness did not report it. Sessions are pruned 30 days after their last import.
+
+| Table | One row per |
+| --- | --- |
+| `context_session_totals` | harness session: totals, cost and its source, unreadable lines, log size |
+| `context_requests` | model request of that session, by agent and request id |
+| `context_loads` | source the session's snapshot says it loaded |
 
 ### Moving a legacy graph
 

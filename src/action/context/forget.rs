@@ -8,6 +8,7 @@ use crate::action::{Ctx, discover_hall};
 use crate::error::{Failure, Outcome, Report, WriteHuman};
 use crate::store::memory::context as store;
 use crate::store::memory::db::MemoryDb;
+use crate::store::memory::telemetry;
 
 #[derive(Debug, Clone, Default)]
 pub struct ForgetInput {
@@ -20,20 +21,26 @@ pub struct ForgetInput {
 #[derive(Debug, Clone, Serialize)]
 pub struct ForgetReport {
     pub snapshots: usize,
-    /// No telemetry is stored yet.
+    /// Imported sessions.
     pub telemetry: usize,
 }
 
 /// With no flag, delete everything.
 pub fn run(ctx: &Ctx, input: &ForgetInput) -> Outcome<ForgetReport> {
     let layout = discover_hall(ctx)?;
-    let wants_snapshots = input.snapshot.is_some() || !input.telemetry;
-    let mut snapshots = 0;
-    if wants_snapshots && layout.memory_db().exists() {
+    let everything = input.snapshot.is_none() && !input.telemetry;
+    let (mut snapshots, mut sessions) = (0, 0);
+    if layout.memory_db().exists() {
         let failed =
             |e: &dyn std::fmt::Display| Failure::failed("context.snapshot_failed", e.to_string());
         let db = MemoryDb::open(layout.memory_db().as_std_path()).map_err(|e| failed(&e))?;
-        snapshots = store::forget(db.conn(), input.snapshot.as_deref()).map_err(|e| failed(&e))?;
+        if everything || input.snapshot.is_some() {
+            snapshots =
+                store::forget(db.conn(), input.snapshot.as_deref()).map_err(|e| failed(&e))?;
+        }
+        if everything || input.telemetry {
+            sessions = telemetry::forget(db.conn()).map_err(|e| failed(&e))?;
+        }
     }
     if let Some(name) = input.snapshot.as_deref()
         && snapshots == 0
@@ -45,7 +52,7 @@ pub fn run(ctx: &Ctx, input: &ForgetInput) -> Outcome<ForgetReport> {
     }
     Ok(Report::new(ForgetReport {
         snapshots,
-        telemetry: 0,
+        telemetry: sessions,
     }))
 }
 
@@ -53,7 +60,7 @@ impl WriteHuman for ForgetReport {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
         writeln!(
             w,
-            "Deleted {} snapshots and {} telemetry records.",
+            "Deleted {} snapshots and the telemetry of {} sessions.",
             self.snapshots, self.telemetry
         )
     }

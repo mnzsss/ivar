@@ -38,3 +38,12 @@ Delete what the context module stores. With no flag, delete all of it
 | `--snapshot` | `<name>` |  | Delete only this snapshot |
 | `--telemetry` |  |  | Delete only telemetry |
 
+
+## `ivar context report`
+
+Report the tokens a session's requests used, as its harness logged them. Imports what is new in the Claude Code and Codex logs, then shows what was observed, cached, attributed to the inventory and what it cost. Prompts and outputs are never stored.
+
+| argument | required | description |
+| --- | --- | --- |
+| `session` | no | An ivar or harness session id (default: the last one imported) |
+
