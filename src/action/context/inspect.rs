@@ -14,11 +14,15 @@ use crate::domain::context::{
     ClassTotal, Entry, Observability, ObservabilityState, SourceClass, SourceId, TokenRange,
     by_class, counted_entries,
 };
+use crate::domain::session::{epoch_secs_from_rfc3339, rfc3339_now};
 use crate::error::{Failure, Outcome, Report, WriteHuman};
 use crate::infra::tokenize::{self, Tokens};
+use crate::store::layout::Layout;
 
 use super::scan::{self, Scan};
-use crate::action::{Ctx, discover_hall, read_manifest};
+use crate::action::graph::session::{SessionView, resolve_session_view};
+use crate::action::memory::brief::brief_for;
+use crate::action::{Ctx, discover_hall};
 
 /// The schema name of `--json`.
 pub const SCHEMA: &str = "ivar.context.inspect/1";
@@ -71,6 +75,15 @@ pub struct Target {
 #[derive(Debug, Clone, Serialize)]
 pub struct Totals {
     pub sources: usize,
+    /// Loaded when the session starts.
+    pub bytes: u64,
+    pub tokens: TokenRow,
+    /// Loaded only on use.
+    pub on_demand: Weight,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Weight {
     pub bytes: u64,
     pub tokens: TokenRow,
 }
@@ -90,6 +103,7 @@ pub struct ClassRow {
     pub sources: usize,
     pub bytes: u64,
     pub tokens: TokenRow,
+    pub on_demand: Weight,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -152,20 +166,38 @@ fn row_of(range: TokenRange, like: &TokenRow) -> TokenRow {
     }
 }
 
-/// Where the working directory sits in the hall.
-fn resolve_target(root: &Utf8Path, cwd: &Utf8Path) -> Target {
-    let rel = cwd.strip_prefix(root).ok();
-    let parts: Vec<&str> = rel.map(|r| r.iter().collect()).unwrap_or_default();
-    let (kind, name) = match parts.as_slice() {
-        [".ivar", "repos", repo, ..] => ("repo", Some((*repo).to_owned())),
-        [".ivar", "features", feature, ..] => ("feature", Some((*feature).to_owned())),
-        _ => ("hall", None),
+/// The session the working directory belongs to, resolved as the graph and the
+/// guard do, and the worktree of each repo that session sees.
+fn resolve_target(
+    layout: &Layout,
+    cwd: &Utf8Path,
+) -> Result<(Target, Vec<(String, Utf8PathBuf)>), Failure> {
+    let root = layout.root();
+    let (kind, name, repos) = match resolve_session_view(layout, cwd)? {
+        SessionView::FeatureSession {
+            feature_name,
+            repos,
+            ..
+        } => ("feature", Some(feature_name), repos),
+        SessionView::Base { repos } => {
+            let rel = cwd.strip_prefix(root).ok();
+            let parts: Vec<&str> = rel.map(|r| r.iter().collect()).unwrap_or_default();
+            match parts.as_slice() {
+                [".ivar", "repos", repo, ..] => ("repo", Some((*repo).to_owned()), repos),
+                _ => ("hall", None, repos),
+            }
+        }
     };
-    Target {
+    let target = Target {
         kind,
         name,
         root: root.to_owned(),
-    }
+    };
+    let repos = repos
+        .into_iter()
+        .map(|r| (r.repo_name, r.worktree_path))
+        .collect();
+    Ok((target, repos))
 }
 
 fn home_of(input: &InspectInput) -> Option<Utf8PathBuf> {
@@ -223,6 +255,10 @@ fn class_rows(
             sources: t.sources,
             bytes: t.bytes,
             tokens: row_of(t.tokens, sample),
+            on_demand: Weight {
+                bytes: t.on_demand_bytes,
+                tokens: row_of(t.on_demand_tokens, sample),
+            },
         })
         .collect();
     let all = totals_by_class
@@ -232,6 +268,15 @@ fn class_rows(
         sources: totals_by_class.iter().map(|t| t.sources).sum(),
         bytes: totals_by_class.iter().map(|t| t.bytes).sum(),
         tokens: row_of(all, sample),
+        on_demand: Weight {
+            bytes: totals_by_class.iter().map(|t| t.on_demand_bytes).sum(),
+            tokens: row_of(
+                totals_by_class
+                    .iter()
+                    .fold(TokenRange::ZERO, |acc, t| acc.plus(t.on_demand_tokens)),
+                sample,
+            ),
+        },
     };
     (rows, totals)
 }
@@ -271,7 +316,6 @@ fn source_rows(
 /// Build the report. Read-only: the hall and the repos are never touched.
 pub fn inspect(ctx: &Ctx, input: &InspectInput) -> Outcome<InspectReport> {
     let layout = discover_hall(ctx)?;
-    let manifest = read_manifest(&layout)?;
     let class_filter = match input.class.as_deref() {
         None => None,
         Some(name) => Some(
@@ -290,18 +334,16 @@ pub fn inspect(ctx: &Ctx, input: &InspectInput) -> Outcome<InspectReport> {
         .model
         .clone()
         .unwrap_or_else(|| DEFAULT_MODEL.to_owned());
-    let repos: Vec<(String, Utf8PathBuf)> = manifest
-        .repos()
-        .iter()
-        .map(|r| {
-            (
-                r.name().as_str().to_owned(),
-                layout.repo_worktree(r.name(), r.default_branch()),
-            )
-        })
-        .collect();
+    let (target, repos) = resolve_target(&layout, &ctx.cwd)?;
     let home = home_of(input);
-    let scan = scan::walk(&layout, &repos, home.as_deref());
+    let mut scan = scan::walk(&layout, &repos, home.as_deref());
+    scan.push_brief(brief_for(
+        &ctx.cwd,
+        Some(layout.root().as_str()),
+        std::env::var("IVAR_SESSION_ID").ok().as_deref(),
+        None,
+        epoch_secs_from_rfc3339(&rfc3339_now()).unwrap_or_default(),
+    ));
     let measured = measure(&scan, &model);
     let entries: Vec<Entry> = measured.iter().map(|(e, _)| e.clone()).collect();
     let counted_ids: std::collections::HashSet<_> = counted_entries(&entries)
@@ -326,7 +368,7 @@ pub fn inspect(ctx: &Ctx, input: &InspectInput) -> Outcome<InspectReport> {
         .collect();
     Ok(Report::new(InspectReport {
         schema: SCHEMA,
-        target: resolve_target(layout.root(), &ctx.cwd),
+        target,
         model,
         totals,
         by_class: by_class_rows,
@@ -359,21 +401,29 @@ impl WriteHuman for InspectReport {
         }
         writeln!(
             w,
-            "Model {}: {} sources, {} bytes, {}. Factors v{}.",
+            "Model {}: {} sources, {} bytes up front, {}. Factors v{}.",
             self.model,
             self.totals.sources,
             self.totals.bytes,
             range(&self.totals.tokens),
             self.totals.tokens.factors_version
         )?;
+        writeln!(
+            w,
+            "Loaded on use: {} bytes, {}.",
+            self.totals.on_demand.bytes,
+            range(&self.totals.on_demand.tokens)
+        )?;
         writeln!(w)?;
-        let mut table = crate::infra::table::new(&["CLASS", "SOURCES", "BYTES", "TOKENS"]);
+        let mut table =
+            crate::infra::table::new(&["CLASS", "SOURCES", "BYTES", "TOKENS", "ON USE (BYTES)"]);
         for row in &self.by_class {
             table.add_row(vec![
                 row.class.to_owned(),
                 row.sources.to_string(),
                 row.bytes.to_string(),
                 range(&row.tokens),
+                row.on_demand.bytes.to_string(),
             ]);
         }
         crate::infra::table::write(w, &table)?;

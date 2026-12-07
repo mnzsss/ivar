@@ -21,8 +21,12 @@ pub struct Entry {
 pub struct ClassTotal {
     pub class: SourceClass,
     pub sources: usize,
+    /// Loaded when the session starts.
     pub bytes: u64,
     pub tokens: TokenRange,
+    /// Loaded only on use: skill bodies.
+    pub on_demand_bytes: u64,
+    pub on_demand_tokens: TokenRange,
 }
 
 /// The entries that count: those of a source whose canonical copy is not also
@@ -46,8 +50,8 @@ pub fn counted_entries(entries: &[Entry]) -> Vec<&Entry> {
         .collect()
 }
 
-/// Totals per class, heaviest first (by the top of the token range, then by
-/// class order). A class with nothing counted is left out.
+/// Totals per class, heaviest first (by the top of the up-front token range,
+/// then by class order). A class with nothing counted is left out.
 #[must_use]
 pub fn by_class(entries: &[Entry]) -> Vec<ClassTotal> {
     let counted = counted_entries(entries);
@@ -62,13 +66,23 @@ pub fn by_class(entries: &[Entry]) -> Vec<ClassTotal> {
                 return None;
             }
             let ids: HashSet<&SourceId> = of_class.iter().map(|e| &e.source.id).collect();
+            let sum = |on_demand: bool| {
+                of_class
+                    .iter()
+                    .filter(|e| (e.part == Part::Body) == on_demand)
+                    .fold((0, TokenRange::ZERO), |(bytes, tokens), e| {
+                        (bytes + e.bytes, tokens.plus(e.tokens))
+                    })
+            };
+            let (bytes, tokens) = sum(false);
+            let (on_demand_bytes, on_demand_tokens) = sum(true);
             Some(ClassTotal {
                 class: *class,
                 sources: ids.len(),
-                bytes: of_class.iter().map(|e| e.bytes).sum(),
-                tokens: of_class
-                    .iter()
-                    .fold(TokenRange::ZERO, |acc, e| acc.plus(e.tokens)),
+                bytes,
+                tokens,
+                on_demand_bytes,
+                on_demand_tokens,
             })
         })
         .collect();
