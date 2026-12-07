@@ -10,6 +10,14 @@ use crate::domain::session::rfc3339_from_epoch_secs;
 use crate::store::layout::Layout;
 use crate::store::memory::db::MemoryDb;
 
+/// [`super::sweep`], retried while the lock only looks busy.
+pub(super) fn sweep(layout: &Layout, now: u64) -> Result<SweepReport, Failure> {
+    crate::test_support::until_free(
+        || super::sweep(layout, now),
+        |report| matches!(report, Ok(report) if report.busy),
+    )
+}
+
 pub(super) const NOW: u64 = 1_800_000_000;
 pub(super) const DAY: u64 = 86_400;
 
@@ -177,7 +185,7 @@ fn a_busy_lock_leaves_no_error_and_no_state() {
     let layout = Layout::at(root);
     let _held = crate::infra::fs::lock_exclusive(&layout.memory_lock()).unwrap();
 
-    assert!(sweep(&layout, NOW).unwrap().busy);
+    assert!(super::sweep(&layout, NOW).unwrap().busy);
 
     assert_eq!(read_state(&layout), SweepState::default());
 }

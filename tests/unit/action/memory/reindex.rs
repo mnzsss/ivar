@@ -5,6 +5,23 @@ use crate::store::layout::Layout;
 use crate::store::memory::db::MemoryDb;
 use crate::test_support::seeded_hall;
 
+/// A report that changed nothing and found nothing: what a lock that looks busy returns.
+fn is_untouched(report: &Result<ReindexReport, Failure>) -> bool {
+    matches!(report, Ok(r) if (r.indexed, r.unchanged, r.removed, r.anchored) == (0, 0, 0, 0)
+        && r.invalid.is_empty())
+}
+
+fn refresh_if_free(layout: &Layout) -> Result<ReindexReport, Failure> {
+    crate::test_support::until_free(|| super::refresh_if_free(layout), is_untouched)
+}
+
+fn refresh_if_free_keeping_anchors(layout: &Layout) -> Result<ReindexReport, Failure> {
+    crate::test_support::until_free(
+        || super::refresh_if_free_keeping_anchors(layout),
+        is_untouched,
+    )
+}
+
 fn write_page(layout: &Layout, rel: &str, text: &str) {
     let path = layout.root().join(rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
