@@ -66,7 +66,7 @@ shared by every session, in WAL mode, with writers serialised on `.ivar/memory.l
 | --- | --- |
 | `PRAGMA application_id` | `0x69766d31` (`ivm1`) |
 | Schema version | the single row of `memory_schema(version)`, mirrored in `PRAGMA user_version` |
-| Current schema | 9 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, search |
+| Current schema | 10 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, `context_snapshots`, `context_snapshot_sources`, search |
 
 ### Observations (schema 2)
 
@@ -241,6 +241,18 @@ approvals (`ivar script check`, `ivar script list`, the session brief) never cre
 migrates the file: a missing or older `memory.db` means nothing is approved.
 `ivar memory clean` deletes the whole database, approvals included, and every script is
 unreviewed afterwards.
+
+### Context snapshots (schema 10)
+
+Schema 10 adds the inventories of [`ivar context`](../guides/context-inspect.md#snapshots)
+([ADR 0014](../adr/0014-context-data-lives-in-memory-db.md)): ids, hashes, sizes and
+counts, never content. A row with no `name` is a session's automatic snapshot and is
+pruned after 30 days.
+
+| Table | Columns |
+| --- | --- |
+| `context_snapshots` | `id`, `name` (unique), `session_id`, `created_at`, `model`, `profile_hash` |
+| `context_snapshot_sources` | `snapshot_id` (deleted with its snapshot), `source_id`, `part`, `class`, `scope`, `hash`, `bytes`, `tokens_min`, `tokens_max`, `basis`, `counted` |
 
 ### Moving a legacy graph
 

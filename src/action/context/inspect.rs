@@ -5,21 +5,25 @@
 //! are the canonical unit. Nothing about the content is kept: the report holds
 //! ids, hashes, sizes and counts.
 
+use std::collections::{HashMap, HashSet};
 use std::io;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
 use crate::domain::context::{
-    ClassTotal, Entry, Observability, ObservabilityState, SourceClass, SourceId, TokenRange,
-    by_class, counted_entries,
+    ClassTotal, Entry, Observability, ObservabilityState, Record, SourceClass, SourceId,
+    TokenRange, by_class, content_hash, counted_entries,
 };
 use crate::domain::session::{epoch_secs_from_rfc3339, rfc3339_now};
-use crate::error::{Failure, Outcome, Report, WriteHuman};
+use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::infra::tokenize::{self, Tokens};
 use crate::store::layout::Layout;
+use crate::store::memory::context as store;
+use crate::store::memory::db::{ReadOnlyOpen, open_current_read_only};
 
 use super::scan::{self, Scan};
+use super::snapshot;
 use crate::action::graph::session::{SessionView, resolve_session_view};
 use crate::action::memory::brief::brief_for;
 use crate::action::{Ctx, discover_hall};
@@ -39,6 +43,10 @@ pub struct InspectInput {
     pub model: Option<String>,
     /// The user's home, for user-level skills and plugins. `None` reads `HOME`.
     pub home: Option<Utf8PathBuf>,
+    /// Keep the inventory as a named snapshot in `memory.db`.
+    pub save: Option<String>,
+    /// Add absolute paths and full hashes to the export.
+    pub full: bool,
     /// Leave out user-level skills and plugins: the cheap, hermetic view
     /// `ivar status` summarises.
     pub hall_only: bool,
@@ -69,6 +77,10 @@ pub struct InspectReport {
 pub struct Target {
     pub kind: &'static str,
     pub name: Option<String>,
+    /// Exported only with `--full`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<Utf8PathBuf>,
+    #[serde(skip)]
     pub root: Utf8PathBuf,
 }
 
@@ -119,7 +131,11 @@ pub struct SourceRow {
     pub derived_from: Option<String>,
     /// False for a copy whose canonical source is also listed.
     pub counted: bool,
+    /// 12 hex characters; all 64 with `--full`.
     pub version: String,
+    /// The file on disk, only with `--full`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<Utf8PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -191,6 +207,7 @@ fn resolve_target(
     let target = Target {
         kind,
         name,
+        path: None,
         root: root.to_owned(),
     };
     let repos = repos
@@ -210,12 +227,29 @@ fn home_of(input: &InspectInput) -> Option<Utf8PathBuf> {
         .or_else(|| std::env::var("HOME").ok().map(Utf8PathBuf::from))
 }
 
+/// The counts earlier snapshots stored for this model, so unchanged content is
+/// not tokenized again. Empty when there is no current database to read.
+fn known_tokens(layout: &Layout, model: &str) -> HashMap<String, TokenRange> {
+    let path = layout.memory_db();
+    if !path.exists() {
+        return HashMap::new();
+    }
+    let Ok(ReadOnlyOpen::Current(conn)) = open_current_read_only(path.as_std_path()) else {
+        return HashMap::new();
+    };
+    store::known_tokens(&conn, &tokenize::plan(model).basis.key()).unwrap_or_default()
+}
+
 /// Measure everything the walk found.
-fn measure(scan: &Scan, model: &str) -> Vec<(Entry, Tokens)> {
+fn measure(scan: &Scan, model: &str, known: &HashMap<String, TokenRange>) -> Vec<(Entry, Tokens)> {
+    let plan = tokenize::plan(model);
     let mut out = Vec::new();
     for item in &scan.items {
         for (part, text) in &item.parts {
-            let tokens = tokenize::estimate(model, text);
+            let tokens = match known.get(&content_hash(text.as_bytes())) {
+                Some(range) => plan.with_range(range.min, range.max, text),
+                None => plan.count(text),
+            };
             let entry = Entry {
                 source: item.source.clone(),
                 part: *part,
@@ -281,11 +315,37 @@ fn class_rows(
     (rows, totals)
 }
 
+/// What a snapshot keeps of each measured part. `measured` follows the order of
+/// the scan's parts.
+fn records(scan: &Scan, measured: &[(Entry, Tokens)]) -> Vec<Record> {
+    let entries: Vec<Entry> = measured.iter().map(|(e, _)| e.clone()).collect();
+    let counted: HashSet<SourceId> = counted_entries(&entries)
+        .iter()
+        .map(|e| e.source.id.clone())
+        .collect();
+    let texts = scan.items.iter().flat_map(|item| &item.parts);
+    measured
+        .iter()
+        .zip(texts)
+        .map(|((e, t), (_, text))| Record {
+            id: e.source.id.to_string(),
+            part: e.part.as_str().to_owned(),
+            class: e.source.class.as_str().to_owned(),
+            scope: e.source.scope.to_string(),
+            hash: content_hash(text.as_bytes()),
+            bytes: e.bytes,
+            tokens: e.tokens,
+            basis: t.basis.key(),
+            counted: counted.contains(&e.source.id),
+        })
+        .collect()
+}
+
 /// One row per measured part, heaviest first.
 fn source_rows(
     measured: &[(Entry, Tokens)],
     only: Option<SourceClass>,
-    counted_ids: &std::collections::HashSet<SourceId>,
+    counted_ids: &HashSet<SourceId>,
 ) -> Vec<SourceRow> {
     let mut rows: Vec<SourceRow> = measured
         .iter()
@@ -302,6 +362,7 @@ fn source_rows(
             derived_from: e.source.derived_from.as_ref().map(ToString::to_string),
             counted: counted_ids.contains(&e.source.id),
             version: e.source.version.clone(),
+            path: None,
         })
         .collect();
     rows.sort_by(|a, b| {
@@ -313,7 +374,89 @@ fn source_rows(
     rows
 }
 
-/// Build the report. Read-only: the hall and the repos are never touched.
+/// The target, what the walk found and its cost.
+struct Gathered {
+    target: Target,
+    scan: Scan,
+    measured: Vec<(Entry, Tokens)>,
+}
+
+fn gather(
+    ctx: &Ctx,
+    layout: &Layout,
+    input: &InspectInput,
+    model: &str,
+) -> Result<Gathered, Failure> {
+    let (target, repos) = resolve_target(layout, &ctx.cwd)?;
+    let home = home_of(input);
+    let mut scan = scan::walk(layout, &repos, home.as_deref());
+    scan.push_brief(brief_for(
+        &ctx.cwd,
+        Some(layout.root().as_str()),
+        std::env::var("IVAR_SESSION_ID").ok().as_deref(),
+        None,
+        epoch_secs_from_rfc3339(&rfc3339_now()).unwrap_or_default(),
+    ));
+    let measured = measure(&scan, model, &known_tokens(layout, model));
+    Ok(Gathered {
+        target,
+        scan,
+        measured,
+    })
+}
+
+/// The inventory of the target, as a snapshot keeps it.
+pub(super) fn inventory(
+    ctx: &Ctx,
+    layout: &Layout,
+    input: &InspectInput,
+    model: &str,
+) -> Result<Vec<Record>, Failure> {
+    let gathered = gather(ctx, layout, input, model)?;
+    Ok(records(&gathered.scan, &gathered.measured))
+}
+
+/// Keep an export free of absolute paths and full hashes, or add them all.
+fn export(
+    target: &mut Target,
+    sources: &mut [SourceRow],
+    exclusions: &mut [ExclusionRow],
+    scan: &Scan,
+    home: Option<&Utf8Path>,
+    full: bool,
+) {
+    if full {
+        target.path = Some(target.root.clone());
+        let paths: HashMap<String, &Utf8PathBuf> = scan
+            .items
+            .iter()
+            .filter_map(|i| Some((i.source.id.to_string(), i.path.as_ref()?)))
+            .collect();
+        for row in sources {
+            row.path = paths.get(&row.id).map(|p| (*p).clone());
+        }
+        return;
+    }
+    for row in sources {
+        row.version = short(&row.version);
+    }
+    for row in exclusions {
+        let path = Utf8Path::new(&row.path);
+        if let Ok(rest) = path.strip_prefix(&target.root) {
+            row.path = rest.to_string();
+        } else if let Some(rest) = home.and_then(|h| path.strip_prefix(h).ok()) {
+            row.path = format!("~/{rest}");
+        }
+    }
+}
+
+/// The 12 characters of a hash an export shows.
+pub(super) fn short(hash: &str) -> String {
+    hash.chars().take(12).collect()
+}
+
+/// Build the report. The hall and the repos are never touched; only `--save`
+/// writes, and only to `memory.db`.
 pub fn inspect(ctx: &Ctx, input: &InspectInput) -> Outcome<InspectReport> {
     let layout = discover_hall(ctx)?;
     let class_filter = match input.class.as_deref() {
@@ -334,19 +477,16 @@ pub fn inspect(ctx: &Ctx, input: &InspectInput) -> Outcome<InspectReport> {
         .model
         .clone()
         .unwrap_or_else(|| DEFAULT_MODEL.to_owned());
-    let (target, repos) = resolve_target(&layout, &ctx.cwd)?;
-    let home = home_of(input);
-    let mut scan = scan::walk(&layout, &repos, home.as_deref());
-    scan.push_brief(brief_for(
-        &ctx.cwd,
-        Some(layout.root().as_str()),
-        std::env::var("IVAR_SESSION_ID").ok().as_deref(),
-        None,
-        epoch_secs_from_rfc3339(&rfc3339_now()).unwrap_or_default(),
-    ));
-    let measured = measure(&scan, &model);
+    let Gathered {
+        mut target,
+        scan,
+        measured,
+    } = gather(ctx, &layout, input, &model)?;
+    if let Some(name) = input.save.as_deref() {
+        snapshot::save_named(&layout, name, &model, &records(&scan, &measured))?;
+    }
     let entries: Vec<Entry> = measured.iter().map(|(e, _)| e.clone()).collect();
-    let counted_ids: std::collections::HashSet<_> = counted_entries(&entries)
+    let counted_ids: HashSet<_> = counted_entries(&entries)
         .iter()
         .map(|e| e.source.id.clone())
         .collect();
@@ -356,9 +496,9 @@ pub fn inspect(ctx: &Ctx, input: &InspectInput) -> Outcome<InspectReport> {
         |(_, t)| token_row(t),
     );
     let (by_class_rows, totals) = class_rows(&entries, class_filter, &sample);
-    let sources = source_rows(&measured, class_filter, &counted_ids);
+    let mut sources = source_rows(&measured, class_filter, &counted_ids);
 
-    let exclusions: Vec<ExclusionRow> = scan
+    let mut exclusions: Vec<ExclusionRow> = scan
         .exclusions
         .iter()
         .map(|e| ExclusionRow {
@@ -366,7 +506,22 @@ pub fn inspect(ctx: &Ctx, input: &InspectInput) -> Outcome<InspectReport> {
             why: e.why.as_str(),
         })
         .collect();
-    Ok(Report::new(InspectReport {
+    export(
+        &mut target,
+        &mut sources,
+        &mut exclusions,
+        &scan,
+        home_of(input).as_deref(),
+        input.full,
+    );
+    let warnings = input.full.then(|| {
+        Warning::new(
+            "context.full_export",
+            "export",
+            "holds absolute paths: check it before you share it",
+        )
+    });
+    let report = InspectReport {
         schema: SCHEMA,
         target,
         model,
@@ -378,7 +533,11 @@ pub fn inspect(ctx: &Ctx, input: &InspectInput) -> Outcome<InspectReport> {
         partial: !exclusions.is_empty(),
         exclusions,
         detail: input.detail || class_filter.is_some(),
-    }))
+    };
+    Ok(Report::with_warnings(
+        report,
+        warnings.into_iter().collect(),
+    ))
 }
 
 fn range(t: &TokenRow) -> String {

@@ -8,7 +8,7 @@ use super::fingerprints;
 pub const APPLICATION_ID: i32 = 0x6976_6d31;
 
 /// The memory schema this binary migrates to.
-pub const MEMORY_SCHEMA_VERSION: i64 = 9;
+pub const MEMORY_SCHEMA_VERSION: i64 = 10;
 
 /// Every schema object a memory database up to [`MEMORY_SCHEMA_VERSION`]
 /// owns. Anything else in the file was put there by another program.
@@ -65,6 +65,10 @@ pub(crate) const MEMORY_OBJECTS: &[&str] = &[
     "automation_decision_texts",
     "automation_decision_texts_normalized",
     "script_approvals",
+    "context_snapshots",
+    "context_snapshots_session",
+    "context_snapshot_sources",
+    "context_snapshot_sources_hash",
 ];
 
 pub(crate) const OBSERVATIONS_TABLE: &str = "observations";
@@ -302,6 +306,36 @@ UPDATE request_fingerprints
            AND o.source_event = 'session.prompted' AND o.origin = 'user'), '');
 ";
 
+// Derived data (ADR 0014): ids, hashes and counts, never content. A snapshot
+// with no `name` is the automatic one of a session and is pruned after 30 days.
+// The (`hash`, `basis`) index makes the rows double as the token cache.
+pub(crate) const MIGRATION_V10: &str = "
+CREATE TABLE context_snapshots (
+    id           INTEGER PRIMARY KEY,
+    name         TEXT UNIQUE,
+    session_id   TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL,
+    model        TEXT NOT NULL,
+    profile_hash TEXT NOT NULL
+);
+CREATE UNIQUE INDEX context_snapshots_session ON context_snapshots (session_id) WHERE name IS NULL;
+CREATE TABLE context_snapshot_sources (
+    snapshot_id INTEGER NOT NULL REFERENCES context_snapshots (id) ON DELETE CASCADE,
+    source_id   TEXT NOT NULL,
+    part        TEXT NOT NULL,
+    class       TEXT NOT NULL,
+    scope       TEXT NOT NULL,
+    hash        TEXT NOT NULL,
+    bytes       INTEGER NOT NULL,
+    tokens_min  INTEGER NOT NULL,
+    tokens_max  INTEGER NOT NULL,
+    basis       TEXT NOT NULL,
+    counted     INTEGER NOT NULL,
+    PRIMARY KEY (snapshot_id, source_id, part)
+);
+CREATE INDEX context_snapshot_sources_hash ON context_snapshot_sources (hash, basis);
+";
+
 pub(crate) fn migrate(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
     if from < 1 {
         tx.execute_batch(MIGRATION_V1)?;
@@ -333,6 +367,9 @@ pub(crate) fn migrate(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
             // The prompts already stored, now that the table has every column.
             fingerprints::backfill(tx)?;
         }
+    }
+    if from < 10 {
+        tx.execute_batch(MIGRATION_V10)?;
     }
     tx.execute(
         "UPDATE memory_schema SET version = ?1",

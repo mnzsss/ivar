@@ -8,11 +8,13 @@ pub mod inventory;
 pub mod load;
 pub mod measurement;
 pub mod policy;
+pub mod snapshot;
 pub mod source;
 
 pub use inventory::{ClassTotal, Entry, by_class, counted_entries};
 pub use load::ContextLoad;
 pub use measurement::{ContextMeasurement, Part, TokenRange, TruncationRisk};
+pub use snapshot::{Change, Diff, Record, diff};
 pub use source::{
     ContextSource, Delivery, Freshness, HallRegion, Observability, ObservabilityState, Owner,
     Scope, SourceClass, SourceId, Trust, Usage, UsageValue, Verified, classify_hall, content_hash,
