@@ -5,6 +5,7 @@ use camino::Utf8PathBuf;
 
 use crate::action::{Ctx, discover_hall};
 use crate::domain::context::{Record, content_hash};
+use crate::domain::provider::Provider;
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, Warning};
 use crate::store::layout::Layout;
@@ -36,7 +37,14 @@ pub(super) fn save_named(
 
 /// The automatic snapshot of a session that just started in `view_dir`. A
 /// failure is a warning: it never stops the session.
-pub(crate) fn on_session_start(view_dir: &Utf8PathBuf, session_id: &str) -> Option<Warning> {
+pub(crate) fn on_session_start(
+    view_dir: &Utf8PathBuf,
+    session_id: &str,
+    provider: Provider,
+) -> Option<Warning> {
+    if !super::capabilities::supports_context(provider) {
+        return None;
+    }
     // Unit tests start many sessions and must not walk the developer's home.
     let input = InspectInput {
         hall_only: cfg!(test),

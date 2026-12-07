@@ -5,10 +5,10 @@ use std::io;
 
 use serde_json::Value;
 
-use crate::domain::context::usage::{Declaration, Parsed, Request};
+use crate::domain::context::usage::{Declaration, Harness, Parsed, Request};
 
 pub const DECLARATION: Declaration = Declaration {
-    harness_version: "2.1.337",
+    harness_version: Harness::ClaudeCode.verified_telemetry_version(),
     fields: &[
         "input",
         "cache_read",

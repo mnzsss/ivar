@@ -3,6 +3,9 @@
 //! hall-memory features (capture, brief, …) that a provider either
 //! carries or explains why it does not.
 
+use serde::Serialize;
+
+use crate::domain::context::usage::Harness;
 use crate::domain::provider::Provider;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,6 +13,89 @@ pub enum Support {
     Supported,
     NotSupported(&'static str),
 }
+
+/// The evidence available for a context capability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextState {
+    Verified,
+    Partial,
+    Unknown,
+    Unsupported,
+}
+
+impl ContextState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::Partial => "partial",
+            Self::Unknown => "unknown",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ContextCapability {
+    pub state: ContextState,
+    pub detail: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ContextSupport {
+    pub static_inventory: ContextCapability,
+    pub telemetry_import: ContextCapability,
+    pub verified_telemetry_version: Option<&'static str>,
+    pub gateway_importer: ContextCapability,
+    pub mcp_tool_filters: ContextCapability,
+    pub native_agents: ContextCapability,
+    pub deferred_schemas: ContextCapability,
+}
+
+pub const CONTEXT_ALTERNATIVE: &str = "Start a Claude Code or Codex session to use ivar context.";
+
+const fn capability(state: ContextState, detail: &'static str) -> ContextCapability {
+    ContextCapability { state, detail }
+}
+
+use ContextState::{Partial, Unknown, Unsupported, Verified};
+
+const NO_CONTEXT: ContextCapability = capability(Unsupported, CONTEXT_ALTERNATIVE);
+
+const UNSUPPORTED_CONTEXT: ContextSupport = ContextSupport {
+    static_inventory: NO_CONTEXT,
+    telemetry_import: NO_CONTEXT,
+    verified_telemetry_version: None,
+    gateway_importer: NO_CONTEXT,
+    mcp_tool_filters: NO_CONTEXT,
+    native_agents: NO_CONTEXT,
+    deferred_schemas: NO_CONTEXT,
+};
+
+const CLAUDE_CONTEXT: ContextSupport = ContextSupport {
+    static_inventory: capability(Verified, "Static inventory of visible context sources"),
+    telemetry_import: capability(Verified, "Transcript usage by requestId"),
+    verified_telemetry_version: Some(Harness::ClaudeCode.verified_telemetry_version()),
+    gateway_importer: capability(Partial, "opt-in"),
+    mcp_tool_filters: capability(Verified, "disallowedTools / alwaysLoad (planned for M2)"),
+    native_agents: capability(Verified, ".claude/agents (planned for M2)"),
+    deferred_schemas: capability(
+        Unknown,
+        "Tool search and deferred schema loading are unverified",
+    ),
+};
+
+const CODEX_CONTEXT: ContextSupport = ContextSupport {
+    telemetry_import: capability(Verified, "Rollout token_count"),
+    verified_telemetry_version: Some(Harness::Codex.verified_telemetry_version()),
+    gateway_importer: capability(Partial, "opt-in, header injection is unverified"),
+    mcp_tool_filters: capability(
+        Verified,
+        "enabled_tools / disabled_tools require a trusted project (planned for M2)",
+    ),
+    native_agents: capability(Verified, ".codex/agents (planned for M2)"),
+    ..CLAUDE_CONTEXT
+};
 
 /// One `Support` field per provider-dependent feature. A new field breaks
 /// every literal in [`provider_support`] until each provider declares it.
@@ -26,6 +112,9 @@ pub struct ProviderSupport {
     pub memory_misses: Support,
     pub memory_review: Support,
     pub memory_brief: Support,
+    pub context: ContextSupport,
+    /// Second harness option for a provider that can host multiple harnesses.
+    pub context_codex: Option<ContextSupport>,
     pub mcp_client_name: &'static str,
 }
 
@@ -41,6 +130,8 @@ const FULL: ProviderSupport = ProviderSupport {
     memory_misses: Support::Supported,
     memory_review: Support::Supported,
     memory_brief: Support::Supported,
+    context: CLAUDE_CONTEXT,
+    context_codex: None,
     mcp_client_name: "claude-code",
 };
 
@@ -48,8 +139,13 @@ const FULL: ProviderSupport = ProviderSupport {
 #[must_use]
 pub const fn provider_support(provider: Provider) -> ProviderSupport {
     match provider {
-        Provider::ClaudeCode | Provider::T3 => FULL,
+        Provider::ClaudeCode => FULL,
+        Provider::T3 => ProviderSupport {
+            context_codex: Some(CODEX_CONTEXT),
+            ..FULL
+        },
         Provider::Omp => ProviderSupport {
+            context: UNSUPPORTED_CONTEXT,
             mcp_client_name: "omp-coding-agent",
             ..FULL
         },
@@ -60,6 +156,7 @@ pub const fn provider_support(provider: Provider) -> ProviderSupport {
             cleanup_command: Support::NotSupported(
                 "Codex reads custom prompts only from `$CODEX_HOME/prompts`, which every hall on the machine shares, so ivar writes no commands for it; run `ivar feature cleanup` directly",
             ),
+            context: CODEX_CONTEXT,
             mcp_client_name: "codex-mcp-client",
             ..FULL
         },
@@ -70,9 +167,20 @@ pub const fn provider_support(provider: Provider) -> ProviderSupport {
             memory_brief: Support::NotSupported(
                 "OpenCode plugins cannot inject context at session start; the MCP instructions ask for the lists instead",
             ),
+            context: UNSUPPORTED_CONTEXT,
             mcp_client_name: "opencode",
             ..FULL
         },
+    }
+}
+
+impl ProviderSupport {
+    /// Use the hosted backend when the session identifies it.
+    pub const fn context_for(self, harness: Harness) -> ContextSupport {
+        match (harness, self.context_codex) {
+            (Harness::Codex, Some(context)) => context,
+            _ => self.context,
+        }
     }
 }
 

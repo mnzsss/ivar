@@ -266,6 +266,16 @@ fn the_report_names_method_and_versions_and_spells_out_what_it_cannot_see() {
     assert!(report.by_class.iter().any(|c| c.class == "policy"));
     let json = serde_json::to_value(&report).unwrap();
     assert_eq!(json["schema"], "ivar.context.inspect/1");
+    let capabilities = &json["capabilities"][0];
+    assert_eq!(capabilities["harness"], "claude-code");
+    assert_eq!(
+        capabilities["features"]["static_inventory"]["state"],
+        "verified"
+    );
+    assert_eq!(
+        capabilities["features"]["deferred_schemas"]["state"],
+        "unknown"
+    );
     assert!(json["sources"].as_array().is_some_and(|s| !s.is_empty()));
 }
 
@@ -687,8 +697,22 @@ fn a_session_start_snapshot_is_kept_under_the_session_id() {
     let (_g, root) = seeded_hall();
     write(&root.join("HALL.md"), "Hall.\n");
 
-    assert!(super::snapshot::on_session_start(&root, "session-1").is_none());
-    assert!(super::snapshot::on_session_start(&root, "session-2").is_none());
+    assert!(
+        super::snapshot::on_session_start(
+            &root,
+            "session-1",
+            crate::domain::provider::Provider::ClaudeCode
+        )
+        .is_none()
+    );
+    assert!(
+        super::snapshot::on_session_start(
+            &root,
+            "session-2",
+            crate::domain::provider::Provider::ClaudeCode
+        )
+        .is_none()
+    );
 
     assert!(compare(&root, "session-1", "session-2").changed.is_empty());
 }
@@ -716,4 +740,31 @@ fn forget_deletes_what_was_stored_and_refuses_an_unknown_name() {
         "context.unknown_snapshot"
     );
     assert_eq!(run(None, false).unwrap().value.snapshots, 1);
+}
+
+#[test]
+fn unsupported_sessions_return_an_alternative_before_measuring() {
+    use crate::action::context::report::{self, ReportInput};
+    use crate::domain::name::SessionId;
+    use crate::domain::provider::Provider;
+    use crate::domain::session::{SessionState, rfc3339_now};
+
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    for provider in [Provider::OpenCode, Provider::Omp] {
+        let id = SessionId::new(uuid::Uuid::new_v4().to_string()).unwrap();
+        let view = layout.discovery_session(&id);
+        std::fs::create_dir_all(&view).unwrap();
+        SessionState::new(provider, rfc3339_now())
+            .write(&view)
+            .unwrap();
+        let ctx = Ctx::new(view);
+        let inspect = inspect(&ctx, &InspectInput::default()).unwrap_err();
+        let report = report::run(&ctx, &ReportInput::default()).unwrap_err();
+        for error in [inspect, report] {
+            assert_eq!(error.code, "context.unsupported");
+            assert!(error.what.contains(provider.id()));
+            assert!(error.what.contains("Claude Code or Codex"));
+        }
+    }
 }

@@ -72,7 +72,14 @@ fn each_session_is_attributed_only_to_its_own_inventory() {
     let (_g, root) = seeded_hall();
     let (_l, logs) = hall_root();
     write(&root.join("HALL.md"), "Hall rules for everyone.\n");
-    assert!(crate::action::context::snapshot::on_session_start(&root, "ivar-a").is_none());
+    assert!(
+        crate::action::context::snapshot::on_session_start(
+            &root,
+            "ivar-a",
+            crate::domain::provider::Provider::ClaudeCode
+        )
+        .is_none()
+    );
     claude_log(&logs, "native-a", 5000);
     claude_log(&logs, "native-b", 5000);
     let mut db = MemoryDb::open(root.join(".ivar/memory.db").as_std_path()).unwrap();
@@ -104,6 +111,21 @@ fn a_codex_rollout_hosted_by_t3_imports_with_its_host() {
 
     assert_eq!(s.harness, "codex");
     assert_eq!(s.host.as_deref(), Some("T3 Code"));
+    let capabilities = serde_json::to_value(&s.capabilities).unwrap();
+    assert_eq!(capabilities["provider"], "t3");
+    assert_eq!(capabilities["harness"], "codex");
+    assert_eq!(
+        capabilities["features"]["verified_telemetry_version"],
+        "0.174.0"
+    );
+    assert_eq!(
+        capabilities["features"]["telemetry_import"]["state"],
+        "verified"
+    );
+    assert_eq!(
+        capabilities["features"]["gateway_importer"]["state"],
+        "partial"
+    );
     assert_eq!(s.observed_input, 70);
     assert_eq!((s.cost_usd, s.cost_source.as_str()), (None, "unknown"));
 }
