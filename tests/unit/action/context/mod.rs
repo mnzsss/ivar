@@ -26,6 +26,22 @@ fn origins(scan: &scan::Scan) -> Vec<String> {
     scan.items.iter().map(|i| i.source.origin.clone()).collect()
 }
 
+/// An installed plugin shipping one skill, enabled or not in user settings.
+fn install_plugin(home: &Utf8Path, id: &str, skill: &str, enabled: bool) {
+    let dir = home.join(format!(".claude/plugins/cache/{skill}"));
+    write(
+        &dir.join(format!("skills/{skill}/SKILL.md")),
+        &format!("---\nname: {skill}\n---\nBody\n"),
+    );
+    let record = serde_json::json!({"plugins": {id: [{"installPath": dir.as_str()}]}});
+    write(
+        &home.join(".claude/plugins/installed_plugins.json"),
+        &record.to_string(),
+    );
+    let settings = serde_json::json!({"enabledPlugins": {id: enabled}});
+    write(&home.join(".claude/settings.json"), &settings.to_string());
+}
+
 const POLICY: &str =
     "<!-- ivar:policy:start -->\nNever force-push.\n<!-- ivar:policy:end -->\n\nHall notes.\n";
 
@@ -105,10 +121,7 @@ fn user_level_skills_plugins_and_parent_files_are_external() {
         &home.join(".claude/skills/mine/SKILL.md"),
         "---\nname: mine\n---\nBody\n",
     );
-    write(
-        &home.join(".claude/plugins/p/skills/theirs/SKILL.md"),
-        "---\nname: theirs\n---\nBody\n",
-    );
+    install_plugin(&home, "p@m", "theirs", true);
 
     let scan = scan::walk(&Layout::at(hall), &[], Some(&home));
 
@@ -157,6 +170,19 @@ fn an_import_cycle_is_an_exclusion_not_a_loop() {
     let scan = scan::walk(&Layout::at(root), &[("api".to_owned(), worktree)], None);
 
     assert!(scan.exclusions.iter().any(|e| e.why == Why::Cycle));
+}
+
+#[test]
+fn a_file_imported_after_it_was_loaded_is_not_an_exclusion() {
+    let (_g, root) = hall_root();
+    let worktree = root.join(".ivar/repos/api/main");
+    write(&worktree.join("AGENTS.md"), "Rules.\n");
+    write(&worktree.join("CLAUDE.md"), "@AGENTS.md\n");
+
+    let scan = scan::walk(&Layout::at(root), &[("api".to_owned(), worktree)], None);
+
+    assert!(scan.exclusions.is_empty());
+    assert_eq!(origins(&scan), ["api/AGENTS.md", "api/CLAUDE.md"]);
 }
 
 #[test]
@@ -312,4 +338,197 @@ fn estimation_never_touches_the_network_or_a_cache_directory() {
     );
 
     assert!(report.is_ok());
+}
+
+#[test]
+fn only_the_plugins_the_harness_loads_are_counted() {
+    let (_g, root) = hall_root();
+    let (_h, home) = hall_root();
+    install_plugin(&home, "off@m", "disabled", false);
+    let skill = "---\nname: s\n---\nBody\n";
+    write(
+        &home.join(".claude/plugins/marketplaces/m/plugins/x/skills/offered/SKILL.md"),
+        skill,
+    );
+    let bucket = home.join(".claude/plugins/synced/acct");
+    write(
+        &bucket.join("manifest.json"),
+        r#"{"plugins":[{"name":"design","generation":2}]}"#,
+    );
+    write(&bucket.join("design/skills/stale/SKILL.md"), skill);
+    write(&bucket.join("design~g2/skills/current/SKILL.md"), skill);
+    write(&home.join(".claude/plugins/synced/.bucket-acct"), "");
+
+    let scan = scan::walk(&Layout::at(root), &[], Some(&home));
+    assert!(scan.exclusions.is_empty(), "{:?}", scan.exclusions);
+    let found = origins(&scan).join("\n");
+
+    assert!(found.contains("current"), "{found}");
+    for absent in ["disabled", "offered", "stale"] {
+        assert!(!found.contains(absent), "{absent}: {found}");
+    }
+}
+
+#[test]
+fn a_repo_skill_shipped_to_two_providers_counts_once() {
+    let (_g, root) = hall_root();
+    let worktree = root.join(".ivar/repos/api/main");
+    let skill = "---\nname: s\n---\nBody\n";
+    write(&worktree.join(".agents/skills/s/SKILL.md"), skill);
+    write(&worktree.join(".claude/skills/s/SKILL.md"), skill);
+
+    let scan = scan::walk(&Layout::at(root), &[("api".to_owned(), worktree)], None);
+
+    assert_eq!(
+        origins(&scan),
+        [
+            "api/.agents/skills/s/SKILL.md",
+            "api/.claude/skills/s/SKILL.md"
+        ]
+    );
+    assert!(scan.items[0].source.derived_from.is_none());
+    assert_eq!(
+        scan.items[1].source.derived_from.as_ref(),
+        Some(&scan.items[0].source.id)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_parent_instruction_file_is_read_in_place_and_within_the_limit() {
+    let (_g, outer) = hall_root();
+    let (_o, elsewhere) = hall_root();
+    write(&elsewhere.join("secret.md"), "TOP-SECRET-OUTSIDE\n");
+    std::os::unix::fs::symlink(elsewhere.join("secret.md"), outer.join("AGENTS.md")).unwrap();
+    write(
+        &outer.join("CLAUDE.md"),
+        &"x".repeat(usize::try_from(MAX_FILE_BYTES).unwrap() + 1),
+    );
+    let hall = outer.join("hall");
+    std::fs::create_dir_all(&hall).unwrap();
+
+    let scan = scan::walk(&Layout::at(hall), &[], None);
+
+    assert!(scan.items.is_empty());
+    assert!(scan.exclusions.iter().any(|e| e.why == Why::OutsideRoots));
+    assert!(scan.exclusions.iter().any(|e| e.why == Why::TooLarge));
+}
+
+#[test]
+fn the_memory_brief_is_a_memory_source() {
+    let (_g, root) = seeded_hall();
+    write(
+        &root.join("docs/memory/preference/tone.md"),
+        "---\ntitle: Tone\nkind: preference\n---\nBe brief.\n",
+    );
+    let ctx = Ctx::new(root);
+
+    let report = inspect(
+        &ctx,
+        &InspectInput {
+            hall_only: true,
+            ..InspectInput::default()
+        },
+    )
+    .unwrap()
+    .value;
+
+    assert!(
+        report
+            .sources
+            .iter()
+            .any(|s| s.class == "memory" && s.origin == "memory brief"),
+        "{:?}",
+        report.sources
+    );
+}
+
+/// Text that estimates at about `tokens` tokens.
+fn weighing(tokens: u64) -> String {
+    let mut text = String::new();
+    loop {
+        let estimate = crate::infra::tokenize::estimate("claude", &text);
+        let have = u64::midpoint(estimate.min, estimate.max);
+        if have >= tokens {
+            return text;
+        }
+        for _ in 0..((tokens - have) / 12).max(1) {
+            text.push_str("Run the tests before you hand the work over. ");
+        }
+        text.push('\n');
+    }
+}
+
+/// The shares of a measured first request of 28.7k tokens. The harness's own
+/// tools (35%) and base instructions (16%) are in no file.
+#[test]
+fn a_hall_shaped_like_a_real_one_reproduces_the_class_layout() {
+    const REQUEST: u64 = 28_700;
+    let share = |percent: u64| REQUEST * percent / 100;
+    let (_g, root) = seeded_hall();
+    let (_h, home) = hall_root();
+    write(&root.join("HALL.md"), &weighing(share(14)));
+    // What the `---` lines and the key add to each catalog entry.
+    let entry = |text: &str| format!("---\ndescription: {text}\n---\n");
+    let wrapper = crate::infra::tokenize::estimate("claude", &entry(""));
+    let overhead = u64::midpoint(wrapper.min, wrapper.max);
+    let skill = entry(&weighing(share(26) / 75 - overhead)) + "Body\n";
+    install_plugin(&home, "p@m", "plugin-0", true);
+    for n in 0..25 {
+        write(&root.join(format!(".ivar/skills/h{n}/SKILL.md")), &skill);
+        write(&home.join(format!(".claude/skills/u{n}/SKILL.md")), &skill);
+        write(
+            &home.join(format!(
+                ".claude/plugins/cache/plugin-0/skills/p{n}/SKILL.md"
+            )),
+            &skill,
+        );
+    }
+    std::fs::remove_dir_all(home.join(".claude/plugins/cache/plugin-0/skills/plugin-0")).unwrap();
+    write(&root.join(".claude/settings.json"), &weighing(share(9)));
+    let ctx = Ctx::new(root);
+
+    let report = inspect(
+        &ctx,
+        &InspectInput {
+            home: Some(home),
+            ..InspectInput::default()
+        },
+    )
+    .unwrap()
+    .value;
+
+    let weight = |keep: &dyn Fn(&str, &str) -> bool| -> u64 {
+        report
+            .sources
+            .iter()
+            .filter(|s| s.counted && keep(s.class, s.part))
+            .map(|s| u64::midpoint(s.tokens.min, s.tokens.max))
+            .sum()
+    };
+    let percent = |tokens: u64| (tokens * 100 + REQUEST / 2) / REQUEST;
+    assert_eq!(percent(weight(&|_, part| part == "catalog")), 26);
+    assert_eq!(percent(weight(&|class, _| class == "policy")), 14);
+    assert_eq!(percent(weight(&|class, _| class == "injected")), 9);
+    let external = report.by_class.iter().find(|c| c.class == "external");
+    assert_eq!(external.unwrap().sources, 50);
+    assert_eq!(report.not_covered.len(), 2);
+}
+
+#[test]
+fn a_user_skill_installed_for_two_providers_counts_once() {
+    let (_g, root) = hall_root();
+    let (_h, home) = hall_root();
+    let skill = "---\nname: s\n---\nBody\n";
+    write(&home.join(".claude/skills/s/SKILL.md"), skill);
+    write(&home.join(".agents/skills/s/SKILL.md"), skill);
+
+    let scan = scan::walk(&Layout::at(root), &[], Some(&home));
+
+    let copies = scan
+        .items
+        .iter()
+        .filter(|i| i.source.derived_from.is_some())
+        .count();
+    assert_eq!((scan.items.len(), copies), (2, 1));
 }

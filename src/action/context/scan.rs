@@ -6,10 +6,11 @@
 //! Nothing here fails the walk: what cannot be read is reported and the rest
 //! is still returned.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
 
+use crate::action::session::repo_skills::SOURCE_DIRS;
 use crate::domain::context::policy::LineRange;
 use crate::domain::context::{
     ContextSource, Delivery, Observability, ObservabilityState, Owner, Part, Scope, SourceClass,
@@ -18,6 +19,8 @@ use crate::domain::context::{
 use crate::domain::provider::Provider;
 use crate::infra::fs;
 use crate::store::layout::Layout;
+
+mod plugins;
 
 /// Files above this size are never tokenized.
 pub(super) const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -67,10 +70,34 @@ pub(super) struct Scan {
     pub exclusions: Vec<Exclusion>,
 }
 
+impl Scan {
+    /// The memory brief the session-start hook injects.
+    pub(super) fn push_brief(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        let source = ContextSource::new(
+            SourceClass::Memory,
+            "memory brief",
+            Scope::Hall,
+            Owner::Ivar,
+            Delivery::Always,
+            ObservabilityState::Known(Observability::Inferred),
+            text.as_bytes(),
+        );
+        self.items.push(Item {
+            source,
+            parts: vec![(Part::Whole, text)],
+        });
+    }
+}
+
 struct Walker {
     roots: Vec<Utf8PathBuf>,
     scan: Scan,
     visited: HashSet<Utf8PathBuf>,
+    /// The instruction files whose imports are being followed.
+    importing: Vec<Utf8PathBuf>,
 }
 
 /// Walk every root the hall's sessions draw context from.
@@ -88,6 +115,7 @@ pub(super) fn walk(
         roots,
         scan: Scan::default(),
         visited: HashSet::new(),
+        importing: Vec::new(),
     };
     w.hall(layout);
     for (name, worktree) in repos {
@@ -95,7 +123,7 @@ pub(super) fn walk(
     }
     w.parents(layout.root());
     if let Some(home) = home {
-        w.user(home);
+        w.user(layout.root(), home);
     }
     w.scan
 }
@@ -119,6 +147,17 @@ impl Walker {
 
     /// Read `path` when it lies inside the roots and is small enough.
     fn read(&mut self, path: &Utf8Path, shown: &str) -> Option<String> {
+        self.read_allowing(path, shown, None)
+    }
+
+    /// [`Self::read`], also allowing the one file `also`, which is outside the
+    /// roots: a link that resolves anywhere else stays excluded.
+    fn read_allowing(
+        &mut self,
+        path: &Utf8Path,
+        shown: &str,
+        also: Option<&Utf8Path>,
+    ) -> Option<String> {
         let real = match fs::canonicalize(path) {
             Ok(real) => real,
             Err(_) => {
@@ -129,7 +168,7 @@ impl Walker {
                 return None;
             }
         };
-        if !self.roots.iter().any(|r| real.starts_with(r)) {
+        if also != Some(real.as_path()) && !self.roots.iter().any(|r| real.starts_with(r)) {
             self.exclude(shown, Why::OutsideRoots);
             return None;
         }
@@ -214,6 +253,7 @@ impl Walker {
         self.skills(
             &layout.hall_skills(),
             &root,
+            "",
             &Scope::Hall,
             SourceClass::Skill,
             Owner::Project,
@@ -268,6 +308,37 @@ impl Walker {
                 );
             }
         }
+        let first = self.scan.items.len();
+        for dir in SOURCE_DIRS {
+            self.skills(
+                &worktree.join(dir),
+                worktree,
+                &format!("{name}/"),
+                &Scope::Repo(name.to_owned()),
+                SourceClass::Skill,
+                Owner::Project,
+            );
+        }
+        self.mark_copies(first);
+    }
+
+    /// One skill is often installed in several providers' dirs, of which a
+    /// harness reads its own: the later copies from `first` on are derived from
+    /// the first one.
+    fn mark_copies(&mut self, first: usize) {
+        let mut canonical = HashMap::new();
+        for item in self.scan.items.iter_mut().skip(first) {
+            let skill = Utf8Path::new(&item.source.origin)
+                .parent()
+                .and_then(Utf8Path::file_name)
+                .map(str::to_owned);
+            let id = canonical
+                .entry((skill, item.source.version.clone()))
+                .or_insert_with(|| item.source.id.clone());
+            if *id != item.source.id {
+                item.source.derived_from = Some(id.clone());
+            }
+        }
     }
 
     /// An instruction file, then the files it `@import`s, up to
@@ -282,8 +353,12 @@ impl Walker {
         depth: usize,
     ) {
         let real = canon(path);
-        if !self.visited.insert(real) {
+        if self.importing.contains(&real) {
             self.exclude(origin, Why::Cycle);
+            return;
+        }
+        // Already a source: `CLAUDE.md` importing `AGENTS.md` leaves nothing out.
+        if !self.visited.insert(real.clone()) {
             return;
         }
         let imports: Vec<String> = text
@@ -303,6 +378,7 @@ impl Walker {
         );
         self.push(source, vec![(Part::Whole, text)]);
         let dir = path.parent().map(Utf8Path::to_owned).unwrap_or_default();
+        self.importing.push(real);
         for import in imports {
             let target = dir.join(&import);
             let shown = format!("{origin}@{import}");
@@ -314,6 +390,7 @@ impl Walker {
                 self.instruction(&shown, scope, owner, &target, t, depth + 1);
             }
         }
+        self.importing.pop();
     }
 
     /// Instruction files in the directories above the hall: they are loaded by
@@ -323,52 +400,53 @@ impl Walker {
         while let Some(d) = dir {
             for file in ["AGENTS.md", "CLAUDE.md"] {
                 let path = d.join(file);
-                if matches!(fs::is_file(&path), Ok(true)) {
-                    let shown = format!("{d}/{file}");
-                    if let Ok(Some(bytes)) = fs::read_bytes(&path) {
-                        let text = String::from_utf8_lossy(&bytes).into_owned();
-                        let source = ContextSource::new(
-                            SourceClass::External,
-                            &shown,
-                            Scope::User,
-                            Owner::User,
-                            Delivery::Always,
-                            ObservabilityState::Unknown {
-                                reason: "outside the hall: delivery depends on the harness"
-                                    .to_owned(),
-                            },
-                            text.as_bytes(),
-                        );
-                        self.push(source, vec![(Part::Whole, text)]);
-                    }
+                let shown = path.to_string();
+                let in_place = canon(d).join(file);
+                if let Some(text) = self.read_allowing(&path, &shown, Some(&in_place)) {
+                    let source = ContextSource::new(
+                        SourceClass::External,
+                        &shown,
+                        Scope::User,
+                        Owner::User,
+                        Delivery::Always,
+                        ObservabilityState::Unknown {
+                            reason: "outside the hall: delivery depends on the harness".to_owned(),
+                        },
+                        text.as_bytes(),
+                    );
+                    self.push(source, vec![(Part::Whole, text)]);
                 }
             }
             dir = d.parent();
         }
     }
 
-    fn user(&mut self, home: &Utf8Path) {
+    fn user(&mut self, hall: &Utf8Path, home: &Utf8Path) {
+        let first = self.scan.items.len();
         for rel in [".claude/skills", ".agents/skills", ".codex/skills"] {
             self.skills(
                 &home.join(rel),
                 home,
+                "",
                 &Scope::User,
                 SourceClass::External,
                 Owner::User,
             );
         }
-        let plugins = home.join(".claude/plugins");
-        let mut found = Vec::new();
-        self.find_skills(&plugins, 0, &mut found);
-        for path in found {
-            let shown = format!("~/{}", logical(home, &path));
-            self.skill_file(
-                &path,
-                &shown,
-                &Scope::User,
-                SourceClass::External,
-                Owner::Vendor,
-            );
+        self.mark_copies(first);
+        for plugin in self.plugin_roots(hall, home) {
+            let mut found = Vec::new();
+            self.find_skills(&plugin, 0, &mut found);
+            for path in found {
+                let shown = format!("~/{}", logical(home, &path));
+                self.skill_file(
+                    &path,
+                    &shown,
+                    &Scope::User,
+                    SourceClass::External,
+                    Owner::Vendor,
+                );
+            }
         }
     }
 
@@ -402,6 +480,7 @@ impl Walker {
         &mut self,
         dir: &Utf8Path,
         base: &Utf8Path,
+        prefix: &str,
         scope: &Scope,
         class: SourceClass,
         owner: Owner,
@@ -418,7 +497,7 @@ impl Walker {
                 continue;
             }
             let file = entry.join("SKILL.md");
-            let shown = logical(base, &file);
+            let shown = format!("{prefix}{}", logical(base, &file));
             self.skill_file(&file, &shown, scope, class, owner);
         }
     }
@@ -433,9 +512,15 @@ impl Walker {
         class: SourceClass,
         owner: Owner,
     ) {
+        // Two skill dirs linked to one another hold one skill.
+        let real = canon(path);
+        if self.visited.contains(&real) {
+            return;
+        }
         let Some(text) = self.read(path, shown) else {
             return;
         };
+        self.visited.insert(real);
         let (catalog, body) = split_front_matter(&text);
         let source = ContextSource::new(
             class,

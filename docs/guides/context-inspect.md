@@ -12,8 +12,9 @@ Every source is a file, or a region of one, in a class:
 | --- | --- |
 | `policy` | `ivar:policy` blocks in `HALL.md`. Never cut. |
 | `instruction` | the rest of `HALL.md`, the provider aliases, repo `AGENTS.md`/`CLAUDE.md` and what they `@import` |
-| `skill` | hall skills, as two parts: the catalog entry that is always loaded and the body loaded on use |
+| `skill` | hall and repo skills, as two parts: the catalog entry that is always loaded and the body loaded on use |
 | `tool_schema` | MCP config files. Static: servers are not started, so schema cost is `unknown` |
+| `memory` | the memory brief injected at session start |
 | `injected` | harness hooks and settings |
 | `external` | user-level skills, plugin skills and instruction files in directories above the hall |
 
@@ -21,7 +22,20 @@ A provider alias that is a copy of `HALL.md` is listed as its own source with
 `derived_from`. It is not counted twice, and the possible double delivery stays
 visible.
 
+A skill installed in several providers' directories, in a repo or in the user's
+home, counts once.
+
+Plugin skills count only for plugins the harness loads: installs that
+`enabledPlugins` turns on, and plugins synced from the account. A marketplace
+clone is a catalog, so it is left out.
+
+The target is the session the working directory belongs to. In a feature
+session, promoted repos are read from the feature's worktrees.
+
 ## How to read a number
+
+Totals cover what loads when the session starts. Skill bodies load on use and
+are reported apart.
 
 Bytes are exact. Tokens are always a range with the method that made them and the
 factors version, because ivar embeds a tokenizer and never calls a network
@@ -38,8 +52,9 @@ Neither is ever reported as zero.
 
 ## Limits
 
-The walk reads only inside closed roots: the hall, its repos' default worktrees
-and the user's home. A symlink or path that leaves them is skipped, a file over
+The walk reads only inside closed roots: the hall, the worktrees the target sees
+and the user's home. An instruction file in a parent directory is read only in
+place. A symlink or path that leaves them is skipped, a file over
 1 MiB is listed but not tokenized, `@import` is followed four levels, and
 cycles are cut. Anything skipped is listed under "Left out" and the result is
 marked partial.
