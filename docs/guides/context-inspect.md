@@ -1,0 +1,45 @@
+# Reading `ivar context inspect`
+
+`ivar context inspect` is a static inventory of the context a session starts
+with. It reads files; it starts nothing and writes nothing. Its command
+reference is [`ivar context`](../reference/commands/context.md).
+
+## What it counts
+
+Every source is a file, or a region of one, in a class:
+
+| Class | What lands there |
+| --- | --- |
+| `policy` | `ivar:policy` blocks in `HALL.md`. Never cut. |
+| `instruction` | the rest of `HALL.md`, the provider aliases, repo `AGENTS.md`/`CLAUDE.md` and what they `@import` |
+| `skill` | hall skills, as two parts: the catalog entry that is always loaded and the body loaded on use |
+| `tool_schema` | MCP config files. Static: servers are not started, so schema cost is `unknown` |
+| `injected` | harness hooks and settings |
+| `external` | user-level skills, plugin skills and instruction files in directories above the hall |
+
+A provider alias that is a copy of `HALL.md` is listed as its own source with
+`derived_from`. It is not counted twice, and the possible double delivery stays
+visible.
+
+## How to read a number
+
+Bytes are exact. Tokens are always a range with the method that made them and the
+factors version, because ivar embeds a tokenizer and never calls a network
+service. For Anthropic and local models the range is an estimate scaled from
+`o200k_base` and is uncalibrated; see [token calibration](token-calibration.md)
+and [ADR 0015](../adr/0015-embedded-tokenizer-with-calibrated-ranges.md). Two
+numbers made with different methods or factors versions are not comparable.
+
+## What it cannot see
+
+The harness system prompt and the harness's native tools are listed under
+"Not covered", and the remainder no source explains is `unattributed: unknown`.
+Neither is ever reported as zero.
+
+## Limits
+
+The walk reads only inside closed roots: the hall, its repos' default worktrees
+and the user's home. A symlink or path that leaves them is skipped, a file over
+1 MiB is listed but not tokenized, `@import` is followed four levels, and
+cycles are cut. Anything skipped is listed under "Left out" and the result is
+marked partial.

@@ -283,6 +283,14 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Feedback(cmd) => {
             super::skill_dispatch::dispatch_feedback(cmd, &ctx, json, &mut stdout, &mut stderr)
         }
+        Command::Context(cmd) => match cmd {
+            crate::cli::context::ContextCommand::Inspect(args) => respond(
+                crate::action::context::inspect::inspect(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
+        },
         Command::Guard(args) => {
             let input = match session_guard_cmd::GuardInput::try_from(args) {
                 Ok(input) => input,

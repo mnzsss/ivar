@@ -11,11 +11,34 @@ pub enum Part {
     Body,
 }
 
+impl Part {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Whole => "whole",
+            Self::Catalog => "catalog",
+            Self::Body => "body",
+        }
+    }
+}
+
 /// Tokens are a range; bytes are canonical.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TokenRange {
     pub min: u64,
     pub max: u64,
+}
+
+impl TokenRange {
+    pub const ZERO: Self = Self { min: 0, max: 0 };
+
+    #[must_use]
+    pub const fn plus(self, other: Self) -> Self {
+        Self {
+            min: self.min.saturating_add(other.min),
+            max: self.max.saturating_add(other.max),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
