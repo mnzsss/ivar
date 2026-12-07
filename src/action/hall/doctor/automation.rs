@@ -23,14 +23,20 @@ pub(super) fn automation_diagnoses(layout: &Layout) -> Vec<Finding> {
         .filter(|decision| !artifact_exists(layout, decision))
         .map(|decision| {
             let artifact = decision.artifact.as_deref().unwrap_or_default();
-            Finding::new("automation.artifact_missing", decision.id.to_string(), format!(
+            Finding::new(
+                "automation.artifact_missing",
+                decision.id.to_string(),
+                format!(
                     "accepted decision {} (`{}`) points at `{artifact}`, which does not exist, \
                      so it is ignored and its group is a candidate again",
                     decision.id, decision.intent
-                ), format!(
-                    "Restore `{artifact}`, or run `ivar automation undo {}` to forget the decision.",
+                ),
+                format!(
+                    "Restore `{artifact}`, or run `ivar automation undo {}` \
+                     to forget the decision.",
                     decision.id
-                ))
+                ),
+            )
         })
         .collect()
 }

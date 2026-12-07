@@ -59,25 +59,63 @@ fn spool_diagnoses(layout: &Layout) -> Vec<Finding> {
     }
     let dropped = spool::dropped_count(&dir);
     if dropped > 0 {
-        findings.push(Finding::new("memory.spool_dropped", "capture spool", format!(
-                "{dropped} events were dropped since the last drain because a session spool reached 8 MiB"
-            ), "Run `ivar memory status` (or keep `ivar graph mcp` running) so a drain acknowledges them; a session with no drain loses events above 8 MiB.".to_owned()));
+        findings.push(Finding::new(
+            "memory.spool_dropped",
+            "capture spool",
+            format!(
+                "{dropped} events were dropped since the last drain \
+                 because a session spool reached 8 MiB"
+            ),
+            "Run `ivar memory status` (or keep `ivar graph mcp` running) so a drain \
+             acknowledges them; a session with no drain loses events above 8 MiB."
+                .to_owned(),
+        ));
     }
     let state = read_state(layout);
     if dropped == 0 {
         findings.extend(acknowledged_drop_diagnosis(&state));
     }
     if let Some(error) = state.last_error {
-        findings.push(Finding::new("memory.drain_failed", "capture spool", format!("the last drain of the capture spool failed: {error}"), "Run `ivar memory status`; if the error repeats, read the database findings of `ivar doctor`.".to_owned()));
+        findings.push(Finding::new(
+            "memory.drain_failed",
+            "capture spool",
+            format!("the last drain of the capture spool failed: {error}"),
+            "Run `ivar memory status`; if the error repeats, \
+             read the database findings of `ivar doctor`."
+                .to_owned(),
+        ));
     }
     if let Some(error) = read_sweep_state(layout).last_error {
-        findings.push(Finding::new("memory.sweep_failed", "session retention", format!("the last retention sweep failed: {error}"), "Run `ivar memory status`; if the error repeats, read the database findings of `ivar doctor`.".to_owned()));
+        findings.push(Finding::new(
+            "memory.sweep_failed",
+            "session retention",
+            format!("the last retention sweep failed: {error}"),
+            "Run `ivar memory status`; if the error repeats, \
+             read the database findings of `ivar doctor`."
+                .to_owned(),
+        ));
     }
     if let Some(error) = read_consolidate_state(layout).last_error {
-        findings.push(Finding::new("memory.consolidate_failed", "session consolidation", format!("the last consolidation of session pages failed: {error}"), "Run `ivar memory status`; if the error repeats, read the database findings of `ivar doctor`.".to_owned()));
+        findings.push(Finding::new(
+            "memory.consolidate_failed",
+            "session consolidation",
+            format!("the last consolidation of session pages failed: {error}"),
+            "Run `ivar memory status`; if the error repeats, \
+             read the database findings of `ivar doctor`."
+                .to_owned(),
+        ));
     }
     if oldest_session_is_overdue(layout) {
-        findings.push(Finding::new("memory.retention_overdue", "session retention", format!("session observations older than {RETENTION_OVERDUE_AFTER_DAYS} days are still stored"), "Keep `ivar graph mcp` running; its leader deletes expired session observations hourly.".to_owned()));
+        findings.push(Finding::new(
+            "memory.retention_overdue",
+            "session retention",
+            format!(
+                "session observations older than {RETENTION_OVERDUE_AFTER_DAYS} days are still stored"
+            ),
+            "Keep `ivar graph mcp` running; \
+             its leader deletes expired session observations hourly."
+                .to_owned(),
+        ));
     }
     findings
 }
@@ -99,10 +137,20 @@ fn acknowledged_drop_diagnosis(state: &DrainState) -> Option<Finding> {
         .duration_since(SystemTime::UNIX_EPOCH)
         .ok()?
         .as_secs();
-    (now.saturating_sub(last_drop) <= DROP_REPORTED_FOR.as_secs()).then(|| Finding::new("memory.spool_dropped", "capture spool", format!(
-            "{} events were dropped in total, most recently within 7 days, because a session spool reached 8 MiB",
-            state.dropped_total
-        ), "Keep a drain running (`ivar graph mcp` or `ivar memory status`) and check how long sessions run; the finding clears after 7 days without new drops.".to_owned()))
+    (now.saturating_sub(last_drop) <= DROP_REPORTED_FOR.as_secs()).then(|| {
+        Finding::new(
+            "memory.spool_dropped",
+            "capture spool",
+            format!(
+                "{} events were dropped in total, most recently within 7 days, \
+                 because a session spool reached 8 MiB",
+                state.dropped_total
+            ),
+            "Keep a drain running (`ivar graph mcp` or `ivar memory status`) and check how \
+             long sessions run; the finding clears after 7 days without new drops."
+                .to_owned(),
+        )
+    })
 }
 
 fn missing_hook_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Finding> {

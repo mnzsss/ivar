@@ -209,23 +209,69 @@ fn instruction_diagnosis(
     let name = inspection.path.file_name().unwrap_or("instructions");
     match inspection.integrity {
         instructions::Integrity::Current => None,
-        instructions::Integrity::Missing => Some(Finding::new(if name == instructions::CANONICAL_FILE {
+        instructions::Integrity::Missing => {
+            let code = if name == instructions::CANONICAL_FILE {
                 "instructions.canonical_missing"
             } else {
                 "instructions.alias_missing"
-            }, name, format!("`{name}` is missing"), "Run `ivar sync` to create it.".to_owned())),
-        instructions::Integrity::NotRegular => Some(Finding::new("instructions.canonical_not_regular", name, format!("`{name}` exists but is not a regular file"), "Replace it with a regular file, then run `ivar sync`.".to_owned())),
-        instructions::Integrity::ManagedBlockMissing => Some(Finding::new("instructions.managed_block_missing", name, format!("`{name}` has no ivar-managed block"), "Run `ivar sync` to add it.".to_owned())),
-        instructions::Integrity::ManagedBlockStale => Some(Finding::new("instructions.managed_block_stale", name, format!("`{name}`'s managed block does not match ivar.json"), "Run `ivar sync` to update it.".to_owned())),
-        instructions::Integrity::AliasIsRegular => Some(Finding::new("instructions.alias_regular", name, format!("`{name}` is a regular file; ivar preserves it by design"), if hall_is_git {
-                "Consolidate its instructions into `HALL.md`, remove it, run `ivar sync`, and review the git diff."
+            };
+            Some(Finding::new(
+                code,
+                name,
+                format!("`{name}` is missing"),
+                "Run `ivar sync` to create it.".to_owned(),
+            ))
+        }
+        instructions::Integrity::NotRegular => Some(Finding::new(
+            "instructions.canonical_not_regular",
+            name,
+            format!("`{name}` exists but is not a regular file"),
+            "Replace it with a regular file, then run `ivar sync`.".to_owned(),
+        )),
+        instructions::Integrity::ManagedBlockMissing => Some(Finding::new(
+            "instructions.managed_block_missing",
+            name,
+            format!("`{name}` has no ivar-managed block"),
+            "Run `ivar sync` to add it.".to_owned(),
+        )),
+        instructions::Integrity::ManagedBlockStale => Some(Finding::new(
+            "instructions.managed_block_stale",
+            name,
+            format!("`{name}`'s managed block does not match ivar.json"),
+            "Run `ivar sync` to update it.".to_owned(),
+        )),
+        instructions::Integrity::AliasIsRegular => {
+            let remedy = if hall_is_git {
+                "Consolidate its instructions into `HALL.md`, remove it, \
+                 run `ivar sync`, and review the git diff."
             } else {
                 "Consolidate its instructions into `HALL.md`, remove it, then run `ivar sync`."
-            }
-            .to_owned())),
-        instructions::Integrity::AliasBroken => Some(Finding::new("instructions.alias_broken", name, format!("`{name}` is a symlink whose target is missing"), "Run `ivar sync` to point it at `HALL.md`.".to_owned())),
-        instructions::Integrity::AliasWrongTarget => Some(Finding::new("instructions.alias_wrong_target", name, format!("`{name}` points somewhere other than `HALL.md`"), "Run `ivar sync` to point it at `HALL.md`.".to_owned())),
-        instructions::Integrity::DisabledAliasPresent => Some(Finding::new("instructions.disabled_alias_present", name, format!("`{name}` remains but its provider is no longer available"), "Run `ivar sync` — it removes the entry, including a regular file.".to_owned())),
+            };
+            Some(Finding::new(
+                "instructions.alias_regular",
+                name,
+                format!("`{name}` is a regular file; ivar preserves it by design"),
+                remedy.to_owned(),
+            ))
+        }
+        instructions::Integrity::AliasBroken => Some(Finding::new(
+            "instructions.alias_broken",
+            name,
+            format!("`{name}` is a symlink whose target is missing"),
+            "Run `ivar sync` to point it at `HALL.md`.".to_owned(),
+        )),
+        instructions::Integrity::AliasWrongTarget => Some(Finding::new(
+            "instructions.alias_wrong_target",
+            name,
+            format!("`{name}` points somewhere other than `HALL.md`"),
+            "Run `ivar sync` to point it at `HALL.md`.".to_owned(),
+        )),
+        instructions::Integrity::DisabledAliasPresent => Some(Finding::new(
+            "instructions.disabled_alias_present",
+            name,
+            format!("`{name}` remains but its provider is no longer available"),
+            "Run `ivar sync` — it removes the entry, including a regular file.".to_owned(),
+        )),
     }
 }
 

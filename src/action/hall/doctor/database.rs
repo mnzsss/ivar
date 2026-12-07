@@ -27,14 +27,25 @@ pub(super) fn database_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Fi
     {
         return match ensure_split(layout) {
             Ok(()) => Vec::new(),
-            Err(SplitError::Busy) => vec![Finding::new("memory.split_busy", memory_db.to_string(), format!(
-                    "`{memory_db}` still holds the graph and another process has it open, so it was not moved to `graph.db`"
-                ), "Stop sessions and MCP servers started by an older `ivar`, then run `ivar doctor` again."
-                    .to_owned())],
-            Err(error) => vec![Finding::new("memory.split_failed", memory_db.to_string(), format!(
-                    "could not move the legacy graph `{memory_db}` to `graph.db`: {error}"
-                ), "Check that `.ivar/` is writable and has free space, then run `ivar doctor` again."
-                    .to_owned())],
+            Err(SplitError::Busy) => vec![Finding::new(
+                "memory.split_busy",
+                memory_db.to_string(),
+                format!(
+                    "`{memory_db}` still holds the graph and another process has it open, \
+                     so it was not moved to `graph.db`"
+                ),
+                "Stop sessions and MCP servers started by an older `ivar`, \
+                 then run `ivar doctor` again."
+                    .to_owned(),
+            )],
+            Err(error) => vec![Finding::new(
+                "memory.split_failed",
+                memory_db.to_string(),
+                format!("could not move the legacy graph `{memory_db}` to `graph.db`: {error}"),
+                "Check that `.ivar/` is writable and has free space, \
+                 then run `ivar doctor` again."
+                    .to_owned(),
+            )],
         };
     }
 
@@ -70,8 +81,14 @@ fn memory_db_diagnosis(path: &Utf8Path) -> Option<Finding> {
         )
     };
     let not_checked = |reason: String| {
-        Finding::new("memory.db_not_checked", path.to_string(), format!("`{path}` could not be read to check it: {reason}"), "Run `ivar doctor` where `.ivar/` is writable, or `ivar memory status` there to fold the write-ahead log into the database."
-            .to_owned())
+        Finding::new(
+            "memory.db_not_checked",
+            path.to_string(),
+            format!("`{path}` could not be read to check it: {reason}"),
+            "Run `ivar doctor` where `.ivar/` is writable, or `ivar memory status` there \
+             to fold the write-ahead log into the database."
+                .to_owned(),
+        )
     };
     let inspection = match MemoryDb::inspect(path.as_std_path()) {
         Ok(inspection) => inspection,
@@ -98,8 +115,14 @@ fn memory_db_diagnosis(path: &Utf8Path) -> Option<Finding> {
         ));
     }
     if inspection.polluted {
-        return Some(Finding::new("memory.db_polluted", path.to_string(), format!("an older `ivar` created graph tables inside `{path}`"), "Stop every process of an older `ivar`, then run `ivar memory status` with this build to repair it."
-                .to_owned()));
+        return Some(Finding::new(
+            "memory.db_polluted",
+            path.to_string(),
+            format!("an older `ivar` created graph tables inside `{path}`"),
+            "Stop every process of an older `ivar`, then run `ivar memory status` \
+             with this build to repair it."
+                .to_owned(),
+        ));
     }
     None
 }

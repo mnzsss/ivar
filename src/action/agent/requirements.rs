@@ -87,9 +87,15 @@ pub fn diagnose_agents_present(
         return Vec::new();
     }
     if !probes.is_linux {
-        return vec![Finding::new("agent.unsupported_platform", "agents", "Agent timers need Linux with systemd; they are not supported on this system."
-                .to_owned(), "Run scheduled agents on Linux with systemd; installing Docker alone does not provide agent timers."
-                .to_owned())];
+        return vec![Finding::new(
+            "agent.unsupported_platform",
+            "agents",
+            "Agent timers need Linux with systemd; they are not supported on this system."
+                .to_owned(),
+            "Run scheduled agents on Linux with systemd; \
+             installing Docker alone does not provide agent timers."
+                .to_owned(),
+        )];
     }
     let mut findings = Vec::new();
     let mut need = |ok: bool, code, what: &str, fix: &str| {

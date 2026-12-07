@@ -296,14 +296,20 @@ pub(crate) fn feature_worktrees(
                     owned.insert((repo.name().clone(), branch.to_string()));
                 }
                 Ok(BaseView::Default | BaseView::Parent { .. }) => {}
-                Err(error) => unresolved.push(Finding::new("feature.record_unreadable", feature.name.to_string(), format!(
+                Err(error) => unresolved.push(Finding::new(
+                    "feature.record_unreadable",
+                    feature.name.to_string(),
+                    format!(
                         "the base view of `{}` for feature `{}` cannot be resolved: {error}",
                         repo.name(),
                         feature.name
-                    ), format!(
-                        "Repair the feature records above `{}`; orphan worktrees are not checked until then.",
+                    ),
+                    format!(
+                        "Repair the feature records above `{}`; \
+                         orphan worktrees are not checked until then.",
                         feature.name
-                    ))),
+                    ),
+                )),
             }
         }
     }
@@ -479,11 +485,18 @@ pub(super) fn check_legacy_working_docs(
                 && let Some(name) = entry.file_name()
                 && FeatureName::new(name.to_owned()).is_ok()
             {
-                findings.push(Finding::new("hall.working_docs_legacy_location", format!("plans/{name}"), format!(
-                        "working documents for feature `{name}` are in committed `plans/{name}/`; ivar no longer reads this path"
-                    ), format!(
-                        "Move working documents to `.ivar/features/{name}/` or delete `plans/{name}/` if no longer needed."
-                    )));
+                findings.push(Finding::new(
+                    "hall.working_docs_legacy_location",
+                    format!("plans/{name}"),
+                    format!(
+                        "working documents for feature `{name}` are in committed `plans/{name}/`; \
+                         ivar no longer reads this path"
+                    ),
+                    format!(
+                        "Move working documents to `.ivar/features/{name}/` \
+                         or delete `plans/{name}/` if no longer needed."
+                    ),
+                ));
             }
         }
     }
@@ -499,11 +512,18 @@ pub(super) fn check_legacy_working_docs(
             {
                 let discovery = entry.join("discovery.md");
                 if fs::is_file(&discovery)? {
-                    findings.push(Finding::new("hall.working_docs_legacy_location", format!("docs/{name}/discovery.md"), format!(
-                            "discovery document for `{name}` is at `docs/{name}/discovery.md`; ivar no longer reads this path"
-                        ), format!(
-                            "Move `docs/{name}/discovery.md` to `.ivar/features/{name}/discovery.md` or delete it."
-                        )));
+                    findings.push(Finding::new(
+                        "hall.working_docs_legacy_location",
+                        format!("docs/{name}/discovery.md"),
+                        format!(
+                            "discovery document for `{name}` is at `docs/{name}/discovery.md`; \
+                             ivar no longer reads this path"
+                        ),
+                        format!(
+                            "Move `docs/{name}/discovery.md` to \
+                             `.ivar/features/{name}/discovery.md` or delete it."
+                        ),
+                    ));
                 }
             }
         }
