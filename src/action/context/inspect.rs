@@ -27,7 +27,7 @@ use super::scan::{self, Scan};
 use super::snapshot;
 use crate::action::graph::session::{SessionView, resolve_session_view};
 use crate::action::memory::brief::brief_for;
-use crate::action::{Ctx, discover_hall, read_manifest};
+use crate::action::{Ctx, discover_hall};
 
 /// The schema name of `--json`.
 pub const SCHEMA: &str = "ivar.context.inspect/1";
@@ -461,11 +461,7 @@ pub(super) fn short(hash: &str) -> String {
 /// writes, and only to `memory.db`.
 pub fn inspect(ctx: &Ctx, input: &InspectInput) -> Outcome<InspectReport> {
     let layout = discover_hall(ctx)?;
-    let provider = match capabilities::current_provider(ctx) {
-        Some(provider) => provider,
-        None => read_manifest(&layout)?.providers().default_provider(),
-    };
-    capabilities::require_support(provider)?;
+    let providers = capabilities::inventory_providers(ctx, &layout)?;
     let class_filter = match input.class.as_deref() {
         None => None,
         Some(name) => Some(
@@ -532,7 +528,10 @@ pub fn inspect(ctx: &Ctx, input: &InspectInput) -> Outcome<InspectReport> {
         schema: SCHEMA,
         target,
         model,
-        capabilities: capabilities::for_provider(provider),
+        capabilities: providers
+            .into_iter()
+            .flat_map(capabilities::for_provider)
+            .collect(),
         totals,
         by_class: by_class_rows,
         sources,

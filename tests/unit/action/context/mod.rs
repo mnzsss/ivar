@@ -768,3 +768,29 @@ fn unsupported_sessions_return_an_alternative_before_measuring() {
         }
     }
 }
+
+#[test]
+fn outside_a_session_an_unsupported_default_provider_does_not_block_the_inventory() {
+    use crate::domain::name::HallName;
+    use crate::domain::provider::Provider;
+    use crate::store::manifest::{Manifest, Providers};
+
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let write = |available: Vec<Provider>| {
+        let name = HallName::new("acme").unwrap();
+        let providers = Providers::new(available, Provider::OpenCode);
+        let manifest = Manifest::new(name, providers, vec![]).unwrap();
+        Manifest::write(&layout, &manifest).unwrap();
+    };
+    let ctx = Ctx::new(root);
+
+    write(vec![Provider::OpenCode, Provider::ClaudeCode]);
+    let report = inspect(&ctx, &InspectInput::default()).unwrap().value;
+    let providers: Vec<_> = report.capabilities.iter().map(|c| c.provider).collect();
+    assert_eq!(providers, [Provider::OpenCode, Provider::ClaudeCode]);
+
+    write(vec![Provider::OpenCode]);
+    let error = inspect(&ctx, &InspectInput::default()).unwrap_err();
+    assert_eq!(error.code, "context.unsupported");
+}

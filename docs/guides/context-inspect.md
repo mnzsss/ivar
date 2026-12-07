@@ -15,7 +15,9 @@ and the opt-in OmniRouter gateway.
 OpenCode and OMP sessions return `context.unsupported` for inventory and session
 telemetry. Start a Claude Code or Codex session to use those commands. T3 can
 host either harness. The inventory and doctor list both T3 backends, and the
-session report shows the harness that produced the log. MCP filter and native
+session report shows the harness that produced the log. Outside a session, the
+inventory lists every available provider and is refused only when none of them
+supports it. MCP filter and native
 agent declarations describe the harness support planned for M2.
 
 ## What it counts
