@@ -1,0 +1,220 @@
+//! Importing what a session consumed from its harness's log. A log that is
+//! missing or broken is reported and never fails the caller.
+
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+
+use camino::{Utf8Path, Utf8PathBuf};
+use rusqlite::Connection;
+
+use crate::domain::context::pricing::{self, PRICING_VERSION};
+use crate::domain::context::usage::{Harness, Parsed};
+use crate::domain::session::rfc3339_now;
+use crate::providers;
+use crate::store::memory::context as snapshots;
+use crate::store::memory::telemetry::{self, Load, Totals};
+
+/// Where each harness keeps its logs.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Roots {
+    pub claude_projects: Option<Utf8PathBuf>,
+    pub codex_sessions: Option<Utf8PathBuf>,
+}
+
+impl Roots {
+    /// The user's own logs. Empty in unit tests, which must not read them.
+    pub(crate) fn from_env() -> Self {
+        if cfg!(test) {
+            return Self::default();
+        }
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        let dir = |own: &str, under_home: &str| {
+            var(own)
+                .map(Utf8PathBuf::from)
+                .or_else(|| var("HOME").map(|home| Utf8PathBuf::from(home).join(under_home)))
+        };
+        Self {
+            claude_projects: dir("CLAUDE_CONFIG_DIR", ".claude").map(|d| d.join("projects")),
+            codex_sessions: dir("CODEX_HOME", ".codex").map(|d| d.join("sessions")),
+        }
+    }
+}
+
+/// What one import did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Imported {
+    Yes,
+    /// The log has not grown since the last import.
+    Unchanged,
+    /// No harness has a log for this session.
+    Missing,
+}
+
+/// Import the logs of one session. `session_id` is the `ivar` session, empty
+/// outside one: it alone says which inventory the session loaded.
+pub(crate) fn import(
+    conn: &mut Connection,
+    roots: &Roots,
+    session_id: &str,
+    native_session_id: &str,
+) -> rusqlite::Result<Imported> {
+    // An id is a file name here: anything else is no session.
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if native_session_id.is_empty() || !native_session_id.chars().all(plain) {
+        return Ok(Imported::Missing);
+    }
+    let found = [
+        (Harness::ClaudeCode, claude_logs(roots, native_session_id)),
+        (Harness::Codex, codex_logs(roots, native_session_id)),
+    ];
+    let mut result = Imported::Missing;
+    for (harness, files) in found {
+        if files.is_empty() {
+            continue;
+        }
+        let bytes = files
+            .iter()
+            .filter_map(|f| std::fs::metadata(f).ok())
+            .map(|m| m.len())
+            .sum();
+        if telemetry::log_bytes(conn, harness.as_str(), native_session_id)? == Some(bytes) {
+            result = Imported::Unchanged;
+            continue;
+        }
+        let parsed = read(harness, &files);
+        let totals = totals(harness, session_id, native_session_id, bytes, &parsed);
+        let loads = loads(conn, session_id)?;
+        telemetry::replace(conn, &totals, &parsed.requests, &loads)?;
+        result = Imported::Yes;
+    }
+    Ok(result)
+}
+
+fn entries(dir: &Utf8Path) -> Vec<Utf8PathBuf> {
+    dir.read_dir_utf8()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path().to_owned())
+        .collect()
+}
+
+/// `<projects>/<project>/<id>.jsonl` and its subagents' transcripts.
+fn claude_logs(roots: &Roots, id: &str) -> Vec<Utf8PathBuf> {
+    let Some(projects) = roots.claude_projects.as_deref() else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for project in entries(projects) {
+        let main = project.join(format!("{id}.jsonl"));
+        if !main.is_file() {
+            continue;
+        }
+        files.push(main);
+        let subagents = entries(&project.join(id).join("subagents"));
+        files.extend(
+            subagents
+                .into_iter()
+                .filter(|f| f.extension() == Some("jsonl")),
+        );
+    }
+    files
+}
+
+/// `<sessions>/<year>/<month>/<day>/rollout-<time>-<id>.jsonl`.
+fn codex_logs(roots: &Roots, id: &str) -> Vec<Utf8PathBuf> {
+    let Some(sessions) = roots.codex_sessions.as_deref() else {
+        return Vec::new();
+    };
+    let suffix = format!("-{id}.jsonl");
+    entries(sessions)
+        .iter()
+        .flat_map(|year| entries(year))
+        .flat_map(|month| entries(&month))
+        .flat_map(|day| entries(&day))
+        .filter(|f| f.file_name().is_some_and(|n| n.ends_with(&suffix)))
+        .collect()
+}
+
+fn read(harness: Harness, files: &[Utf8PathBuf]) -> Parsed {
+    let mut all = Parsed::default();
+    for file in files {
+        let Ok(handle) = File::open(file) else {
+            all.lost_lines += 1;
+            continue;
+        };
+        let lines = BufReader::new(handle).lines();
+        all.merge(providers::usage::parse(harness, lines));
+    }
+    all
+}
+
+fn totals(
+    harness: Harness,
+    session_id: &str,
+    native_session_id: &str,
+    log_bytes: u64,
+    parsed: &Parsed,
+) -> Totals {
+    let requests = &parsed.requests;
+    // Known only when every request reported it.
+    let all = |pick: fn(&crate::domain::context::usage::Request) -> Option<u64>| {
+        (!requests.is_empty())
+            .then(|| requests.iter().map(pick).sum::<Option<u64>>())
+            .flatten()
+    };
+    let priced: Option<f64> = (!requests.is_empty())
+        .then(|| requests.iter().map(pricing::cost).sum::<Option<f64>>())
+        .flatten();
+    let (cost_usd, cost_source) = match (parsed.reported_cost_usd, priced) {
+        (Some(cost), _) => (Some(cost), "reported"),
+        (None, Some(cost)) => (Some(cost), "pricing"),
+        (None, None) => (None, "unknown"),
+    };
+    Totals {
+        harness: harness.as_str().to_owned(),
+        native_session_id: native_session_id.to_owned(),
+        session_id: session_id.to_owned(),
+        harness_version: parsed.harness_version.clone(),
+        host: parsed.host.clone(),
+        requests: requests.len() as u64,
+        input: requests.iter().map(|r| r.input).sum(),
+        cache_read: all(|r| r.cache_read),
+        cache_write: all(|r| r.cache_write),
+        output: requests.iter().map(|r| r.output).sum(),
+        tool_calls: parsed.tool_calls,
+        cost_usd,
+        cost_source: cost_source.to_owned(),
+        pricing_version: PRICING_VERSION.to_owned(),
+        lost_lines: parsed.lost_lines,
+        log_bytes,
+        imported_at: rfc3339_now(),
+    }
+}
+
+/// What the session's own snapshot says it loaded at start. Matched by session
+/// id alone: another session's snapshot is never borrowed.
+fn loads(conn: &Connection, session_id: &str) -> rusqlite::Result<Vec<Load>> {
+    if session_id.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some((header, records)) = snapshots::load(conn, session_id)? else {
+        return Ok(Vec::new());
+    };
+    if header.name.is_some() {
+        return Ok(Vec::new());
+    }
+    Ok(records
+        .into_iter()
+        .filter(|r| r.counted && r.part != "body")
+        .map(|r| Load {
+            source_id: r.id,
+            observability: "inferred".to_owned(),
+            tokens: r.tokens,
+        })
+        .collect())
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/context/usage.rs"]
+mod tests;

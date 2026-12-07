@@ -16,6 +16,27 @@ pub enum ContextCommand {
     Diff(DiffArgs),
     /// Delete what the context module stores. With no flag, delete all of it.
     Forget(ForgetArgs),
+    /// Report the tokens a session's requests used, as its harness logged them.
+    ///
+    /// Imports what is new in the Claude Code and Codex logs, then shows what
+    /// was observed, cached, attributed to the inventory and what it cost.
+    /// Prompts and outputs are never stored.
+    Report(ReportArgs),
+}
+
+/// Options for `ivar context report`.
+#[derive(Debug, Args)]
+pub struct ReportArgs {
+    /// An ivar or harness session id (default: the last one imported).
+    #[arg(value_name = "session")]
+    pub session: Option<String>,
+}
+
+impl From<ReportArgs> for crate::action::context::report::ReportInput {
+    fn from(args: ReportArgs) -> Self {
+        let ReportArgs { session } = args;
+        Self { session }
+    }
 }
 
 /// Options for `ivar context diff`.

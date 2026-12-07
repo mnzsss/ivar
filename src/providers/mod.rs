@@ -8,6 +8,7 @@ pub mod omp;
 pub mod opencode;
 pub(crate) mod search;
 pub mod t3;
+pub mod usage;
 
 use crate::domain::guard::{GuardDecision, GuardOutcome, ToolRequest};
 use crate::domain::mcp::{CredentialState, McpServerDef, McpTransport};

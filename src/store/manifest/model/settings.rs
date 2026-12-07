@@ -66,6 +66,15 @@ pub(super) struct MemorySettings {
     handoff_ttl_days: Option<NonZeroU32>,
 }
 
+/// How `ivar` treats what it learns about the hall's agent context.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ContextSettings {
+    /// Whether token usage is imported from harness logs. On unless set to `false`.
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    telemetry: bool,
+}
+
 /// How `ivar` treats the hall's scheduled agents as a whole.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -112,6 +121,14 @@ impl Manifest {
     pub fn agent_problem_notify(&self) -> Option<NotifyTarget> {
         let value = self.agents.as_ref()?.problem_notify.as_deref()?;
         parse_notify_target(value).ok()
+    }
+
+    /// Whether token usage is imported; on unless the hall opted out.
+    #[must_use]
+    pub fn context_telemetry(&self) -> bool {
+        self.context
+            .as_ref()
+            .is_none_or(|settings| settings.telemetry)
     }
 
     /// Whether session hooks record Observations; on unless the hall opted out.

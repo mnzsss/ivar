@@ -56,8 +56,31 @@ sources added, removed and changed. Bytes always compare. Tokens counted with
 another method or factors version are `incomparable`, unless a snapshot already
 counted the same content on the newer basis.
 
-`ivar context forget` deletes every snapshot, and `--snapshot <name>` one of
-them.
+`ivar context forget` deletes everything the module stores, and
+`--snapshot <name>` one snapshot.
+
+## Session usage
+
+ivar reads the token counts Claude Code and Codex write to their own logs,
+including Codex hosted by T3. The memory drain imports a session when it takes a
+new prompt or ends, and `ivar context report [<session>]` imports before it
+shows. Only counts, ids and model names are stored, never a prompt, an output or
+a header.
+
+- **Observed** is every input token of a request, cached ones included.
+- **Attributed** is what the snapshot of the same ivar session says it loaded.
+  A session with no snapshot, and every subagent, attributes nothing. Nothing is
+  matched by time.
+- **Cost** is the harness's own figure when it logs one. Otherwise it comes from
+  a price table built into the binary, which covers Claude models only; other
+  models cost `unknown`. `ivar doctor` warns when the table is over 90 days old.
+- A value a harness does not report reads `unknown`. Latency is deferred.
+
+Retries that returned no usage are in no log, so they are not counted. Codex
+repeats `token_count` events, so requests are counted by `response_id`.
+
+`"context": {"telemetry": false}` in `ivar.json` turns the import off, and
+`ivar context forget --telemetry` deletes what was imported.
 
 ## Sharing an export
 

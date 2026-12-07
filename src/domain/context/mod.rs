@@ -8,8 +8,10 @@ pub mod inventory;
 pub mod load;
 pub mod measurement;
 pub mod policy;
+pub mod pricing;
 pub mod snapshot;
 pub mod source;
+pub mod usage;
 
 pub use inventory::{ClassTotal, Entry, by_class, counted_entries};
 pub use load::ContextLoad;

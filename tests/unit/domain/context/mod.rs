@@ -384,3 +384,35 @@ fn a_region_that_moved_is_the_same_source_and_changes_only_with_its_content() {
     assert_eq!(found.changed.len(), 1);
     assert_eq!(found.changed[0].before.hash, "second");
 }
+
+// -- pricing --------------------------------------------------------------
+
+#[test]
+fn a_cost_needs_a_known_model_and_prices_each_kind_of_token() {
+    let mut request = usage::Request {
+        model: Some("claude-sonnet-5-5-20260101".to_owned()),
+        input: 3_000_000,
+        cache_read: Some(1_000_000),
+        cache_write: Some(1_000_000),
+        cache_write_1h: Some(1_000_000),
+        output: 1_000_000,
+        ..usage::Request::default()
+    };
+    // fresh 2 + read 0.10 + 1h write 4 + output 10
+    assert!((pricing::cost(&request).unwrap() - 16.10).abs() < 1e-9);
+
+    request.model = Some("claude-sonnet-5-9".to_owned());
+    assert_eq!(pricing::cost(&request), None);
+}
+
+#[test]
+fn the_price_table_goes_stale_after_ninety_days() {
+    let written = crate::domain::session::epoch_secs_from_rfc3339(&format!(
+        "{}T00:00:00Z",
+        pricing::PRICING_VERSION
+    ))
+    .unwrap();
+
+    assert!(!pricing::is_stale(written + 90 * 86_400));
+    assert!(pricing::is_stale(written + 91 * 86_400));
+}
