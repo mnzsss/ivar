@@ -317,7 +317,7 @@ fn entry(class: SourceClass, origin: &str, part: Part, max: u64) -> Entry {
 }
 
 #[test]
-fn by_class_sorts_the_heaviest_first_and_adds_the_parts_of_a_skill() {
+fn by_class_sorts_by_what_loads_up_front_and_keeps_bodies_apart() {
     let entries = vec![
         entry(SourceClass::Instruction, "a.md", Part::Whole, 10),
         entry(SourceClass::Skill, "s/SKILL.md", Part::Catalog, 6),
@@ -327,10 +327,12 @@ fn by_class_sorts_the_heaviest_first_and_adds_the_parts_of_a_skill() {
     let totals = by_class(&entries);
 
     assert_eq!(totals.len(), 2);
-    assert_eq!(totals[0].class, SourceClass::Skill);
-    assert_eq!(totals[0].sources, 1);
-    assert_eq!(totals[0].tokens, TokenRange { min: 13, max: 26 });
-    assert_eq!(totals[1].class, SourceClass::Instruction);
+    // The body loads on use, so the skill's catalog entry is what ranks it.
+    assert_eq!(totals[0].class, SourceClass::Instruction);
+    assert_eq!(totals[1].class, SourceClass::Skill);
+    assert_eq!(totals[1].sources, 1);
+    assert_eq!(totals[1].tokens, TokenRange { min: 3, max: 6 });
+    assert_eq!(totals[1].on_demand_tokens, TokenRange { min: 10, max: 20 });
 }
 
 #[test]
