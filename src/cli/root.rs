@@ -158,6 +158,9 @@ pub enum Command {
     /// Schedule and run unattended agents in containers.
     #[command(subcommand)]
     Agent(super::agent::AgentCommand),
+    /// Inspect the context agents receive: what it is and what it costs.
+    #[command(subcommand)]
+    Context(super::context::ContextCommand),
     /// Guard: evaluate a tool request against the session's writable set.
     Guard(GuardArgs),
     /// Upgrade ivar through the channel that installed it.
