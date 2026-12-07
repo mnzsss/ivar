@@ -25,6 +25,19 @@ pub struct StatusOutcome {
     pub health: &'static str,
     /// One entry per repo, with its observed state.
     pub repos: Vec<RepoStatusEntry>,
+    /// What a session here will load, summarised. Absent when it could not be
+    /// measured.
+    pub context: Option<ContextLine>,
+}
+
+/// The one-line context summary `ivar context inspect` expands.
+#[derive(Debug, Clone, Serialize)]
+pub struct ContextLine {
+    pub sources: usize,
+    pub bytes: u64,
+    pub tokens_min: u64,
+    pub tokens_max: u64,
+    pub method: &'static str,
 }
 
 /// One repo's observed state for the status report.
@@ -41,6 +54,13 @@ pub struct RepoStatusEntry {
 impl WriteHuman for StatusOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
         writeln!(w, "Hall at {} — {}", self.root, self.health)?;
+        if let Some(c) = &self.context {
+            writeln!(
+                w,
+                "Context (hall and repos): {} sources, {} bytes, {}-{} tokens ({}). See `ivar context inspect`.",
+                c.sources, c.bytes, c.tokens_min, c.tokens_max, c.method
+            )?;
+        }
         if self.repos.is_empty() {
             return Ok(());
         }
@@ -97,10 +117,27 @@ pub fn status(ctx: &Ctx) -> Outcome<StatusOutcome> {
             .collect::<Vec<_>>(),
     );
 
+    let context = super::super::context::inspect::inspect(
+        ctx,
+        &super::super::context::inspect::InspectInput {
+            hall_only: true,
+            ..Default::default()
+        },
+    )
+    .ok()
+    .map(|r| ContextLine {
+        sources: r.value.totals.sources,
+        bytes: r.value.totals.bytes,
+        tokens_min: r.value.totals.tokens.min,
+        tokens_max: r.value.totals.tokens.max,
+        method: r.value.totals.tokens.method,
+    });
+
     Ok(Report::new(StatusOutcome {
         root: layout.root().to_path_buf(),
         health: health_word(health),
         repos,
+        context,
     }))
 }
 

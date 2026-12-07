@@ -296,3 +296,55 @@ fn patch_parser_reads_files_and_hunks() {
     };
     assert_eq!(hunks[0].len(), 3);
 }
+
+// -- inventory ------------------------------------------------------------
+
+fn entry(class: SourceClass, origin: &str, part: Part, max: u64) -> Entry {
+    Entry {
+        source: ContextSource::new(
+            class,
+            origin,
+            Scope::Hall,
+            Owner::Project,
+            Delivery::Always,
+            ObservabilityState::Known(Observability::Inferred),
+            origin.as_bytes(),
+        ),
+        part,
+        bytes: max * 4,
+        tokens: TokenRange { min: max / 2, max },
+    }
+}
+
+#[test]
+fn by_class_sorts_the_heaviest_first_and_adds_the_parts_of_a_skill() {
+    let entries = vec![
+        entry(SourceClass::Instruction, "a.md", Part::Whole, 10),
+        entry(SourceClass::Skill, "s/SKILL.md", Part::Catalog, 6),
+        entry(SourceClass::Skill, "s/SKILL.md", Part::Body, 20),
+    ];
+
+    let totals = by_class(&entries);
+
+    assert_eq!(totals.len(), 2);
+    assert_eq!(totals[0].class, SourceClass::Skill);
+    assert_eq!(totals[0].sources, 1);
+    assert_eq!(totals[0].tokens, TokenRange { min: 13, max: 26 });
+    assert_eq!(totals[1].class, SourceClass::Instruction);
+}
+
+#[test]
+fn a_derived_copy_is_not_counted_while_its_canonical_source_is_present() {
+    let canonical = entry(SourceClass::Instruction, "HALL.md", Part::Whole, 10);
+    let mut copy = entry(SourceClass::Instruction, "CLAUDE.md", Part::Whole, 10);
+    copy.source = copy.source.derived_from(canonical.source.id.clone());
+    let entries = vec![canonical, copy];
+
+    assert_eq!(counted_entries(&entries).len(), 1);
+    assert_eq!(by_class(&entries)[0].tokens.max, 10);
+}
+
+#[test]
+fn a_class_with_nothing_counted_is_left_out() {
+    assert!(by_class(&[]).is_empty());
+}

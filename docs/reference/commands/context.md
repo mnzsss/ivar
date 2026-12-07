@@ -1,0 +1,18 @@
+<!-- Generated from clap by tests/static_checks/docs_reference.rs. Do not edit by hand: run
+     `IVAR_UPDATE_DOCS=1 cargo test --test static_checks`. -->
+
+# `ivar context`
+
+Inspect the context agents receive: what it is and what it costs
+
+
+## `ivar context inspect`
+
+Show what context a session here will receive, what it costs and what ivar cannot see. A static inventory: nothing is started and nothing is written. Tokens are always a range with the method that made them; bytes are exact. `--json` prints the `ivar.context.inspect/1` schema with every source.
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--detail` |  |  | List every source, not only the class totals |
+| `--class` | `<class>` |  | Show one class and its sources: policy, instruction, skill, tool_schema, memory, injected or external |
+| `--model` | `<model>` |  | Count tokens for this model (default: claude) |
+

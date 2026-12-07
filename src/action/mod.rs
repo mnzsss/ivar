@@ -20,6 +20,7 @@ pub mod agent;
 pub mod automation;
 pub mod batch;
 pub mod confirm;
+pub mod context;
 pub mod discovery;
 pub mod execute;
 pub mod feature;
