@@ -291,7 +291,7 @@ fn patch_parser_reads_files_and_hunks() {
         }
     );
     assert!(matches!(files[2].op, PatchOp::Delete));
-    let PatchOp::Update { hunks } = &files[1].op else {
+    let PatchOp::Update { hunks, .. } = &files[1].op else {
         panic!()
     };
     assert_eq!(hunks[0].len(), 3);

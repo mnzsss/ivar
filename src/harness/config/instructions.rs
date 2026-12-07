@@ -87,6 +87,9 @@ pub enum Change {
     Unchanged,
     /// The entry exists in a shape `ivar` must not touch; nothing was written.
     Conflict,
+    /// `HALL.md` has invalid `ivar:policy` / `ivar:managed` markers; nothing was
+    /// written. Like [`Change::Conflict`], but the fix is editing the markers.
+    InvalidMarkers,
 }
 
 /// One root instruction entry's fate during a reconciliation pass.

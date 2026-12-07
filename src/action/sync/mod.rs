@@ -164,7 +164,7 @@ impl From<config::Change> for Change {
             // touch. MCP materialisation never produces it; the instruction
             // adapter reports it explicitly, so this arm exists only to keep
             // the conversion total.
-            config::Change::Conflict => Self::Failed,
+            config::Change::Conflict | config::Change::InvalidMarkers => Self::Failed,
         }
     }
 }

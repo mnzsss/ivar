@@ -14,6 +14,7 @@ use crate::domain::context::policy::{self, FilePatch, PolicyBlock};
 use crate::domain::guard::ToolRequest;
 
 const OLD_KEYS: [&str; 4] = ["old_string", "oldString", "old_text", "oldText"];
+const NEW_KEYS: [&str; 4] = ["new_string", "newString", "new_text", "newText"];
 const PATCH_KEYS: [&str; 4] = ["command", "input", "patch", "diff"];
 
 fn normalised(tool: &str) -> String {
@@ -52,6 +53,14 @@ pub(super) fn check(
             }
             let path = targets.first()?;
             let content = read(path)?;
+            if new_strings(&req.input)
+                .iter()
+                .any(|s| policy::mentions_policy_marker(s))
+                && policy::has_policy(&content)
+            {
+                let block = policy::scan(&content).policy.into_iter().next()?;
+                return Some(denial(path, &block));
+            }
             let olds = old_strings(&req.input);
             let refs: Vec<&str> = olds.iter().map(String::as_str).collect();
             policy::edit_hits_policy(&content, &refs).map(|b| denial(path, &b))
@@ -70,9 +79,18 @@ pub(super) fn check(
 }
 
 fn old_strings(input: &serde_json::Value) -> Vec<String> {
+    strings_for(input, &OLD_KEYS)
+}
+
+/// Replacement texts of an edit call; they must not insert or remove markers.
+fn new_strings(input: &serde_json::Value) -> Vec<String> {
+    strings_for(input, &NEW_KEYS)
+}
+
+fn strings_for(input: &serde_json::Value, keys: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     let mut take = |v: &serde_json::Value| {
-        for key in OLD_KEYS {
+        for key in keys {
             if let Some(s) = v.get(key).and_then(serde_json::Value::as_str) {
                 out.push(s.to_owned());
             }

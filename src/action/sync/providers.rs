@@ -115,7 +115,7 @@ pub(crate) fn materialise_instructions(layout: &Layout, manifest: &Manifest) -> 
     match reconcile_instructions(layout, manifest) {
         Ok(changes) => changes
             .into_iter()
-            .filter(|entry| entry.change == instructions::Change::Conflict)
+            .filter(is_conflict)
             .map(|entry| adoption_warning(&entry))
             .collect(),
         Err(error) => vec![not_materialised_warning(&error)],
@@ -137,7 +137,7 @@ fn reconcile_instructions(
         // Leave HALL.md as it is; the aliases are still reconciled.
         let mut entries = vec![instructions::Entry {
             path: canonical,
-            change: instructions::Change::Conflict,
+            change: instructions::Change::InvalidMarkers,
             detail: Some(problem),
         }];
         entries.extend(instructions::reconcile_aliases(&aliases, hall_is_git)?);
@@ -146,8 +146,12 @@ fn reconcile_instructions(
     instructions::reconcile(&canonical, &block, &aliases, hall_is_git)
 }
 
-/// Opens the detail of a conflict caused by invalid markers in `HALL.md`.
-const MARKERS_INVALID: &str = "HALL.md was left unchanged:";
+fn is_conflict(entry: &instructions::Entry) -> bool {
+    matches!(
+        entry.change,
+        instructions::Change::Conflict | instructions::Change::InvalidMarkers
+    )
+}
 
 /// What is wrong with the `ivar:policy` / `ivar:managed` markers of the
 /// canonical file, worded for the error. `None` when it is fine, absent or
@@ -156,7 +160,7 @@ fn marker_problem(canonical: &camino::Utf8Path) -> Option<String> {
     let content = crate::infra::fs::read_text(canonical).ok().flatten()?;
     let problem = crate::domain::context::policy::validate(&content).err()?;
     Some(format!(
-        "{MARKERS_INVALID} {problem}; fix the markers by hand, then run `ivar sync`"
+        "HALL.md was left unchanged: {problem}; fix the markers by hand, then run `ivar sync`"
     ))
 }
 
@@ -179,7 +183,7 @@ fn record_instruction_entry(
     warnings: &mut Vec<Warning>,
 ) {
     let (surface, label) = instruction_surface_label(entry);
-    if entry.change == instructions::Change::Conflict {
+    if is_conflict(entry) {
         entries.push(Entry::new(surface, label, Change::Failed));
         warnings.push(adoption_warning(entry));
         return;
@@ -212,7 +216,7 @@ fn instruction_surface_label(entry: &instructions::Entry) -> (String, String) {
 fn adoption_warning(entry: &instructions::Entry) -> Warning {
     let (surface, label) = instruction_surface_label(entry);
     let detail = entry.detail.clone().unwrap_or_default();
-    let code = if detail.starts_with(MARKERS_INVALID) {
+    let code = if entry.change == instructions::Change::InvalidMarkers {
         "instructions.markers_invalid"
     } else {
         "instructions.adoption_required"

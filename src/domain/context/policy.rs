@@ -147,10 +147,21 @@ fn line_range(content: &str, bytes: &Range<usize>) -> LineRange {
 pub fn scan(content: &str) -> Layout {
     let mut layout = Layout::default();
 
+    // A marker wrapped in backticks is prose about the marker (an inline code
+    // span renders it literally), not a marker.
+    let quoted = |at: usize, len: usize| {
+        content[..at].ends_with('`') && content[at + len..].starts_with('`')
+    };
     let mut markers: Vec<(usize, bool)> = content
         .match_indices(POLICY_START)
+        .filter(|(i, _)| !quoted(*i, POLICY_START.len()))
         .map(|(i, _)| (i, true))
-        .chain(content.match_indices(POLICY_END).map(|(i, _)| (i, false)))
+        .chain(
+            content
+                .match_indices(POLICY_END)
+                .filter(|(i, _)| !quoted(*i, POLICY_END.len()))
+                .map(|(i, _)| (i, false)),
+        )
         .collect();
     markers.sort_unstable();
     let mut open: Option<usize> = None;
@@ -252,14 +263,33 @@ pub fn edit_hits_policy(content: &str, old_strings: &[&str]) -> Option<PolicyBlo
 }
 
 /// The first existing policy block that `new_content` does not keep
-/// byte-identical, markers included.
+/// byte-identical, markers included. The new content must hold exactly the
+/// same blocks, in the same order and count, so a block cannot be moved,
+/// duplicated, or redrawn by changing the text around its markers.
 #[must_use]
 pub fn write_drops_policy(existing: &str, new_content: &str) -> Option<PolicyBlock> {
-    scan(existing).policy.into_iter().find(|block| {
-        existing
-            .get(block.bytes.clone())
-            .is_none_or(|text| !new_content.contains(text))
-    })
+    let old = scan(existing).policy;
+    let new = scan(new_content).policy;
+    let text = |s: &str, b: &PolicyBlock| s.get(b.bytes.clone()).map(str::to_owned);
+    for (i, block) in old.iter().enumerate() {
+        let kept = new
+            .get(i)
+            .is_some_and(|nb| text(new_content, nb) == text(existing, block));
+        if !kept {
+            return Some(block.clone());
+        }
+    }
+    // Extra blocks the write introduces change what is protected.
+    if new.len() > old.len() {
+        return old.last().cloned().or_else(|| new.first().cloned());
+    }
+    None
+}
+
+/// Whether `text` contains a policy marker.
+#[must_use]
+pub fn mentions_policy_marker(text: &str) -> bool {
+    text.contains(POLICY_START) || text.contains(POLICY_END)
 }
 
 /// One line of a patch hunk.
@@ -273,9 +303,15 @@ pub enum HunkKind {
 /// What a patch does to one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PatchOp {
-    Add { content: String },
+    Add {
+        content: String,
+    },
     Delete,
-    Update { hunks: Vec<Vec<(HunkKind, String)>> },
+    Update {
+        hunks: Vec<Vec<(HunkKind, String)>>,
+        /// The `*** Move to:` target, when the patch renames the file.
+        move_to: Option<String>,
+    },
 }
 
 /// One file section of a Codex `apply_patch` text.
@@ -291,7 +327,7 @@ pub fn parse_patch(text: &str) -> Vec<FilePatch> {
     enum Cur {
         None,
         Add(String, String),
-        Update(String, Vec<Vec<(HunkKind, String)>>),
+        Update(String, Vec<Vec<(HunkKind, String)>>, Option<String>),
     }
     fn flush(cur: Cur, out: &mut Vec<FilePatch>) {
         match cur {
@@ -300,9 +336,9 @@ pub fn parse_patch(text: &str) -> Vec<FilePatch> {
                 path,
                 op: PatchOp::Add { content },
             }),
-            Cur::Update(path, hunks) => out.push(FilePatch {
+            Cur::Update(path, hunks, move_to) => out.push(FilePatch {
                 path,
-                op: PatchOp::Update { hunks },
+                op: PatchOp::Update { hunks, move_to },
             }),
         }
     }
@@ -314,13 +350,17 @@ pub fn parse_patch(text: &str) -> Vec<FilePatch> {
             cur = Cur::Add(path.trim().to_owned(), String::new());
         } else if let Some(path) = line.strip_prefix("*** Update File:") {
             flush(std::mem::replace(&mut cur, Cur::None), &mut out);
-            cur = Cur::Update(path.trim().to_owned(), Vec::new());
+            cur = Cur::Update(path.trim().to_owned(), Vec::new(), None);
         } else if let Some(path) = line.strip_prefix("*** Delete File:") {
             flush(std::mem::replace(&mut cur, Cur::None), &mut out);
             out.push(FilePatch {
                 path: path.trim().to_owned(),
                 op: PatchOp::Delete,
             });
+        } else if let Some(target) = line.strip_prefix("*** Move to:") {
+            if let Cur::Update(_, _, move_to) = &mut cur {
+                *move_to = Some(target.trim().to_owned());
+            }
         } else if line.starts_with("*** ") {
             // Begin/End Patch, Move to, End of File.
             if line.starts_with("*** End Patch") {
@@ -334,7 +374,7 @@ pub fn parse_patch(text: &str) -> Vec<FilePatch> {
                         content.push('\n');
                     }
                 }
-                Cur::Update(_, hunks) => {
+                Cur::Update(_, hunks, _) => {
                     if line.starts_with("@@") {
                         hunks.push(Vec::new());
                         continue;
@@ -372,7 +412,11 @@ pub fn patch_hits_policy(existing: &str, patch: &FilePatch) -> Option<PolicyBloc
     match &patch.op {
         PatchOp::Delete => layout.policy.into_iter().next(),
         PatchOp::Add { content } => write_drops_policy(existing, content),
-        PatchOp::Update { hunks } => {
+        PatchOp::Update { hunks, move_to } => {
+            if move_to.is_some() {
+                // The block would leave its protected location.
+                return layout.policy.into_iter().next();
+            }
             let lines: Vec<&str> = existing.lines().collect();
             let block_at = |idx: usize| {
                 layout
