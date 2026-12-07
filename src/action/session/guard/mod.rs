@@ -7,6 +7,7 @@ use crate::store::layout::Layout;
 use camino::Utf8PathBuf;
 
 mod decide;
+mod policy;
 mod set;
 mod target;
 mod usage;
@@ -183,11 +184,16 @@ fn evaluate(
         }
     };
 
-    let decision = if let Some(reason) = relative_denial {
+    let mut decision = if let Some(reason) = relative_denial {
         GuardDecision::Deny { reason }
     } else {
         decide(&resolution, &tool_request, &targets)
     };
+    if matches!(decision, GuardDecision::Allow)
+        && let Some(reason) = policy::check(&tool_request, cwd.as_deref(), &targets)
+    {
+        decision = GuardDecision::Deny { reason };
+    }
     Ok(Evaluation {
         request: tool_request,
         cwd,

@@ -12,6 +12,7 @@
 pub mod agent;
 pub mod automation;
 pub mod capability;
+pub mod context;
 pub mod coordination;
 pub mod delivery_event;
 pub mod discovery;

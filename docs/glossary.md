@@ -436,6 +436,28 @@ refreshing branches is **pull**, a separate verb.
 The one way a committed file's version moves. See
 [Upgrading](guides/upgrading.md).
 
+## Context
+
+**Context source** — a file, or a region of a file that ivar manages, that an agent can load into its context. Identified as `class:logical-path`, relative to the hall or the repo and never the physical path, and versioned by the sha256 of its content. A generated copy (the view dir's `CLAUDE.md`) records the source it is `derived_from` and is not counted twice.
+
+**Source class** — one of seven kinds of context source: `policy`, `instruction`, `skill`, `tool_schema`, `memory`, `injected` and `external`. The class, with the owner, decides the source's **Trust**.
+
+**Policy block** — a region of `HALL.md` or a repo file between `<!-- ivar:policy:start -->` and `<!-- ivar:policy:end -->`. It is class `policy`: never cut, deferred or budgeted away, and read-only for agents through the file-edit tools (not shell writes). A block may not overlap the `ivar:managed` region. An unmarked `HALL.md` is `policy` for classification only; the guard does not block edits to it.
+
+**Delivery** — how a source reaches the agent: `always`, `path_scoped`, `on_demand` or `native`.
+
+**Deferred source** — a source that is not loaded at session start and is fetched when needed. `policy` is never deferred.
+
+**Stub** — the short entry that stands in for a deferred source until it is loaded: for a skill, its catalog entry without the body.
+
+**Context measurement** — the cost of a source for one provider: bytes (canonical), a token range and a truncation risk. Computed on demand and never written into the file.
+
+**Context load** — what a session or agent actually loaded: the session, agent, provider, how it is known (**Observability**) and when.
+
+**Observability** — how ivar knows about a source or a load: `exact` (ivar read it), `reported` (the provider said so) or `inferred`. A source ivar cannot observe says why.
+
+**Trust** — whether a source's text may give instructions: `authoritative` or `data`. Derived from class and owner, never configured. Memory, injected and vendor or plugin content is `data`, and retrieved content can never become policy.
+
 ## Not in ivar
 
 Some terms belong to the hosted product this CLI came out of, and are named here

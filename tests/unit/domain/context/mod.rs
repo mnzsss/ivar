@@ -1,0 +1,298 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use super::policy::*;
+use super::*;
+
+const P: &str = "<!-- ivar:policy:start -->";
+const PE: &str = "<!-- ivar:policy:end -->";
+const M: &str = "<!-- ivar:managed:start -->";
+const ME: &str = "<!-- ivar:managed:end -->";
+
+fn source(class: SourceClass, owner: Owner) -> ContextSource {
+    ContextSource::new(
+        class,
+        "x.md",
+        Scope::Hall,
+        owner,
+        Delivery::Always,
+        ObservabilityState::Known(Observability::Exact),
+        b"x",
+    )
+}
+
+#[test]
+fn trust_is_derived_from_class_and_owner() {
+    assert_eq!(Trust::derive(SourceClass::Memory, Owner::User), Trust::Data);
+    assert_eq!(
+        Trust::derive(SourceClass::Injected, Owner::Ivar),
+        Trust::Data
+    );
+    assert_eq!(
+        Trust::derive(SourceClass::External, Owner::User),
+        Trust::Authoritative
+    );
+    assert_eq!(
+        Trust::derive(SourceClass::External, Owner::Vendor),
+        Trust::Data
+    );
+    assert_eq!(
+        Trust::derive(SourceClass::External, Owner::Project),
+        Trust::Data
+    );
+    for class in [
+        SourceClass::Policy,
+        SourceClass::Instruction,
+        SourceClass::Skill,
+        SourceClass::ToolSchema,
+    ] {
+        assert_eq!(Trust::derive(class, Owner::Ivar), Trust::Authoritative);
+    }
+}
+
+#[test]
+fn retrieved_content_is_data_and_never_policy() {
+    for class in [
+        SourceClass::Memory,
+        SourceClass::Injected,
+        SourceClass::External,
+    ] {
+        assert!(!class.may_hold_policy());
+        assert!(!class.is_protected());
+    }
+    assert_eq!(
+        source(SourceClass::Memory, Owner::Ivar).trust(),
+        Trust::Data
+    );
+    assert_eq!(
+        source(SourceClass::Injected, Owner::Ivar).trust(),
+        Trust::Data
+    );
+}
+
+#[test]
+fn no_trimming_path_can_reach_policy() {
+    let mut sources: Vec<_> = SourceClass::ALL
+        .iter()
+        .map(|c| source(*c, Owner::Ivar))
+        .collect();
+    // An unmarked HALL.md is policy for classification, and so protected.
+    for region in classify_hall("# rules\nbe careful\n") {
+        let mut s = source(region.class, region.owner);
+        s.origin = "HALL.md".into();
+        sources.push(s);
+    }
+    let cuttable = cuttable(&sources);
+    assert!(cuttable.iter().all(|s| s.class != SourceClass::Policy));
+    assert_eq!(cuttable.len(), sources.len() - 2);
+    assert_eq!(
+        SourceClass::ALL.iter().filter(|c| c.is_protected()).count(),
+        1
+    );
+}
+
+#[test]
+fn id_is_class_and_logical_path_with_a_content_version() {
+    let s = source(SourceClass::Skill, Owner::Ivar);
+    assert_eq!(s.id.as_str(), "skill:x.md");
+    assert_eq!(s.version, content_hash(b"x"));
+    assert_eq!(s.version.len(), 64);
+}
+
+#[test]
+fn usage_is_not_applicable_for_instruction_and_policy() {
+    assert_eq!(
+        Usage::for_class(SourceClass::Policy).used,
+        UsageValue::NotApplicable
+    );
+    assert_eq!(
+        Usage::for_class(SourceClass::Instruction).loaded,
+        UsageValue::NotApplicable
+    );
+    assert_eq!(
+        Usage::for_class(SourceClass::Skill).loaded,
+        UsageValue::Unknown
+    );
+}
+
+#[test]
+fn a_derived_copy_is_not_counted_twice() {
+    let hall = ContextSource::new(
+        SourceClass::Instruction,
+        "HALL.md",
+        Scope::Hall,
+        Owner::Project,
+        Delivery::Always,
+        ObservabilityState::Known(Observability::Exact),
+        b"a",
+    );
+    let copy = ContextSource::new(
+        SourceClass::Instruction,
+        "view/CLAUDE.md",
+        Scope::Hall,
+        Owner::Project,
+        Delivery::Always,
+        ObservabilityState::Unknown {
+            reason: "copy".into(),
+        },
+        b"a",
+    )
+    .derived_from(hall.id.clone());
+    let all = [hall.clone(), copy.clone(), hall];
+    let counted = counted(&all);
+    assert_eq!(counted.len(), 1);
+    assert_eq!(counted[0].origin, "HALL.md");
+    // With no canonical source present the copy stands alone.
+    assert_eq!(super::counted(&[copy]).len(), 1);
+}
+
+#[test]
+fn managed_region_is_instruction_owned_by_ivar_and_unmarked_rest_is_policy() {
+    let content = format!("# Mine\nrules\n\n{M}\nmanaged\n{ME}\n\nmore\n");
+    let regions = classify_hall(&content);
+    let managed: Vec<_> = regions.iter().filter(|r| r.owner == Owner::Ivar).collect();
+    assert_eq!(managed.len(), 1);
+    assert_eq!(managed[0].class, SourceClass::Instruction);
+    assert_eq!(managed[0].lines, LineRange { start: 4, end: 6 });
+    let rest: Vec<_> = regions.iter().filter(|r| r.owner != Owner::Ivar).collect();
+    assert_eq!(rest.len(), 2);
+    assert!(
+        rest.iter()
+            .all(|r| r.class == SourceClass::Policy && !r.explicit)
+    );
+}
+
+#[test]
+fn with_an_explicit_block_the_rest_is_instruction() {
+    let content = format!("{P}\nnever\n{PE}\nother\n{M}\nm\n{ME}\n");
+    let regions = classify_hall(&content);
+    assert_eq!(regions[0].class, SourceClass::Policy);
+    assert!(regions[0].explicit);
+    assert_eq!(regions[0].lines, LineRange { start: 1, end: 3 });
+    assert_eq!(regions[1].class, SourceClass::Instruction);
+    assert_eq!(regions[1].owner, Owner::Project);
+}
+
+#[test]
+fn overlap_classifies_as_policy() {
+    let content = format!("{M}\na\n{P}\nb\n{ME}\nc\n{PE}\n");
+    let regions = classify_hall(&content);
+    assert!(
+        regions
+            .iter()
+            .any(|r| r.class == SourceClass::Policy && r.lines.end == 7)
+    );
+    assert!(
+        regions
+            .iter()
+            .filter(|r| r.class == SourceClass::Instruction)
+            .all(|r| r.lines.end < 3)
+    );
+}
+
+#[test]
+fn layout_problems_name_the_lines() {
+    let overlap = format!("{M}\na\n{P}\nb\n{ME}\nc\n{PE}\n");
+    assert_eq!(
+        validate(&overlap),
+        Err(LayoutProblem::Overlap {
+            policy: LineRange { start: 3, end: 7 },
+            managed: LineRange { start: 1, end: 5 },
+        })
+    );
+    let inside = format!("{P}\n{M}\nx\n{ME}\n{PE}\n");
+    assert!(matches!(
+        validate(&inside),
+        Err(LayoutProblem::Overlap { .. })
+    ));
+    assert_eq!(
+        validate(&format!("a\n{P}\nb\n")),
+        Err(LayoutProblem::UnbalancedPolicyStart { line: 2 })
+    );
+    assert_eq!(
+        validate(&format!("a\n\n{PE}\n")),
+        Err(LayoutProblem::UnbalancedPolicyEnd { line: 3 })
+    );
+    assert_eq!(
+        validate(&format!("{M}\nx\n")),
+        Err(LayoutProblem::UnbalancedManagedStart { line: 1 })
+    );
+    assert!(validate(&format!("{P}\nx\n{PE}\n{M}\ny\n{ME}\n")).is_ok());
+    assert!(validate("plain\n").is_ok());
+}
+
+#[test]
+fn edit_overlap_is_detected_and_outside_edits_are_not() {
+    let content = format!("intro\n{P}\nnever lie\n{PE}\noutro\n");
+    assert!(edit_hits_policy(&content, &["never lie"]).is_some());
+    assert!(edit_hits_policy(&content, &["intro"]).is_none());
+    assert!(edit_hits_policy(&content, &["outro"]).is_none());
+    // Spans the marker.
+    assert!(edit_hits_policy(&content, &["intro\n<!-- ivar:policy:start -->"]).is_some());
+    assert!(edit_hits_policy(&content, &[PE]).is_some());
+    assert!(edit_hits_policy(&content, &[""]).is_none());
+    // Any occurrence counts.
+    let dup = format!("never lie\n{P}\nnever lie\n{PE}\n");
+    assert!(edit_hits_policy(&dup, &["never lie"]).is_some());
+}
+
+#[test]
+fn write_must_keep_every_block_byte_identical() {
+    let existing = format!("a\n{P}\nkeep\n{PE}\nb\n");
+    assert!(write_drops_policy(&existing, &format!("new\n{P}\nkeep\n{PE}\n")).is_none());
+    assert!(write_drops_policy(&existing, &format!("new\n{P}\nkeeP\n{PE}\n")).is_some());
+    assert!(write_drops_policy(&existing, "nothing").is_some());
+    assert!(write_drops_policy("no blocks", "anything").is_none());
+}
+
+fn patch_for(path_lines: &str) -> FilePatch {
+    parse_patch(&format!("*** Begin Patch\n{path_lines}\n*** End Patch"))
+        .into_iter()
+        .next()
+        .unwrap()
+}
+
+#[test]
+fn patch_hunks_inside_a_block_are_hit() {
+    let existing = format!("top\n{P}\nrule one\nrule two\n{PE}\nbottom\n");
+    let inside = patch_for("*** Update File: HALL.md\n@@\n rule one\n-rule two\n+rule 2");
+    assert!(patch_hits_policy(&existing, &inside).is_some());
+    let insert = patch_for("*** Update File: HALL.md\n@@\n rule one\n+extra\n rule two");
+    assert!(patch_hits_policy(&existing, &insert).is_some());
+    let outside =
+        patch_for("*** Update File: HALL.md\n@@\n-top\n+head\n <!-- ivar:policy:start -->");
+    assert!(patch_hits_policy(&existing, &outside).is_none());
+    let after =
+        patch_for("*** Update File: HALL.md\n@@\n <!-- ivar:policy:end -->\n+added\n bottom");
+    assert!(patch_hits_policy(&existing, &after).is_none());
+    let before =
+        patch_for("*** Update File: HALL.md\n@@\n top\n+added\n <!-- ivar:policy:start -->");
+    assert!(patch_hits_policy(&existing, &before).is_none());
+    let del = patch_for("*** Delete File: HALL.md");
+    assert!(patch_hits_policy(&existing, &del).is_some());
+    let unlocated = patch_for("*** Update File: HALL.md\n@@\n nothing like this\n-rule one");
+    assert!(patch_hits_policy(&existing, &unlocated).is_some());
+}
+
+#[test]
+fn patch_parser_reads_files_and_hunks() {
+    let files = parse_patch(
+        "*** Begin Patch\n*** Add File: a.md\n+hi\n*** Update File: b.md\n@@\n x\n-y\n+z\n*** Delete File: c.md\n*** End Patch",
+    );
+    assert_eq!(files.len(), 3);
+    assert_eq!(
+        files[0].op,
+        PatchOp::Add {
+            content: "hi\n".into()
+        }
+    );
+    assert!(matches!(files[2].op, PatchOp::Delete));
+    let PatchOp::Update { hunks, .. } = &files[1].op else {
+        panic!()
+    };
+    assert_eq!(hunks[0].len(), 3);
+}
