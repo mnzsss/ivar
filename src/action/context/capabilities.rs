@@ -4,14 +4,15 @@ use std::io;
 
 use serde::Serialize;
 
-use crate::action::Ctx;
 use crate::action::session::env::SessionEnv;
+use crate::action::{Ctx, read_manifest};
 use crate::domain::capability::{
     CONTEXT_ALTERNATIVE, ContextState, ContextSupport, provider_support,
 };
 use crate::domain::context::usage::Harness;
 use crate::domain::provider::Provider;
 use crate::error::{Failure, WriteHuman};
+use crate::store::layout::Layout;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ContextCapabilities {
@@ -58,6 +59,21 @@ pub(crate) fn current_provider(ctx: &Ctx) -> Option<Provider> {
         .flatten()
         .map(|env| env.provider)
         .or_else(|| std::env::var("IVAR_PROVIDER").ok()?.parse().ok())
+}
+
+/// The providers an inventory answers for: the session's own, or every
+/// available one outside a session. Refused only when none supports context.
+pub(super) fn inventory_providers(ctx: &Ctx, layout: &Layout) -> Result<Vec<Provider>, Failure> {
+    if let Some(provider) = current_provider(ctx) {
+        require_support(provider)?;
+        return Ok(vec![provider]);
+    }
+    let manifest = read_manifest(layout)?;
+    let providers = manifest.providers();
+    if !providers.available().iter().copied().any(supports_context) {
+        require_support(providers.default_provider())?;
+    }
+    Ok(providers.available().to_vec())
 }
 
 pub(crate) fn supports_context(provider: Provider) -> bool {
