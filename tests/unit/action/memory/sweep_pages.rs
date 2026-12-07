@@ -5,10 +5,20 @@
     clippy::indexing_slicing
 )]
 
-use super::tests::{DAY, NOW, at};
+use super::tests::{DAY, NOW, at, sweep};
 use super::*;
 use crate::store::layout::Layout;
 use crate::store::memory::db::MemoryDb;
+
+fn consolidate_if_free(
+    layout: &Layout,
+    now: u64,
+) -> Result<crate::action::memory::consolidate::ConsolidateReport, Failure> {
+    crate::test_support::until_free(
+        || crate::action::memory::consolidate::consolidate_if_free(layout, now),
+        |report| matches!(report, Ok(report) if report.busy),
+    )
+}
 
 fn session_page(layout: &Layout, name: &str, frontmatter: &str) -> camino::Utf8PathBuf {
     let dir = layout.root().join(".ivar/memory/session");
@@ -114,7 +124,6 @@ fn a_page_with_broken_frontmatter_is_left_alone() {
 
 #[test]
 fn a_page_expired_by_its_expires_at_comes_back_only_with_a_new_observation() {
-    use crate::action::memory::consolidate::consolidate_if_free;
     use crate::action::memory::page_file::page_rel;
     let (_guard, root) = crate::test_support::seeded_hall();
     let layout = Layout::at(root);
