@@ -192,9 +192,14 @@ fn analysis_queried_reads_the_feature_sessions_queries() {
     let (_guard, layout) = hall_with_approved_analysis();
     let name = FeatureName::new("checkout").unwrap();
     session_that_wrote_an_update(&layout);
+    // `analysis_queried` drains the spool only if it gets the lock at once, and
+    // may be told "busy" by a fork that still holds a copy of the lock fd. Drain
+    // here, waiting, so the test reads what it wrote.
+    crate::action::memory::drain::drain(&layout).unwrap();
     assert_eq!(analysis_queried(&layout, &name), Some(false));
 
     mcp_query(&layout, SESSION);
+    crate::action::memory::drain::drain(&layout).unwrap();
 
     assert_eq!(analysis_queried(&layout, &name), Some(true));
 }
