@@ -3,8 +3,10 @@
 pub mod diff;
 pub mod forget;
 pub mod inspect;
+pub mod report;
 mod scan;
 pub(crate) mod snapshot;
+pub(crate) mod usage;
 
 #[cfg(test)]
 #[path = "../../../tests/unit/action/context/mod.rs"]

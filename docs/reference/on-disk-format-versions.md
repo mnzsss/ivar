@@ -156,6 +156,16 @@ An `ivar` older than a field rejects the whole file as having an unknown field, 
 a hall that sets it needs every teammate on a release that knows it. When both fields
 are back at their defaults, the key is removed.
 
+### `ivar.json` `context` key
+
+An optional object with one field, `telemetry`, on unless set to `false`, which stops
+the [usage import](../guides/context-inspect.md#session-usage). It adds no `ivar.json`
+version, and an `ivar` older than the key rejects a file that sets it.
+
+```json
+{ "context": { "telemetry": false } }
+```
+
 ### `ivar.json` `auto_commit` and `auto_push` keys
 
 Two optional booleans, both on unless set to `false`, switch off what `ivar` does to the
@@ -203,7 +213,7 @@ The key is left out of the file while unset.
 ```
 
 The hall memory database has its own schema version, `memory_schema.version`, which is
-10 today; see [Memory database](on-disk-format-databases.md#memory-database-ivarmemorydb).
+11 today; see [Memory database](on-disk-format-databases.md#memory-database-ivarmemorydb).
 
 The graph database has its own schema version, 12 today. Version 12: hall `docs/memory/` files
 lose their content-index rows; see
