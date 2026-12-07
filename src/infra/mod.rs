@@ -28,5 +28,6 @@ pub mod systemd;
 pub mod table;
 pub mod telegram;
 pub mod term;
+pub mod tokenize;
 pub mod url;
 pub mod webhook;

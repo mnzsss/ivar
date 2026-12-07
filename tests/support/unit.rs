@@ -378,3 +378,23 @@ impl crate::action::memory::delivery::DeliverySink for RecordingSink {
         self.records.lock().unwrap().push(record.clone());
     }
 }
+
+/// Runs `attempt` until `busy` says the lock it took was free.
+///
+/// `try_lock_exclusive` waits 50 ms on a lock that looks held, because a child
+/// forked by another test thread keeps a copy of a just-released lock fd until
+/// it execs. On a loaded machine that outlasts the wait, and a test that holds
+/// no lock sees "busy". Retrying here, instead of lengthening the wait in
+/// production, keeps `analysis_queried` and the hooks from paying for a held
+/// lock.
+pub(crate) fn until_free<T>(mut attempt: impl FnMut() -> T, busy: impl Fn(&T) -> bool) -> T {
+    let mut result = attempt();
+    for _ in 0..40 {
+        if !busy(&result) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        result = attempt();
+    }
+    result
+}
