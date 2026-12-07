@@ -290,6 +290,18 @@ pub fn run(cli: Cli) -> ExitCode {
                 &mut stdout,
                 &mut stderr,
             ),
+            crate::cli::context::ContextCommand::Diff(args) => respond(
+                crate::action::context::diff::run(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
+            crate::cli::context::ContextCommand::Forget(args) => respond(
+                crate::action::context::forget::run(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
         },
         Command::Guard(args) => {
             let input = match session_guard_cmd::GuardInput::try_from(args) {

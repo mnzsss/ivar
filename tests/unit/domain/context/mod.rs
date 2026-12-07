@@ -350,3 +350,37 @@ fn a_derived_copy_is_not_counted_while_its_canonical_source_is_present() {
 fn a_class_with_nothing_counted_is_left_out() {
     assert!(by_class(&[]).is_empty());
 }
+
+// -- snapshots ------------------------------------------------------------
+
+fn record(id: &str, hash: &str) -> Record {
+    Record {
+        id: id.to_owned(),
+        part: "whole".to_owned(),
+        class: "policy".to_owned(),
+        scope: "hall".to_owned(),
+        hash: hash.to_owned(),
+        bytes: 4,
+        tokens: TokenRange { min: 1, max: 2 },
+        basis: "b".to_owned(),
+        counted: true,
+    }
+}
+
+#[test]
+fn a_region_that_moved_is_the_same_source_and_changes_only_with_its_content() {
+    let before = [
+        record("policy:HALL.md#L2-4", "first"),
+        record("policy:HALL.md#L10-12", "second"),
+    ];
+    let after = [
+        record("policy:HALL.md#L3-5", "first"),
+        record("policy:HALL.md#L11-14", "edited"),
+    ];
+
+    let found = diff(&before, &after, |_, _| None);
+
+    assert!(found.added.is_empty() && found.removed.is_empty());
+    assert_eq!(found.changed.len(), 1);
+    assert_eq!(found.changed[0].before.hash, "second");
+}

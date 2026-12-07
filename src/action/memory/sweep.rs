@@ -20,6 +20,7 @@ use crate::domain::session::{epoch_secs_from_rfc3339, rfc3339_now};
 use crate::error::Failure;
 use crate::infra::fs;
 use crate::store::layout::Layout;
+use crate::store::memory::context::SNAPSHOT_RETENTION_DAYS;
 use crate::store::memory::coordination;
 use crate::store::memory::db::MemoryDb;
 use crate::store::memory::page_source::parse_page;
@@ -182,6 +183,11 @@ fn delete_all_expired(
     )
     .map_err(|e| e.to_string())?;
     let decisions = sweep_decisions(&mut db, now_epoch_secs).map_err(|e| e.to_string())?;
+    crate::store::memory::context::prune(
+        db.conn(),
+        &cutoff_before(now_epoch_secs, SNAPSHOT_RETENTION_DAYS),
+    )
+    .map_err(|e| e.to_string())?;
     if total > 0 || fingerprints_pruned > 0 {
         db.conn()
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))

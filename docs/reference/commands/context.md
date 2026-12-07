@@ -8,11 +8,33 @@ Inspect the context agents receive: what it is and what it costs
 
 ## `ivar context inspect`
 
-Show what context a session here will receive, what it costs and what ivar cannot see. A static inventory: nothing is started and nothing is written. Tokens are always a range with the method that made them; bytes are exact. `--json` prints the `ivar.context.inspect/1` schema with every source.
+Show what context a session here will receive, what it costs and what ivar cannot see. A static inventory: nothing is started, and only `--save` writes. Tokens are always a range with the method that made them; bytes are exact. `--json` prints the `ivar.context.inspect/1` schema with every source.
 
 | flag | value | default | description |
 | --- | --- | --- | --- |
 | `--detail` |  |  | List every source, not only the class totals |
 | `--class` | `<class>` |  | Show one class and its sources: policy, instruction, skill, tool_schema, memory, injected or external |
 | `--model` | `<model>` |  | Count tokens for this model (default: claude) |
+| `--save` | `<name>` |  | Keep this inventory as a snapshot until you delete it |
+| `--full` |  |  | Add absolute paths and full hashes to the export. Check it before sharing |
+
+
+## `ivar context diff`
+
+Compare two context snapshots: sources added, removed and changed. Name a snapshot saved with `inspect --save`, or a session id for the snapshot taken when that session started. Bytes always compare; tokens counted with different methods or factors are `incomparable`.
+
+| argument | required | description |
+| --- | --- | --- |
+| `before` | yes | The older snapshot |
+| `after` | yes | The newer snapshot |
+
+
+## `ivar context forget`
+
+Delete what the context module stores. With no flag, delete all of it
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--snapshot` | `<name>` |  | Delete only this snapshot |
+| `--telemetry` |  |  | Delete only telemetry |
 

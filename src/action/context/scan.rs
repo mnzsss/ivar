@@ -61,6 +61,8 @@ pub(super) struct Exclusion {
 #[derive(Debug, Clone)]
 pub(super) struct Item {
     pub source: ContextSource,
+    /// The file on disk. `None` for generated text. Only `--full` shows it.
+    pub path: Option<Utf8PathBuf>,
     pub parts: Vec<(Part, String)>,
 }
 
@@ -87,6 +89,7 @@ impl Scan {
         );
         self.items.push(Item {
             source,
+            path: None,
             parts: vec![(Part::Whole, text)],
         });
     }
@@ -192,8 +195,12 @@ impl Walker {
         }
     }
 
-    fn push(&mut self, source: ContextSource, parts: Vec<(Part, String)>) {
-        self.scan.items.push(Item { source, parts });
+    fn push(&mut self, source: ContextSource, path: &Utf8Path, parts: Vec<(Part, String)>) {
+        self.scan.items.push(Item {
+            source,
+            path: Some(path.to_owned()),
+            parts,
+        });
     }
 
     fn hall(&mut self, layout: &Layout) {
@@ -219,7 +226,7 @@ impl Walker {
                     &format!("HALL.md#L{}-{}", region.lines.start, region.lines.end),
                 );
                 hall_ids.push(source.id.clone());
-                self.push(source, vec![(Part::Whole, slice)]);
+                self.push(source, &hall_md, vec![(Part::Whole, slice)]);
             }
             hall_text = Some(text);
         }
@@ -247,7 +254,7 @@ impl Walker {
                 {
                     source = source.derived_from(first.clone());
                 }
-                self.push(source, vec![(Part::Whole, text)]);
+                self.push(source, &alias, vec![(Part::Whole, text)]);
             }
         }
         self.skills(
@@ -273,7 +280,7 @@ impl Walker {
                     },
                     text.as_bytes(),
                 );
-                self.push(source, vec![(Part::Whole, text)]);
+                self.push(source, &path, vec![(Part::Whole, text)]);
             }
         }
         for rel in [".claude/settings.json", ".codex/hooks.json"] {
@@ -288,7 +295,7 @@ impl Walker {
                     ObservabilityState::Known(Observability::Inferred),
                     text.as_bytes(),
                 );
-                self.push(source, vec![(Part::Whole, text)]);
+                self.push(source, &path, vec![(Part::Whole, text)]);
             }
         }
     }
@@ -376,12 +383,17 @@ impl Walker {
             ObservabilityState::Known(Observability::Inferred),
             text.as_bytes(),
         );
-        self.push(source, vec![(Part::Whole, text)]);
+        self.push(source, path, vec![(Part::Whole, text)]);
         let dir = path.parent().map(Utf8Path::to_owned).unwrap_or_default();
         self.importing.push(real);
         for import in imports {
             let target = dir.join(&import);
-            let shown = format!("{origin}@{import}");
+            // An id never carries an absolute path.
+            let named = match Utf8Path::new(&import) {
+                p if p.is_absolute() => p.file_name().unwrap_or_default(),
+                p => p.as_str(),
+            };
+            let shown = format!("{origin}@{named}");
             if depth + 1 > MAX_IMPORT_DEPTH {
                 self.exclude(&shown, Why::ImportDepth);
                 continue;
@@ -397,10 +409,13 @@ impl Walker {
     /// the harness, but are not the hall's.
     fn parents(&mut self, hall: &Utf8Path) {
         let mut dir = hall.parent();
+        let mut up = String::new();
         while let Some(d) = dir {
+            up.push_str("../");
             for file in ["AGENTS.md", "CLAUDE.md"] {
                 let path = d.join(file);
-                let shown = path.to_string();
+                // Relative to the hall: an id never carries an absolute path.
+                let shown = format!("{up}{file}");
                 let in_place = canon(d).join(file);
                 if let Some(text) = self.read_allowing(&path, &shown, Some(&in_place)) {
                     let source = ContextSource::new(
@@ -414,7 +429,7 @@ impl Walker {
                         },
                         text.as_bytes(),
                     );
-                    self.push(source, vec![(Part::Whole, text)]);
+                    self.push(source, &path, vec![(Part::Whole, text)]);
                 }
             }
             dir = d.parent();
@@ -537,7 +552,11 @@ impl Walker {
             },
             text.as_bytes(),
         );
-        self.push(source, vec![(Part::Catalog, catalog), (Part::Body, body)]);
+        self.push(
+            source,
+            path,
+            vec![(Part::Catalog, catalog), (Part::Body, body)],
+        );
     }
 }
 
