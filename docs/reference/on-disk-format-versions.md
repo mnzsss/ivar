@@ -203,7 +203,7 @@ The key is left out of the file while unset.
 ```
 
 The hall memory database has its own schema version, `memory_schema.version`, which is
-9 today; see [Memory database](on-disk-format-databases.md#memory-database-ivarmemorydb).
+10 today; see [Memory database](on-disk-format-databases.md#memory-database-ivarmemorydb).
 
 The graph database has its own schema version, 12 today. Version 12: hall `docs/memory/` files
 lose their content-index rows; see

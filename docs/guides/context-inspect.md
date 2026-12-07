@@ -1,7 +1,7 @@
 # Reading `ivar context inspect`
 
 `ivar context inspect` is a static inventory of the context a session starts
-with. It reads files; it starts nothing and writes nothing. Its command
+with. It reads files and starts nothing; only `--save` writes. Its command
 reference is [`ivar context`](../reference/commands/context.md).
 
 ## What it counts
@@ -43,6 +43,26 @@ service. For Anthropic and local models the range is an estimate scaled from
 `o200k_base` and is uncalibrated; see [token calibration](token-calibration.md)
 and [ADR 0015](../adr/0015-embedded-tokenizer-with-calibrated-ranges.md). Two
 numbers made with different methods or factors versions are not comparable.
+
+## Snapshots
+
+`ivar context inspect --save <name>` keeps the inventory until you delete it.
+`ivar session start` keeps one for the session, for 30 days. A snapshot holds
+ids, hashes, sizes and counts, never content
+([ADR 0014](../adr/0014-context-data-lives-in-memory-db.md)).
+
+`ivar context diff <a> <b>` takes snapshot names or session ids and lists the
+sources added, removed and changed. Bytes always compare. Tokens counted with
+another method or factors version are `incomparable`, unless a snapshot already
+counted the same content on the newer basis.
+
+`ivar context forget` deletes every snapshot, and `--snapshot <name>` one of
+them.
+
+## Sharing an export
+
+`--json` holds ids relative to the hall, repo or home, 12-character hashes and
+no content or absolute path. `--full` adds paths and full hashes, and warns.
 
 ## What it cannot see
 

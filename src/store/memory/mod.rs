@@ -4,6 +4,7 @@
 pub mod anchors;
 pub mod approvals;
 pub mod automation;
+pub mod context;
 pub mod conversations;
 pub mod coordination;
 pub mod db;

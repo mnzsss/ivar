@@ -864,7 +864,7 @@ fn schema_eight_migrates_to_nine_giving_fingerprints_their_provider_session() {
 
     let db = MemoryDb::open(&path).unwrap();
 
-    assert_eq!(db.schema_version().unwrap(), 9);
+    assert_eq!(db.schema_version().unwrap(), MEMORY_SCHEMA_VERSION);
     let natives: Vec<String> = db
         .conn()
         .prepare("SELECT native_session_id FROM request_fingerprints ORDER BY id")

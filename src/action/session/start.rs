@@ -146,6 +146,27 @@ impl WriteHuman for StartOutcome {
     }
 }
 
+/// What a detached session prints for the human to run.
+fn detached_command(
+    provider: Provider,
+    session_id: &SessionId,
+    view_dir: &camino::Utf8Path,
+    resume: bool,
+    prompt: Option<&str>,
+) -> String {
+    match provider {
+        Provider::T3 => format!("{} app {view_dir}", providers::t3::host::program()),
+        Provider::ClaudeCode | Provider::OpenCode | Provider::Omp | Provider::Codex => {
+            launch_command(
+                session_id,
+                resume,
+                prompt,
+                providers::launch_contract(provider).binary,
+            )
+        }
+    }
+}
+
 /// Start a session: materialise the view dir, spawn the agent, run the TUI.
 ///
 /// Without a tty (a pipe, a CI run, an agent's own shell) there is no
@@ -225,16 +246,20 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         Some(feature) => layout.feature_session(&feature.name, &session_id),
         None => layout.discovery_session(&session_id),
     };
-    view::materialise(&layout, &manifest, feature.as_ref(), provider, &view_dir)?
-        .warnings
-        .into_iter()
-        .for_each(|warning| warnings.push(warning));
+    warnings.extend(
+        view::materialise(&layout, &manifest, feature.as_ref(), provider, &view_dir)?.warnings,
+    );
     let started_at = rfc3339_now();
     let mut state = SessionState::new(provider, &started_at);
     if let Some(feature) = &feature {
         state.bind(feature.name.clone(), &started_at);
     }
     state.write(&view_dir)?;
+
+    warnings.extend(crate::action::context::snapshot::on_session_start(
+        &view_dir,
+        session_id.as_str(),
+    ));
 
     // 3. Session hooks, after the view dir and the record exist (a hook reads
     //    `IVAR_SESSION_PATH`) and before the agent spawns (a hook brings up the
@@ -268,16 +293,14 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         run_tui(command, &view_dir, &layout, width, height)?;
     }
 
-    let launch_command = detached.then(|| match provider {
-        Provider::T3 => format!("{} app {view_dir}", providers::t3::host::program()),
-        Provider::ClaudeCode | Provider::OpenCode | Provider::Omp | Provider::Codex => {
-            launch_command(
-                &session_id,
-                input.resume,
-                input.prompt.as_deref(),
-                providers::launch_contract(provider).binary,
-            )
-        }
+    let launch_command = detached.then(|| {
+        detached_command(
+            provider,
+            &session_id,
+            &view_dir,
+            input.resume,
+            input.prompt.as_deref(),
+        )
     });
 
     let memory_notice = (detached && feature.is_none()).then_some(UNBOUND_MEMORY_NOTICE);
