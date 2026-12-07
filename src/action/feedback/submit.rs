@@ -192,6 +192,7 @@ fn preview_private_names(layout: &Layout, title: &str, body: &str) -> Vec<String
         .filter(|name| FeatureName::new(*name).is_ok());
     let names = repos
         .map(|repo| repo.name().as_str())
+        .chain(manifest.iter().map(|manifest| manifest.name().as_str()))
         .chain(layout.root().file_name())
         .chain(feature_names);
     mentioned_project_names(title, body, names)

@@ -542,21 +542,22 @@ fn preview_warns_about_known_project_names_without_changing_the_fingerprint() {
 }
 
 #[test]
-fn preview_warns_about_the_hall_directory_name() {
+fn preview_warns_about_both_configured_and_directory_hall_names() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root.clone());
     let name = root.file_name().unwrap();
+    assert_ne!(name, "acme");
     seed_entry(
         &layout,
         "001-test",
         FeedbackStatus::Open,
-        &format!("The hall named `{name}` failed."),
+        &format!("The acme hall in the `{name}` directory failed."),
     );
     let gh = MockGh::unauthenticated();
 
     let report = submit_with(&no_terminal(root.clone()), input(SubmitMode::Preview), &gh).unwrap();
     assert_eq!(
         serde_json::to_value(report.value).unwrap()["private_names"],
-        serde_json::json!([name])
+        serde_json::json!(["acme", name])
     );
 }
