@@ -6,10 +6,10 @@ use std::io;
 
 use serde_json::Value;
 
-use crate::domain::context::usage::{Declaration, Parsed, Request};
+use crate::domain::context::usage::{Declaration, Harness, Parsed, Request};
 
 pub const DECLARATION: Declaration = Declaration {
-    harness_version: "0.174.0",
+    harness_version: Harness::Codex.verified_telemetry_version(),
     fields: &[
         "input",
         "cache_read",

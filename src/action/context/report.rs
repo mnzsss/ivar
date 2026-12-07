@@ -5,14 +5,17 @@ use std::io;
 
 use serde::{Serialize, Serializer};
 
+use crate::action::session::env::SessionEnv;
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::context::TokenRange;
 use crate::domain::context::usage::Harness;
+use crate::domain::provider::Provider;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
 use crate::providers;
 use crate::store::memory::db::MemoryDb;
 use crate::store::memory::telemetry::{self, Totals};
 
+use super::capabilities::{self, ContextCapabilities};
 use super::usage::{Imported, Roots, import};
 
 /// The schema name of `--json`.
@@ -63,6 +66,7 @@ pub struct ContextReport {
 #[derive(Debug, Clone, Serialize)]
 pub struct Session {
     pub harness: String,
+    pub capabilities: ContextCapabilities,
     pub session: String,
     pub native_session: String,
     pub harness_version: Option<String>,
@@ -142,20 +146,22 @@ fn request_rows(
 }
 
 /// The harness sessions a reference names, from what capture recorded.
-fn captured(conn: &rusqlite::Connection, reference: Option<&str>) -> Vec<(String, String)> {
-    let query = "SELECT session_id, native_session_id FROM observations
+fn captured(conn: &rusqlite::Connection, reference: Option<&str>) -> Vec<(String, String, String)> {
+    let query = "SELECT session_id, native_session_id, provider FROM observations
                  WHERE native_session_id <> ''
                    AND (?1 IS NULL OR session_id = ?1 OR native_session_id = ?1)
                  ORDER BY id DESC LIMIT 1";
-    let all = "SELECT DISTINCT session_id, native_session_id FROM observations
+    let all = "SELECT DISTINCT session_id, native_session_id, provider FROM observations
                WHERE native_session_id <> '' AND (session_id = ?1 OR native_session_id = ?1)";
     let sql = if reference.is_some() { all } else { query };
     let Ok(mut stmt) = conn.prepare(sql) else {
         return Vec::new();
     };
-    stmt.query_map([reference], |row| Ok((row.get(0)?, row.get(1)?)))
-        .map(|rows| rows.flatten().collect())
-        .unwrap_or_default()
+    stmt.query_map([reference], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })
+    .map(|rows| rows.flatten().collect())
+    .unwrap_or_default()
 }
 
 /// Import what is new in the session's logs, then report it.
@@ -165,26 +171,50 @@ pub fn run(ctx: &Ctx, input: &ReportInput) -> Outcome<ContextReport> {
 
 pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome<ContextReport> {
     let layout = discover_hall(ctx)?;
+    let reference = input.session.as_deref();
+    let provider = match reference {
+        Some(id) => SessionEnv::from_ambient(&layout, id).map(|env| env.provider),
+        None => capabilities::current_provider(ctx),
+    };
+    if let Some(provider) = provider {
+        capabilities::require_support(provider)?;
+    }
     let enabled = read_manifest(&layout)?.context_telemetry();
     let failed =
         |e: &dyn std::fmt::Display| Failure::failed("context.telemetry_failed", e.to_string());
     let mut db = MemoryDb::open(layout.memory_db().as_std_path()).map_err(|e| failed(&e))?;
-    let reference = input.session.as_deref();
     let mut missing = false;
+    let mut targets = captured(db.conn(), reference);
+    let unsupported = targets
+        .iter()
+        .filter_map(|(_, _, provider)| provider.parse().ok())
+        .find(|provider| !capabilities::supports_context(*provider));
+    if let (Some(_), Some(provider)) = (reference, unsupported) {
+        capabilities::require_support(provider)?;
+    }
     if enabled {
-        let mut targets = captured(db.conn(), reference);
         if targets.is_empty()
             && let Some(id) = reference
         {
-            targets.push((String::new(), id.to_owned()));
+            targets.push((String::new(), id.to_owned(), String::new()));
         }
-        for (session, native) in targets {
-            let done = import(db.conn_mut(), roots, &session, &native).map_err(|e| failed(&e))?;
+        for (session, native, provider) in &targets {
+            if provider
+                .parse()
+                .ok()
+                .is_some_and(|p| !capabilities::supports_context(p))
+            {
+                continue;
+            }
+            let done = import(db.conn_mut(), roots, session, native).map_err(|e| failed(&e))?;
             missing |= done == Imported::Missing;
         }
     }
     let found = telemetry::totals(db.conn(), reference).map_err(|e| failed(&e))?;
     if found.is_empty() {
+        if let Some(provider) = unsupported {
+            capabilities::require_support(provider)?;
+        }
         let why = if !enabled {
             "the hall disabled `context.telemetry`"
         } else if missing {
@@ -199,7 +229,22 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
     }
     let sessions = found
         .into_iter()
-        .map(|t| session(db.conn(), t, missing))
+        .map(|t| {
+            let hosted = db.conn().query_row(
+                "SELECT EXISTS (
+                     SELECT 1 FROM observations
+                     WHERE session_id = ?1 AND native_session_id = ?2
+                       AND native_session_id <> '' AND provider = ?3
+                 )",
+                [
+                    t.session_id.as_str(),
+                    t.native_session_id.as_str(),
+                    Provider::T3.id(),
+                ],
+                |row| row.get(0),
+            )?;
+            session(db.conn(), t, missing, hosted)
+        })
         .collect::<rusqlite::Result<_>>()
         .map_err(|e| failed(&e))?;
     Ok(Report::new(ContextReport {
@@ -209,7 +254,12 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
     }))
 }
 
-fn session(conn: &rusqlite::Connection, t: Totals, missing: bool) -> rusqlite::Result<Session> {
+fn session(
+    conn: &rusqlite::Connection,
+    t: Totals,
+    missing: bool,
+    hosted: bool,
+) -> rusqlite::Result<Session> {
     let loaded = telemetry::loaded(conn, &t.harness, &t.native_session_id)?;
     let requests = telemetry::requests(conn, &t.harness, &t.native_session_id)?;
     let harness = if t.harness == Harness::Codex.as_str() {
@@ -218,7 +268,16 @@ fn session(conn: &rusqlite::Connection, t: Totals, missing: bool) -> rusqlite::R
         Harness::ClaudeCode
     };
     let declared = providers::usage::declaration(harness);
+    let provider = if hosted || t.host.as_deref() == Some("T3 Code") {
+        Provider::T3
+    } else {
+        match harness {
+            Harness::ClaudeCode => Provider::ClaudeCode,
+            Harness::Codex => Provider::Codex,
+        }
+    };
     Ok(Session {
+        capabilities: ContextCapabilities::new(provider, Some(harness)),
         harness: t.harness,
         session: t.session_id,
         native_session: t.native_session_id,
@@ -268,8 +327,14 @@ impl WriteHuman for ContextReport {
                 "  {} requests: {} input observed ({} cached), {} output, {} tool calls",
                 s.requests, s.observed_input, s.cached, s.output, s.tool_calls
             )?;
+            s.capabilities.write_human(w)?;
             let first = s.per_request.iter().find(|r| r.agent.is_empty());
             if let Some(r) = first {
+                writeln!(
+                    w,
+                    "  First request model: {}",
+                    r.model.as_deref().unwrap_or("unknown")
+                )?;
                 match r.attributed {
                     Some(a) => writeln!(
                         w,

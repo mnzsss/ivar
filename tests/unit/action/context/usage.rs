@@ -7,6 +7,10 @@ use super::*;
 use crate::action::Ctx;
 use crate::action::context::forget::{self, ForgetInput};
 use crate::action::context::report::{self, ContextReport, ReportInput};
+use crate::domain::name::SessionId;
+use crate::domain::provider::Provider;
+use crate::domain::session::{SessionState, rfc3339_now};
+use crate::store::layout::Layout;
 use crate::store::memory::db::MemoryDb;
 use crate::test_support::{hall_root, seeded_hall};
 
@@ -72,7 +76,14 @@ fn each_session_is_attributed_only_to_its_own_inventory() {
     let (_g, root) = seeded_hall();
     let (_l, logs) = hall_root();
     write(&root.join("HALL.md"), "Hall rules for everyone.\n");
-    assert!(crate::action::context::snapshot::on_session_start(&root, "ivar-a").is_none());
+    assert!(
+        crate::action::context::snapshot::on_session_start(
+            &root,
+            "ivar-a",
+            crate::domain::provider::Provider::ClaudeCode
+        )
+        .is_none()
+    );
     claude_log(&logs, "native-a", 5000);
     claude_log(&logs, "native-b", 5000);
     let mut db = MemoryDb::open(root.join(".ivar/memory.db").as_std_path()).unwrap();
@@ -90,8 +101,9 @@ fn each_session_is_attributed_only_to_its_own_inventory() {
 fn a_codex_rollout_hosted_by_t3_imports_with_its_host() {
     let (_g, root) = seeded_hall();
     let (_l, logs) = hall_root();
+    let rollout = logs.join("codex/2026/12/07/rollout-2026-12-07T10-00-00-abc.jsonl");
     write(
-        &logs.join("codex/2026/12/07/rollout-2026-12-07T10-00-00-abc.jsonl"),
+        &rollout,
         concat!(
             r#"{"type":"session_meta","payload":{"cli_version":"0.174.0","originator":"T3 Code"}}"#,
             "\n",
@@ -101,9 +113,50 @@ fn a_codex_rollout_hosted_by_t3_imports_with_its_host() {
     );
 
     let s = report(&root, &logs, "abc").sessions.remove(0);
+    std::fs::remove_file(rollout).unwrap();
+
+    // The explicit target still resolves when invoked from an unsupported session.
+    for provider in [Provider::OpenCode, Provider::Omp] {
+        let id = SessionId::new(uuid::Uuid::new_v4().to_string()).unwrap();
+        let view = Layout::at(root.clone()).discovery_session(&id);
+        std::fs::create_dir_all(&view).unwrap();
+        SessionState::new(provider, rfc3339_now())
+            .write(&view)
+            .unwrap();
+
+        let target = report(&view, &logs, "abc").sessions.remove(0);
+        assert_eq!(target.harness, "codex");
+        assert_eq!(target.observed_input, 70);
+
+        let refused = report::run_with(
+            &Ctx::new(root.clone()),
+            &ReportInput {
+                session: Some(id.to_string()),
+            },
+            &roots(&logs),
+        )
+        .unwrap_err();
+        assert_eq!(refused.code, "context.unsupported");
+        assert!(refused.what.contains(provider.id()));
+    }
 
     assert_eq!(s.harness, "codex");
     assert_eq!(s.host.as_deref(), Some("T3 Code"));
+    let capabilities = serde_json::to_value(&s.capabilities).unwrap();
+    assert_eq!(capabilities["provider"], "t3");
+    assert_eq!(capabilities["harness"], "codex");
+    assert_eq!(
+        capabilities["features"]["verified_telemetry_version"],
+        "0.174.0"
+    );
+    assert_eq!(
+        capabilities["features"]["telemetry_import"]["state"],
+        "verified"
+    );
+    assert_eq!(
+        capabilities["features"]["gateway_importer"]["state"],
+        "partial"
+    );
     assert_eq!(s.observed_input, 70);
     assert_eq!((s.cost_usd, s.cost_source.as_str()), (None, "unknown"));
 }

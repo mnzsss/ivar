@@ -4,6 +4,20 @@
 with. It reads files and starts nothing; only `--save` writes. Its command
 reference is [`ivar context`](../reference/commands/context.md).
 
+## Provider support
+
+`ivar context inspect`, `ivar doctor` and `ivar context report` show context
+capabilities as `verified`, `partial`, `unknown` or `unsupported`. Telemetry
+lists the harness version against which the importer was verified. The model
+used for the estimate or reported by the harness is separate from the harness
+and the opt-in OmniRouter gateway.
+
+OpenCode and OMP sessions return `context.unsupported` for inventory and session
+telemetry. Start a Claude Code or Codex session to use those commands. T3 can
+host either harness. The inventory and doctor list both T3 backends, and the
+session report shows the harness that produced the log. MCP filter and native
+agent declarations describe the harness support planned for M2.
+
 ## What it counts
 
 Every source is a file, or a region of one, in a class:

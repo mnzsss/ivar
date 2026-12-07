@@ -9,6 +9,7 @@ use std::io;
 
 use serde::Serialize;
 
+use crate::action::context::capabilities::{self, ContextCapabilities};
 use crate::domain::feature::{Feature, RunReceipt, RunStatus, WorktreeState};
 use crate::domain::finding::{Finding, Summary};
 use crate::domain::mcp::{AuthRequirement, CredentialState};
@@ -75,6 +76,7 @@ pub struct DoctorOutcome {
     pub root: Utf8PathBuf,
     /// Every finding. Empty means a healthy hall.
     pub findings: Vec<Finding>,
+    pub context_capabilities: Vec<ContextCapabilities>,
     /// How many findings of each severity.
     pub summary: Summary,
     /// PID of the live graph watch leader, if one is running.
@@ -99,6 +101,7 @@ impl DoctorOutcome {
             root,
             summary: Summary::of(&findings),
             findings,
+            context_capabilities: Vec::new(),
             graph_watch_leader,
             removed,
         }
@@ -114,6 +117,9 @@ impl DoctorOutcome {
 
 impl WriteHuman for DoctorOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
+        for capability in &self.context_capabilities {
+            capability.write_human(w)?;
+        }
         if !self.removed.is_empty() {
             writeln!(w, "Removed orphan worktrees:")?;
             for path in &self.removed {
@@ -237,10 +243,19 @@ pub fn doctor_with(
     check_legacy_working_docs(&layout, &mut findings)?;
 
     let graph_watch_leader = crate::action::graph::watch::lease::leader_pid(&layout);
-    Ok(Report::new(DoctorOutcome::new(
+    let mut outcome = DoctorOutcome::new(
         layout.root().to_path_buf(),
         findings,
         graph_watch_leader,
         orphans.removed,
-    )))
+    );
+    let active = capabilities::current_provider(ctx);
+    outcome.context_capabilities = Provider::SELECTABLE
+        .into_iter()
+        .filter(|provider| {
+            Some(*provider) == active || manifest.providers().available().contains(provider)
+        })
+        .flat_map(capabilities::for_provider)
+        .collect();
+    Ok(Report::new(outcome))
 }
