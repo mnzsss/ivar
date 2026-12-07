@@ -24,12 +24,13 @@ mod resolver;
 mod status;
 mod sync;
 
+pub use crate::domain::finding::Finding;
 pub use cleanup::CleanupOutcome;
 pub use cleanup::cleanup;
 pub(crate) use doctor::feature_worktrees;
 pub use doctor::{
-    BranchPullRequest, Diagnosis, DoctorInput, DoctorOutcome, GhLookup, PullRequestLookup,
-    PullRequestState, diagnose_mcp_auth, doctor, doctor_with,
+    BranchPullRequest, DoctorInput, DoctorOutcome, GhLookup, PullRequestLookup, PullRequestState,
+    diagnose_mcp_auth, doctor, doctor_with,
 };
 pub use init::InitInput;
 pub use init::InitOutcome;

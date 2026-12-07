@@ -51,6 +51,30 @@ not a terminal, and for the verbs other programs read (`guard`, `session env`,
 `session relay`, `graph mcp`, `git-credential`). `ivar upgrade` itself never
 prints the notice.
 
+## `ivar doctor` exits 1 on an error
+
+`ivar doctor` used to exit 0 whatever it found. It now gives every finding a severity and exits:
+
+* 1 when it finds an `error`;
+* 0 when it finds only `warning` or `info` findings;
+* 1 on a `warning` too, with the new `--strict` flag.
+
+A script or hook that ran `ivar doctor` and relied on exit 0 now stops on a hall with an error
+finding. Add `|| true` to keep the old behaviour, or read `--json`. The severity of each code is
+in [doctor findings](../reference/doctor-findings.md).
+
+`ivar doctor --json` changes shape (schema `ivar.doctor/1`):
+
+* each finding has `message` where it had `what`, `fix.action` where it had `fix`, and new
+  `severity`, `subject`, `evidence` and `suppressible` fields;
+* a `summary` counts findings by severity.
+
+`ivar skill doctor --json` problems and the `ivar memory lint` issues (also the `memory_lint` MCP
+tool) use the same finding shape. In `ivar skill doctor`, `message` replaces `what` and `fix`
+replaces `fix_action`. The stable `skill.sync` action id and the safe/unsafe flag are gone: a
+finding carries only the text and command of its fix, so a consumer can no longer tell which fixes
+are safe to run automatically. In `ivar memory lint`, `subject` replaces `path`.
+
 ## The promise
 
 > There will never be a hall you cannot open.

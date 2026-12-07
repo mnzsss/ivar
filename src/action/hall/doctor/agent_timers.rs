@@ -10,7 +10,7 @@ use crate::action::agent::{hall_hash, status};
 use crate::domain::agent::spec::AgentSpec;
 use crate::store::layout::Layout;
 
-use super::Diagnosis;
+use crate::domain::finding::Finding;
 
 pub(super) fn catchup_stamp_diagnoses(
     layout: &Layout,
@@ -18,7 +18,7 @@ pub(super) fn catchup_stamp_diagnoses(
     unit_dir: &Utf8Path,
     data_dir: &Utf8Path,
     ivar_bin: &Utf8Path,
-) -> Vec<Diagnosis> {
+) -> Vec<Finding> {
     let hash = hall_hash(layout);
     specs
         .iter()
@@ -30,15 +30,18 @@ pub(super) fn catchup_stamp_diagnoses(
                 .is_ok_and(|sync| sync == status::UnitSync::InSync)
         })
         .filter(|spec| status::catchup_stamp_missing(spec, &hash, data_dir))
-        .map(|spec| Diagnosis {
-            code: "agent.catchup_stamp_missing",
-            what: format!(
-                "agent `{}` has `catchup: true` but its timer has no systemd stamp, \
+        .map(|spec| {
+            Finding::new(
+                "agent.catchup_stamp_missing",
+                spec.name.clone(),
+                format!(
+                    "agent `{}` has `catchup: true` but its timer has no systemd stamp, \
                  so a run missed while the machine was off is never caught up",
-                spec.name
-            ),
-            fix: "Run `ivar agent sync`; it writes the stamp at the schedule's last occurrence."
-                .to_owned(),
+                    spec.name
+                ),
+                "Run `ivar agent sync`; it writes the stamp at the schedule's last occurrence."
+                    .to_owned(),
+            )
         })
         .collect()
 }

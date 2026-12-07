@@ -1,0 +1,230 @@
+//! The one finding type the diagnostic commands share.
+//!
+//! `ivar doctor`, `ivar skill doctor`, `ivar memory lint` and `ivar plan lint`
+//! each used to carry their own problem shape. They now report [`Finding`]s,
+//! so a consumer reads one schema and a later check adds a code, not a type.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+/// How much a finding matters. Only the exit code depends on it: the JSON
+/// keeps every finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    /// Something is broken. `ivar doctor` exits 1.
+    Error,
+    /// Advisory: nothing is broken yet. Exits 1 only under `--strict`.
+    Warning,
+    /// For information. Never changes the exit code.
+    Info,
+}
+
+impl Severity {
+    /// The word printed before a finding and stored in JSON.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warning => "warning",
+            Self::Info => "info",
+        }
+    }
+}
+
+/// How the numbers in an [`Evidence`] were obtained.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EvidenceMethod {
+    /// Counted or read, not derived.
+    Exact,
+    /// Derived; the true value may differ.
+    Estimate,
+    /// Not measurable here. The numbers say nothing.
+    Unknown,
+}
+
+/// What a finding rests on: numbers and ids only, never file content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Evidence {
+    /// Whether the numbers are exact, estimated or unknown.
+    pub method: EvidenceMethod,
+    /// Named counts, e.g. `bytes`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub numbers: BTreeMap<String, u64>,
+    /// Ids of the things measured.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<String>,
+}
+
+/// What to do about a finding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Fix {
+    /// The action to take.
+    pub action: String,
+    /// The command that carries it out or verifies it, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
+/// One problem a diagnostic found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Finding {
+    /// A stable code for the problem, e.g. `repo.bare_missing`.
+    pub code: &'static str,
+    /// How much it matters.
+    pub severity: Severity,
+    /// What it is about: a source id, a path or a name.
+    pub subject: String,
+    /// The human text of the finding.
+    ///
+    /// An existing finding keeps its text exactly, even when it does not read
+    /// as problem and impact; nobody rewrites one. A finding added later (the
+    /// `context.*` codes) states the problem and its impact in one sentence.
+    pub message: String,
+    /// Numbers and ids behind the finding. `None` for every check that
+    /// predates evidence.
+    pub evidence: Option<Evidence>,
+    /// The action to take. Left out of the JSON when there is none.
+    #[serde(skip_serializing_if = "Fix::is_empty")]
+    pub fix: Fix,
+    /// Whether the user may silence it.
+    pub suppressible: bool,
+}
+
+impl Fix {
+    /// Whether there is neither an action nor a command.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.action.is_empty() && self.command.is_none()
+    }
+}
+
+impl Finding {
+    /// A finding with the severity the table gives `code`, no evidence, and
+    /// not suppressible.
+    #[must_use]
+    pub fn new(
+        code: &'static str,
+        subject: impl Into<String>,
+        message: impl Into<String>,
+        fix: impl Into<String>,
+    ) -> Self {
+        Self::with_severity(severity_of(code), code, subject, message, fix)
+    }
+
+    /// A finding with an explicit severity, for checks that keep their own.
+    #[must_use]
+    pub fn with_severity(
+        severity: Severity,
+        code: &'static str,
+        subject: impl Into<String>,
+        message: impl Into<String>,
+        fix: impl Into<String>,
+    ) -> Self {
+        Self {
+            code,
+            severity,
+            subject: subject.into(),
+            message: message.into(),
+            evidence: None,
+            fix: Fix {
+                action: fix.into(),
+                command: None,
+            },
+            suppressible: false,
+        }
+    }
+
+    /// The same finding with the command that carries out or verifies its fix.
+    #[must_use]
+    pub fn with_command(mut self, command: impl Into<String>) -> Self {
+        self.fix.command = Some(command.into());
+        self
+    }
+}
+
+/// How many findings of each severity.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Summary {
+    pub error: usize,
+    pub warning: usize,
+    pub info: usize,
+}
+
+impl Summary {
+    /// Count `findings` by severity.
+    #[must_use]
+    pub fn of(findings: &[Finding]) -> Self {
+        let mut summary = Self::default();
+        for finding in findings {
+            match finding.severity {
+                Severity::Error => summary.error += 1,
+                Severity::Warning => summary.warning += 1,
+                Severity::Info => summary.info += 1,
+            }
+        }
+        summary
+    }
+
+    /// The exit code: 1 for any error, or for any warning when `strict`.
+    #[must_use]
+    pub const fn exit_code(self, strict: bool) -> u8 {
+        if self.error > 0 || (strict && self.warning > 0) {
+            1
+        } else {
+            0
+        }
+    }
+}
+
+/// Codes that are not errors. Every other code `ivar doctor` emits is an
+/// error, so a new code fails closed until it is listed here.
+const NON_ERROR_CODES: &[(&str, Severity)] = &[
+    // Legacy layouts and names.
+    ("hall.working_docs_legacy_location", Severity::Warning),
+    ("memory.legacy_docs", Severity::Warning),
+    ("memory.legacy_hall_index", Severity::Warning),
+    ("mcp.legacy_name", Severity::Warning),
+    ("provider.legacy_command_modified", Severity::Warning),
+    // Stale: a sync or a later run fixes it.
+    ("provider.skill_stale", Severity::Warning),
+    ("provider.command_stale", Severity::Warning),
+    ("mcp.provider_config_stale", Severity::Warning),
+    ("instructions.managed_block_stale", Severity::Warning),
+    ("integrate.staging_stale", Severity::Warning),
+    ("graph.repo_stale", Severity::Warning),
+    ("graph.watch_catchup_pending", Severity::Warning),
+    // User edits ivar will not overwrite.
+    ("provider.skill_modified", Severity::Warning),
+    ("provider.command_modified", Severity::Warning),
+    // Pending work.
+    ("hall.sync_unpushed", Severity::Warning),
+    ("hall.sync_in_progress", Severity::Warning),
+    ("memory.page_uncommitted", Severity::Warning),
+    ("memory.retention_overdue", Severity::Warning),
+    ("memory.db_not_checked", Severity::Info),
+    // Kept from before the table: Codex trust that could not be checked.
+    ("codex.trust_unverified", Severity::Warning),
+];
+
+/// The severity of `code`: [`NON_ERROR_CODES`] says, and anything else is an
+/// error.
+#[must_use]
+pub fn severity_of(code: &str) -> Severity {
+    NON_ERROR_CODES
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map_or(Severity::Error, |(_, severity)| *severity)
+}
+
+/// Every code with a non-error severity, for the table test.
+#[must_use]
+pub const fn non_error_codes() -> &'static [(&'static str, Severity)] {
+    NON_ERROR_CODES
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/domain/finding.rs"]
+mod tests;

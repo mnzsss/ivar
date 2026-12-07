@@ -1,6 +1,6 @@
-//! The hall's scripts folders. Read-only, and only ever a warning: a script
-//! with a missing or malformed header, or an unsupported extension, is named
-//! here, never made an error. `ivar` does not touch the file.
+//! The hall's scripts folders. Read-only: a script with a missing or malformed
+//! header, or an unsupported extension, is named here as an `error` finding,
+//! so `ivar doctor` exits 1. `ivar` does not touch the file.
 //!
 //! Every readable script is also searched for secrets, the same patterns
 //! `ivar script approve` refuses, and for lines that name a secret file
@@ -14,9 +14,9 @@ use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::script::{ScriptFile, scan};
 
-use super::Diagnosis;
+use crate::domain::finding::Finding;
 
-pub(super) fn script_diagnoses(layout: &Layout) -> Vec<Diagnosis> {
+pub(super) fn script_diagnoses(layout: &Layout) -> Vec<Finding> {
     // An unlistable folder is not a script problem; the other checks report
     // a hall they cannot read.
     let Ok(files) = scan(layout) else {
@@ -25,14 +25,15 @@ pub(super) fn script_diagnoses(layout: &Layout) -> Vec<Diagnosis> {
     let mut diagnoses = Vec::new();
     for file in &files {
         if let Err(problem) = &file.parsed {
-            diagnoses.push(Diagnosis {
-                code: problem.code(),
-                what: format!(
+            diagnoses.push(Finding::new(
+                problem.code(),
+                crate::action::script::hall_relative(layout, file),
+                format!(
                     "`{}`: {problem}",
                     crate::action::script::hall_relative(layout, file)
                 ),
-                fix: fix(problem).to_owned(),
-            });
+                fix(problem).to_owned(),
+            ));
         }
         diagnoses.extend(content_diagnoses(layout, file));
     }
@@ -42,7 +43,7 @@ pub(super) fn script_diagnoses(layout: &Layout) -> Vec<Diagnosis> {
 /// Warnings about what a script's text contains. A file that is not a script
 /// by name (`notes.txt`) is never opened, and one that cannot be read as text
 /// is already named by its [`ScriptProblem::Unreadable`].
-fn content_diagnoses(layout: &Layout, file: &ScriptFile) -> Vec<Diagnosis> {
+fn content_diagnoses(layout: &Layout, file: &ScriptFile) -> Vec<Finding> {
     if classify(&file.file_name).is_err() {
         return Vec::new();
     }
@@ -57,13 +58,14 @@ fn content_diagnoses(layout: &Layout, file: &ScriptFile) -> Vec<Diagnosis> {
             .iter()
             .map(|found| format!("line {} ({})", found.line, found.pattern))
             .collect();
-        diagnoses.push(Diagnosis {
-            code: "script.secret_found",
-            what: format!("`{path}` matches a secret pattern at {}", at.join(", ")),
-            fix: "Remove the secret from the script and read it from an environment variable \
+        diagnoses.push(Finding::new(
+            "script.secret_found",
+            path.clone(),
+            format!("`{path}` matches a secret pattern at {}", at.join(", ")),
+            "Remove the secret from the script and read it from an environment variable \
                   named in `# env:`. `ivar script approve` refuses this content."
                 .to_owned(),
-        });
+        ));
     }
     let references = secret_file_references(&source);
     if !references.is_empty() {
@@ -71,13 +73,14 @@ fn content_diagnoses(layout: &Layout, file: &ScriptFile) -> Vec<Diagnosis> {
             .iter()
             .map(|found| format!("line {} (`{}`)", found.line, found.file))
             .collect();
-        diagnoses.push(Diagnosis {
-            code: "script.secret_file",
-            what: format!("`{path}` references a secret file at {}", at.join(", ")),
-            fix: "Pass the values in through environment variables named in `# env:` instead \
+        diagnoses.push(Finding::new(
+            "script.secret_file",
+            path.clone(),
+            format!("`{path}` references a secret file at {}", at.join(", ")),
+            "Pass the values in through environment variables named in `# env:` instead \
                   of reading a secrets file."
                 .to_owned(),
-        });
+        ));
     }
     diagnoses
 }

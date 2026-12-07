@@ -5,7 +5,7 @@ use crate::action::Ctx;
 use crate::action::sync::SyncInput;
 use crate::test_support::seeded_hall;
 
-fn codes(findings: &[Diagnosis]) -> Vec<&'static str> {
+fn codes(findings: &[Finding]) -> Vec<&'static str> {
     findings.iter().map(|d| d.code).collect()
 }
 
@@ -42,7 +42,11 @@ fn an_old_undrained_spool_is_an_orphan_with_the_drain_fix() {
         .iter()
         .find(|d| d.code == "memory.spool_orphan")
         .unwrap();
-    assert!(orphan.fix.contains("ivar memory status"), "{}", orphan.fix);
+    assert!(
+        orphan.fix.action.contains("ivar memory status"),
+        "{}",
+        orphan.fix.action
+    );
 }
 
 #[test]
@@ -94,8 +98,12 @@ fn drops_already_acknowledged_by_a_drain_are_still_reported_for_seven_days() {
         .iter()
         .find(|d| d.code == "memory.spool_dropped")
         .unwrap();
-    assert!(dropped.what.contains("5 events"), "{}", dropped.what);
-    assert!(dropped.fix.contains("ivar graph mcp"), "{}", dropped.fix);
+    assert!(dropped.message.contains("5 events"), "{}", dropped.message);
+    assert!(
+        dropped.fix.action.contains("ivar graph mcp"),
+        "{}",
+        dropped.fix.action
+    );
 }
 
 #[test]
@@ -142,7 +150,7 @@ fn a_failed_sweep_is_reported_with_its_error() {
     assert!(
         findings
             .iter()
-            .any(|d| d.code == "memory.sweep_failed" && d.what.contains("database is locked"))
+            .any(|d| d.code == "memory.sweep_failed" && d.message.contains("database is locked"))
     );
 }
 
@@ -201,6 +209,6 @@ fn a_failed_consolidation_is_reported_with_its_error() {
     assert!(
         findings
             .iter()
-            .any(|d| d.code == "memory.consolidate_failed" && d.what.contains("disk full"))
+            .any(|d| d.code == "memory.consolidate_failed" && d.message.contains("disk full"))
     );
 }

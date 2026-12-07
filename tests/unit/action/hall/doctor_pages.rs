@@ -57,8 +57,13 @@ fn legacy_doc_folders_are_moved_with_the_hall_s_own_tooling(
     put(&root, "docs/updates/001-x.md", "# X\n");
     let report = doctor(&Ctx::new(root.clone())).unwrap().value;
     let found = finding(&report, "memory.legacy_docs");
-    assert_eq!(found.fix, expected);
-    assert_eq!(found.fix.contains("git"), hall_is_git, "{}", found.fix);
+    assert_eq!(found.fix.action, expected);
+    assert_eq!(
+        found.fix.action.contains("git"),
+        hall_is_git,
+        "{}",
+        found.fix.action
+    );
 }
 
 #[rstest]
@@ -82,8 +87,13 @@ fn an_existing_destination_folder_gets_a_merging_move_not_a_nesting_one(
     put(&root, "docs/memory/update/002-y.md", "# Y\n");
     let report = doctor(&Ctx::new(root.clone())).unwrap().value;
     let found = finding(&report, "memory.legacy_docs");
-    assert_eq!(found.fix, expected);
-    assert_eq!(found.fix.contains("git"), hall_is_git, "{}", found.fix);
+    assert_eq!(found.fix.action, expected);
+    assert_eq!(
+        found.fix.action.contains("git"),
+        hall_is_git,
+        "{}",
+        found.fix.action
+    );
 }
 
 fn has_legacy_finding(root: &Utf8Path) -> bool {
@@ -153,7 +163,7 @@ fn running_the_fix_moves_the_pages_and_clears_the_finding(
         git_add_all(&root);
     }
     let report = doctor(&Ctx::new(root.clone())).unwrap().value;
-    run_fix(&root, &finding(&report, "memory.legacy_docs").fix);
+    run_fix(&root, &finding(&report, "memory.legacy_docs").fix.action);
     assert!(root.join("docs/memory/update/001-x.md").is_file());
     assert!(!has_legacy_finding(&root));
 }
@@ -165,7 +175,7 @@ fn the_plain_fix_never_overwrites_a_page_already_at_the_destination() {
     put(&root, "docs/updates/003-z.md", "# Z\n");
     put(&root, "docs/memory/update/001-x.md", "# kept\n");
     let report = doctor(&Ctx::new(root.clone())).unwrap().value;
-    run_fix(&root, &finding(&report, "memory.legacy_docs").fix);
+    run_fix(&root, &finding(&report, "memory.legacy_docs").fix.action);
     let kept = std::fs::read_to_string(root.join("docs/memory/update/001-x.md")).unwrap();
     assert_eq!(kept, "# kept\n");
     assert!(root.join("docs/memory/update/003-z.md").is_file());
@@ -225,7 +235,11 @@ fn a_failed_reindex_is_reported_with_the_fix() {
     );
     let report = doctor(&Ctx::new(root)).unwrap().value;
     let found = finding(&report, "memory.index_failed");
-    assert!(found.fix.contains("ivar memory reindex"), "{}", found.fix);
+    assert!(
+        found.fix.action.contains("ivar memory reindex"),
+        "{}",
+        found.fix.action
+    );
 }
 
 #[test]
@@ -255,7 +269,7 @@ fn uncommitted_pages_are_one_finding_that_clears_after_a_commit() {
     assert_eq!(uncommitted.len(), 1);
     assert!(
         uncommitted[0]
-            .what
+            .message
             .matches("docs/memory/gotcha/page-")
             .count()
             <= 5
@@ -279,8 +293,12 @@ fn dead_hall_index_regions_are_flagged(#[case] region: &str) {
     .unwrap();
     let report = doctor(&Ctx::new(root.clone())).unwrap().value;
     let found = finding(&report, "memory.legacy_hall_index");
-    assert!(found.what.contains(region), "{}", found.what);
-    assert!(found.fix.contains("memory_query"), "{}", found.fix);
+    assert!(found.message.contains(region), "{}", found.message);
+    assert!(
+        found.fix.action.contains("memory_query"),
+        "{}",
+        found.fix.action
+    );
 }
 
 #[test]

@@ -225,7 +225,7 @@ fn a_consumer_without_the_producer_in_its_dependencies_is_flagged() {
     // Task 2 no longer waits for 1; task 3 waits only for 2, so it is lost too.
     let flagged: Vec<(&str, &str)> = findings
         .iter()
-        .map(|finding| (finding.file.as_str(), finding.code))
+        .map(|finding| (finding.subject.as_str(), finding.code))
         .collect();
     assert_eq!(
         flagged,
@@ -234,8 +234,12 @@ fn a_consumer_without_the_producer_in_its_dependencies_is_flagged() {
             ("03-later.md", MISSING_DEPENDENCY)
         ]
     );
-    assert!(findings[0].what.contains("task 2"), "{}", findings[0].what);
-    assert!(findings[0].what.contains("fn thing() -> u32"));
+    assert!(
+        findings[0].message.contains("task 2"),
+        "{}",
+        findings[0].message
+    );
+    assert!(findings[0].message.contains("fn thing() -> u32"));
 }
 
 #[test]

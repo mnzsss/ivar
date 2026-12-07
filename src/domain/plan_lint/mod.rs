@@ -14,6 +14,7 @@
 mod deps;
 mod packet;
 
+use crate::domain::finding::Severity;
 use crate::error::Failure;
 
 /// The size a file may reach before the commit hook refuses it. A file at or
@@ -56,29 +57,20 @@ pub struct PacketSource {
     pub text: String,
 }
 
-/// One problem a check found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Finding {
-    /// The packet file, or `plan.md` for a problem no packet owns.
-    pub file: String,
-    /// 1-based line, or `0` when the problem is about the file as a whole.
-    pub line: usize,
-    /// Stable identifier, one of the constants in this module.
-    pub code: &'static str,
-    /// One sentence naming the problem.
-    pub what: String,
-}
+/// One problem a check found: the shared [`Finding`], always an error, whose
+/// subject is the packet file, or `file:line` when it points at a line. A
+/// plan-lint finding carries no fix text; its message says what to change.
+pub use crate::domain::finding::Finding;
 
-impl Finding {
-    /// `file`, or `file:line` when the finding points at a line.
-    #[must_use]
-    pub fn subject(&self) -> String {
-        if self.line == 0 {
-            self.file.clone()
-        } else {
-            format!("{}:{}", self.file, self.line)
-        }
-    }
+/// A plan-lint [`Finding`] for `file`. `line` is 1-based, or `0` when the
+/// problem is about the file as a whole.
+fn finding(file: &str, line: usize, code: &'static str, what: String) -> Finding {
+    let subject = if line == 0 {
+        file.to_owned()
+    } else {
+        format!("{file}:{line}")
+    };
+    Finding::with_severity(Severity::Error, code, subject, what, "")
 }
 
 /// Every problem in `packets`, in packet order, then the dependency problems
