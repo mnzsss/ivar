@@ -86,10 +86,19 @@ pub struct Finding {
     /// Numbers and ids behind the finding. `None` for every check that
     /// predates evidence.
     pub evidence: Option<Evidence>,
-    /// The action to take.
+    /// The action to take. Left out of the JSON when there is none.
+    #[serde(skip_serializing_if = "Fix::is_empty")]
     pub fix: Fix,
     /// Whether the user may silence it.
     pub suppressible: bool,
+}
+
+impl Fix {
+    /// Whether there is neither an action nor a command.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.action.is_empty() && self.command.is_none()
+    }
 }
 
 impl Finding {
@@ -171,8 +180,7 @@ impl Summary {
 }
 
 /// Codes that are not errors. Every other code `ivar doctor` emits is an
-/// error, so a new code fails closed until it is listed here or in
-///.
+/// error, so a new code fails closed until it is listed here.
 const NON_ERROR_CODES: &[(&str, Severity)] = &[
     // Legacy layouts and names.
     ("hall.working_docs_legacy_location", Severity::Warning),

@@ -76,6 +76,7 @@ Problems in /home/me/hall:
 | `message` | the human text. Existing findings keep their text as it was |
 | `evidence` | numbers and ids only, never file content; `null` when the check has none |
 | `evidence.method` | `exact` (counted), `estimate` (derived) or `unknown` (not measurable) |
+| `fix` | the fix; left out when a finding has no action, as in `memory lint` and `plan lint` |
 | `fix.action` | the action to take |
 | `fix.command` | the command that carries it out or verifies it, when there is one |
 | `suppressible` | whether the finding can be silenced |

@@ -71,7 +71,9 @@ in [doctor findings](../reference/doctor-findings.md).
 
 `ivar skill doctor --json` problems and the `ivar memory lint` issues (also the `memory_lint` MCP
 tool) use the same finding shape. In `ivar skill doctor`, `message` replaces `what` and `fix`
-replaces `fix_action`; in `ivar memory lint`, `subject` replaces `path`.
+replaces `fix_action`. The stable `skill.sync` action id and the safe/unsafe flag are gone: a
+finding carries only the text and command of its fix, so a consumer can no longer tell which fixes
+are safe to run automatically. In `ivar memory lint`, `subject` replaces `path`.
 
 ## The promise
 
