@@ -1,0 +1,10 @@
+{
+  "version": 5,
+  "name": "context-fixture",
+  "integration": { "strategy": "squash", "via": "local" },
+  "providers": { "available": ["codex"], "default": "codex" },
+  "mcp": [
+    { "name": "fixture-tools", "type": "local", "command": "false" }
+  ],
+  "repos": []
+}

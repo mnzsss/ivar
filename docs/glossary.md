@@ -458,6 +458,19 @@ The one way a committed file's version moves. See
 
 **Trust** — whether a source's text may give instructions: `authoritative` or `data`. Derived from class and owner, never configured. Memory, injected and vendor or plugin content is `data`, and retrieved content can never become policy.
 
+**Static inventory** — the sources and measurements assembled by
+[`ivar context inspect`](guides/context-inspect.md) from local inputs.
+
+**Context snapshot** — inventory metadata saved in the hall's memory database.
+Use snapshots to compare source identifiers, content hashes and measurements
+across runs. See [Comparing context snapshots](guides/context-diff.md).
+
+**Context funnel** — the progression from configured sources to those
+available to the harness, loaded into context and observed in use.
+
+**Unattributed input** — the portion of observed input tokens that the
+matching snapshot does not explain. Static inspection reports it as unknown.
+
 ## Not in ivar
 
 Some terms belong to the hosted product this CLI came out of, and are named here

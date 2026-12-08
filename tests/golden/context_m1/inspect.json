@@ -1,0 +1,483 @@
+{
+  "by_class": [
+    {
+      "bytes": 2129,
+      "class": "instruction",
+      "on_demand": {
+        "bytes": 0,
+        "tokens": {
+          "encoder": "o200k_base",
+          "factors_version": 1,
+          "max": 0,
+          "method": "estimate",
+          "min": 0
+        }
+      },
+      "sources": 1,
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 671,
+        "method": "estimate",
+        "min": 516
+      }
+    },
+    {
+      "bytes": 1236,
+      "class": "injected",
+      "on_demand": {
+        "bytes": 0,
+        "tokens": {
+          "encoder": "o200k_base",
+          "factors_version": 1,
+          "max": 0,
+          "method": "estimate",
+          "min": 0
+        }
+      },
+      "sources": 1,
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 371,
+        "method": "estimate",
+        "min": 285
+      }
+    },
+    {
+      "bytes": 165,
+      "class": "memory",
+      "on_demand": {
+        "bytes": 0,
+        "tokens": {
+          "encoder": "o200k_base",
+          "factors_version": 1,
+          "max": 0,
+          "method": "estimate",
+          "min": 0
+        }
+      },
+      "sources": 1,
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 47,
+        "method": "estimate",
+        "min": 36
+      }
+    },
+    {
+      "bytes": 71,
+      "class": "policy",
+      "on_demand": {
+        "bytes": 0,
+        "tokens": {
+          "encoder": "o200k_base",
+          "factors_version": 1,
+          "max": 0,
+          "method": "estimate",
+          "min": 0
+        }
+      },
+      "sources": 1,
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 23,
+        "method": "estimate",
+        "min": 17
+      }
+    },
+    {
+      "bytes": 72,
+      "class": "external",
+      "on_demand": {
+        "bytes": 17,
+        "tokens": {
+          "encoder": "o200k_base",
+          "factors_version": 1,
+          "max": 6,
+          "method": "estimate",
+          "min": 4
+        }
+      },
+      "sources": 2,
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 21,
+        "method": "estimate",
+        "min": 15
+      }
+    },
+    {
+      "bytes": 48,
+      "class": "skill",
+      "on_demand": {
+        "bytes": 22,
+        "tokens": {
+          "encoder": "o200k_base",
+          "factors_version": 1,
+          "max": 6,
+          "method": "estimate",
+          "min": 4
+        }
+      },
+      "sources": 1,
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 16,
+        "method": "estimate",
+        "min": 12
+      }
+    },
+    {
+      "bytes": 0,
+      "class": "tool_schema",
+      "on_demand": {
+        "bytes": 0,
+        "tokens": {
+          "encoder": "o200k_base",
+          "factors_version": 1,
+          "max": 0,
+          "method": "estimate",
+          "min": 0
+        }
+      },
+      "sources": 1,
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 0,
+        "method": "estimate",
+        "min": 0
+      },
+      "unknown_sources": 1
+    }
+  ],
+  "capabilities": [
+    {
+      "features": {
+        "deferred_schemas": {
+          "detail": "Tool search and deferred schema loading are unverified",
+          "state": "unknown"
+        },
+        "gateway_importer": {
+          "detail": "opt-in, unattributed totals",
+          "state": "partial"
+        },
+        "instruction_limit_bytes": 32768,
+        "mcp_tool_filters": {
+          "detail": "enabled_tools / disabled_tools require a trusted project (planned for M2)",
+          "state": "verified"
+        },
+        "native_agents": {
+          "detail": ".codex/agents (planned for M2)",
+          "state": "verified"
+        },
+        "static_inventory": {
+          "detail": "Static inventory of visible context sources",
+          "state": "verified"
+        },
+        "telemetry_import": {
+          "detail": "Rollout token_count",
+          "state": "verified"
+        },
+        "verified_telemetry_version": "0.174.0"
+      },
+      "gateway": "OmniRouter",
+      "harness": "codex",
+      "provider": "codex"
+    }
+  ],
+  "exclusions": [],
+  "model": "claude",
+  "not_covered": [
+    {
+      "name": "harness system prompt",
+      "status": "unknown"
+    },
+    {
+      "name": "native tools",
+      "status": "unknown"
+    }
+  ],
+  "ok": true,
+  "partial": false,
+  "schema": "ivar.context.inspect/1",
+  "sources": [
+    {
+      "bytes": 2174,
+      "class": "instruction",
+      "counted": false,
+      "derived_from": "instruction:HALL.md#L1-48",
+      "id": "instruction:AGENTS.md",
+      "observability": "inferred",
+      "origin": "AGENTS.md",
+      "part": "whole",
+      "scope": "hall",
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 684,
+        "method": "estimate",
+        "min": 526
+      },
+      "version": "f65bc18f08f4"
+    },
+    {
+      "bytes": 2129,
+      "class": "instruction",
+      "counted": true,
+      "derived_from": null,
+      "id": "instruction:HALL.md#L1-48",
+      "observability": "inferred",
+      "origin": "HALL.md",
+      "part": "whole",
+      "scope": "hall",
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 671,
+        "method": "estimate",
+        "min": 516
+      },
+      "version": "604e4541246a"
+    },
+    {
+      "bytes": 1236,
+      "class": "injected",
+      "counted": true,
+      "derived_from": null,
+      "id": "injected:.codex/hooks.json",
+      "observability": "inferred",
+      "origin": ".codex/hooks.json",
+      "part": "whole",
+      "scope": "hall",
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 371,
+        "method": "estimate",
+        "min": 285
+      },
+      "version": "9d80f5a3594c"
+    },
+    {
+      "bytes": 165,
+      "class": "memory",
+      "counted": true,
+      "derived_from": null,
+      "id": "memory:memory brief",
+      "observability": "inferred",
+      "origin": "memory brief",
+      "part": "whole",
+      "scope": "hall",
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 47,
+        "method": "estimate",
+        "min": 36
+      },
+      "version": "be71a64810a0"
+    },
+    {
+      "bytes": 71,
+      "class": "policy",
+      "counted": true,
+      "derived_from": null,
+      "id": "policy:HALL.md#L48-52",
+      "observability": "inferred",
+      "origin": "HALL.md",
+      "part": "whole",
+      "scope": "hall",
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 23,
+        "method": "estimate",
+        "min": 17
+      },
+      "version": "e1f01224a57a"
+    },
+    {
+      "bytes": 48,
+      "class": "skill",
+      "counted": true,
+      "derived_from": null,
+      "id": "skill:.ivar/skills/ledger/SKILL.md",
+      "observability": "inferred",
+      "origin": ".ivar/skills/ledger/SKILL.md",
+      "part": "catalog",
+      "scope": "hall",
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 16,
+        "method": "estimate",
+        "min": 12
+      },
+      "version": "850534d29e96"
+    },
+    {
+      "bytes": 51,
+      "class": "external",
+      "counted": true,
+      "derived_from": null,
+      "id": "external:.agents/skills/personal/SKILL.md",
+      "observability": "unknown (outside the hall: delivery depends on the harness)",
+      "origin": ".agents/skills/personal/SKILL.md",
+      "part": "catalog",
+      "scope": "user",
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 15,
+        "method": "estimate",
+        "min": 11
+      },
+      "version": "9d901e92c4d7"
+    },
+    {
+      "bytes": 51,
+      "class": "external",
+      "counted": false,
+      "derived_from": "external:.agents/skills/personal/SKILL.md",
+      "id": "external:.codex/skills/personal/SKILL.md",
+      "observability": "unknown (outside the hall: delivery depends on the harness)",
+      "origin": ".codex/skills/personal/SKILL.md",
+      "part": "catalog",
+      "scope": "user",
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 15,
+        "method": "estimate",
+        "min": 11
+      },
+      "version": "9d901e92c4d7"
+    },
+    {
+      "bytes": 21,
+      "class": "external",
+      "counted": true,
+      "derived_from": null,
+      "id": "external:../AGENTS.md",
+      "observability": "unknown (outside the hall: delivery depends on the harness)",
+      "origin": "../AGENTS.md",
+      "part": "whole",
+      "scope": "user",
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 6,
+        "method": "estimate",
+        "min": 4
+      },
+      "version": "99e35c16deb0"
+    },
+    {
+      "bytes": 17,
+      "class": "external",
+      "counted": true,
+      "derived_from": null,
+      "id": "external:.agents/skills/personal/SKILL.md",
+      "observability": "unknown (outside the hall: delivery depends on the harness)",
+      "origin": ".agents/skills/personal/SKILL.md",
+      "part": "body",
+      "scope": "user",
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 6,
+        "method": "estimate",
+        "min": 4
+      },
+      "version": "9d901e92c4d7"
+    },
+    {
+      "bytes": 17,
+      "class": "external",
+      "counted": false,
+      "derived_from": "external:.agents/skills/personal/SKILL.md",
+      "id": "external:.codex/skills/personal/SKILL.md",
+      "observability": "unknown (outside the hall: delivery depends on the harness)",
+      "origin": ".codex/skills/personal/SKILL.md",
+      "part": "body",
+      "scope": "user",
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 6,
+        "method": "estimate",
+        "min": 4
+      },
+      "version": "9d901e92c4d7"
+    },
+    {
+      "bytes": 22,
+      "class": "skill",
+      "counted": true,
+      "derived_from": null,
+      "id": "skill:.ivar/skills/ledger/SKILL.md",
+      "observability": "inferred",
+      "origin": ".ivar/skills/ledger/SKILL.md",
+      "part": "body",
+      "scope": "hall",
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 6,
+        "method": "estimate",
+        "min": 4
+      },
+      "version": "850534d29e96"
+    },
+    {
+      "bytes": null,
+      "class": "tool_schema",
+      "counted": false,
+      "derived_from": null,
+      "id": "tool_schema:fixture-tools",
+      "mcp": {
+        "secret_keys": [],
+        "tools": null,
+        "transport": "local"
+      },
+      "observability": "unknown (static MCP inventory)",
+      "origin": "fixture-tools",
+      "part": "whole",
+      "scope": "hall",
+      "tokens": null,
+      "version": "e3b0c44298fc"
+    }
+  ],
+  "target": {
+    "kind": "hall",
+    "name": null
+  },
+  "totals": {
+    "bytes": 3721,
+    "on_demand": {
+      "bytes": 39,
+      "tokens": {
+        "encoder": "o200k_base",
+        "factors_version": 1,
+        "max": 12,
+        "method": "estimate",
+        "min": 8
+      }
+    },
+    "sources": 8,
+    "tokens": {
+      "encoder": "o200k_base",
+      "factors_version": 1,
+      "max": 1149,
+      "method": "estimate",
+      "min": 881
+    }
+  },
+  "unattributed": "unknown"
+}
