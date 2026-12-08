@@ -402,6 +402,12 @@ impl GraphDb {
     ///
     /// Returns [`GraphDbError`] if a lookup, drop, or the final delete fails.
     pub fn forget_repo(&self, repo: &str) -> Result<()> {
+        {
+            let tx = self.conn.unchecked_transaction()?;
+            self.invalidate_repo_commit(repo)?;
+            tx.commit()?;
+        }
+
         let layer_ids: Vec<i64> = {
             let mut stmt = self.conn.prepare("SELECT id FROM layers WHERE repo = ?1")?;
             let rows = stmt.query_map([repo], |r| r.get(0))?;

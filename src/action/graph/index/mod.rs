@@ -31,8 +31,7 @@ pub use types::{
 
 /// Indexes a single repository, returning statistics on what was added/updated.
 ///
-/// If `force_full` is false and the repository HEAD matches the indexed HEAD,
-/// indexing is skipped entirely.
+/// A clean worktree at the indexed HEAD is skipped unless `force_full` is set.
 ///
 /// # Errors
 ///
@@ -56,7 +55,7 @@ pub fn index_repo(
     // In-process through git2: `git rev-parse HEAD` as a subprocess costs
     // about 1 ms on every clean fast-path call (ADR-0001 §3).
     let head_commit = git.revision_commit(repo_utf8, "HEAD").ok();
-    let last_indexed = db.get_repo_last_commit(repo_id)?;
+    let mut last_indexed = db.get_repo_last_commit(repo_id)?;
 
     if !force_full
         && let Some(head) = &head_commit
@@ -66,30 +65,38 @@ pub fn index_repo(
         return Ok(up_to_date_outcome(repo_id, start_time));
     }
 
+    if !force_full
+        && last_indexed.is_some()
+        && incomplete_repo_counts(&git, db, repo_id, repo_utf8)?.is_some()
+    {
+        last_indexed = None;
+    }
+
     let (files_to_index, files_to_delete, listed_by_git_diff) = discover_changed_files(
         &git,
         db,
         repo_id,
-        repo_path,
         repo_utf8,
         force_full,
         &last_indexed,
         &head_commit,
     )?;
 
-    if !force_full && files_to_index.is_empty() && files_to_delete.is_empty() {
+    if !force_full
+        && last_indexed.is_some()
+        && last_indexed == head_commit
+        && files_to_index.is_empty()
+        && files_to_delete.is_empty()
+    {
         return Ok(up_to_date_outcome(repo_id, start_time));
     }
 
     let default_branch = git
         .head_branch(repo_utf8)
         .unwrap_or_else(|_| "main".to_owned());
-    db.insert_repo(
-        repo_id,
-        repo_utf8.as_str(),
-        &default_branch,
-        head_commit.as_deref(),
-    )?;
+    db.insert_repo(repo_id, repo_utf8.as_str(), &default_branch, None)?;
+    // Persist the invalidation before build_extract_jobs can delete any rows.
+    db.invalidate_repo_commit(repo_id)?;
 
     let (jobs, mut files_failed) = build_extract_jobs(
         db,
@@ -103,6 +110,9 @@ pub fn index_repo(
     let (num_files_indexed, num_symbols_indexed, num_edges_indexed, job_failures) =
         run_extraction_jobs(&jobs, repo_id, db, progress, &files_to_delete)?;
     files_failed.extend(job_failures);
+    if let Some(head) = &head_commit {
+        db.update_repo_commit(repo_id, head)?;
+    }
 
     let duration_ms = u64::try_from(start_time.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(IndexOutcome {
@@ -131,15 +141,36 @@ fn up_to_date_outcome(repo_id: &str, start_time: Instant) -> IndexOutcome {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "threads through the same params index_repo already gathered"
-)]
+/// Returns indexed and eligible tracked file counts when the base index holds
+/// fewer than half the eligible files. The margin allows for skipped binaries.
+pub(crate) fn incomplete_repo_counts(
+    git: &dyn Git,
+    db: &GraphDb,
+    repo_id: &str,
+    worktree: &Utf8Path,
+) -> Result<Option<(usize, usize)>, IndexError> {
+    let indexed = db.repo_file_count(repo_id)?;
+    let tracked = eligible_tracked_files(git, worktree)?.len();
+    Ok((indexed < tracked.div_ceil(2)).then_some((indexed, tracked)))
+}
+
+fn eligible_tracked_files(
+    git: &dyn Git,
+    worktree: &Utf8Path,
+) -> Result<Vec<Utf8PathBuf>, IndexError> {
+    let mut tracked = git.tracked_files(worktree)?;
+    tracked.retain(|path| {
+        let path = path.as_std_path();
+        !is_ignored_file_path(path) && !is_ignored_path(path)
+    });
+    tracked.dedup();
+    Ok(tracked)
+}
+
 fn discover_changed_files(
     git: &dyn crate::git::Git,
     db: &GraphDb,
     repo_id: &str,
-    _repo_path: &Path,
     repo_utf8: &Utf8Path,
     force_full: bool,
     last_indexed: &Option<String>,
@@ -184,15 +215,10 @@ fn discover_changed_files(
         files_to_delete.clear();
         let mut seen = HashSet::new();
 
-        let tracked = git.tracked_files(repo_utf8)?;
-        for path in tracked {
-            let p_std = path.as_std_path();
-            if !is_ignored_file_path(p_std) && !is_ignored_path(p_std) {
-                let path_str = path.to_string();
-                if seen.insert(path_str.clone()) {
-                    files_to_index.push(path_str);
-                }
-            }
+        for path in eligible_tracked_files(git, repo_utf8)? {
+            let path = path.into_string();
+            seen.insert(path.clone());
+            files_to_index.push(path);
         }
 
         let existing_files = db.get_files_for_repo(repo_id)?;

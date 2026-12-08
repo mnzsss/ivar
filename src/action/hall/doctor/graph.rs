@@ -56,6 +56,21 @@ pub(super) fn graph_diagnoses(
                 fix: format!("Run `ivar graph index --repo {}`.", repo.name()),
             });
         }
+        if let Ok(Some((indexed, tracked))) = crate::action::graph::index::incomplete_repo_counts(
+            git,
+            &db,
+            repo.name().as_str(),
+            &worktree,
+        ) {
+            findings.push(Diagnosis {
+                code: "graph.repo_incomplete",
+                what: format!(
+                    "graph for `{}` has {indexed} indexed files out of {tracked} eligible tracked files",
+                    repo.name()
+                ),
+                fix: format!("Run `ivar graph index --repo {} --full`.", repo.name()),
+            });
+        }
     }
     findings.extend(unindexed_hall_dirs_diagnosis(layout, manifest));
     let facts = HallFacts::gather(layout, manifest);

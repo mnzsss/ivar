@@ -93,6 +93,29 @@ impl GraphDb {
         Ok(())
     }
 
+    /// Clears the completion marker before changing a repository's index.
+    /// # Errors
+    ///
+    /// Returns a database error if the update fails.
+    pub(crate) fn invalidate_repo_commit(&self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE repos SET last_indexed_commit = NULL WHERE id = ?1",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Counts file rows in a repository's index.
+    /// # Errors
+    ///
+    /// Returns a database error if the count query fails.
+    pub(crate) fn repo_file_count(&self, repo: &str) -> Result<usize> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT COUNT(*) FROM files WHERE repo = ?1")?
+            .query_row([repo], |row| row.get(0))?)
+    }
+
     /// Fetches the last indexed commit for a repository, if any.
     ///
     /// # Errors
@@ -317,7 +340,7 @@ impl GraphDb {
             )?)
         };
         Ok(RepoCounts {
-            files: count("files")?,
+            files: self.repo_file_count(repo)?,
             symbols: count("symbols")?,
             edges: count("edges")?,
         })
