@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0](https://github.com/mnzsss/ivar/compare/v0.23.1...v0.24.0) - 2026-12-08
+
+### Added
+
+- warn about project names in feedback previews ([#391](https://github.com/mnzsss/ivar/pull/391))
+- embed a tokenizer and estimate tokens as calibrated ranges ([#381](https://github.com/mnzsss/ivar/pull/381))
+
+### Changed
+
+- [**breaking**] measure and diagnose agent context (context management M1) ([#400](https://github.com/mnzsss/ivar/pull/400))
+
+### Fixed
+
+- report agents on an unsupported platform as a warning ([#404](https://github.com/mnzsss/ivar/pull/404))
+- use memory tier only as a ranking tie-break ([#401](https://github.com/mnzsss/ivar/pull/401))
+- *(repo)* Re-run the setup script when a pull moves the default branch ([#402](https://github.com/mnzsss/ivar/pull/402))
+- skip memory query reindex when the lock is busy ([#398](https://github.com/mnzsss/ivar/pull/398))
+- recover incomplete base graph indexes ([#392](https://github.com/mnzsss/ivar/pull/392))
+
 ## [0.23.1](https://github.com/mnzsss/ivar/compare/v0.23.0...v0.23.1) - 2026-12-06
 
 ### Added
