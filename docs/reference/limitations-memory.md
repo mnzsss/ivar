@@ -80,8 +80,9 @@ consolidated once it ends (`session.ended`) or after 30 minutes without observat
 and `ivar session stop` consolidates the conversations of that session right away.
 The MCP leader consolidates every 5 seconds. `memory_query`, `ivar memory query`,
 `memory_recent` and `memory_read_session_observations` consolidate before they read,
-and skip the pass when another process holds `memory.lock`. `ivar memory status` and
-`ivar session stop` wait for the lock.
+and skip the pass when another process holds `memory.lock`. The two query commands
+also skip reindexing when the lock stays busy. `ivar memory status` and `ivar session stop`
+wait for the lock.
 
 - A conversation with no observation of importance 4 or more gets no page.
 - OpenCode has no session end, so its pages appear after 30 idle minutes or on stop.
@@ -99,11 +100,12 @@ and skip the pass when another process holds `memory.lock`. `ivar memory status`
 `ivar memory query` searches the pages under `docs/memory/` through an index in
 `memory.db`; see [memory pages](on-disk-format-pages.md).
 
-- The index follows the disk, not a watcher. It is refreshed by `ivar memory query`,
-  `ivar memory status` and `ivar sync`, and every 5 s by the `ivar graph mcp` leader. A
-  hall without a leader reindexes only on those reads. `ivar sync` never waits for
-  `memory.lock`: when another process holds it, sync leaves the pass to that process.
-  An uncommitted page is indexed too.
+- The index follows the disk, not a watcher. It is refreshed by `memory_query`,
+  `ivar memory query`, `ivar memory status` and `ivar sync`, and every 5 s by the
+  `ivar graph mcp` leader. For reindexing, `memory_query`, `ivar memory query` and
+  `ivar sync` give up on `memory.lock` after a 50 ms grace period. When the lock stays
+  busy, both queries answer from the last good index. New or edited pages, including
+  uncommitted pages, become searchable after the next successful refresh.
 - A page that fails validation is not indexed and `ivar doctor` names it
   (`memory.page_invalid`, `memory.page_kind_unknown`, `memory.page_misplaced`). A
   failed reindex, including one that could not take `memory.lock`, shows as
