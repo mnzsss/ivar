@@ -12,7 +12,7 @@ use crate::action::{Ctx, discover_hall};
 use crate::domain::memory_anchor::AnchorView;
 use crate::domain::memory_page::{PageKind, Tier};
 use crate::domain::memory_rank::{
-    NEIGHBOUR_SEEDS, PINNED_BONUS, fts_expression, rrf_contribution, tier_multiplier,
+    NEIGHBOUR_SEEDS, PINNED_BONUS, fts_expression, rrf_contribution, tier_tie_break_weight,
 };
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
@@ -229,6 +229,18 @@ fn fuse(
     Ok(ranked.into_values().collect())
 }
 
+/// Orders hits by score, then tier, then path: the tier only separates equal scores.
+fn sort_hits(hits: &mut [QueryHit]) {
+    let weight =
+        |hit: &QueryHit| tier_tie_break_weight(Tier::parse(&hit.tier).unwrap_or(Tier::Working));
+    hits.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| weight(b).total_cmp(&weight(a)))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+}
+
 fn into_query_hit(ranked: Ranked, explain: bool) -> QueryHit {
     let Ranked {
         hit,
@@ -361,7 +373,7 @@ pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcom
     };
     let db = MemoryDb::open(layout.memory_db().as_std_path())
         .map_err(|error| Failure::failed("memory.db_unavailable", error.to_string()))?;
-    let mut ranked_hits: Vec<(QueryHit, f64)> = fuse(
+    let mut pages: Vec<QueryHit> = fuse(
         &db,
         &expression,
         &query_terms(&input.text),
@@ -370,19 +382,9 @@ pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcom
     )
     .map_err(|error| sqlite_failure(&error))?
     .into_iter()
-    .map(|ranked| {
-        let weight = tier_multiplier(ranked.hit.tier);
-        (into_query_hit(ranked, input.explain), weight)
-    })
+    .map(|ranked| into_query_hit(ranked, input.explain))
     .collect();
-    // The tier only separates equal scores; it never overrides the fused order.
-    ranked_hits.sort_by(|(a, a_tier), (b, b_tier)| {
-        b.score
-            .total_cmp(&a.score)
-            .then_with(|| b_tier.total_cmp(a_tier))
-            .then_with(|| a.path.cmp(&b.path))
-    });
-    let mut pages: Vec<QueryHit> = ranked_hits.into_iter().map(|(hit, _)| hit).collect();
+    sort_hits(&mut pages);
     pages.truncate(limit);
     let attached = anchors::attach_graph(db.conn(), &layout.graph_db()).is_attached();
     for hit in &mut pages {

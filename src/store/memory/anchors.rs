@@ -9,7 +9,7 @@ use crate::domain::memory_anchor::{
     Anchor, AnchorView, Candidate, MEMORY_DOCS_PREFIX, RelatedPage,
 };
 use crate::domain::memory_page::Tier;
-use crate::domain::memory_rank::tier_multiplier;
+use crate::domain::memory_rank::tier_tie_break_weight;
 use crate::domain::memory_review::is_durable_page;
 
 const BASE_REPO: &str = "instr(f.repo, '/') = 0";
@@ -446,7 +446,7 @@ pub fn related_pages(
         if !files.contains(&file) {
             continue;
         }
-        let weight = tier_multiplier(Tier::parse(&tier).unwrap_or(Tier::Working));
+        let weight = tier_tie_break_weight(Tier::parse(&tier).unwrap_or(Tier::Working));
         pages
             .entry(page.path.clone())
             .or_insert((page, weight))
