@@ -411,7 +411,11 @@ pub fn impact_cmd(ctx: &Ctx, args: &ImpactInput) -> Outcome<ImpactOutcome> {
 }
 
 // 11. mcp
-pub fn mcp_cmd(ctx: &Ctx, tools: mcp::ToolSurface) -> Outcome<McpOutcome> {
+pub fn mcp_cmd(
+    ctx: &Ctx,
+    tools: mcp::ToolSurface,
+    groups: Option<&[crate::action::mcp::groups::ToolGroup]>,
+) -> Outcome<McpOutcome> {
     let db = open_graph_db(ctx)?;
     let layout = discover_hall(ctx)?;
     let stdin = io::stdin();
@@ -424,6 +428,7 @@ pub fn mcp_cmd(ctx: &Ctx, tools: mcp::ToolSurface) -> Outcome<McpOutcome> {
         &db,
         Some(layout.root().as_std_path()),
         tools,
+        groups,
         stdin_lock,
         stdout_lock,
         |repo| {

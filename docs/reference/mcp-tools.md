@@ -12,6 +12,8 @@ The default surface lists 21 tools, including `graph_explore`, `graph_feedback`,
 `context_inspect` and the eighteen `memory_*` tools below.
 `ivar graph mcp --tools all` lists 31 tools.
 `graph_explore` and `memory_query` carry `anthropic/alwaysLoad`.
+Every answer is bounded and paginated, and tools are enabled by group: see
+[MCP output contract and tool groups](mcp-output-contract.md).
 
 ## Migration from `<hall>-graph`
 
