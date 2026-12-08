@@ -345,6 +345,7 @@ fn preview_without_a_terminal_shows_the_redacted_issue_and_publishes_nothing() {
             title,
             body,
             fingerprint: expected_fp,
+            private_names: Vec::new(),
         }
     );
     assert_eq!(gh_calls(&gh), 0);
@@ -475,4 +476,88 @@ fn a_published_entry_is_refused_in_preview_and_apply() {
         assert_eq!(err.code, "feedback.already_published");
     }
     assert_eq!(gh_calls(&gh), 0);
+}
+
+#[test]
+fn preview_warns_about_known_project_names_without_changing_the_fingerprint() {
+    let (_guard, original_root) = seeded_hall();
+    let root = original_root.with_file_name("project-hall");
+    std::fs::rename(original_root, &root).unwrap();
+    let layout = Layout::at(root.clone());
+    let ctx = no_terminal(root.clone());
+    let gh = MockGh::success("https://github.com/mnzsss/ivar/issues/99");
+    let mut entry = seed_entry(
+        &layout,
+        "001-test",
+        FeedbackStatus::Open,
+        &format!("feature-y failed at {root}; ivar returned 42"),
+    );
+    entry.frontmatter.title = "Bug in repo-x".into();
+    feedback_store::write(&layout, &entry).unwrap();
+
+    let preview = || {
+        submit_with(&ctx, input(SubmitMode::Preview), &gh)
+            .unwrap()
+            .value
+    };
+    let without_warning = preview();
+    assert!(
+        serde_json::to_value(&without_warning)
+            .unwrap()
+            .get("private_names")
+            .is_none()
+    );
+    let mut human = Vec::new();
+    without_warning.write_human(&mut human).unwrap();
+    assert!(!String::from_utf8(human).unwrap().contains("Warning:"));
+
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(layout.manifest()).unwrap()).unwrap();
+    manifest["repos"] = serde_json::json!([
+        {"name": "repo-x", "url": "https://github.com/example/repo-x", "default_branch": "main"},
+        {"name": "ivar", "url": "https://github.com/mnzsss/ivar", "default_branch": "main"}
+    ]);
+    std::fs::write(layout.manifest(), manifest.to_string()).unwrap();
+    std::fs::create_dir_all(layout.features_dir().join("feature-y")).unwrap();
+
+    let with_warning = preview();
+    assert_eq!(
+        serde_json::to_value(&with_warning).unwrap()["private_names"],
+        serde_json::json!(["feature-y", "repo-x"])
+    );
+    let mut human = Vec::new();
+    with_warning.write_human(&mut human).unwrap();
+    assert!(
+        String::from_utf8(human)
+            .unwrap()
+            .contains("Warning: feedback mentions project names: feature-y, repo-x")
+    );
+    let fp = preview_fingerprint(with_warning);
+    assert_eq!(fp, preview_fingerprint(without_warning));
+    assert_eq!(gh_calls(&gh), 0);
+
+    let report = submit_with(&ctx, input(SubmitMode::Apply { fingerprint: fp }), &gh).unwrap();
+    assert!(matches!(report.value, SubmitReport::Published { .. }));
+    assert_eq!(gh_calls(&gh), 1);
+}
+
+#[test]
+fn preview_warns_about_both_configured_and_directory_hall_names() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let name = root.file_name().unwrap();
+    assert_ne!(name, "acme");
+    seed_entry(
+        &layout,
+        "001-test",
+        FeedbackStatus::Open,
+        &format!("The acme hall in the `{name}` directory failed."),
+    );
+    let gh = MockGh::unauthenticated();
+
+    let report = submit_with(&no_terminal(root.clone()), input(SubmitMode::Preview), &gh).unwrap();
+    assert_eq!(
+        serde_json::to_value(report.value).unwrap()["private_names"],
+        serde_json::json!(["acme", name])
+    );
 }
