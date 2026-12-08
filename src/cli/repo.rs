@@ -22,7 +22,8 @@ pub enum RepoCommand {
     /// the repo is promoted in a feature or referenced by a live session;
     /// `--force` lifts both gates and cascades.
     Remove(RepoRemoveArgs),
-    /// Refresh one or all repos' default branches from their remotes.
+    /// Refresh one or all repos' default branches from their remotes. A
+    /// repo whose branch moved re-runs its setup script.
     Pull(RepoPullArgs),
     /// Run the setup script for one repo.
     Setup(RepoSetupArgs),
