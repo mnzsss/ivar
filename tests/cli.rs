@@ -16,6 +16,8 @@ mod agent;
 
 #[path = "cli/cli_styling.rs"]
 mod cli_styling;
+#[path = "cli/context_m1.rs"]
+mod context_m1;
 
 #[path = "cli/checkpoint_skill_sync.rs"]
 mod checkpoint_skill_sync;

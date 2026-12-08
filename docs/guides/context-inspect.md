@@ -158,3 +158,6 @@ place. A symlink or path that leaves them is skipped, a file over
 1 MiB is listed but not tokenized, `@import` is followed four levels, and
 cycles are cut. Anything skipped is listed under "Left out" and the result is
 marked partial.
+
+See the [M1 inspection benchmark](context-inspect-benchmark.md) for synthetic
+hall measurements by size and the procedure to reproduce them.
