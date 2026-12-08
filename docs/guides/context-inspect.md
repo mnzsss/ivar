@@ -1,8 +1,8 @@
 # Reading `ivar context inspect`
 
-`ivar context inspect` is a static inventory of the context a session starts
-with. It reads files and starts nothing; only `--save` writes. Its command
-reference is [`ivar context`](../reference/commands/context.md).
+`ivar context inspect` inventories the context a session starts with. It reads
+local files by default. Use `--save` to write a snapshot. See the
+[`ivar context` command reference](../reference/commands/context.md).
 
 ## Provider support
 
@@ -22,14 +22,14 @@ agent declarations describe the harness support planned for M2.
 
 ## What it counts
 
-Every source is a file, or a region of one, in a class:
+Every source belongs to one class.
 
 | Class | What lands there |
 | --- | --- |
 | `policy` | `ivar:policy` blocks in `HALL.md`. Never cut. |
 | `instruction` | the rest of `HALL.md`, the provider aliases, repo `AGENTS.md`/`CLAUDE.md` and what they `@import` |
 | `skill` | hall and repo skills, as two parts: the catalog entry that is always loaded and the body loaded on use |
-| `tool_schema` | MCP config files. Static: servers are not started, so schema cost is `unknown` |
+| `tool_schema` | One source per MCP server declared in `ivar.json`. Catalog cost is `unknown` by default. |
 | `memory` | the memory brief injected at session start |
 | `injected` | harness hooks and settings |
 | `external` | user-level skills, plugin skills and instruction files in directories above the hall |
@@ -47,6 +47,19 @@ clone is a catalog, so it is left out.
 
 The target is the session the working directory belongs to. In a feature
 session, promoted repos are read from the feature's worktrees.
+
+## MCP catalog cost
+
+Run `ivar context inspect --live-mcp --class tool_schema --json` to start the
+configured local servers or contact their HTTP endpoints. Each server has a
+five-second transport timeout. Ivar calls `tools/list` and reports each tool
+name and the byte size of its compact JSON definition. The protocol envelope
+is excluded from the measurement. Exports include secret key names only.
+Failed or timed-out catalogs keep unknown cost and report
+`context.measurement_gap`. Totals sum the measured sources.
+
+The hall's [`context_inspect` MCP tool](../reference/mcp-tools.md#context-inventory)
+provides paginated access to the static inventory.
 
 ## Gateway usage
 

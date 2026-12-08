@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::action::graph::freshness::ensure_session_freshness_watched;
 use crate::action::graph::provenance::index_notice;
 use crate::action::graph::session::{SessionView, resolve_session_key, resolve_session_view};
+use crate::action::mcp::context_inspect;
 use crate::domain::graph::{UsageEvent, UsageSource, truncate_for_storage};
 use crate::store::graph::db::GraphDb;
 use crate::store::layout::Layout;
@@ -282,19 +283,18 @@ where
                 .cloned()
                 .unwrap_or(json!({}));
 
-            let name = match tool_name {
-                Some(n) => n,
-                None => {
-                    return Some(json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "error": {
-                            "code": -32602,
-                            "message": "Missing required parameter 'name'"
-                        }
-                    }));
-                }
+            let Some(name) = tool_name else {
+                return Some(missing_tool_name(id.as_ref()));
             };
+
+            if name == context_inspect::NAME {
+                return Some(context_tool_response(
+                    id.as_ref(),
+                    hall_root,
+                    cwd,
+                    &tool_args,
+                ));
+            }
 
             if crate::action::memory::mcp::is_memory_tool(name) {
                 return Some(memory_tool_response(
@@ -343,6 +343,36 @@ where
                 "message": format!("Method not found: {method}")
             }
         })),
+    }
+}
+
+fn missing_tool_name(id: Option<&Value>) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": -32602,
+            "message": "Missing required parameter 'name'"
+        }
+    })
+}
+
+fn context_tool_response(
+    id: Option<&Value>,
+    hall_root: Option<&Path>,
+    cwd: &camino::Utf8Path,
+    args: &Value,
+) -> Value {
+    let Some(root) = hall_root.and_then(camino::Utf8Path::from_path) else {
+        return tool_error(id, "context_inspect needs a UTF-8 hall path");
+    };
+    match context_inspect::call(root, cwd, args) {
+        Ok(result) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": { "content": [{ "type": "text", "text": result.to_string() }] }
+        }),
+        Err(message) => tool_error(id, message),
     }
 }
 

@@ -3,6 +3,7 @@
 
 use crate::action::upgrade::notice::{current_version, is_dev_build};
 use crate::cli::GraphCommand;
+use crate::cli::context::ContextCommand;
 use crate::cli::root::{Command, SessionCommand};
 use crate::domain::upgrade::NoticeContext;
 use crate::infra::term;
@@ -21,10 +22,14 @@ pub(super) fn is_hook_verb(command: &Command) -> bool {
     )
 }
 
-/// Verbs that never print the update notice: the hook verbs, and `upgrade`,
-/// which reports versions itself.
+/// Verbs that skip the update notice. Context inspection only connects to
+/// the hall MCP servers explicitly requested by `--live-mcp`.
 fn is_machine_verb(command: &Command) -> bool {
-    is_hook_verb(command) || matches!(command, Command::Upgrade(_))
+    is_hook_verb(command)
+        || matches!(
+            command,
+            Command::Upgrade(_) | Command::Context(ContextCommand::Inspect(_))
+        )
 }
 
 pub(super) fn notice_context(json: bool, command: &Command) -> NoticeContext {
