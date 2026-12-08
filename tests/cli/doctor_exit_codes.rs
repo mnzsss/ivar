@@ -10,17 +10,7 @@
 
 use camino::Utf8PathBuf;
 
-use crate::common::hall_root;
-
-/// `ivar` with an empty `HOME`, so the doctor's context scan never reads the
-/// developer's personal skills and instruction files.
-fn ivar() -> assert_cmd::Command {
-    static HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    let home = HOME.get_or_init(|| tempfile::tempdir().unwrap());
-    let mut command = crate::common::ivar();
-    command.env("HOME", home.path());
-    command
-}
+use crate::common::{hall_root, ivar};
 
 /// A synced hall: nothing for the doctor to report.
 fn clean_hall() -> (tempfile::TempDir, Utf8PathBuf) {

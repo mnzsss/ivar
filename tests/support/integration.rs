@@ -33,12 +33,33 @@ use assert_cmd::Command;
 use camino::Utf8Path;
 
 /// The compiled `ivar` binary, ready to be given arguments.
+///
+/// It runs with a `HOME` of its own: the doctor scans the home for context
+/// files, and a runner's or developer's home must not change what a test sees.
+/// That home's `.gitconfig` carries the identity the commits ivar makes need.
+/// A test that sets `HOME` itself still wins.
 pub(crate) fn ivar() -> Command {
     let mut command = Command::cargo_bin("ivar").expect("binary builds");
     command
         .env("IVAR_NO_UPDATE_CHECK", "1")
+        .env("HOME", test_home())
+        .env_remove("XDG_CONFIG_HOME")
         .env_remove("IVAR_FEATURE");
     command
+}
+
+fn test_home() -> &'static std::path::Path {
+    static HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        let home = tempfile::tempdir().expect("temp home");
+        std::fs::write(
+            home.path().join(".gitconfig"),
+            "[user]\n\tname = ivar tests\n\temail = tests@ivar.invalid\n[commit]\n\tgpgsign = false\n",
+        )
+        .expect("test gitconfig");
+        home
+    })
+    .path()
 }
 
 /// Rewrite a hall's `ivar.json` to declare `repos` as `(name, url, branch)`.
