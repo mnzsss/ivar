@@ -318,3 +318,112 @@ fn test_index_repo_dirty_worktree_incremental_flow() {
     let found_deleted = db.search_symbols_fts("extra_func", 10).expect("search");
     assert_eq!(found_deleted.len(), 0);
 }
+
+#[test]
+fn incremental_index_restores_missing_tracked_files() {
+    let temp = tempdir().unwrap();
+    let repo_path = temp.path();
+    let git_repo = git2::Repository::init(repo_path).unwrap();
+    for i in 0..10 {
+        let path = repo_path.join(format!("file-{i}.txt"));
+        fs::write(&path, "original\n").unwrap();
+        set_mtime(&path, long_ago());
+    }
+    create_git_commit(&git_repo, "initial").unwrap();
+    let db = GraphDb::open_in_memory().unwrap();
+    index_repo(&db, "api", repo_path, false, &Silent).unwrap();
+
+    for i in 1..10 {
+        db.delete_file_cascade("api", &format!("file-{i}.txt"))
+            .unwrap();
+    }
+    fs::write(repo_path.join("file-9.txt"), "changed\n").unwrap();
+    let head = create_git_commit(&git_repo, "change one file").unwrap();
+
+    let progress = Recording::default();
+    let outcome = index_repo(&db, "api", repo_path, false, &progress).unwrap();
+
+    assert_eq!(outcome.files_indexed, 9);
+    assert_eq!(progress.steps().len(), 9);
+    assert_eq!(db.repo_file_count("api").unwrap(), 10);
+    assert_eq!(
+        db.get_repo_last_commit("api").unwrap(),
+        Some(head.to_string())
+    );
+}
+
+#[test]
+fn failed_extraction_write_leaves_the_commit_invalid_until_retry() {
+    let temp = tempdir().unwrap();
+    let repo_path = temp.path();
+    let git_repo = git2::Repository::init(repo_path).unwrap();
+    fs::write(repo_path.join("original.txt"), "original\n").unwrap();
+    create_git_commit(&git_repo, "initial").unwrap();
+    let db = GraphDb::open_in_memory().unwrap();
+    index_repo(&db, "api", repo_path, false, &Silent).unwrap();
+
+    fs::write(repo_path.join("one.txt"), "one\n").unwrap();
+    fs::write(repo_path.join("two.txt"), "two\n").unwrap();
+    let head = create_git_commit(&git_repo, "add two files").unwrap();
+    db.conn()
+        .execute_batch(
+            "CREATE TRIGGER fail_second_file BEFORE INSERT ON files
+             WHEN (SELECT COUNT(*) FROM files WHERE repo = 'api') = 2
+             BEGIN SELECT RAISE(ABORT, 'interrupted extraction'); END;",
+        )
+        .unwrap();
+
+    let error = index_repo(&db, "api", repo_path, false, &Silent).unwrap_err();
+
+    assert!(error.to_string().contains("interrupted extraction"));
+    assert_eq!(db.repo_file_count("api").unwrap(), 2);
+    assert_eq!(db.get_repo_last_commit("api").unwrap(), None);
+
+    db.conn()
+        .execute_batch("DROP TRIGGER fail_second_file")
+        .unwrap();
+    index_repo(&db, "api", repo_path, false, &Silent).unwrap();
+    assert_eq!(db.repo_file_count("api").unwrap(), 3);
+    assert_eq!(
+        db.get_repo_last_commit("api").unwrap(),
+        Some(head.to_string())
+    );
+}
+
+#[test]
+fn an_interrupted_forget_invalidates_the_commit_and_allows_recovery() {
+    use crate::store::graph::db::FORGET_BATCH;
+
+    let temp = tempdir().unwrap();
+    let path = temp.path();
+    let git = git2::Repository::init(path).unwrap();
+    for i in 0..=FORGET_BATCH {
+        fs::write(path.join(format!("file-{i}.txt")), "content\n").unwrap();
+    }
+    let head = create_git_commit(&git, "initial").unwrap();
+    let db = GraphDb::open_in_memory().unwrap();
+    index_repo(&db, "big", path, false, &Silent).unwrap();
+
+    db.conn()
+        .execute_batch(
+            "CREATE TRIGGER fail_after_first_batch BEFORE DELETE ON files
+             WHEN OLD.repo = 'big' AND (SELECT COUNT(*) FROM files WHERE repo = 'big') = 1
+             BEGIN SELECT RAISE(ABORT, 'interrupted forget'); END;",
+        )
+        .unwrap();
+    let error = db.forget_repo("big").unwrap_err();
+
+    assert!(error.to_string().contains("interrupted forget"));
+    assert_eq!(db.repo_file_count("big").unwrap(), 1);
+    assert_eq!(db.get_repo_last_commit("big").unwrap(), None);
+
+    db.conn()
+        .execute_batch("DROP TRIGGER fail_after_first_batch")
+        .unwrap();
+    index_repo(&db, "big", path, false, &Silent).unwrap();
+    assert_eq!(db.repo_file_count("big").unwrap(), FORGET_BATCH + 1);
+    assert_eq!(
+        db.get_repo_last_commit("big").unwrap(),
+        Some(head.to_string())
+    );
+}

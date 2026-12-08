@@ -162,19 +162,20 @@ Unix timestamp or `Nm`/`Nh`/`Nd`. `--limit <N>` (default 10, 0 for all) bounds
 the returned rows. `--json` prints a bare array of misses, newest first, not the usual report object.
 Misses and usage rows are pruned after 30 days, the window `ivar graph stats` reports.
 
-**`ivar doctor` reports graph and memory database findings by code.** Findings and their fixes:
+**`ivar doctor` findings**
 
 | Code | Meaning | Fix |
 | --- | --- | --- |
-| `graph.repo_not_in_manifest` | an indexed repo `ivar.json` no longer declares | `ivar graph clean --repo <name>` or `ivar graph index` |
+| `graph.repo_not_in_manifest` | an indexed repo absent from `ivar.json` | `ivar graph clean --repo <name>` or `ivar graph index` |
 | `graph.layer_orphaned` | a layer of a feature that no longer exists | `ivar graph index` |
-| `graph.watch_scope_orphaned` | a watcher scope with no repo, feature or path behind it | `ivar graph index` |
+| `graph.watch_scope_orphaned` | a watcher scope without a repo, feature or path | `ivar graph index` |
 | `graph.watch_scope_failed` | a live scope the watcher could not reindex | `ivar graph index`; a leader retries once it is watched again |
 | `graph.repo_stale` | a repo indexed behind its worktree HEAD | `ivar graph index --repo <name>` |
+| `graph.repo_incomplete` | a base repo with fewer than half its eligible tracked files indexed | `ivar graph index --repo <name> --full` |
 | `graph.hall_paths_unset` | `docs`, `brand` or `.ivar/skills` has files and `graph.paths` is empty | `ivar graph index --path <dir>` lists and indexes it |
 | `graph.schema_mismatch` | database schema older or newer than the binary | `ivar graph index` or `ivar upgrade` |
 | `graph.open_failed` | `.ivar/graph.db` exists but cannot be opened | remove it, then `ivar graph index` rebuilds it |
-| `graph.watch_catchup_pending` | no watcher leader is running and a scope has changes nobody indexed | `ivar graph index`, or start `ivar graph mcp` to catch up |
+| `graph.watch_catchup_pending` | unindexed changes in a scope with no watcher leader | `ivar graph index` or start `ivar graph mcp` |
 | `graph.db_missing` | the graph MCP server is registered but `.ivar/graph.db` is gone | `ivar graph index` |
 | `memory.db_missing` | `.ivar/graph.db` exists without `.ivar/memory.db` | `ivar memory status` creates it |
 | `memory.db_corrupt` | `.ivar/memory.db` fails to open or `quick_check`, or has another `application_id` | `ivar memory clean`, then `ivar memory status` |
@@ -185,7 +186,7 @@ Misses and usage rows are pruned after 30 days, the window `ivar graph stats` re
 | `memory.split_failed` | moving the legacy graph failed | check `.ivar/` permissions and space, then `ivar doctor` |
 | `memory.spool_orphan` | a capture spool file has waited over an hour to be drained | `ivar memory status` drains it |
 | `memory.spool_dropped` | events were dropped because a session spool reached 8 MiB, and the last drop was within 7 days | `ivar memory status`, or keep `ivar graph mcp` running; clears after 7 days without drops |
-| `memory.drain_failed` | the last drain of the capture spool failed | `ivar memory status`; if it repeats, see the `ivar doctor` database findings |
+| `memory.drain_failed` | the last capture spool drain failed | `ivar memory status`; if repeated, check `ivar doctor` |
 | `memory.sweep_failed` | the last retention sweep failed | `ivar memory status`; if it repeats, see the `ivar doctor` database findings |
 | `memory.consolidate_failed` | the last consolidation of session pages failed | `ivar memory status`; if it repeats, see the `ivar doctor` database findings |
 | `memory.retention_overdue` | session observations older than 37 days are still stored | keep `ivar graph mcp` running; its leader deletes them hourly |
