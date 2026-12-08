@@ -39,3 +39,32 @@ fn event_stream_reads_the_requested_result_and_rpc_errors_are_redacted() {
         Err(Error::Failed)
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_timed_out_server_is_stopped_with_the_processes_it_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("child.pid");
+    // A wrapper that starts the real server as a child and never answers.
+    let script = format!("sleep 30 & echo $! > {}; wait", pid_file.display());
+
+    let result = local(
+        dir.path(),
+        "sh",
+        &["-c".to_owned(), script],
+        &[],
+        Duration::from_millis(300),
+    );
+
+    assert_eq!(result, Err(Error::Timeout));
+    let pid = std::fs::read_to_string(&pid_file).unwrap();
+    let alive = |pid: &str| std::path::Path::new(&format!("/proc/{}", pid.trim())).exists();
+    let since = Instant::now();
+    while alive(&pid) && since.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !alive(&pid),
+        "the server's child {pid} outlived the timeout"
+    );
+}

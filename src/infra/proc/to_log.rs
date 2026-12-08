@@ -161,7 +161,7 @@ fn group_has_live_member(pgid: u32) -> bool {
 /// leader only after this returns: until then the kernel cannot hand its pid
 /// to a new group, so every signal here reaches the original group.
 // ponytail: a full /proc scan at each look, up to every 100 ms of the grace; a pidfd or cgroup when groups get large.
-fn stop_group(leader: u32, grace: std::time::Duration) {
+pub(crate) fn stop_group(leader: u32, grace: std::time::Duration) {
     let pgid = format!("-{leader}");
     let _ = capture(&Command::new("kill").args(["-TERM", "--", &pgid]));
     let since = std::time::Instant::now();

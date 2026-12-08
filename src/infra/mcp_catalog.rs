@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 const MAX_RESPONSE: u64 = 4 * 1024 * 1024;
 const MAX_PAGES: usize = 32;
 const PROTOCOL: &str = "2025-03-26";
+/// How long a server's group gets after TERM before KILL.
+const STOP_GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Error {
@@ -30,15 +32,18 @@ pub(crate) fn local(
     timeout: Duration,
 ) -> Result<Vec<Value>> {
     let deadline = Instant::now() + timeout;
-    let mut child = Command::new(command)
+    let mut spawn = Command::new(command);
+    spawn
         .args(args)
         .envs(env.iter().map(|(key, value)| (key, value)))
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| Error::Failed)?;
+        .stderr(Stdio::null());
+    // Its own group, so a wrapper (`npx`, `uvx`) and the server it starts stop together.
+    #[cfg(target_os = "linux")]
+    std::os::unix::process::CommandExt::process_group(&mut spawn, 0);
+    let mut child = spawn.spawn().map_err(|_| Error::Failed)?;
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
     let (send, receive) = mpsc::channel();
@@ -57,7 +62,11 @@ pub(crate) fn local(
                 mpsc::RecvTimeoutError::Disconnected => Error::Failed,
             })?
     });
-    let _ = child.kill();
+    if cfg!(target_os = "linux") {
+        crate::infra::proc::stop_group(child.id(), STOP_GRACE);
+    } else {
+        let _ = child.kill();
+    }
     let _ = child.wait();
     result
 }
