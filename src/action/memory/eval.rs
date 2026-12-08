@@ -273,8 +273,8 @@ pub fn run(ctx: &Ctx, file: &Path, k: usize) -> Outcome<EvalOutcome> {
     let labels = read_labels(file)?;
     let mut warnings: Vec<Warning> = Vec::new();
     let mut unlabelled = 0;
-    // Rank every labelled query first: `search` refreshes the index, so the
-    // read-only connection below sees it current.
+    // Rank every labelled query before opening the read-only connection.
+    // `search` refreshes the index when it can acquire `memory.lock`.
     let mut ranked = Vec::new();
     for label in labels {
         if label.expected.is_empty() {

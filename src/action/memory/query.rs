@@ -352,7 +352,7 @@ pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcom
         now: rfc3339_now(),
     };
     let _ = consolidate_if_free(layout, epoch_secs_now());
-    let _ = reindex::refresh(layout);
+    let _ = reindex::refresh_if_free(layout);
     let Some(expression) = fts_expression(&input.text) else {
         return Ok(Report::new(QueryOutcome {
             pages: Vec::new(),

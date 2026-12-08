@@ -45,6 +45,37 @@ fn a_new_uncommitted_page_is_found_at_once() {
 }
 
 #[test]
+fn a_query_with_the_lock_held_answers_from_the_last_good_index() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    let path = "docs/memory/gotcha/teardown.md";
+    page(&layout, path, "# Teardown\nabout worktree teardown\n");
+    reindex::refresh(&layout).unwrap();
+
+    let held = crate::infra::fs::lock_exclusive(&layout.memory_lock()).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let outcome = query_in(
+            &layout,
+            &input("teardown"),
+            &QueryOrigin {
+                source: "cli",
+                session: None,
+            },
+        );
+        tx.send(outcome).unwrap();
+    });
+    let outcome = rx.recv_timeout(Duration::from_secs(2));
+    drop(held);
+    reader.join().unwrap();
+    assert!(
+        outcome.is_ok(),
+        "query must answer while memory.lock is held"
+    );
+    assert_eq!(outcome.unwrap().unwrap().value.pages[0].path, path);
+}
+
+#[test]
 fn a_linked_page_rides_along_without_matching_the_text() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root.clone());
