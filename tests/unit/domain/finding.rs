@@ -112,6 +112,18 @@ const TABLE: &[(&str, Severity)] = &[
     ("skill.target_orphaned", Severity::Error),
     ("skill.unknown_repo", Severity::Error),
     ("skill.wrong_link", Severity::Error),
+    ("context.budget", Severity::Warning),
+    ("context.budget_invalid", Severity::Error),
+    ("context.data_imperative", Severity::Warning),
+    ("context.duplicate", Severity::Warning),
+    ("context.generated_drift", Severity::Warning),
+    ("context.measurement_gap", Severity::Info),
+    ("context.pricing_stale", Severity::Info),
+    ("context.reference_broken", Severity::Error),
+    ("context.scope_overlap", Severity::Info),
+    ("context.size", Severity::Error),
+    ("context.suppression_invalid", Severity::Error),
+    ("context.symlink_outside", Severity::Error),
     ("t3.binary_missing", Severity::Error),
     ("t3.server_unreachable", Severity::Error),
     ("t3.version_unsupported", Severity::Error),
@@ -165,7 +177,7 @@ fn every_code_literal_in_the_doctor_sources_is_in_the_table() {
         files.push(entry.unwrap().path());
     }
     let literal = regex::Regex::new(
-        r#""((?:agent|automation|codex|execute|feature|graph|hall|instructions|integrate|mcp|memory|provider|repo|script|skill|t3)\.[a-z_]+)""#,
+        r#""((?:agent|automation|codex|context|execute|feature|graph|hall|instructions|integrate|mcp|memory|provider|repo|script|skill|t3)\.[a-z_]+)""#,
     )
     .unwrap();
     // Literals that are file names or fix-action ids, not finding codes.

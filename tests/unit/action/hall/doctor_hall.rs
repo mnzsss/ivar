@@ -10,7 +10,7 @@ fn doctor_finds_nothing_in_a_healthy_hall() {
 
     let report = doctor(&ctx).unwrap();
 
-    assert!(report.value.findings.is_empty());
+    assert_eq!(problems(&report.value), Vec::<&str>::new());
 }
 
 #[test]
@@ -23,7 +23,7 @@ fn doctor_never_runs_t3_for_a_hall_that_does_not_list_it() {
 
     let report = doctor(&ctx).unwrap();
 
-    assert!(report.value.findings.is_empty());
+    assert_eq!(problems(&report.value), Vec::<&str>::new());
     assert_eq!(fake.log(), "");
 }
 
@@ -38,7 +38,7 @@ fn doctor_is_clean_when_t3_answers() {
 
     let report = doctor(&ctx).unwrap();
 
-    assert!(report.value.findings.is_empty());
+    assert_eq!(problems(&report.value), Vec::<&str>::new());
     assert!(fake.log().starts_with("--version\nproject remove "));
 }
 
@@ -354,4 +354,15 @@ fn doctor_ignores_mcp_servers_not_requiring_auth() {
 
     let diagnoses = diagnose_mcp_auth(&updated, &mock_state);
     assert!(diagnoses.is_empty());
+}
+
+/// The codes a hall has to fix or look at: `info` findings, such as a
+/// provider that declares no instruction size limit, are not problems.
+fn problems(outcome: &DoctorOutcome) -> Vec<&'static str> {
+    outcome
+        .findings
+        .iter()
+        .filter(|f| f.severity != crate::domain::finding::Severity::Info)
+        .map(|f| f.code)
+        .collect()
 }

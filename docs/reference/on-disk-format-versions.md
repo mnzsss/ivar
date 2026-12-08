@@ -158,12 +158,14 @@ are back at their defaults, the key is removed.
 
 ### `ivar.json` `context` key
 
-An optional object with one field, `telemetry`, on unless set to `false`, which stops
-the [usage import](../guides/context-inspect.md#session-usage). It adds no `ivar.json`
-version, and an `ivar` older than the key rejects a file that sets it.
+An optional object. `telemetry` is on unless set to `false`, which stops
+the [usage import](../guides/context-inspect.md#session-usage). `budget` and `suppressions`
+configure the [`context.*` findings](doctor-findings.md#context-findings-suppressions-and-history)
+of `ivar doctor`. None adds an `ivar.json` version, and an `ivar` older than a key rejects a file
+that sets it.
 
 ```json
-{ "context": { "telemetry": false } }
+{ "context": { "telemetry": false, "budget": { "initial_percent": 15 }, "suppressions": [] } }
 ```
 
 ### `ivar.json` `auto_commit` and `auto_push` keys
@@ -213,7 +215,7 @@ The key is left out of the file while unset.
 ```
 
 The hall memory database has its own schema version, `memory_schema.version`, which is
-11 today; see [Memory database](on-disk-format-databases.md#memory-database-ivarmemorydb).
+12 today; see [Memory database](on-disk-format-databases.md#memory-database-ivarmemorydb).
 
 The graph database has its own schema version, 12 today. Version 12: hall `docs/memory/` files
 lose their content-index rows; see

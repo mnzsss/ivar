@@ -8,7 +8,7 @@ use super::fingerprints;
 pub const APPLICATION_ID: i32 = 0x6976_6d31;
 
 /// The memory schema this binary migrates to.
-pub const MEMORY_SCHEMA_VERSION: i64 = 11;
+pub const MEMORY_SCHEMA_VERSION: i64 = 12;
 
 /// Every schema object a memory database up to [`MEMORY_SCHEMA_VERSION`]
 /// owns. Anything else in the file was put there by another program.
@@ -72,6 +72,9 @@ pub(crate) const MEMORY_OBJECTS: &[&str] = &[
     "context_session_totals",
     "context_requests",
     "context_loads",
+    "findings_runs",
+    "findings_history",
+    "findings_history_code",
 ];
 
 pub(crate) const OBSERVATIONS_TABLE: &str = "observations";
@@ -391,6 +394,26 @@ CREATE TABLE context_loads (
 );
 ";
 
+// Findings history (ADR 0014): what each `ivar doctor` run reported, as codes,
+// subjects, severities and an evidence hash, never content. Kept 90 days.
+pub(crate) const MIGRATION_V12: &str = "
+CREATE TABLE findings_runs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    at            TEXT NOT NULL,
+    manifest_hash TEXT NOT NULL,
+    ivar_version  TEXT NOT NULL
+);
+CREATE TABLE findings_history (
+    run_id        INTEGER NOT NULL REFERENCES findings_runs(id) ON DELETE CASCADE,
+    code          TEXT NOT NULL,
+    subject       TEXT NOT NULL,
+    evidence_hash TEXT NOT NULL,
+    severity      TEXT NOT NULL,
+    PRIMARY KEY (run_id, code, subject, evidence_hash)
+);
+CREATE INDEX findings_history_code ON findings_history (code);
+";
+
 pub(crate) fn migrate(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
     if from < 1 {
         tx.execute_batch(MIGRATION_V1)?;
@@ -428,6 +451,9 @@ pub(crate) fn migrate(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
     }
     if from < 11 {
         tx.execute_batch(MIGRATION_V11)?;
+    }
+    if from < 12 {
+        tx.execute_batch(MIGRATION_V12)?;
     }
     tx.execute(
         "UPDATE memory_schema SET version = ?1",

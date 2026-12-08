@@ -532,6 +532,7 @@ fn doctor_never_calls_an_orphan_with_uncommitted_changes_safe_or_removes_it() {
     let input = DoctorInput {
         github: false,
         fix: true,
+        ..DoctorInput::default()
     };
     let report = doctor_orphans(&root, input, &FakePullRequests::Unreachable);
 
@@ -569,6 +570,7 @@ fn doctor_never_calls_an_orphan_with_unpushed_commits_safe_even_when_main_has_th
     let input = DoctorInput {
         github: false,
         fix: true,
+        ..DoctorInput::default()
     };
     let report = doctor_orphans(&root, input, &FakePullRequests::Unreachable);
 
@@ -604,6 +606,7 @@ fn doctor_fix_removes_the_safe_orphans_and_only_those() {
     let input = DoctorInput {
         github: false,
         fix: true,
+        ..DoctorInput::default()
     };
     let report = doctor_orphans(&root, input, &FakePullRequests::Unreachable);
 
@@ -629,6 +632,7 @@ fn doctor_fix_removes_a_read_only_safe_orphan() {
     let input = DoctorInput {
         github: false,
         fix: true,
+        ..DoctorInput::default()
     };
     let report = doctor_orphans(&root, input, &FakePullRequests::Unreachable);
 
@@ -664,6 +668,7 @@ fn doctor_trusts_a_merged_pull_request_at_the_branch_head_when_asked() {
     let input = DoctorInput {
         github: true,
         fix: false,
+        ..DoctorInput::default()
     };
 
     let report = doctor_orphans(&root, input, &forge);
@@ -692,6 +697,7 @@ fn doctor_does_not_trust_a_pull_request_merged_at_another_commit() {
     let input = DoctorInput {
         github: true,
         fix: true,
+        ..DoctorInput::default()
     };
 
     let report = doctor_orphans(&root, input, &forge);
@@ -719,6 +725,7 @@ fn doctor_reports_a_closed_pull_request_without_calling_it_integrated() {
     let input = DoctorInput {
         github: true,
         fix: false,
+        ..DoctorInput::default()
     };
 
     let report = doctor_orphans(&root, input, &forge);
@@ -745,6 +752,7 @@ fn doctor_falls_back_to_the_local_comparison_when_the_forge_cannot_be_asked() {
     let input = DoctorInput {
         github: true,
         fix: false,
+        ..DoctorInput::default()
     };
 
     let report = doctor_orphans(&root, input, &forge);

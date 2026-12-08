@@ -46,6 +46,9 @@ pub struct ContextSupport {
     pub static_inventory: ContextCapability,
     pub telemetry_import: ContextCapability,
     pub verified_telemetry_version: Option<&'static str>,
+    /// The bytes of instructions the harness loads before it truncates them,
+    /// when it declares a limit (Codex `project_doc_max_bytes`).
+    pub instruction_limit_bytes: Option<u64>,
     pub gateway_importer: ContextCapability,
     pub mcp_tool_filters: ContextCapability,
     pub native_agents: ContextCapability,
@@ -66,6 +69,7 @@ const UNSUPPORTED_CONTEXT: ContextSupport = ContextSupport {
     static_inventory: NO_CONTEXT,
     telemetry_import: NO_CONTEXT,
     verified_telemetry_version: None,
+    instruction_limit_bytes: None,
     gateway_importer: NO_CONTEXT,
     mcp_tool_filters: NO_CONTEXT,
     native_agents: NO_CONTEXT,
@@ -76,6 +80,7 @@ const CLAUDE_CONTEXT: ContextSupport = ContextSupport {
     static_inventory: capability(Verified, "Static inventory of visible context sources"),
     telemetry_import: capability(Verified, "Transcript usage by requestId"),
     verified_telemetry_version: Some(Harness::ClaudeCode.verified_telemetry_version()),
+    instruction_limit_bytes: None,
     gateway_importer: capability(Partial, "opt-in"),
     mcp_tool_filters: capability(Verified, "disallowedTools / alwaysLoad (planned for M2)"),
     native_agents: capability(Verified, ".claude/agents (planned for M2)"),
@@ -88,6 +93,8 @@ const CLAUDE_CONTEXT: ContextSupport = ContextSupport {
 const CODEX_CONTEXT: ContextSupport = ContextSupport {
     telemetry_import: capability(Verified, "Rollout token_count"),
     verified_telemetry_version: Some(Harness::Codex.verified_telemetry_version()),
+    // `project_doc_max_bytes`: 32 KiB unless the user's Codex config changes it.
+    instruction_limit_bytes: Some(32 * 1024),
     gateway_importer: capability(Partial, "opt-in, header injection is unverified"),
     mcp_tool_filters: capability(
         Verified,

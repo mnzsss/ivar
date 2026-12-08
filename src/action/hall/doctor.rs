@@ -37,11 +37,13 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 mod agent_timers;
 mod automation;
+mod context;
 mod database;
 mod features;
 mod graph;
 mod hall_sync;
 mod harness;
+mod history;
 pub(crate) mod mcp;
 mod memory;
 mod orphans;
@@ -77,6 +79,18 @@ pub struct DoctorOutcome {
     /// Every finding. Empty means a healthy hall.
     pub findings: Vec<Finding>,
     pub context_capabilities: Vec<ContextCapabilities>,
+    /// Findings the hall's `context.suppressions` left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suppressed: Vec<Suppressed>,
+    /// The id of this run in the findings history, when it was recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<i64>,
+    /// What changed since the run `--since` names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<history::SinceReport>,
+    /// Warnings absent from the `--since` baseline, which `--strict` fails on.
+    #[serde(skip)]
+    pub new_warnings: usize,
     /// How many findings of each severity.
     pub summary: Summary,
     /// PID of the live graph watch leader, if one is running.
@@ -102,15 +116,23 @@ impl DoctorOutcome {
             summary: Summary::of(&findings),
             findings,
             context_capabilities: Vec::new(),
+            suppressed: Vec::new(),
+            run: None,
+            since: None,
+            new_warnings: 0,
             graph_watch_leader,
             removed,
         }
     }
 
     /// The process exit code: 1 for an error, or for a warning under
-    /// `strict`; 0 otherwise.
+    /// `strict`; 0 otherwise. With `--since`, `strict` fails only on warnings
+    /// that are new since the baseline.
     #[must_use]
-    pub const fn exit_code(&self, strict: bool) -> u8 {
+    pub fn exit_code(&self, strict: bool) -> u8 {
+        if strict && self.since.is_some() {
+            return u8::from(self.summary.error > 0 || self.new_warnings > 0);
+        }
         self.summary.exit_code(strict)
     }
 }
@@ -131,13 +153,18 @@ impl WriteHuman for DoctorOutcome {
             if let Some(pid) = self.graph_watch_leader {
                 writeln!(w, "Graph watcher: leader pid {pid}.")?;
             }
-            return Ok(());
+            return self.write_tail(w);
         }
         writeln!(w, "Problems in {}:", self.root)?;
         for finding in &self.findings {
+            let origin = if finding.code.starts_with("context.") {
+                format!(" ({})", finding.subject)
+            } else {
+                String::new()
+            };
             writeln!(
                 w,
-                "  - [{}] {} — {}",
+                "  - [{}] {}{origin} — {}",
                 finding.severity.as_str(),
                 finding.code,
                 finding.message
@@ -147,8 +174,30 @@ impl WriteHuman for DoctorOutcome {
         if let Some(pid) = self.graph_watch_leader {
             writeln!(w, "Graph watcher: leader pid {pid}.")?;
         }
+        self.write_tail(w)
+    }
+}
+
+impl DoctorOutcome {
+    /// What was silenced and what changed since the baseline.
+    fn write_tail(&self, w: &mut impl io::Write) -> io::Result<()> {
+        if !self.suppressed.is_empty() {
+            writeln!(w, "Suppressed by ivar.json: {}.", self.suppressed.len())?;
+        }
+        if let Some(since) = &self.since {
+            since.write_human(w)?;
+        }
         Ok(())
     }
+}
+
+/// A finding the hall silenced, and the reason it gave.
+#[derive(Debug, Clone, Serialize)]
+pub struct Suppressed {
+    pub code: &'static str,
+    pub subject: String,
+    pub scope: String,
+    pub reason: String,
 }
 
 /// Agent timer stamps. systemd timers are Linux-only, and a machine whose unit or
@@ -188,6 +237,11 @@ pub fn doctor_with(
     input: &DoctorInput,
     prs: &impl PullRequestLookup,
 ) -> Outcome<DoctorOutcome> {
+    let baseline = input
+        .since
+        .as_deref()
+        .map(history::parse_baseline)
+        .transpose()?;
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
     let git = git::System;
@@ -208,10 +262,6 @@ pub fn doctor_with(
     findings.extend(diagnose_instructions(&manifest, &layout, hall_is_git));
     findings.extend(database::database_diagnoses(&layout, &manifest));
     findings.extend(memory::memory_capture_diagnoses(&layout, &manifest));
-    findings.extend(memory::pricing_diagnosis(
-        manifest.context_telemetry(),
-        crate::action::memory::drain::epoch_secs_now(),
-    ));
     findings.extend(pages::page_diagnoses(&layout, hall_is_git));
     findings.extend(scripts::script_diagnoses(&layout));
     findings.extend(automation::automation_diagnoses(&layout));
@@ -242,12 +292,37 @@ pub fn doctor_with(
     findings.extend(installed_agent_timer_diagnoses(&layout, &agent_specs));
     check_legacy_working_docs(&layout, &mut findings)?;
 
+    let evaluation = context::evaluate(
+        ctx,
+        &layout,
+        &manifest,
+        &findings,
+        crate::action::memory::drain::epoch_secs_now(),
+    );
+    findings.extend(evaluation.findings);
+    let silenced = context::suppress(&manifest, &mut findings);
+
     let graph_watch_leader = crate::action::graph::watch::lease::leader_pid(&layout);
     let mut outcome = DoctorOutcome::new(
         layout.root().to_path_buf(),
         findings,
         graph_watch_leader,
         orphans.removed,
+    );
+    outcome.suppressed = silenced
+        .into_iter()
+        .map(|(suppression, finding)| Suppressed {
+            code: finding.code,
+            subject: finding.subject,
+            scope: suppression.scope,
+            reason: suppression.reason,
+        })
+        .collect();
+    history::record_and_compare(
+        &layout,
+        &mut outcome,
+        baseline.as_ref(),
+        evaluation.inventory_ran,
     );
     let active = capabilities::current_provider(ctx);
     outcome.context_capabilities = Provider::SELECTABLE

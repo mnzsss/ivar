@@ -63,6 +63,11 @@ A script or hook that ran `ivar doctor` and relied on exit 0 now stops on a hall
 finding. Add `|| true` to keep the old behaviour, or read `--json`. The severity of each code is
 in [doctor findings](../reference/doctor-findings.md).
 
+`ivar doctor` also reports `context.*` findings and records each run in `memory.db`, where
+`--since <run|date|last>` compares it with an earlier one. `--strict --since last` fails only on
+new warnings. A hall that sets nothing keeps working; its `info` findings never change the exit
+code. See [context findings](../reference/doctor-findings.md#context-findings-suppressions-and-history).
+
 `ivar doctor --json` changes shape (schema `ivar.doctor/1`):
 
 * each finding has `message` where it had `what`, `fix.action` where it had `fix`, and new

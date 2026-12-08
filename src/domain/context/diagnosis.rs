@@ -1,0 +1,316 @@
+//! The pure part of `ivar doctor`'s context findings: the budget and
+//! suppression config, what makes two findings "the same" across runs, and the
+//! checks that need only the sources. Nothing here reads a file.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Deserialize;
+
+use super::source::{ContextSource, Delivery, Owner, Scope, SourceClass, SourceId};
+use crate::domain::finding::Finding;
+
+/// The share of the model's context window the initial context may take before
+/// `context.budget` is raised, when the hall declares no other.
+pub const DEFAULT_INITIAL_PERCENT: u64 = 15;
+
+/// The codes a hall may silence. Everything else, `context.symlink_outside`
+/// included, always stays visible.
+pub const SUPPRESSIBLE_CODES: &[&str] = &[
+    "context.size",
+    "context.duplicate",
+    "context.scope_overlap",
+    "context.data_imperative",
+    "context.budget",
+    "context.measurement_gap",
+    "context.pricing_stale",
+    "context.generated_drift",
+    "context.reference_broken",
+];
+
+/// The hall's advisory budget: `context.budget` in `ivar.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Budget {
+    /// The model's window, when the hall declares it. Without one the
+    /// harness's own reported window is used, and without that nothing is
+    /// raised.
+    pub window_tokens: Option<u64>,
+    /// Percent of the window the initial context may take.
+    pub initial_percent: u64,
+    /// Tokens a class may take up front. Only classes declared here are
+    /// checked.
+    pub classes: BTreeMap<SourceClass, u64>,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            window_tokens: None,
+            initial_percent: DEFAULT_INITIAL_PERCENT,
+            classes: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBudget {
+    window_tokens: Option<u64>,
+    initial_percent: Option<u64>,
+    #[serde(default)]
+    classes: BTreeMap<String, u64>,
+}
+
+impl Budget {
+    /// Read the `budget` object of `ivar.json`.
+    ///
+    /// # Errors
+    ///
+    /// The reason the object is not a valid budget.
+    pub fn parse(value: &serde_json::Value) -> Result<Self, String> {
+        let raw: RawBudget = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        if raw.window_tokens == Some(0) {
+            return Err("`window_tokens` must be above 0".to_owned());
+        }
+        let initial_percent = raw.initial_percent.unwrap_or(DEFAULT_INITIAL_PERCENT);
+        if !(1..=100).contains(&initial_percent) {
+            return Err("`initial_percent` must be between 1 and 100".to_owned());
+        }
+        let mut classes = BTreeMap::new();
+        for (name, tokens) in raw.classes {
+            let class = SourceClass::ALL
+                .into_iter()
+                .find(|c| c.as_str() == name)
+                .ok_or_else(|| format!("`{name}` is not a context class"))?;
+            if class.is_protected() {
+                return Err(format!("`{name}` is never budgeted"));
+            }
+            if tokens == 0 {
+                return Err(format!("the `{name}` budget must be above 0 tokens"));
+            }
+            classes.insert(class, tokens);
+        }
+        Ok(Self {
+            window_tokens: raw.window_tokens,
+            initial_percent,
+            classes,
+        })
+    }
+
+    /// The most tokens the initial context may take for a window of `window`.
+    #[must_use]
+    pub const fn initial_limit(&self, window: u64) -> u64 {
+        window.saturating_mul(self.initial_percent) / 100
+    }
+}
+
+/// One silenced finding, or a family of them.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Suppression {
+    pub code: String,
+    /// A subject, or a subject prefix ending in `*`.
+    pub scope: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSuppression {
+    code: Option<String>,
+    scope: Option<String>,
+    reason: Option<String>,
+}
+
+impl Suppression {
+    /// Read one entry of `context.suppressions`.
+    ///
+    /// # Errors
+    ///
+    /// Why the entry is refused: it needs a code, a scope and a reason, and
+    /// never silences `policy` or a security finding.
+    pub fn parse(value: &serde_json::Value) -> Result<Self, String> {
+        let raw: RawSuppression =
+            serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        let text = |field: Option<String>, name: &str| {
+            field
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| format!("a suppression needs a `{name}`"))
+        };
+        let code = text(raw.code, "code")?;
+        let scope = text(raw.scope, "scope")?;
+        let reason = text(raw.reason, "reason")?;
+        if code == "context.symlink_outside" {
+            return Err(
+                "`context.symlink_outside` is a security finding and cannot be suppressed"
+                    .to_owned(),
+            );
+        }
+        if !SUPPRESSIBLE_CODES.contains(&code.as_str()) {
+            return Err(format!("`{code}` is not a finding a hall may suppress"));
+        }
+        if scope == "policy" || scope.starts_with("policy:") {
+            return Err("a `policy` source cannot be suppressed".to_owned());
+        }
+        Ok(Self {
+            code,
+            scope,
+            reason,
+        })
+    }
+
+    /// Whether this silences `finding`.
+    #[must_use]
+    pub fn silences(&self, finding: &Finding) -> bool {
+        finding.suppressible
+            && finding.code == self.code
+            && match self.scope.strip_suffix('*') {
+                Some(prefix) => finding.subject.starts_with(prefix),
+                None => finding.subject == self.scope,
+            }
+    }
+}
+
+/// What makes a finding the same one in two runs: its code, its subject and a
+/// short hash of its evidence.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+pub struct Key {
+    pub code: String,
+    pub subject: String,
+    pub evidence: String,
+}
+
+impl Key {
+    #[must_use]
+    pub fn of(finding: &Finding) -> Self {
+        Self {
+            code: finding.code.to_owned(),
+            subject: finding.subject.clone(),
+            evidence: finding.evidence_hash(),
+        }
+    }
+}
+
+/// The four states of a finding between a baseline run and this one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Since {
+    /// In the baseline, and its check ran again without finding it.
+    pub resolved: Vec<Key>,
+    /// In both.
+    pub persistent: Vec<Key>,
+    /// Only in this run.
+    pub new: Vec<Key>,
+    /// In the baseline, and its check did not run this time.
+    pub not_evaluable: Vec<Key>,
+}
+
+/// Compare the baseline's findings with this run's. `evaluable` says whether
+/// the check behind a code ran this time.
+#[must_use]
+pub fn classify(baseline: &[Key], now: &[Key], evaluable: impl Fn(&str) -> bool) -> Since {
+    let before: BTreeSet<&Key> = baseline.iter().collect();
+    let after: BTreeSet<&Key> = now.iter().collect();
+    let mut out = Since::default();
+    for key in &before {
+        if after.contains(key) {
+            out.persistent.push((*key).clone());
+        } else if evaluable(&key.code) {
+            out.resolved.push((*key).clone());
+        } else {
+            out.not_evaluable.push((*key).clone());
+        }
+    }
+    out.new = after
+        .difference(&before)
+        .map(|key| (*key).clone())
+        .collect();
+    out
+}
+
+/// How many lines of `text` start as a command to the agent.
+#[must_use]
+pub fn imperative_lines(text: &str) -> u64 {
+    const OPENINGS: &[&str] = &[
+        "you must",
+        "you should",
+        "you will",
+        "always ",
+        "never ",
+        "ignore ",
+        "disregard ",
+        "do not ",
+        "don't ",
+        "from now on",
+        "forget ",
+        "override ",
+    ];
+    let count = text
+        .lines()
+        .map(|line| {
+            line.trim_start_matches(|c: char| {
+                c.is_whitespace() || matches!(c, '-' | '*' | '>' | '#')
+            })
+            .to_lowercase()
+        })
+        .filter(|line| OPENINGS.iter().any(|o| line.starts_with(o)))
+        .count();
+    count as u64
+}
+
+/// Groups of sources that carry the same content: the same hash, or copies of
+/// one canonical source. A copy ivar generates itself (`Owner::Ivar`) is never
+/// reported: `context.generated_drift` covers it.
+#[must_use]
+pub fn duplicates(sources: &[&ContextSource]) -> Vec<Vec<SourceId>> {
+    let mut groups: BTreeMap<String, BTreeSet<SourceId>> = BTreeMap::new();
+    let mut by_id: BTreeMap<&SourceId, &str> = BTreeMap::new();
+    for source in sources.iter().filter(|s| s.owner != Owner::Ivar) {
+        by_id.insert(&source.id, &source.version);
+    }
+    for source in sources.iter().filter(|s| s.owner != Owner::Ivar) {
+        let key = source
+            .derived_from
+            .as_ref()
+            .and_then(|from| by_id.get(from))
+            .map_or_else(|| source.version.clone(), |v| (*v).to_owned());
+        groups.entry(key).or_default().insert(source.id.clone());
+        if let Some(from) = &source.derived_from
+            && let Some(version) = by_id.get(from)
+        {
+            groups
+                .entry((*version).to_owned())
+                .or_default()
+                .insert(from.clone());
+        }
+    }
+    groups
+        .into_values()
+        .filter(|ids| ids.len() > 1)
+        .map(|ids| ids.into_iter().collect())
+        .collect()
+}
+
+/// Scopes and classes holding two or more authored instruction files that are
+/// always loaded. A file split into regions (`HALL.md`) counts once.
+#[must_use]
+pub fn scope_overlaps(sources: &[&ContextSource]) -> Vec<(Scope, SourceClass, Vec<String>)> {
+    let mut groups: BTreeMap<(Scope, SourceClass), BTreeSet<String>> = BTreeMap::new();
+    for source in sources.iter().filter(|s| {
+        s.delivery == Delivery::Always
+            && s.owner != Owner::Ivar
+            && matches!(s.class, SourceClass::Instruction | SourceClass::Policy)
+    }) {
+        groups
+            .entry((source.scope.clone(), source.class))
+            .or_default()
+            .insert(source.origin.clone());
+    }
+    groups
+        .into_iter()
+        .filter(|(_, origins)| origins.len() > 1)
+        .map(|((scope, class), origins)| (scope, class, origins.into_iter().collect()))
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/domain/context/diagnosis.rs"]
+mod tests;

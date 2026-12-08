@@ -66,7 +66,7 @@ shared by every session, in WAL mode, with writers serialised on `.ivar/memory.l
 | --- | --- |
 | `PRAGMA application_id` | `0x69766d31` (`ivm1`) |
 | Schema version | the single row of `memory_schema(version)`, mirrored in `PRAGMA user_version` |
-| Current schema | 11 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, `context_snapshots`, `context_snapshot_sources`, `context_session_totals`, `context_requests`, `context_loads`, search |
+| Current schema | 12 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, `context_snapshots`, `context_snapshot_sources`, `context_session_totals`, `context_requests`, `context_loads`, `findings_runs`, `findings_history`, search |
 
 ### Observations (schema 2)
 
@@ -265,6 +265,17 @@ harness did not report it. Sessions are pruned 30 days after their last import.
 | `context_session_totals` | harness session: totals, cost and its source, unreadable lines, log size |
 | `context_requests` | model request of that session, by agent and request id |
 | `context_loads` | source the session's snapshot says it loaded |
+
+### Findings history (schema 12)
+
+Schema 12 adds what each [`ivar doctor`](../reference/doctor-findings.md#history-and---since) run
+reported: codes, subjects, severities and a hash of the evidence, never content. Runs older than
+90 days are deleted with their findings.
+
+| Table | One row per |
+| --- | --- |
+| `findings_runs` | doctor run: `id`, `at`, `manifest_hash` (of `ivar.json`), `ivar_version` |
+| `findings_history` | finding of a run: `run_id` (deleted with its run), `code`, `subject`, `evidence_hash`, `severity` |
 
 ### Moving a legacy graph
 

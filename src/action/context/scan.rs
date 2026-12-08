@@ -66,10 +66,20 @@ pub(super) struct Item {
     pub parts: Vec<(Part, String)>,
 }
 
+/// An `@import` whose file does not exist.
+#[derive(Debug, Clone)]
+pub(super) struct BrokenImport {
+    /// The instruction file that imports it.
+    pub origin: String,
+    /// What it imports, as written, without an absolute path.
+    pub target: String,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Scan {
     pub items: Vec<Item>,
     pub exclusions: Vec<Exclusion>,
+    pub broken_imports: Vec<BrokenImport>,
 }
 
 impl Scan {
@@ -400,6 +410,11 @@ impl Walker {
             }
             if let Some(t) = self.read(&target, &shown) {
                 self.instruction(&shown, scope, owner, &target, t, depth + 1);
+            } else if matches!(fs::exists(&target), Ok(false)) {
+                self.scan.broken_imports.push(BrokenImport {
+                    origin: origin.to_owned(),
+                    target: named.to_owned(),
+                });
             }
         }
         self.importing.pop();

@@ -418,6 +418,76 @@ pub(super) fn inventory(
     Ok(records(&gathered.scan, &gathered.measured))
 }
 
+/// What `ivar doctor` needs from the walk: measured parts, and the facts the
+/// inventory report does not show.
+#[derive(Debug)]
+pub(crate) struct DoctorScan {
+    pub entries: Vec<Entry>,
+    /// Lines that read as commands, per source, for sources of any class.
+    pub imperative: std::collections::BTreeMap<SourceId, u64>,
+    /// Links that resolve outside every allowed root, as shown in an export.
+    pub outside_roots: Vec<String>,
+    /// Imports of files that do not exist: `(importing file, import)`.
+    pub broken_imports: Vec<(String, String)>,
+}
+
+/// Walk and measure the hall as `inspect` does, for `ivar doctor`.
+pub(crate) fn scan_for_doctor(
+    ctx: &Ctx,
+    layout: &Layout,
+    home: Option<Utf8PathBuf>,
+) -> Result<DoctorScan, Failure> {
+    let input = InspectInput {
+        home,
+        hall_only: false,
+        ..InspectInput::default()
+    };
+    let gathered = gather(ctx, layout, &input, DEFAULT_MODEL)?;
+    let home = home_of(&input);
+    let shown = |path: &str| {
+        let path = Utf8Path::new(path);
+        if let Ok(rest) = path.strip_prefix(layout.root()) {
+            rest.to_string()
+        } else if let Some(rest) = home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
+            format!("~/{rest}")
+        } else {
+            path.to_string()
+        }
+    };
+    let mut imperative = std::collections::BTreeMap::new();
+    for item in &gathered.scan.items {
+        let lines: u64 = item
+            .parts
+            .iter()
+            .filter(|(part, _)| *part != crate::domain::context::Part::Catalog)
+            .map(|(_, text)| crate::domain::context::diagnosis::imperative_lines(text))
+            .sum();
+        if lines > 0 {
+            imperative.insert(item.source.id.clone(), lines);
+        }
+    }
+    let why = |w: scan::Why| {
+        gathered
+            .scan
+            .exclusions
+            .iter()
+            .filter(move |e| e.why == w)
+            .map(|e| shown(&e.path))
+            .collect::<Vec<_>>()
+    };
+    Ok(DoctorScan {
+        entries: gathered.measured.iter().map(|(e, _)| e.clone()).collect(),
+        imperative,
+        outside_roots: why(scan::Why::OutsideRoots),
+        broken_imports: gathered
+            .scan
+            .broken_imports
+            .iter()
+            .map(|b| (b.origin.clone(), b.target.clone()))
+            .collect(),
+    })
+}
+
 /// Keep an export free of absolute paths and full hashes, or add them all.
 fn export(
     target: &mut Target,

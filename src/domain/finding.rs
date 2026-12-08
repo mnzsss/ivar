@@ -58,6 +58,25 @@ pub struct Evidence {
     pub ids: Vec<String>,
 }
 
+impl Evidence {
+    /// Evidence of `method` from named counts and the ids they were measured on.
+    #[must_use]
+    pub fn new<'a>(
+        method: EvidenceMethod,
+        numbers: impl IntoIterator<Item = (&'a str, u64)>,
+        ids: impl IntoIterator<Item = String>,
+    ) -> Self {
+        Self {
+            method,
+            numbers: numbers
+                .into_iter()
+                .map(|(name, n)| (name.to_owned(), n))
+                .collect(),
+            ids: ids.into_iter().collect(),
+        }
+    }
+}
+
 /// What to do about a finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Fix {
@@ -137,6 +156,33 @@ impl Finding {
         }
     }
 
+    /// A short hash of the evidence, so two runs tell a finding whose numbers
+    /// moved from one that did not. Findings without evidence share one value.
+    #[must_use]
+    pub fn evidence_hash(&self) -> String {
+        let text = self.evidence.as_ref().map_or_else(String::new, |e| {
+            format!("{:?}|{:?}|{:?}", e.method, e.numbers, e.ids)
+        });
+        crate::domain::context::content_hash(text.as_bytes())
+            .chars()
+            .take(12)
+            .collect()
+    }
+
+    /// The same finding with its evidence.
+    #[must_use]
+    pub fn with_evidence(mut self, evidence: Evidence) -> Self {
+        self.evidence = Some(evidence);
+        self
+    }
+
+    /// The same finding, marked as one the user may silence.
+    #[must_use]
+    pub const fn suppressible(mut self) -> Self {
+        self.suppressible = true;
+        self
+    }
+
     /// The same finding with the command that carries out or verifies its fix.
     #[must_use]
     pub fn with_command(mut self, command: impl Into<String>) -> Self {
@@ -207,6 +253,14 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("memory.db_not_checked", Severity::Info),
     // Kept from before the table: Codex trust that could not be checked.
     ("codex.trust_unverified", Severity::Warning),
+    // Context findings: advisory, except what is broken or truncated.
+    ("context.duplicate", Severity::Warning),
+    ("context.scope_overlap", Severity::Info),
+    ("context.data_imperative", Severity::Warning),
+    ("context.budget", Severity::Warning),
+    ("context.measurement_gap", Severity::Info),
+    ("context.pricing_stale", Severity::Info),
+    ("context.generated_drift", Severity::Warning),
 ];
 
 /// The severity of `code`: [`NON_ERROR_CODES`] says, and anything else is an
