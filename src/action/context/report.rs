@@ -218,7 +218,7 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
         }
     }
     let gateway = if gateway_on {
-        let path = gateway::configured_path(&manifest);
+        let path = gateway::configured_path(&manifest, roots);
         let status = gateway::import(db.conn_mut(), path.as_deref()).map_err(|e| failed(&e))?;
         Some(gateway::report(db.conn(), &status).map_err(|e| failed(&e))?)
     } else {

@@ -55,7 +55,10 @@ pub(super) fn gateway_diagnoses(manifest: &Manifest) -> Vec<Finding> {
     if !manifest.context_telemetry() || manifest.context_gateway().is_none() {
         return Vec::new();
     }
-    let path = crate::action::context::gateway::configured_path(manifest);
+    let path = crate::action::context::gateway::configured_path(
+        manifest,
+        &crate::action::context::usage::Roots::from_env(),
+    );
     let read = path
         .as_deref()
         .map_or(crate::store::omnirouter::Read::Missing, |p| {

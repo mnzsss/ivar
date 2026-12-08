@@ -117,7 +117,7 @@ fn no_imported_row_carries_an_ivar_session_id_or_a_secret() {
 #[test]
 fn a_missing_column_is_a_measurement_gap_and_imports_nothing() {
     let (_g, dir) = hall_root();
-    let schema = format!("{SCHEMA} ALTER TABLE usage_history DROP COLUMN tokens_reasoning;");
+    let schema = format!("{SCHEMA} ALTER TABLE usage_history DROP COLUMN tokens_cache_read;");
     let path = fixture(&dir, &schema);
     let mut db = memory(&dir);
 
@@ -125,7 +125,7 @@ fn a_missing_column_is_a_measurement_gap_and_imports_nothing() {
 
     assert_eq!(
         status,
-        Status::Gap(vec!["usage_history.tokens_reasoning".to_owned()])
+        Status::Gap(vec!["usage_history.tokens_cache_read".to_owned()])
     );
     let rows: i64 = db
         .conn()
@@ -134,6 +134,18 @@ fn a_missing_column_is_a_measurement_gap_and_imports_nothing() {
         })
         .unwrap();
     assert_eq!(rows, 0);
+}
+
+#[test]
+fn a_missing_column_the_importer_never_selects_still_imports() {
+    let (_g, dir) = hall_root();
+    let schema = format!("{SCHEMA} ALTER TABLE usage_history DROP COLUMN tokens_reasoning;");
+    let path = fixture(&dir, &schema);
+    let mut db = memory(&dir);
+
+    let status = import(db.conn_mut(), Some(&path)).unwrap();
+
+    assert!(matches!(status, Status::Imported { .. }), "{status:?}");
 }
 
 #[test]

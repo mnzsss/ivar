@@ -21,7 +21,11 @@ pub const UNASSIGNED: &str = "unassigned";
 /// The OmniRouter version the tables below were verified against.
 pub const VERIFIED_VERSION: &str = "16.4.2";
 
-/// The tables and columns the importer reads. Nothing else is ever selected.
+/// The tables and columns the importer selects, and nothing else, so a
+/// database lacking only an unused column still imports. `output` is
+/// `tokens_output` as the gateway reports it; `tokens_reasoning` is not
+/// read or added, so a model whose reasoning tokens are counted apart from
+/// its output can show an output lower than what was billed.
 pub const REQUIRED: &[(&str, &[&str])] = &[
     (
         "usage_history",
@@ -32,16 +36,11 @@ pub const REQUIRED: &[(&str, &[&str])] = &[
             "tokens_output",
             "tokens_cache_read",
             "tokens_cache_creation",
-            "tokens_reasoning",
             "timestamp",
-            "endpoint",
             "agent_session_id",
         ],
     ),
-    (
-        "agent_sessions",
-        &["id", "client", "first_seen_at", "last_seen_at"],
-    ),
+    ("agent_sessions", &["id", "client"]),
     ("_omniroute_migrations", &[]),
 ];
 

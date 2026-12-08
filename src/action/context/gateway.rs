@@ -9,6 +9,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use rusqlite::Connection;
 use serde::Serialize;
 
+use super::usage::Roots;
 use crate::domain::capability::{ContextCapability, GATEWAY_IMPORTER};
 use crate::domain::context::gateway::{
     ATTRIBUTION, Dump, METHOD, OMNIROUTER, TOKENIZER, VERIFIED_VERSION,
@@ -26,20 +27,9 @@ const DEFAULT_PATH: &str = ".omniroute/storage.sqlite";
 
 /// Where the configured gateway keeps its database; `None` when the hall did
 /// not opt in, or the default location cannot be known.
-pub(crate) fn configured_path(manifest: &Manifest) -> Option<Utf8PathBuf> {
+pub(crate) fn configured_path(manifest: &Manifest, roots: &Roots) -> Option<Utf8PathBuf> {
     let config = manifest.context_gateway()?;
-    resolve(&config, home().as_deref())
-}
-
-fn home() -> Option<Utf8PathBuf> {
-    // The user's own database: unit tests must not read it.
-    if cfg!(test) {
-        return None;
-    }
-    std::env::var("HOME")
-        .ok()
-        .filter(|h| !h.is_empty())
-        .map(Utf8PathBuf::from)
+    resolve(&config, roots.home.as_deref())
 }
 
 fn resolve(config: &GatewayConfig, home: Option<&Utf8Path>) -> Option<Utf8PathBuf> {
