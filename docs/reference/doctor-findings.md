@@ -23,7 +23,9 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
     `memory.legacy_hall_index`, `mcp.legacy_name`, `provider.legacy_command_modified`.
   * Stale state that a sync or a later run fixes: `provider.skill_stale`, `provider.command_stale`,
     `mcp.provider_config_stale`, `instructions.managed_block_stale`, `integrate.staging_stale`,
-    `graph.repo_stale`, `graph.watch_catchup_pending`.
+    `graph.repo_stale`, `graph.repo_incomplete`, `graph.watch_catchup_pending`.
+  * Agents: `agent.unsupported_platform` (agent files on a system that cannot run them) and
+    `agent.docker_rootful`.
   * User edits ivar will not overwrite: `provider.skill_modified`, `provider.command_modified`.
   * Pending work: `hall.sync_unpushed`, `hall.sync_in_progress`, `memory.page_uncommitted`,
     `memory.retention_overdue`.
@@ -32,7 +34,7 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
     `context.generated_drift`, and `context.size` when a file is within 20% of the limit its
     provider declares. A budget is advisory and never cuts anything.
 * `info`: `memory.db_not_checked`, `context.scope_overlap`, `context.measurement_gap`,
-  `context.pricing_stale`.
+  `context.pricing_stale`, `context.gateway_missing`.
 
 `context.size` is an `error` when a file exceeds the limit its provider declares (the harness
 truncates it). `context.reference_broken` and `context.symlink_outside` are `error`s, and so are

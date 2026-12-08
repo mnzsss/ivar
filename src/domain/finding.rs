@@ -228,6 +228,10 @@ impl Summary {
 /// Codes that are not errors. Every other code `ivar doctor` emits is an
 /// error, so a new code fails closed until it is listed here.
 const NON_ERROR_CODES: &[(&str, Severity)] = &[
+    // Agents on a platform that cannot run them, and Docker running as root:
+    // the hall is fine, and the first has no fix short of another machine.
+    ("agent.unsupported_platform", Severity::Warning),
+    ("agent.docker_rootful", Severity::Warning),
     // Legacy layouts and names.
     ("hall.working_docs_legacy_location", Severity::Warning),
     ("memory.legacy_docs", Severity::Warning),
