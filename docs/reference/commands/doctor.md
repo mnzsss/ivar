@@ -10,4 +10,5 @@ Diagnose problems and suggest fixes. Each orphan worktree is classified: safe to
 | `--github` |  |  | Ask GitHub, through `gh`, whether each orphan branch's pull request merged or closed. A network call, so only on request. Without `gh`, or offline, the classification falls back to comparing the branch's files with the default branch locally. |
 | `--fix` |  |  | Remove the orphan worktrees classified safe, and only those. Never touches a worktree with uncommitted changes, with commits not pushed to its upstream, or whose work is not already integrated. |
 | `--strict` |  |  | Exit 1 on a warning too, not only on an error. Without it, `ivar doctor` exits 1 when it finds an error and 0 when it finds only warnings or info. |
+| `--since` | `<RUN|DATE|last>` |  | Report what changed since an earlier run: `last`, a run id, or a date (`YYYY-MM-DD`). Each finding is resolved, persistent, new, or not evaluable (its check did not run this time). With `--strict`, only new warnings fail; errors always do. A run is recorded in `memory.db` and kept 90 days. |
 

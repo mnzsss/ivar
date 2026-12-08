@@ -32,6 +32,9 @@ mod chdir_flag;
 #[path = "cli/compact_flag.rs"]
 mod compact_flag;
 
+#[path = "cli/doctor_context.rs"]
+mod doctor_context;
+
 #[path = "cli/doctor_exit_codes.rs"]
 mod doctor_exit_codes;
 

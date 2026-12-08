@@ -8,6 +8,7 @@ pub mod context;
 pub mod conversations;
 pub mod coordination;
 pub mod db;
+pub mod findings_history;
 pub mod fingerprints;
 pub mod observation_search;
 pub mod observations;

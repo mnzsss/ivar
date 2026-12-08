@@ -365,6 +365,15 @@ pub struct DoctorArgs {
     /// finds only warnings or info.
     #[arg(long)]
     pub strict: bool,
+
+    /// Report what changed since an earlier run: `last`, a run id, or a date
+    /// (`YYYY-MM-DD`).
+    ///
+    /// Each finding is resolved, persistent, new, or not evaluable (its check
+    /// did not run this time). With `--strict`, only new warnings fail; errors
+    /// always do. A run is recorded in `memory.db` and kept 90 days.
+    #[arg(long, value_name = "RUN|DATE|last")]
+    pub since: Option<String>,
 }
 
 // -- args → input ------------------------------------------------------------
@@ -419,8 +428,9 @@ impl From<DoctorArgs> for DoctorInput {
             github,
             fix,
             strict: _,
+            since,
         } = args;
-        Self { github, fix }
+        Self { github, fix, since }
     }
 }
 

@@ -259,7 +259,7 @@ fn doctor_reports_a_gap_and_a_missing_gateway_without_failing() {
             .value
             .findings
             .into_iter()
-            .filter(|f| f.code.starts_with("context.") && f.code != "context.pricing_stale")
+            .filter(|f| f.subject == "context.gateway")
             .collect::<Vec<_>>()
     };
     assert!(gateway(&root).is_empty());
@@ -272,5 +272,5 @@ fn doctor_reports_a_gap_and_a_missing_gateway_without_failing() {
     opt_in(&root, Some(&gap));
     let found = gateway(&root);
     assert_eq!(found[0].code, "context.measurement_gap");
-    assert_eq!(found[0].severity, Severity::Warning);
+    assert_eq!(found[0].severity, Severity::Info);
 }

@@ -126,6 +126,10 @@ impl WriteHuman for ContextCapabilities {
             }
             writeln!(w, " — {}", capability.detail)?;
         }
+        match features.instruction_limit_bytes {
+            Some(limit) => writeln!(w, "  Instruction limit: {limit} bytes")?,
+            None => writeln!(w, "  Instruction limit: not declared")?,
+        }
         Ok(())
     }
 }

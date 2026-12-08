@@ -67,7 +67,25 @@ pub fn lint_in(layout: &Layout) -> Vec<LintIssue> {
             found.extend(broken_links(layout, &file.rel, &page.body));
         }
     }
-    found.extend(broken_anchor_warnings(layout));
+    found.extend(broken_anchor_warnings(layout, true));
+    found
+}
+
+/// The broken links and citations of the memory pages, read-only: unlike
+/// [`lint_in`] it never refreshes the graph first, so the anchors are as the
+/// last index left them.
+#[must_use]
+pub fn reference_issues(layout: &Layout) -> Vec<LintIssue> {
+    let mut found = Vec::new();
+    for file in walk_pages(layout) {
+        let Ok(source) = std::fs::read_to_string(&file.path) else {
+            continue;
+        };
+        if let Ok(page) = parse_page(&file.rel, &source) {
+            found.extend(broken_links(layout, &file.rel, &page.body));
+        }
+    }
+    found.extend(broken_anchor_warnings(layout, false));
     found
 }
 
@@ -83,12 +101,13 @@ pub fn lint(ctx: &Ctx) -> Outcome<LintOutcome> {
 
 const ANCHOR_BROKEN_HINT: &str = "which the graph does not have; fix or remove the citation, or run `ivar memory reindex` if the graph was just updated";
 
-fn broken_anchor_warnings(layout: &Layout) -> Vec<LintIssue> {
+fn broken_anchor_warnings(layout: &Layout, refresh: bool) -> Vec<LintIssue> {
     if !layout.graph_db().exists() || !layout.memory_db().exists() {
         return Vec::new();
     }
-    let refresh_failure = crate::action::memory::reindex::refresh_if_free_keeping_anchors(layout)
-        .err()
+    let refresh_failure = refresh
+        .then(|| crate::action::memory::reindex::refresh_if_free_keeping_anchors(layout).err())
+        .flatten()
         .map(|failure| {
             Finding::with_severity(
                 Severity::Warning,

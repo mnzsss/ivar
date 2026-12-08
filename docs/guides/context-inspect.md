@@ -117,6 +117,15 @@ repeats `token_count` events, so requests are counted by `response_id`.
 `"context": {"telemetry": false}` in `ivar.json` turns the import off, and
 `ivar context forget --telemetry` deletes what was imported.
 
+## Diagnosing with `ivar doctor`
+
+`ivar doctor` turns the inventory into `context.*` findings: size against the limit a provider
+declares (Codex truncates instructions at 32 KiB; a provider that declares none gets a
+`context.measurement_gap`, never a guessed number), duplicates, broken references, links that
+leave the roots, data written as commands, an advisory budget and drift of generated files.
+Budgets and suppressions are set in `ivar.json`, and `--since` shows what changed between runs;
+see [doctor findings](../reference/doctor-findings.md#context-findings-suppressions-and-history).
+
 ## Sharing an export
 
 `--json` holds ids relative to the hall, repo or home, 12-character hashes and
