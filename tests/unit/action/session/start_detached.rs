@@ -27,6 +27,7 @@ fn detached_start_creates_the_view_dir_without_launching_a_provider() {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -56,6 +57,7 @@ fn detached_start_reports_enforced_launch_command() {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -92,6 +94,7 @@ fn a_detached_resume_reports_a_launch_command_that_resumes() {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -124,6 +127,7 @@ fn a_detached_start_with_a_prompt_quotes_it_and_keeps_no_record_of_it() {
             detached: true,
             relay: false,
             prompt: Some(prompt.to_owned()),
+            profile: None,
         },
     )
     .unwrap()
@@ -157,6 +161,7 @@ fn a_prompted_resume_on_opencode_is_refused_before_the_view_dir() {
             detached: true,
             relay: false,
             prompt: Some("go".to_owned()),
+            profile: None,
         },
     )
     .unwrap_err();
@@ -211,6 +216,7 @@ fn start_without_a_tty_leaves_a_detached_session() {
             detached: false,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -234,6 +240,7 @@ fn a_detached_discovery_start_notices_that_memory_tools_are_unbound() {
         detached: true,
         relay: false,
         prompt: None,
+        profile: None,
     };
 
     let discovery = start(&ctx, input(None)).unwrap().value;
@@ -281,6 +288,7 @@ fn start_without_a_feature_creates_a_discovery_session() {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -326,6 +334,7 @@ fn a_started_discovery_session_can_be_converted() {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap()
@@ -384,6 +393,7 @@ fn relay_without_a_feature_is_blocked() {
             detached: true,
             relay: true,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap_err();

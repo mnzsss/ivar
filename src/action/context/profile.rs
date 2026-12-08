@@ -1,0 +1,190 @@
+//! `ivar context profile`: the profile a session here would use, and where
+//! each setting of it comes from. Also the one resolution `session start` and
+//! `session reconnect` go through, so what is shown is what is applied.
+
+use std::collections::BTreeMap;
+use std::io;
+
+use serde::Serialize;
+
+use crate::action::{Ctx, discover_hall, read_manifest};
+use crate::domain::context::SourceClass;
+use crate::domain::context::profile::{
+    self, Layers, Problem, Resolved, SettingView, World, check_known,
+};
+use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
+use crate::store::layout::Layout;
+use crate::store::local_overlay;
+use crate::store::manifest::Manifest;
+
+use super::inspect::{DEFAULT_MODEL, InspectInput, inventory};
+
+#[derive(Debug, Clone, Default)]
+pub struct ProfileInput {
+    /// The profile to resolve instead of the default.
+    pub profile: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProfileReport {
+    pub schema: &'static str,
+    pub profile: String,
+    /// What chose it: `explicit`, `local`, `hall` or `implicit`.
+    pub chosen_by: profile::Choice,
+    /// The hash a session snapshot records.
+    pub hash: String,
+    pub settings: Vec<SettingView>,
+}
+
+pub fn run(ctx: &Ctx, input: &ProfileInput) -> Outcome<ProfileReport> {
+    let layout = discover_hall(ctx)?;
+    let manifest = read_manifest(&layout)?;
+    let resolved = resolve(&layout, &manifest, input.profile.as_deref())?;
+    Ok(Report::new(ProfileReport {
+        schema: "ivar.context.profile/1",
+        profile: resolved.name.clone(),
+        chosen_by: resolved.chosen_by,
+        hash: resolved.hash.clone(),
+        settings: resolved.settings(),
+    }))
+}
+
+impl WriteHuman for ProfileReport {
+    fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
+        writeln!(
+            w,
+            "Profile `{}` (chosen by {:?})",
+            self.profile, self.chosen_by
+        )?;
+        writeln!(w, "Hash {}", self.hash)?;
+        if self.settings.is_empty() {
+            return writeln!(w, "Nothing is restricted.");
+        }
+        for s in &self.settings {
+            writeln!(w, "  {:<16} {}  [{}]", s.key, s.value, s.origin)?;
+        }
+        Ok(())
+    }
+}
+
+/// Resolve the effective profile for a session in this hall and check every
+/// name it cites, so a mistake stops the session before it starts.
+///
+/// `explicit` is `--profile`; the hall and local layers decide the rest.
+///
+/// # Errors
+///
+/// A blocked [`Failure`] naming every problem found.
+pub(crate) fn resolve(
+    layout: &Layout,
+    manifest: &Manifest,
+    explicit: Option<&str>,
+) -> Result<Resolved, Failure> {
+    let layers = Layers {
+        hall: manifest.context_profiles(),
+        local: local_overlay::read(layout)?,
+    };
+    let resolved = profile::resolve(&layers, explicit).map_err(|problems| blocked(&problems))?;
+    if resolved.is_unrestricted() {
+        return Ok(resolved);
+    }
+    let problems = check_known(&resolved, &world(layout, manifest, &resolved)?);
+    if problems.is_empty() {
+        Ok(resolved)
+    } else {
+        Err(blocked(&problems))
+    }
+}
+
+/// What the hall has, as far as `resolved` asks about it. The inventory is only
+/// walked when the profile names sources.
+fn world(layout: &Layout, manifest: &Manifest, resolved: &Resolved) -> Result<World, Failure> {
+    let mut world = World {
+        servers: manifest
+            .mcp_servers()
+            .iter()
+            .map(|s| s.name.clone())
+            .collect(),
+        ..World::default()
+    };
+    if resolved.skills.is_some() {
+        for dir in [layout.hall_skills(), layout.hall_skills_local()] {
+            let skills = crate::action::skill::enumerate::enumerate(
+                &dir,
+                if dir == layout.hall_skills() {
+                    crate::domain::skill::SkillRoot::Hall
+                } else {
+                    crate::domain::skill::SkillRoot::Local
+                },
+            )?;
+            world
+                .skills
+                .extend(skills.into_iter().map(|s| s.id.as_str().to_owned()));
+        }
+    }
+    if resolved.sources.is_some() {
+        let input = InspectInput {
+            hall_only: true,
+            ..InspectInput::default()
+        };
+        let records = inventory(
+            &Ctx::new(layout.root().to_path_buf()),
+            layout,
+            &input,
+            DEFAULT_MODEL,
+        )?;
+        let mut classes: BTreeMap<String, SourceClass> = BTreeMap::new();
+        for record in records {
+            let id = record
+                .id
+                .split_once("#L")
+                .map_or(record.id.as_str(), |(file, _)| file)
+                .to_owned();
+            let class = SourceClass::ALL
+                .iter()
+                .copied()
+                .find(|c| c.as_str() == record.class)
+                .unwrap_or(SourceClass::External);
+            // A file with a policy region and other text keeps its policy
+            // whatever is denied, so only a file that is all policy counts.
+            classes
+                .entry(id)
+                .and_modify(|seen| {
+                    if seen.is_protected() {
+                        *seen = class;
+                    }
+                })
+                .or_insert(class);
+        }
+        world.sources = classes;
+    }
+    Ok(world)
+}
+
+fn blocked(problems: &[Problem]) -> Failure {
+    let what = problems
+        .iter()
+        .map(|p| format!("{}: {}", p.subject, p.message))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let code = problems
+        .first()
+        .map_or("context.profile_invalid", |p| p.code);
+    let codes: Vec<&str> = problems.iter().map(|p| p.code).collect();
+    Failure::blocked(code, what)
+        .expected("a context profile that exists and cites only what the hall has")
+        .actual(format!("{} problem(s): {}", problems.len(), codes.join(", ")))
+        .fix(FixAction::safe(
+            "context.fix_profile",
+            "Fix the profile in `ivar.json` or `.ivar/local.json`, or choose another with `--profile`. `ivar context profile` shows what resolves.",
+        ))
+        .details(serde_json::json!({
+            "problems": problems.iter().map(|p| serde_json::json!({
+                "code": p.code, "subject": p.subject, "message": p.message,
+            })).collect::<Vec<_>>(),
+        }))
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/context/profile.rs"]
+mod tests;

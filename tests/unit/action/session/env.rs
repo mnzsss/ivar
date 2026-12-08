@@ -185,6 +185,7 @@ fn hall_with_promoted_feature_and_session() -> (tempfile::TempDir, Utf8PathBuf, 
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -227,6 +228,7 @@ fn resolve_by_cwd_from_promoted_worktree_picks_most_recent_session() {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();

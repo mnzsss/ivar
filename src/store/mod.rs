@@ -14,6 +14,7 @@ pub mod feedback;
 pub mod gitignore;
 pub mod graph;
 pub mod layout;
+pub mod local_overlay;
 pub mod manifest;
 pub mod mcp_secrets;
 pub mod memory;

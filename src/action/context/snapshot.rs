@@ -4,7 +4,8 @@
 use camino::Utf8PathBuf;
 
 use crate::action::{Ctx, discover_hall};
-use crate::domain::context::{Record, content_hash};
+use crate::domain::context::Record;
+use crate::domain::context::profile::Resolved;
 use crate::domain::provider::Provider;
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, Warning};
@@ -14,9 +15,6 @@ use crate::store::memory::db::MemoryDb;
 use crate::store::memory::retention::cutoff_before;
 
 use super::inspect::{DEFAULT_MODEL, InspectInput, inventory};
-
-/// The profile every inventory resolves to until profiles exist.
-const PROFILE: &str = "all";
 
 /// Keep `records` under `name`.
 pub(super) fn save_named(
@@ -31,16 +29,27 @@ pub(super) fn save_named(
             "a snapshot name is one word",
         ));
     }
-    write(layout, Some(name.to_owned()), String::new(), model, records)
-        .map_err(|e| Failure::failed("context.snapshot_failed", e))
+    write(
+        layout,
+        Some(name.to_owned()),
+        String::new(),
+        model,
+        &implicit_hash(),
+        records,
+    )
+    .map_err(|e| Failure::failed("context.snapshot_failed", e))
 }
 
 /// The automatic snapshot of a session that just started in `view_dir`. A
 /// failure is a warning: it never stops the session.
+///
+/// `profile_hash` is the hash of the profile the session resolved to, so the
+/// snapshot says which configuration produced the inventory.
 pub(crate) fn on_session_start(
     view_dir: &Utf8PathBuf,
     session_id: &str,
     provider: Provider,
+    profile_hash: &str,
 ) -> Option<Warning> {
     if !super::capabilities::supports_context(provider) {
         return None;
@@ -59,6 +68,7 @@ pub(crate) fn on_session_start(
             None,
             session_id.to_owned(),
             DEFAULT_MODEL,
+            profile_hash,
             &records,
         )
     };
@@ -72,6 +82,7 @@ fn write(
     name: Option<String>,
     session_id: String,
     model: &str,
+    profile_hash: &str,
     records: &[Record],
 ) -> Result<(), String> {
     let mut db = MemoryDb::open(layout.memory_db().as_std_path()).map_err(|e| e.to_string())?;
@@ -80,11 +91,17 @@ fn write(
         session_id,
         created_at: rfc3339_now(),
         model: model.to_owned(),
-        profile_hash: content_hash(PROFILE.as_bytes()),
+        profile_hash: profile_hash.to_owned(),
     };
     store::save(db.conn_mut(), &header, records).map_err(|e| e.to_string())?;
     let now = crate::action::memory::drain::epoch_secs_now();
     store::prune(db.conn(), &cutoff_before(now, SNAPSHOT_RETENTION_DAYS))
         .map(drop)
         .map_err(|e| e.to_string())
+}
+
+/// The hash of the implicit `all` profile: what a named snapshot of an
+/// inventory nobody resolved a profile for records.
+fn implicit_hash() -> String {
+    Resolved::implicit(crate::domain::context::profile::Choice::Implicit).hash
 }

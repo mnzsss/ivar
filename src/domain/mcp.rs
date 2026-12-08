@@ -44,6 +44,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::context::profile::Selection;
 use super::name::HallName;
 
 /// The canonical MCP transport: `http` or `local`.
@@ -113,6 +114,7 @@ pub enum McpValidationError {
     LocalWithUrl,
     ArgsWithoutCommandForLocal,
     ArgsNotSupportedForHttp,
+    BlankToolName,
 }
 
 impl fmt::Display for McpValidationError {
@@ -145,6 +147,7 @@ impl fmt::Display for McpValidationError {
                 "using `local` transport with `args` must also have a `command`"
             ),
             Self::ArgsNotSupportedForHttp => write!(f, "using `http` transport cannot have `args`"),
+            Self::BlankToolName => write!(f, "`tools` lists a blank tool name"),
         }
     }
 }
@@ -189,6 +192,11 @@ pub struct McpServerDef {
     /// needs a token. Absent when nothing has shown the server needs auth.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth: Option<McpAuth>,
+    /// Which of the server's tools a session may see: `{"allow": [...]}` or
+    /// `{"deny": [...]}`. Absent means all of them. Context profiles narrow it
+    /// further and never widen it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Selection>,
 }
 
 /// The authentication scheme an MCP server is recorded as requiring.
@@ -226,6 +234,12 @@ impl McpServerDef {
         let transport = self
             .transport()
             .map_err(McpValidationError::InvalidTransport)?;
+
+        if let Some(tools) = &self.tools
+            && tools.names().iter().any(|name| name.trim().is_empty())
+        {
+            return Err(McpValidationError::BlankToolName);
+        }
 
         match transport {
             McpTransport::Http => {
@@ -280,6 +294,7 @@ impl McpServerDef {
             env: None,
             oauth: None,
             auth: None,
+            tools: None,
         }
     }
 

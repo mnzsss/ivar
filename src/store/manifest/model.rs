@@ -39,8 +39,9 @@ use settings::{enabled, is_enabled};
 /// adds `McpServerDef.oauth`, an optional pre-provisioned OAuth client
 /// registration; v4 adds `McpOauth.token_url` and `McpOauth.resource` so
 /// refresh metadata survives across sessions; v5 drops `skills`, whose targets
-/// are derived from `providers.available`.
-pub(crate) const CURRENT_VERSION: u32 = 5;
+/// are derived from `providers.available`; v6 adds `context.profiles`,
+/// `context.default_profile` and each MCP server's `tools` filter.
+pub(crate) const CURRENT_VERSION: u32 = 6;
 
 /// The hall's identity, committed and team-shared. See the module doc comment
 /// for the full JSON shape, the contract, and how the invariants are

@@ -84,6 +84,7 @@ pub fn relay(ctx: &Ctx, input: RelayInput) -> Outcome<RelayOutcome> {
             detached: true,
             relay: true,
             prompt: None,
+            profile: None,
         },
     )?;
 

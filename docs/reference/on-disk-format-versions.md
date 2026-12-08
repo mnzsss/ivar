@@ -7,7 +7,7 @@ carries today and what changed at each version.
 
 | file | version |
 | --- | --- |
-| `ivar.json` | 5 |
+| `ivar.json` | 6 |
 | `.ivar/features/<feature>/feature.json` | 3 |
 | `.ivar/features/<feature>/execution/run.json` | 2 |
 | `.ivar/features/<feature>/remote.json` | 1 |
@@ -28,7 +28,48 @@ enters the snapshot.
 `ivar.json` starts at 1. There is no version 0 to migrate from: a file with no
 `version` field is not an `ivar.json`, and is rejected rather than adopted. A
 migration chain may begin at its format's earliest supported version — `ivar.json`'s
-chain is `[1→2, 2→3, 3→4, 4→5]` — and v0 stays unreachable.
+chain is `[1→2, 2→3, 3→4, 4→5, 5→6]` — and v0 stays unreachable.
+
+### `ivar.json` v6
+
+v6 adds three optional settings. Nothing is written for a hall that uses none, so the
+v5 → v6 step changes only `version` and `$schema`, and a v5 hall behaves exactly as it did:
+the implicit `all` profile restricts nothing.
+
+```json
+{
+  "version": 6,
+  "context": {
+    "default_profile": "lean",
+    "profiles": {
+      "lean": {
+        "extends": "base",
+        "skills": { "deny": ["big-skill"] },
+        "sources": { "allow": ["AGENTS.md", "class:skill"] },
+        "mcp": { "github": { "allow": ["search_issues"] } },
+        "ivar_tools": ["graph", "memory"]
+      }
+    }
+  },
+  "mcp": [ { "name": "github", "type": "http", "url": "https://example.com/mcp", "tools": { "deny": ["delete_repo"] } } ]
+}
+```
+
+`context.profiles` and `context.default_profile` declare [context profiles](../adr/0017-profile-precedence-and-the-local-overlay.md);
+`mcp[].tools` is `{"allow": [...]}` or `{"deny": [...]}`. `context.budget`, `context.telemetry`
+and `context.gateway` were already part of v5 and do not change. A file at v6 is refused by an
+`ivar` that only knows v5, which is why the step is explicit (`ivar migrate`) and reversible:
+`ivar migrate --rollback` writes v5 back, byte for byte, and refuses while the file uses a v6 setting.
+
+`session start --profile` and `session reconnect --profile` record the chosen profile as an optional
+`profile` field of a session's `state.json`. The field is absent for the implicit `all`, and the
+file stays at version 1.
+
+The optional `.ivar/local.json` (gitignored, not part of the migration chain) carries a user's own layer:
+
+```json
+{ "version": 1, "context": { "default_profile": "lean", "profiles": { "lean": { "skills": { "deny": ["x"] } } } } }
+```
 
 ### `ivar.json` v2
 

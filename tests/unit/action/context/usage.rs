@@ -81,7 +81,8 @@ fn each_session_is_attributed_only_to_its_own_inventory() {
         crate::action::context::snapshot::on_session_start(
             &root,
             "ivar-a",
-            crate::domain::provider::Provider::ClaudeCode
+            crate::domain::provider::Provider::ClaudeCode,
+            "x"
         )
         .is_none()
     );

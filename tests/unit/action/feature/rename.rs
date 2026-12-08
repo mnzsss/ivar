@@ -352,6 +352,7 @@ fn setup_test_hall(
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();

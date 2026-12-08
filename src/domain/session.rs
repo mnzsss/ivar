@@ -65,6 +65,10 @@ pub struct SessionState {
     /// session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature_bound_at: Option<String>,
+    /// The context profile the session resolved to, when it is not the
+    /// implicit `all`. Only `ivar session reconnect --profile` changes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 impl SessionState {
@@ -78,6 +82,7 @@ impl SessionState {
             provider,
             started_at: started_at.into(),
             feature_bound_at: None,
+            profile: None,
         }
     }
 
@@ -118,6 +123,12 @@ impl SessionState {
     #[must_use]
     pub fn feature_bound_at(&self) -> Option<&str> {
         self.feature_bound_at.as_deref()
+    }
+
+    /// The context profile the session runs under; `None` is the implicit `all`.
+    #[must_use]
+    pub fn profile(&self) -> Option<&str> {
+        self.profile.as_deref()
     }
 
     /// The schema version — always [`CURRENT_VERSION`] for a value built

@@ -60,6 +60,37 @@ implicit policy. To check what a session receives, run
 default, and saving a named snapshot is explicit. Session usage import is
 enabled by default for supported harnesses, while OmniRouter import is opt-in.
 
+## `ivar.json` v5 → v6: context profiles
+
+v6 lets a hall declare [context profiles](../adr/0017-profile-precedence-and-the-local-overlay.md):
+`context.profiles`, `context.default_profile`, and a `tools` filter on each `mcp` server. Nothing
+else changes. A v5 hall that migrates declares none of them, so every session still gets the implicit
+`all` profile and behaves exactly as before.
+
+```sh
+ivar migrate              # v5 → v6, after asking; commit the result
+ivar migrate --rollback   # v6 → v5, after asking
+```
+
+Migrating only rewrites `version` and `$schema`. The rollback is the same edit in reverse and gives
+back the v5 file byte for byte, as long as the file uses no v6 setting. If it does, the rollback
+names them and changes nothing, because dropping a profile would change what a session sees.
+Teammates on a v5 `ivar` cannot open a v6 hall; run `ivar upgrade` first, as for any migration.
+
+New in v6, none of it required:
+
+- `.ivar/local.json` is your own, gitignored layer. It may add profiles and narrow the hall's,
+  never widen them.
+- `ivar session start --profile <name>` picks a profile; `ivar session reconnect --profile <name>`
+  switches a running session, and is the only way to. Without either, the local default, then the
+  hall default, then `all` applies.
+- `ivar context profile` shows the resolved profile and which layer each setting came from. An
+  unknown profile, skill, source or MCP server stops `session start` with the problems listed.
+- Session snapshots record the hash of the resolved profile, so `ivar context diff` can tell
+  whether two inventories used the same configuration.
+
+Nothing materialises a profile into a provider yet: this release resolves and records it.
+
 ## `ivar doctor` exits 1 on an error
 
 `ivar doctor` used to exit 0 whatever it found. It now gives every finding a severity and exits:

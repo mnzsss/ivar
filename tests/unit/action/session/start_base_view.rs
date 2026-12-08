@@ -182,6 +182,7 @@ fn session_start_cuts_the_base_worktree_and_links_it() {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -216,6 +217,7 @@ fn session_start_warns_and_links_the_default_when_the_base_is_absent() {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();

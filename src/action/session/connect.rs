@@ -46,6 +46,9 @@ pub struct ConnectInput {
     /// dead end — without it, `connect` never creates and a missing session is
     /// a `Blocked` failure.
     pub create: bool,
+    /// Switch the session to this context profile. Without it the session
+    /// keeps the profile it has.
+    pub profile: Option<String>,
 }
 
 /// The session binding `connect` emits — the env-var contract of
@@ -87,6 +90,17 @@ impl WriteHuman for ConnectOutcome {
 pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
+
+    // A switch is resolved and checked before anything is touched, so a bad
+    // name leaves the session as it was.
+    let switch = match input.profile.as_deref() {
+        Some(name) => Some(crate::action::context::profile::resolve(
+            &layout,
+            &manifest,
+            Some(name),
+        )?),
+        None => None,
+    };
 
     let (session, mut warnings) = match attach_or_create(ctx, &layout, input)? {
         Some(report) => (report.value, report.warnings),
@@ -183,6 +197,9 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
             format!("{reason}; the binding is intact, open the project from T3 Code"),
         ));
     }
+    if let Some(profile) = &switch {
+        warnings.extend(switch_profile(&session, provider, profile)?);
+    }
     Ok(Report::with_warnings(
         ConnectOutcome {
             session_id: session.id.to_string(),
@@ -191,6 +208,40 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
             promoted,
         },
         warnings,
+    ))
+}
+
+/// Record `profile` as the session's own and take a new snapshot under its
+/// hash, so the session's history says which configuration each inventory
+/// used. A session with no record (it predates them) cannot hold a profile.
+fn switch_profile(
+    session: &SessionRef,
+    provider: Provider,
+    profile: &crate::domain::context::profile::Resolved,
+) -> Result<Option<Warning>, Failure> {
+    let Some(mut state) = session.state.clone() else {
+        return Err(Failure::blocked(
+            "context.session_has_no_record",
+            format!(
+                "session `{}` has no state.json to record a profile in",
+                session.id
+            ),
+        )
+        .expected("a session started by this ivar")
+        .actual("a view dir without a readable record")
+        .fix(FixAction::safe(
+            "context.start_again",
+            "Start a new session with `ivar session start --profile <name>`.",
+        )));
+    };
+    state.profile =
+        (profile.name != crate::domain::context::profile::IMPLICIT).then(|| profile.name.clone());
+    state.write(&session.view_dir)?;
+    Ok(crate::action::context::snapshot::on_session_start(
+        &session.view_dir,
+        session.id.as_str(),
+        provider,
+        &profile.hash,
     ))
 }
 
@@ -241,6 +292,7 @@ fn attach_or_create(
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )?;
     let warnings = started.warnings;

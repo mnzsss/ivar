@@ -43,6 +43,7 @@ fn start_discovery(ctx: &Ctx) -> String {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap()

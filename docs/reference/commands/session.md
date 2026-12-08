@@ -21,6 +21,7 @@ Open a session: view dir over a feature's promoted repos, agent running in it, T
 | `--detached` |  |  | Create the session without launching a provider. The view dir persists after this command returns, until an explicit stop |
 | `--relay` |  |  | Relay: a fresh session on the same feature under a different provider than the feature's most recent session. Requires `--provider` |
 | `--prompt` | `<PROMPT>` |  | The agent's first message: the session opens already working on it. Passed as one argument, never through a shell, and never persisted |
+| `--profile` | `<name>` |  | The context profile to start under, instead of the default. See `ivar context profile` |
 
 
 ## `ivar session list`
@@ -30,7 +31,7 @@ List every live session in the hall — discovery and feature sessions — oldes
 
 ## `ivar session connect`
 
-Re-bind to an existing live session: locate it, re-materialise its view dir, and emit the binding as `IVAR_*` env vars
+Re-bind to an existing live session: locate it, re-materialise its view dir, and emit the binding as `IVAR_*` env vars. With `--profile`, also switch the session's context profile
 
 | argument | required | description |
 | --- | --- | --- |
@@ -40,6 +41,7 @@ Re-bind to an existing live session: locate it, re-materialise its view dir, and
 | --- | --- | --- | --- |
 | `--feature` | `<FEATURE>` |  | Narrow the search to sessions bound to this feature |
 | `--create` |  |  | Attach or create: take the feature's most recent session that no harness is running in, and start a fresh detached one when every candidate is busy or none exist. Needs `--feature` |
+| `--profile` | `<name>` |  | Switch the session to this context profile. The only way a running session changes profile; `all` returns to the unrestricted default |
 
 
 ## `ivar session convert`

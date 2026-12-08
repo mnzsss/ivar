@@ -139,6 +139,7 @@ fn mcp_http_branch(oauth_schema: &Value) -> Value {
                 "description": "The URL the server is reached at. Must start with http:// or https://."
             },
             "oauth": oauth_schema,
+            "tools": tools_schema(),
             "auth": {
                 "type": "string",
                 "enum": ["oauth"],
@@ -187,9 +188,16 @@ fn mcp_local_branch(oauth_schema: &Value) -> Value {
                     "type": "string"
                 }
             },
-            "oauth": oauth_schema
+            "oauth": oauth_schema,
+            "tools": tools_schema()
         }
     })
+}
+
+/// The `tools` filter of an MCP server: one of `allow` or `deny`, the shape
+/// context profiles use for the same purpose.
+fn tools_schema() -> Value {
+    json!({ "$ref": "#/$defs/Selection" })
 }
 
 #[cfg(test)]

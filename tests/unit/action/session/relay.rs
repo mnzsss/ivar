@@ -90,6 +90,7 @@ fn hall_with_provider_session() -> (tempfile::TempDir, Utf8PathBuf) {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -150,6 +151,7 @@ fn relay_and_start_relay_produce_the_same_outcome() {
             detached: true,
             relay: true,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -531,6 +533,7 @@ fn relay_from_claude_code_to_t3_opens_the_new_session_and_back_is_allowed() {
             detached: false,
             relay: true,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap()
@@ -547,6 +550,7 @@ fn relay_from_claude_code_to_t3_opens_the_new_session_and_back_is_allowed() {
             detached: true,
             relay: true,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap()

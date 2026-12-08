@@ -154,7 +154,10 @@ pub fn run(cli: Cli) -> ExitCode {
             if failing { ExitCode::FAILURE } else { code }
         }
         Command::Cleanup => respond(hall::cleanup(&ctx), json, &mut stdout, &mut stderr),
-        Command::Migrate => respond(hall::migrate(&ctx), json, &mut stdout, &mut stderr),
+        Command::Migrate(args) if args.rollback => {
+            respond(hall::rollback(&ctx), json, &mut stdout, &mut stderr)
+        }
+        Command::Migrate(_) => respond(hall::migrate(&ctx), json, &mut stdout, &mut stderr),
         Command::Hall(HallCommand::Sync) => {
             respond(hall::sync(&ctx), json, &mut stdout, &mut stderr)
         }
@@ -286,6 +289,12 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Context(cmd) => match cmd {
             crate::cli::context::ContextCommand::Inspect(args) => respond(
                 crate::action::context::inspect::inspect(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
+            crate::cli::context::ContextCommand::Profile(args) => respond(
+                crate::action::context::profile::run(&ctx, &args.into()),
                 json,
                 &mut stdout,
                 &mut stderr,

@@ -102,6 +102,7 @@ fn hall_with_session(promoted: &[&str]) -> (tempfile::TempDir, Utf8PathBuf) {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -145,6 +146,7 @@ fn connect_locates_a_session_by_id_prefix() {
             session_id: Some(id[..8].to_owned()),
             feature: None,
             create: false,
+            profile: None,
         },
     )
     .unwrap();
@@ -167,6 +169,7 @@ fn connect_locates_a_session_by_feature_name() {
             session_id: None,
             feature: Some("checkout".to_owned()),
             create: false,
+            profile: None,
         },
     )
     .unwrap();
@@ -196,6 +199,7 @@ fn connect_repairs_drifted_symlinks() {
             session_id: Some(id),
             feature: None,
             create: false,
+            profile: None,
         },
     )
     .unwrap();
@@ -239,6 +243,7 @@ fn connect_repairs_read_only_guards_on_non_promoted_worktrees() {
             session_id: Some(id),
             feature: None,
             create: false,
+            profile: None,
         },
     )
     .unwrap();
@@ -273,6 +278,7 @@ fn connect_on_an_unchanged_view_dir_is_a_no_op() {
             session_id: Some(id),
             feature: None,
             create: false,
+            profile: None,
         },
     )
     .unwrap();
@@ -298,6 +304,7 @@ fn connect_emits_the_session_binding_env_vars() {
             session_id: Some(id.clone()),
             feature: None,
             create: false,
+            profile: None,
         },
     )
     .unwrap();
@@ -377,6 +384,7 @@ fn connect_resolves_a_discovery_session() {
             session_id: Some("2c6e6f1e".to_owned()),
             feature: None,
             create: false,
+            profile: None,
         },
     )
     .unwrap();
@@ -398,6 +406,7 @@ fn connect_with_no_filter_is_blocked() {
             session_id: None,
             feature: None,
             create: false,
+            profile: None,
         },
     )
     .unwrap_err();
@@ -440,6 +449,7 @@ fn connect_repairs_commands_and_instructions() {
             session_id: Some(id),
             feature: None,
             create: false,
+            profile: None,
         },
     )
     .unwrap();
@@ -478,6 +488,7 @@ fn connect_with_an_unknown_session_is_blocked() {
             session_id: Some("deadbeef".to_owned()),
             feature: None,
             create: false,
+            profile: None,
         },
     )
     .unwrap_err();
@@ -501,6 +512,7 @@ fn connect_with_an_ambiguous_prefix_is_blocked() {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -511,6 +523,7 @@ fn connect_with_an_ambiguous_prefix_is_blocked() {
             session_id: None,
             feature: Some("checkout".to_owned()),
             create: false,
+            profile: None,
         },
     )
     .unwrap_err();
@@ -538,6 +551,7 @@ fn connect_by_feature_names_discovery_sessions_as_convert_candidates() {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap()
@@ -563,6 +577,7 @@ fn connect_by_feature_names_discovery_sessions_as_convert_candidates() {
             session_id: None,
             feature: Some("billing".to_owned()),
             create: false,
+            profile: None,
         },
     )
     .unwrap_err();
@@ -601,6 +616,7 @@ fn connect_with_create_starts_a_session_then_reattaches_to_it() {
             session_id: None,
             feature: Some("checkout".to_owned()),
             create: true,
+            profile: None,
         },
     )
     .unwrap()
@@ -617,6 +633,7 @@ fn connect_with_create_starts_a_session_then_reattaches_to_it() {
             session_id: None,
             feature: Some("checkout".to_owned()),
             create: true,
+            profile: None,
         },
     )
     .unwrap()
@@ -711,6 +728,7 @@ fn connect_to_checkout(root: &Utf8PathBuf) -> Report<ConnectOutcome> {
             session_id: None,
             feature: Some("checkout".to_owned()),
             create: false,
+            profile: None,
         },
     )
     .unwrap()
@@ -752,6 +770,7 @@ fn connect_with_create_also_promotes_the_declared_repos() {
             session_id: None,
             feature: Some("checkout".to_owned()),
             create: true,
+            profile: None,
         },
     )
     .unwrap();
@@ -898,6 +917,7 @@ fn connect_create_release(ctx: &Ctx) -> Report<ConnectOutcome> {
             session_id: None,
             feature: Some("release".to_owned()),
             create: true,
+            profile: None,
         },
     )
     .unwrap()
@@ -969,6 +989,7 @@ fn detached_t3_session(root: &Utf8PathBuf) -> String {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -986,6 +1007,7 @@ fn connecting_to_a_t3_session_reopens_its_view_dir_without_registering_twice() {
         session_id: Some(session_id),
         feature: None,
         create: false,
+        profile: None,
     };
 
     let first = connect(&Ctx::new(root.clone()), &input).unwrap().value;
@@ -1009,6 +1031,7 @@ fn connect_create_never_opens_t3_even_when_t3_is_the_default_provider() {
             session_id: None,
             feature: Some("checkout".to_owned()),
             create: true,
+            profile: None,
         },
     )
     .unwrap();
@@ -1030,6 +1053,7 @@ fn a_failing_reopen_is_a_warning_and_leaves_the_binding_intact() {
             session_id: Some(session_id.clone()),
             feature: None,
             create: false,
+            profile: None,
         },
     )
     .unwrap();

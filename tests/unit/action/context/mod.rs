@@ -702,7 +702,8 @@ fn a_session_start_snapshot_is_kept_under_the_session_id() {
         super::snapshot::on_session_start(
             &root,
             "session-1",
-            crate::domain::provider::Provider::ClaudeCode
+            crate::domain::provider::Provider::ClaudeCode,
+            "x"
         )
         .is_none()
     );
@@ -710,7 +711,8 @@ fn a_session_start_snapshot_is_kept_under_the_session_id() {
         super::snapshot::on_session_start(
             &root,
             "session-2",
-            crate::domain::provider::Provider::ClaudeCode
+            crate::domain::provider::Provider::ClaudeCode,
+            "x"
         )
         .is_none()
     );
