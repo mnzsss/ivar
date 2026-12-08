@@ -1,10 +1,14 @@
 use super::super::discover_hall;
 use super::{DEFAULT_REPO, URL_LIMIT, issue_preview, redactions};
 use crate::action::Ctx;
-use crate::domain::feedback::FeedbackStatus;
+use crate::domain::feedback::{FeedbackStatus, mentioned_project_names};
+use crate::domain::name::FeatureName;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
+use crate::infra::fs;
 use crate::infra::url::encode_component;
 use crate::store::feedback as feedback_store;
+use crate::store::layout::Layout;
+use crate::store::manifest::Manifest;
 use serde::{Deserialize, Serialize};
 use std::io;
 
@@ -79,6 +83,8 @@ pub enum SubmitReport {
         title: String,
         body: String,
         fingerprint: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        private_names: Vec<String>,
     },
 }
 
@@ -111,9 +117,17 @@ impl WriteHuman for SubmitReport {
                 title,
                 body,
                 fingerprint,
+                private_names,
             } => {
                 writeln!(w, "Preview of feedback {id} for {repo}")?;
                 writeln!(w, "\nTitle: {title}\n\n{body}\n")?;
+                if !private_names.is_empty() {
+                    writeln!(
+                        w,
+                        "Warning: feedback mentions project names: {}",
+                        private_names.join(", ")
+                    )?;
+                }
                 writeln!(w, "Fingerprint: {fingerprint}")?;
                 writeln!(
                     w,
@@ -167,6 +181,23 @@ fn fingerprint_mismatch(id: &str, repo: &str, expected: &str, actual: &str) -> F
     )
 }
 
+fn preview_private_names(layout: &Layout, title: &str, body: &str) -> Vec<String> {
+    let manifest = Manifest::read(layout).ok().flatten();
+    let repos = manifest.iter().flat_map(|manifest| manifest.repos());
+    let features = fs::read_dir(&layout.features_dir()).unwrap_or_default();
+    let feature_names = features
+        .iter()
+        .filter(|entry| fs::is_dir(entry).unwrap_or(false))
+        .filter_map(|entry| entry.file_name())
+        .filter(|name| FeatureName::new(*name).is_ok());
+    let names = repos
+        .map(|repo| repo.name().as_str())
+        .chain(manifest.iter().map(|manifest| manifest.name().as_str()))
+        .chain(layout.root().file_name())
+        .chain(feature_names);
+    mentioned_project_names(title, body, names)
+}
+
 pub fn submit(ctx: &Ctx, input: SubmitInput) -> Outcome<SubmitReport> {
     submit_with(ctx, input, &LiveGh)
 }
@@ -207,12 +238,14 @@ pub fn submit_with<G: GhClient>(ctx: &Ctx, input: SubmitInput, gh: &G) -> Outcom
 
     match mode {
         SubmitMode::Preview => {
+            let private_names = preview_private_names(&layout, &redacted_title, &redacted_body);
             return Ok(Report::new(SubmitReport::Preview {
                 id: entry.id,
                 repo,
                 title: redacted_title,
                 body: redacted_body,
                 fingerprint: current,
+                private_names,
             }));
         }
         SubmitMode::Apply {

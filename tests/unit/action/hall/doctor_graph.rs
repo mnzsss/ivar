@@ -285,3 +285,62 @@ fn doctor_names_unfinished_catchup_only_when_no_leader_is_alive() {
     );
     assert_eq!(report.value.graph_watch_leader, Some(std::process::id()));
 }
+
+#[rstest]
+#[case::missing_text_files(9, false, true)]
+#[case::binary_at_half_coverage(1, true, false)]
+fn doctor_checks_base_repo_file_coverage(
+    #[case] extra_files: usize,
+    #[case] binary: bool,
+    #[case] incomplete: bool,
+) {
+    use crate::test_support::git;
+
+    let (_guard, root) = hall_with_indexed_graph();
+    let layout = Layout::at(root.clone());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let repo = manifest.repos().first().unwrap();
+    let worktree = layout.repo_worktree(repo.name(), repo.default_branch());
+    for i in 0..extra_files {
+        let content: &[u8] = if binary { b"\0binary" } else { b"text\n" };
+        std::fs::write(worktree.join(format!("extra-{i}.txt")), content).unwrap();
+    }
+    git(&worktree, &["add", "."]);
+    git(&worktree, &["commit", "-m", "Add tracked files"]);
+
+    let db = crate::store::graph::db::GraphDb::open(layout.graph_db().as_std_path()).unwrap();
+    crate::action::graph::index::index_repo(
+        &db,
+        "api",
+        worktree.as_std_path(),
+        false,
+        &crate::infra::progress::Silent,
+    )
+    .unwrap();
+    assert_eq!(
+        db.repo_file_count("api").unwrap(),
+        if binary { 1 } else { 10 }
+    );
+    if incomplete {
+        for i in 0..extra_files {
+            db.delete_file_cascade("api", &format!("extra-{i}.txt"))
+                .unwrap();
+        }
+    }
+
+    let report = doctor(&Ctx::new(root)).unwrap();
+    if incomplete {
+        let result = finding(&report.value, "graph.repo_incomplete");
+        assert!(
+            result.what.contains("1 indexed files out of 10"),
+            "{result:?}"
+        );
+        assert!(result.fix.contains("ivar graph index --repo api --full"));
+    } else {
+        assert!(
+            report.value.findings.is_empty(),
+            "{:?}",
+            report.value.findings
+        );
+    }
+}

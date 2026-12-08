@@ -90,3 +90,24 @@ fn issue_body_and_title_formatting() {
     // Session id must not be included
     assert!(!body.contains("sess-123"));
 }
+
+#[test]
+fn project_names_match_whole_words_in_title_or_body() {
+    assert_eq!(
+        mentioned_project_names(
+            "Bug in repo-x (ivar)",
+            "repo-x hit feature-y. abc_extra éxylophone ab åø",
+            [
+                "feature-y",
+                "repo-x",
+                "ivar",
+                "abc",
+                "xylophone",
+                "ab",
+                "åø",
+                "repo-x"
+            ],
+        ),
+        ["feature-y", "repo-x"],
+    );
+}
