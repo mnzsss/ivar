@@ -120,6 +120,8 @@ mod graph;
 mod harness;
 #[path = "sync/mcp.rs"]
 mod mcp;
+#[path = "sync/policy.rs"]
+mod policy;
 #[path = "sync/protection.rs"]
 mod protection;
 #[path = "sync/reporting.rs"]

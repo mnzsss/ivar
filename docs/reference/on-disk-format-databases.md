@@ -66,7 +66,7 @@ shared by every session, in WAL mode, with writers serialised on `.ivar/memory.l
 | --- | --- |
 | `PRAGMA application_id` | `0x69766d31` (`ivm1`) |
 | Schema version | the single row of `memory_schema(version)`, mirrored in `PRAGMA user_version` |
-| Current schema | 9 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, search |
+| Current schema | 12 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, `context_snapshots`, `context_snapshot_sources`, `context_session_totals`, `context_requests`, `context_loads`, `findings_runs`, `findings_history`, search |
 
 ### Observations (schema 2)
 
@@ -241,6 +241,10 @@ approvals (`ivar script check`, `ivar script list`, the session brief) never cre
 migrates the file: a missing or older `memory.db` means nothing is approved.
 `ivar memory clean` deletes the whole database, approvals included, and every script is
 unreviewed afterwards.
+
+### Context data (schemas 10 to 12)
+
+Schemas 10 to 12 add the context snapshots, the session telemetry and the doctor's findings history. Their tables are in [context data](on-disk-format-context.md).
 
 ### Moving a legacy graph
 

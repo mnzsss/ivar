@@ -4,33 +4,34 @@ use crate::providers;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
-use super::Diagnosis;
+use crate::domain::finding::Finding;
 
-pub(crate) fn mcp_name_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Diagnosis> {
+pub(crate) fn mcp_name_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Finding> {
     let mut findings = Vec::new();
     if manifest
         .mcp_servers()
         .iter()
         .any(|server| server.name == LEGACY_SERVER_NAME && runs_graph_mcp(server))
     {
-        findings.push(Diagnosis {
-            code: "mcp.legacy_name",
-            what: "ivar.json names the graph MCP server `graph`; the server is now `ivar`"
-                .to_owned(),
-            fix: "Run `ivar sync`.".to_owned(),
-        });
+        findings.push(Finding::new(
+            "mcp.legacy_name",
+            "ivar.json",
+            "ivar.json names the graph MCP server `graph`; the server is now `ivar`".to_owned(),
+            "Run `ivar sync`.".to_owned(),
+        ));
     }
     let stale_key = format!("{}-{LEGACY_SERVER_NAME}", manifest.name().as_str());
     for provider in manifest.providers().available() {
         if provider_config_has(layout, *provider, &stale_key) {
-            findings.push(Diagnosis {
-                code: "mcp.provider_config_stale",
-                what: format!(
+            findings.push(Finding::new(
+                "mcp.provider_config_stale",
+                provider.mcp_config_path().to_owned(),
+                format!(
                     "{} still has the MCP server `{stale_key}`",
                     provider.mcp_config_path()
                 ),
-                fix: "Run `ivar sync`.".to_owned(),
-            });
+                "Run `ivar sync`.".to_owned(),
+            ));
         }
     }
     findings

@@ -156,6 +156,22 @@ An `ivar` older than a field rejects the whole file as having an unknown field, 
 a hall that sets it needs every teammate on a release that knows it. When both fields
 are back at their defaults, the key is removed.
 
+### `ivar.json` `context` key
+
+An optional object. `telemetry`, on unless set to `false`, stops
+the [usage import](../guides/context-inspect.md#session-usage). `gateway`, off unless
+set to `"omnirouter"`, opts into [the gateway source](../guides/context-inspect.md#gateway-usage);
+`path` then overrides the default database, `~/.omniroute/storage.sqlite` (a leading `~/` is
+the home directory). `budget` and `suppressions`
+configure the [`context.*` findings](doctor-findings.md#context-findings-suppressions-and-history)
+of `ivar doctor`. None adds an `ivar.json` version, and an `ivar` older than a key
+rejects a file that sets it.
+
+```json
+{ "context": { "telemetry": false, "budget": { "initial_percent": 15 }, "suppressions": [] } }
+{ "context": { "gateway": "omnirouter", "path": "~/.omniroute/storage.sqlite" } }
+```
+
 ### `ivar.json` `auto_commit` and `auto_push` keys
 
 Two optional booleans, both on unless set to `false`, switch off what `ivar` does to the
@@ -203,7 +219,7 @@ The key is left out of the file while unset.
 ```
 
 The hall memory database has its own schema version, `memory_schema.version`, which is
-9 today; see [Memory database](on-disk-format-databases.md#memory-database-ivarmemorydb).
+12 today; see [Memory database](on-disk-format-databases.md#memory-database-ivarmemorydb).
 
 The graph database has its own schema version, 12 today. Version 12: hall `docs/memory/` files
 lose their content-index rows; see

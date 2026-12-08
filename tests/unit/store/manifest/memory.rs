@@ -282,3 +282,19 @@ fn an_unknown_key_under_agents_is_a_parse_error() {
     let json = format!(r#"{BASE},"agents":{{"problem_nofity":"https://x.example"}}}}"#);
     assert!(serde_json::from_str::<Manifest>(&json).is_err());
 }
+
+#[test]
+fn the_gateway_is_off_unless_the_hall_names_it() {
+    assert!(empty_manifest().context_gateway().is_none());
+
+    let on: Manifest = serde_json::from_str(&format!(
+        r#"{BASE},"context":{{"gateway":"omnirouter","path":"~/db.sqlite"}}}}"#
+    ))
+    .unwrap();
+    let config = on.context_gateway().unwrap();
+    assert_eq!(config.path.as_deref(), Some("~/db.sqlite"));
+
+    let telemetry_only: Manifest =
+        serde_json::from_str(&format!(r#"{BASE},"context":{{"telemetry":false}}}}"#)).unwrap();
+    assert!(telemetry_only.context_gateway().is_none());
+}

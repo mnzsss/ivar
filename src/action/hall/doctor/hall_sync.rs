@@ -6,43 +6,46 @@ use crate::action::hall::SyncHealth;
 
 use super::*;
 
-pub(super) fn hall_sync_diagnoses(layout: &Layout, git: &impl Git) -> Vec<Diagnosis> {
+pub(super) fn hall_sync_diagnoses(layout: &Layout, git: &impl Git) -> Vec<Finding> {
     match crate::action::hall::sync_health(layout, git) {
         SyncHealth::Healthy => Vec::new(),
-        SyncHealth::InProgress(operation) => vec![Diagnosis {
-            code: "hall.sync_in_progress",
-            what: format!("a {operation} is stopped in the hall, so its sync cannot run"),
-            fix: format!(
+        SyncHealth::InProgress(operation) => vec![Finding::new(
+            "hall.sync_in_progress",
+            "hall",
+            format!("a {operation} is stopped in the hall, so its sync cannot run"),
+            format!(
                 "In the hall, finish it with `git {operation} --continue` or drop it with `git {operation} --abort`, then run `ivar hall sync`."
             ),
-        }],
+        )],
         SyncHealth::Diverged {
             branch,
             upstream,
             ahead,
             behind,
-        } => vec![Diagnosis {
-            code: "hall.sync_diverged",
-            what: format!(
+        } => vec![Finding::new(
+            "hall.sync_diverged",
+            branch.clone(),
+            format!(
                 "`{branch}` diverged from `{upstream}` ({}, {})",
                 counted(ahead, "local commit"),
                 counted(behind, "remote commit"),
             ),
-            fix: "In the hall, run `git pull --rebase`, resolve the conflicts and run `git push`."
+            "In the hall, run `git pull --rebase`, resolve the conflicts and run `git push`."
                 .to_owned(),
-        }],
+        )],
         SyncHealth::Unpushed {
             branch,
             upstream,
             ahead,
-        } => vec![Diagnosis {
-            code: "hall.sync_unpushed",
-            what: format!(
+        } => vec![Finding::new(
+            "hall.sync_unpushed",
+            branch.clone(),
+            format!(
                 "`{branch}` has {} not pushed to `{upstream}`",
                 counted(ahead, "local commit"),
             ),
-            fix: "Run `ivar hall sync`, or `git push` in the hall.".to_owned(),
-        }],
+            "Run `ivar hall sync`, or `git push` in the hall.".to_owned(),
+        )],
     }
 }
 

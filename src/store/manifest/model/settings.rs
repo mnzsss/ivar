@@ -66,6 +66,43 @@ pub(super) struct MemorySettings {
     handoff_ttl_days: Option<NonZeroU32>,
 }
 
+/// How `ivar` treats what it learns about the hall's agent context.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ContextSettings {
+    /// Whether token usage is imported from harness logs. On unless set to `false`.
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    telemetry: bool,
+    /// An advisory budget for the initial context: `window_tokens`, `initial_percent` (15 when absent) and `classes`, tokens per class. Read by `ivar doctor`, which reports an invalid one as a finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    budget: Option<serde_json::Value>,
+    /// Findings `ivar doctor` leaves out: each entry needs a `code`, a `scope` (a subject, or a prefix ending in `*`) and a `reason`. `policy` and security findings cannot be suppressed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    suppressions: Vec<serde_json::Value>,
+    /// A local gateway whose usage totals are imported as a separate, unattributed source. Off when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gateway: Option<GatewayKind>,
+    /// Where the gateway keeps its database; the gateway's default when absent. Only read with `gateway`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+}
+
+/// The gateways whose usage ivar can import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum GatewayKind {
+    /// OmniRouter, read from its local SQLite database.
+    Omnirouter,
+}
+
+/// The opt-in gateway of a hall.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewayConfig {
+    pub kind: GatewayKind,
+    /// `context.path`, as written.
+    pub path: Option<String>,
+}
+
 /// How `ivar` treats the hall's scheduled agents as a whole.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -112,6 +149,39 @@ impl Manifest {
     pub fn agent_problem_notify(&self) -> Option<NotifyTarget> {
         let value = self.agents.as_ref()?.problem_notify.as_deref()?;
         parse_notify_target(value).ok()
+    }
+
+    /// Whether token usage is imported; on unless the hall opted out.
+    #[must_use]
+    pub fn context_telemetry(&self) -> bool {
+        self.context
+            .as_ref()
+            .is_none_or(|settings| settings.telemetry)
+    }
+
+    /// The raw `context.budget` object, parsed by `ivar doctor` so a bad one is
+    /// a finding and not an unreadable manifest.
+    #[must_use]
+    pub fn context_budget(&self) -> Option<&serde_json::Value> {
+        self.context.as_ref()?.budget.as_ref()
+    }
+
+    /// The raw `context.suppressions` entries.
+    #[must_use]
+    pub fn context_suppressions(&self) -> &[serde_json::Value] {
+        self.context
+            .as_ref()
+            .map_or(&[], |settings| settings.suppressions.as_slice())
+    }
+
+    /// The gateway `context.gateway` opts into; `None` unless the hall named one.
+    #[must_use]
+    pub fn context_gateway(&self) -> Option<GatewayConfig> {
+        let settings = self.context.as_ref()?;
+        Some(GatewayConfig {
+            kind: settings.gateway?,
+            path: settings.path.clone().filter(|p| !p.trim().is_empty()),
+        })
     }
 
     /// Whether session hooks record Observations; on unless the hall opted out.

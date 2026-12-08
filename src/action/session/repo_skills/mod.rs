@@ -20,7 +20,7 @@ use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
 pub(crate) use naming::plan;
-pub(crate) use scan::{reserved_dirs, reserved_names, scan_repo};
+pub(crate) use scan::{SOURCE_DIRS, reserved_dirs, reserved_names, scan_repo};
 
 /// Project the skills of the repos in `focus` (`None`: every linked repo) and
 /// the hall skills scoped to them with `repos:` into the session's skills dir.

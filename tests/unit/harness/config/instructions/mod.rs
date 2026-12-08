@@ -482,3 +482,10 @@ fn the_block_says_scratch_is_temporary() {
         "the block must name what destroys scratch: {block}"
     );
 }
+
+#[test]
+fn domain_policy_markers_match_the_harness_constants() {
+    use crate::domain::context::policy;
+    assert_eq!(policy::MANAGED_START, MANAGED_START);
+    assert_eq!(policy::MANAGED_END, MANAGED_END);
+}

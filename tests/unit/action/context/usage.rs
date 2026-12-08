@@ -1,0 +1,266 @@
+//! Unit tests for the usage import and its report.
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+use camino::{Utf8Path, Utf8PathBuf};
+
+use super::*;
+use crate::action::Ctx;
+use crate::action::context::forget::{self, ForgetInput};
+use crate::action::context::report::{self, ContextReport, ReportInput};
+use crate::domain::name::SessionId;
+use crate::domain::provider::Provider;
+use crate::domain::session::{SessionState, rfc3339_now};
+use crate::store::layout::Layout;
+use crate::store::memory::db::MemoryDb;
+use crate::test_support::{hall_root, seeded_hall};
+
+fn write(path: &Utf8Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn roots(base: &Utf8Path) -> Roots {
+    Roots {
+        claude_projects: Some(base.join("claude")),
+        codex_sessions: Some(base.join("codex")),
+        home: None,
+    }
+}
+
+fn claude_log(base: &Utf8Path, id: &str, input: u64) {
+    let line = format!(
+        r#"{{"type":"assistant","requestId":"r-{id}","message":{{"model":"claude-sonnet-5-5","content":[{{"type":"text","text":"SECRET-OUTPUT"}}],"usage":{{"input_tokens":{input},"output_tokens":3}}}}}}"#
+    );
+    let prompt = r#"{"type":"user","message":{"content":"SECRET-PROMPT"}}"#;
+    write(
+        &base.join(format!("claude/project/{id}.jsonl")),
+        &format!("{prompt}\n{line}\n"),
+    );
+}
+
+fn report(root: &Utf8Path, base: &Utf8Path, id: &str) -> ContextReport {
+    let input = ReportInput {
+        session: Some(id.to_owned()),
+    };
+    report::run_with(&Ctx::new(root.to_owned()), &input, &roots(base))
+        .unwrap()
+        .value
+}
+
+#[test]
+fn a_session_with_no_inventory_attributes_nothing_and_stores_no_payload() {
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    claude_log(&logs, "native-1", 1000);
+
+    let found = report(&root, &logs, "native-1");
+
+    let s = &found.sessions[0];
+    assert_eq!((s.requests, s.observed_input, s.output), (1, 1000, 3));
+    assert!(s.attributed.is_none());
+    assert_eq!(s.per_request[0].unattributed.min, 1000);
+    assert_eq!(s.cost_source, "pricing");
+    assert_eq!(s.latency, "deferred");
+    // The log reported no cache fields: unknown, not zero.
+    let json = serde_json::to_value(&found).unwrap();
+    assert_eq!(json["sessions"][0]["cached"], "unknown");
+    let mut stored = Vec::new();
+    for file in ["memory.db", "memory.db-wal"] {
+        stored.extend(std::fs::read(root.join(".ivar").join(file)).unwrap_or_default());
+    }
+    let stored = String::from_utf8_lossy(&stored);
+    assert!(!stored.contains("SECRET-OUTPUT") && !stored.contains("SECRET-PROMPT"));
+}
+
+#[test]
+fn each_session_is_attributed_only_to_its_own_inventory() {
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    write(&root.join("HALL.md"), "Hall rules for everyone.\n");
+    assert!(
+        crate::action::context::snapshot::on_session_start(
+            &root,
+            "ivar-a",
+            crate::domain::provider::Provider::ClaudeCode
+        )
+        .is_none()
+    );
+    claude_log(&logs, "native-a", 5000);
+    claude_log(&logs, "native-b", 5000);
+    let mut db = MemoryDb::open(root.join(".ivar/memory.db").as_std_path()).unwrap();
+    // Both run at the same time; only one is an `ivar` session.
+    import(db.conn_mut(), &roots(&logs), "ivar-a", "native-a").unwrap();
+    import(db.conn_mut(), &roots(&logs), "", "native-b").unwrap();
+
+    let loaded = |native| telemetry::loaded(db.conn(), "claude-code", native).unwrap();
+
+    assert!(loaded("native-a").is_some());
+    assert!(loaded("native-b").is_none());
+}
+
+#[test]
+fn a_codex_rollout_hosted_by_t3_imports_with_its_host() {
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    let rollout = logs.join("codex/2026/12/07/rollout-2026-12-07T10-00-00-abc.jsonl");
+    write(
+        &rollout,
+        concat!(
+            r#"{"type":"session_meta","payload":{"cli_version":"0.174.0","originator":"T3 Code"}}"#,
+            "\n",
+            r#"{"type":"token_usage_record","payload":{"response_id":"a","model":"gpt-x","usage":{"input_tokens":70,"cached_input_tokens":0,"output_tokens":1}}}"#,
+            "\n",
+        ),
+    );
+
+    let s = report(&root, &logs, "abc").sessions.remove(0);
+    std::fs::remove_file(rollout).unwrap();
+
+    // The explicit target still resolves when invoked from an unsupported session.
+    for provider in [Provider::OpenCode, Provider::Omp] {
+        let id = SessionId::new(uuid::Uuid::new_v4().to_string()).unwrap();
+        let view = Layout::at(root.clone()).discovery_session(&id);
+        std::fs::create_dir_all(&view).unwrap();
+        SessionState::new(provider, rfc3339_now())
+            .write(&view)
+            .unwrap();
+
+        let target = report(&view, &logs, "abc").sessions.remove(0);
+        assert_eq!(target.harness, "codex");
+        assert_eq!(target.observed_input, 70);
+
+        let refused = report::run_with(
+            &Ctx::new(root.clone()),
+            &ReportInput {
+                session: Some(id.to_string()),
+            },
+            &roots(&logs),
+        )
+        .unwrap_err();
+        assert_eq!(refused.code, "context.unsupported");
+        assert!(refused.what.contains(provider.id()));
+    }
+
+    assert_eq!(s.harness, "codex");
+    assert_eq!(s.host.as_deref(), Some("T3 Code"));
+    let capabilities = serde_json::to_value(&s.capabilities).unwrap();
+    assert_eq!(capabilities["provider"], "t3");
+    assert_eq!(capabilities["harness"], "codex");
+    assert_eq!(
+        capabilities["features"]["verified_telemetry_version"],
+        "0.174.0"
+    );
+    assert_eq!(
+        capabilities["features"]["telemetry_import"]["state"],
+        "verified"
+    );
+    assert_eq!(
+        capabilities["features"]["gateway_importer"]["state"],
+        "partial"
+    );
+    assert_eq!(s.observed_input, 70);
+    assert_eq!((s.cost_usd, s.cost_source.as_str()), (None, "unknown"));
+}
+
+#[test]
+fn a_missing_log_is_said_and_a_broken_one_counts_its_losses() {
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    let ctx = Ctx::new(root.clone());
+    let missing = report::run_with(
+        &ctx,
+        &ReportInput {
+            session: Some("nothing".to_owned()),
+        },
+        &roots(&logs),
+    )
+    .unwrap_err();
+    assert_eq!(missing.code, "context.no_telemetry");
+    assert!(missing.what.contains("no harness log"));
+
+    write(&logs.join("claude/p/broken.jsonl"), "{not json\n\u{0}\n");
+    assert_eq!(report(&root, &logs, "broken").sessions[0].lost_lines, 2);
+    assert_eq!(
+        import(
+            MemoryDb::open(root.join(".ivar/memory.db").as_std_path())
+                .unwrap()
+                .conn_mut(),
+            &roots(&logs),
+            "",
+            "../escape",
+        )
+        .unwrap(),
+        Imported::Missing
+    );
+}
+
+#[test]
+fn an_unchanged_log_is_not_imported_again_and_forget_telemetry_deletes_it() {
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    claude_log(&logs, "native-1", 10);
+    let path: Utf8PathBuf = root.join(".ivar/memory.db");
+    let mut db = MemoryDb::open(path.as_std_path()).unwrap();
+    let run = |db: &mut MemoryDb| import(db.conn_mut(), &roots(&logs), "", "native-1").unwrap();
+    assert_eq!(run(&mut db), Imported::Yes);
+    assert_eq!(run(&mut db), Imported::Unchanged);
+    drop(db);
+
+    let input = ForgetInput {
+        snapshot: None,
+        telemetry: true,
+    };
+    let done = forget::run(&Ctx::new(root.clone()), &input).unwrap().value;
+
+    assert_eq!((done.telemetry, done.snapshots), (1, 0));
+    let db = MemoryDb::open(path.as_std_path()).unwrap();
+    assert!(telemetry::totals(db.conn(), None).unwrap().is_empty());
+    assert!(
+        telemetry::requests(db.conn(), "claude-code", "native-1")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_hall_that_disabled_telemetry_imports_nothing() {
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    claude_log(&logs, "native-1", 10);
+    let manifest = root.join("ivar.json");
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    json["context"] = serde_json::json!({"telemetry": false});
+    write(&manifest, &json.to_string());
+
+    let input = ReportInput {
+        session: Some("native-1".to_owned()),
+    };
+    let refused = report::run_with(&Ctx::new(root), &input, &roots(&logs)).unwrap_err();
+
+    assert!(refused.what.contains("context.telemetry"));
+}
+
+#[test]
+fn a_log_rewritten_to_the_same_size_is_imported_again() {
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    claude_log(&logs, "native-1", 10);
+    let path: Utf8PathBuf = root.join(".ivar/memory.db");
+    let mut db = MemoryDb::open(path.as_std_path()).unwrap();
+    let run = |db: &mut MemoryDb| import(db.conn_mut(), &roots(&logs), "", "native-1").unwrap();
+    assert_eq!(run(&mut db), Imported::Yes);
+
+    // Same byte length, different usage, and a later modification time.
+    claude_log(&logs, "native-1", 20);
+    let log = logs.join("claude/project/native-1.jsonl");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::File::options()
+        .write(true)
+        .open(&log)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+
+    assert_eq!(run(&mut db), Imported::Yes);
+}

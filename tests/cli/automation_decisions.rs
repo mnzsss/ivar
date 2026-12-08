@@ -684,13 +684,13 @@ fn doctor_warns_about_an_accepted_decision_whose_artifact_is_missing() {
         .find(|finding| finding["code"] == "automation.artifact_missing")
         .unwrap_or_else(|| panic!("{report}"));
     assert!(
-        finding["what"]
+        finding["message"]
             .as_str()
             .unwrap()
             .contains(".ivar/scripts/changelog.sh")
     );
     assert!(
-        finding["fix"]
+        finding["fix"]["action"]
             .as_str()
             .unwrap()
             .contains("ivar automation undo 1")

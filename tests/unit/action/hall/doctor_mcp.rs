@@ -41,7 +41,7 @@ fn a_provider_config_still_keyed_hall_graph_is_reported_with_the_sync_fix() {
         .iter()
         .find(|d| d.code == "mcp.provider_config_stale")
         .unwrap();
-    assert!(stale.fix.contains("ivar sync"));
+    assert!(stale.fix.action.contains("ivar sync"));
 }
 
 #[test]

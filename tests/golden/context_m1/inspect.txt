@@ -1,0 +1,26 @@
+Context for the hall at <fixture>/hall
+Context capabilities for codex (harness codex)
+  Gateway: OmniRouter: partial — opt-in, unattributed totals
+  Static inventory: verified — Static inventory of visible context sources
+  Telemetry import: verified (harness 0.174.0) — Rollout token_count
+  Gateway importer: partial — opt-in, unattributed totals
+  MCP tool filters: verified — enabled_tools / disabled_tools require a trusted project (planned for M2)
+  Per-profile native agents: verified — .codex/agents (planned for M2)
+  Tool search / deferred schemas: unknown — Tool search and deferred schema loading are unverified
+  Instruction limit: 32768 bytes
+Model claude: 8 sources, 3721 bytes up front, 881-1149 tokens (estimate; o200k_base). Factors v1.
+Loaded on use: 39 bytes, 8-12 tokens (estimate; o200k_base).
+
+CLASS        SOURCES  BYTES    TOKENS                                 ON USE (BYTES)
+instruction  1        2129     516-671 tokens (estimate; o200k_base)  0
+injected     1        1236     285-371 tokens (estimate; o200k_base)  0
+memory       1        165      36-47 tokens (estimate; o200k_base)    0
+policy       1        71       17-23 tokens (estimate; o200k_base)    0
+external     2        72       15-21 tokens (estimate; o200k_base)    17
+skill        1        48       12-16 tokens (estimate; o200k_base)    22
+tool_schema  1        unknown  unknown                                0
+
+Not covered:
+  harness system prompt: unknown
+  native tools: unknown
+Unattributed: unknown

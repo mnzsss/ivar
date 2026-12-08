@@ -29,9 +29,8 @@ For the shape of the tool rather than its surface, read
 | `2` | refused before starting, or broke mid-flight |
 | `3` | `ivar script check`: unreviewed |
 
-Exit `1` is the one worth designing around: a verb that crosses eight repos and
-hits a problem in one reports seven successes and a warning, a `1`, not a failure.
-Treating `1` as fatal in a script makes `ivar` look broken when it is only warning you.
+Exit `1` is the one to design around: a verb that hits a problem in one of eight
+repos reports seven successes and a warning, a `1`, not a failure.
 
 <!-- BEGIN GENERATED COMMANDS -->
 <!-- Generated from clap by tests/static_checks/docs_reference.rs. Do not edit by hand: run
@@ -72,6 +71,7 @@ Multi-repo worktrees for coding agents: one feature across repos, on one branch,
 | [`ivar feedback`](commands/feedback.md) | Record bugs, proposals, and submit issues |
 | [`ivar automation`](commands/automation.md) | Find the requests users keep repeating, as candidates to automate |
 | [`ivar agent`](commands/agent.md) | Schedule and run unattended agents in containers |
+| [`ivar context`](commands/context.md) | Inspect the context agents receive: what it is and what it costs |
 | [`ivar guard`](commands/guard.md) | Guard: evaluate a tool request against the session's writable set |
 | [`ivar upgrade`](commands/upgrade.md) | Upgrade ivar through the channel that installed it |
 <!-- END GENERATED COMMANDS -->
@@ -187,9 +187,10 @@ Misses and usage rows are pruned after 30 days, the window `ivar graph stats` re
 | `memory.spool_orphan` | a capture spool file has waited over an hour to be drained | `ivar memory status` drains it |
 | `memory.spool_dropped` | events were dropped because a session spool reached 8 MiB, and the last drop was within 7 days | `ivar memory status`, or keep `ivar graph mcp` running; clears after 7 days without drops |
 | `memory.drain_failed` | the last capture spool drain failed | `ivar memory status`; if repeated, check `ivar doctor` |
-| `memory.sweep_failed` | the last retention sweep failed | `ivar memory status`; if it repeats, see the `ivar doctor` database findings |
-| `memory.consolidate_failed` | the last consolidation of session pages failed | `ivar memory status`; if it repeats, see the `ivar doctor` database findings |
+| `memory.sweep_failed` | the last retention sweep failed | as above |
+| `memory.consolidate_failed` | the last consolidation of session pages failed | as above |
 | `memory.retention_overdue` | session observations older than 37 days are still stored | keep `ivar graph mcp` running; its leader deletes them hourly |
+| `context.pricing_stale` | the built-in price table is over 90 days old | `ivar upgrade` |
 | `provider.capture_hook_missing` | `memory.capture` is on and a provider has no capture hook | `ivar sync`, or set `memory.capture` to false in `ivar.json` |
 | `repo.worktree_orphaned` | a worktree on a branch no feature owns | safe to remove (clean, pushed, on the default branch) or needs a look; `--github` checks its PR, `--fix` removes safe ones: [rules](doctor-worktrees.md) |
 | `repo.worktree_unregistered` | a checkout under `repos/<repo>/` that git does not list as a worktree, often from a failed removal | if unneeded, `rm -rf` it (`chmod u+w` first if read-only) |

@@ -20,6 +20,9 @@ Then, by task:
   artifacts, the three approval gates, and the Run Receipt lifecycle.
 - **[Skills](guides/skills.md)** — sharing skills across the hall and
   materialising them per harness.
+- **[Context inspection](guides/context-inspect.md)** ·
+  [compare snapshots](guides/context-diff.md), [read session usage](guides/context-report.md),
+  [delete context records](guides/context-forget.md) and [evaluate context quality](guides/context-eval.md).
 - **[Upgrading](guides/upgrading.md)** — what moves on its own, what asks you
   first, and what to do when a teammate's `ivar` refuses your hall.
 - **[Scheduled agents](guides/scheduled-agents.md)** — run codex, claude or

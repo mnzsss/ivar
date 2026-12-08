@@ -6,11 +6,13 @@ fn doctor_finds_nothing_in_a_graph_indexed_at_head() {
 
     let report = doctor(&Ctx::new(root)).unwrap();
 
-    assert!(
-        report.value.findings.is_empty(),
-        "{:?}",
-        report.value.findings
-    );
+    let problems: Vec<_> = report
+        .value
+        .findings
+        .iter()
+        .filter(|f| f.severity != crate::domain::finding::Severity::Info)
+        .collect();
+    assert!(problems.is_empty(), "{problems:?}");
 }
 
 #[test]
@@ -25,8 +27,8 @@ fn doctor_names_a_repo_whose_graph_lags_its_worktree_head() {
     let report = doctor(&Ctx::new(root)).unwrap();
 
     let finding = finding(&report.value, "graph.repo_stale");
-    assert!(finding.what.contains("api"), "was: {}", finding.what);
-    assert!(finding.fix.contains("ivar graph index"));
+    assert!(finding.message.contains("api"), "was: {}", finding.message);
+    assert!(finding.fix.action.contains("ivar graph index"));
 }
 
 #[test]
@@ -39,13 +41,17 @@ fn doctor_names_hall_directories_the_graph_does_not_index() {
     let report = doctor(&Ctx::new(root)).unwrap();
 
     let finding = finding(&report.value, "graph.hall_paths_unset");
-    assert!(finding.what.contains("`brand`"), "was: {}", finding.what);
     assert!(
-        !finding.what.contains("`docs`"),
-        "an empty directory is not named: {}",
-        finding.what
+        finding.message.contains("`brand`"),
+        "was: {}",
+        finding.message
     );
-    assert!(finding.fix.contains("ivar graph index --path brand"));
+    assert!(
+        !finding.message.contains("`docs`"),
+        "an empty directory is not named: {}",
+        finding.message
+    );
+    assert!(finding.fix.action.contains("ivar graph index --path brand"));
 }
 
 #[test]
@@ -85,7 +91,7 @@ fn doctor_names_a_graph_schema_other_than_the_expected_one() {
     let report = doctor(&Ctx::new(root)).unwrap();
 
     let finding = finding(&report.value, "graph.schema_mismatch");
-    assert!(finding.what.contains('4'), "was: {}", finding.what);
+    assert!(finding.message.contains('4'), "was: {}", finding.message);
 }
 
 #[test]
@@ -102,9 +108,9 @@ fn doctor_names_a_scope_the_watcher_could_not_reindex() {
 
     let failed = finding(&report.value, "graph.watch_scope_failed");
     assert!(
-        failed.what.contains("base:api") && failed.what.contains("permission denied"),
+        failed.message.contains("base:api") && failed.message.contains("permission denied"),
         "was: {}",
-        failed.what
+        failed.message
     );
 }
 
@@ -135,14 +141,16 @@ fn doctor_names_an_indexed_repo_the_manifest_no_longer_declares() {
 
     let f = finding(&report.value, "graph.repo_not_in_manifest");
     assert!(
-        f.what.contains("orca") && f.what.contains("1 files") && f.what.contains("1 symbols"),
+        f.message.contains("orca")
+            && f.message.contains("1 files")
+            && f.message.contains("1 symbols"),
         "was: {}",
-        f.what
+        f.message
     );
     assert!(
-        f.fix.contains("ivar graph clean --repo orca"),
+        f.fix.action.contains("ivar graph clean --repo orca"),
         "was: {}",
-        f.fix
+        f.fix.action
     );
 }
 
@@ -159,11 +167,11 @@ fn doctor_says_counts_are_unavailable_when_an_orphan_repo_cannot_be_counted() {
 
     let f = finding(&report.value, "graph.repo_not_in_manifest");
     assert!(
-        f.what.contains("orca") && f.what.contains("counts unavailable"),
+        f.message.contains("orca") && f.message.contains("counts unavailable"),
         "was: {}",
-        f.what
+        f.message
     );
-    assert!(!f.what.contains("0 files"), "was: {}", f.what);
+    assert!(!f.message.contains("0 files"), "was: {}", f.message);
 }
 
 #[test]
@@ -185,11 +193,11 @@ fn doctor_names_a_layer_whose_feature_is_gone_and_its_scope_once() {
 
     let layer = finding(&report.value, "graph.layer_orphaned");
     assert!(
-        layer.what.contains("ghost") && layer.fix.contains("ivar graph index"),
+        layer.message.contains("ghost") && layer.fix.action.contains("ivar graph index"),
         "{layer:?}"
     );
     let scope = finding(&report.value, "graph.watch_scope_orphaned");
-    assert!(scope.what.contains("layer:ghost:api"), "{scope:?}");
+    assert!(scope.message.contains("layer:ghost:api"), "{scope:?}");
     assert!(
         !report
             .value
@@ -242,7 +250,7 @@ fn doctor_tells_a_failed_live_scope_that_the_watcher_retries() {
     let report = doctor(&Ctx::new(root)).unwrap();
 
     let f = finding(&report.value, "graph.watch_scope_failed");
-    assert!(f.fix.contains("retries"), "was: {}", f.fix);
+    assert!(f.fix.action.contains("retries"), "was: {}", f.fix.action);
 }
 
 #[test]
@@ -256,9 +264,9 @@ fn doctor_names_unfinished_catchup_only_when_no_leader_is_alive() {
     let report = doctor(&Ctx::new(root.clone())).unwrap();
     let pending = finding(&report.value, "graph.watch_catchup_pending");
     assert!(
-        pending.fix.contains("ivar graph index"),
+        pending.fix.action.contains("ivar graph index"),
         "was: {}",
-        pending.fix
+        pending.fix.action
     );
     assert_eq!(report.value.graph_watch_leader, None);
 
@@ -324,15 +332,22 @@ fn doctor_checks_base_repo_file_coverage(
     if incomplete {
         let result = finding(&report.value, "graph.repo_incomplete");
         assert!(
-            result.what.contains("1 indexed files out of 10"),
+            result.message.contains("1 indexed files out of 10"),
             "{result:?}"
         );
-        assert!(result.fix.contains("ivar graph index --repo api --full"));
-    } else {
         assert!(
-            report.value.findings.is_empty(),
-            "{:?}",
-            report.value.findings
+            result
+                .fix
+                .action
+                .contains("ivar graph index --repo api --full")
         );
+    } else {
+        let problems: Vec<_> = report
+            .value
+            .findings
+            .iter()
+            .filter(|f| f.severity != crate::domain::finding::Severity::Info)
+            .collect();
+        assert!(problems.is_empty(), "{problems:?}");
     }
 }

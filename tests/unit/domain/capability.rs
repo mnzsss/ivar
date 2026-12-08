@@ -19,7 +19,35 @@ fn every_selectable_provider_declares_its_capabilities() {
             memory_review,
             memory_brief: _,
             mcp_client_name,
+            context,
+            context_codex,
         } = provider_support(provider);
+        let supported = !matches!(provider, Provider::OpenCode | Provider::Omp);
+        assert_eq!(
+            context.static_inventory.state,
+            if supported { Verified } else { Unsupported }
+        );
+        assert_eq!(
+            context.telemetry_import.state,
+            context.static_inventory.state
+        );
+        assert_eq!(
+            context.gateway_importer.state,
+            if supported { Partial } else { Unsupported }
+        );
+        assert_eq!(
+            context.mcp_tool_filters.state,
+            context.static_inventory.state
+        );
+        assert_eq!(context.native_agents.state, context.static_inventory.state);
+        assert_eq!(
+            context.deferred_schemas.state,
+            if supported { Unknown } else { Unsupported }
+        );
+        assert_eq!(
+            context_codex,
+            (provider == Provider::T3).then_some(CODEX_CONTEXT)
+        );
         assert!(!mcp_client_name.is_empty(), "{provider}");
         assert_eq!(
             cleanup_command == Support::Supported,

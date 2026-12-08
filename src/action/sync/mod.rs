@@ -164,7 +164,7 @@ impl From<config::Change> for Change {
             // touch. MCP materialisation never produces it; the instruction
             // adapter reports it explicitly, so this arm exists only to keep
             // the conversion total.
-            config::Change::Conflict => Self::Failed,
+            config::Change::Conflict | config::Change::InvalidMarkers => Self::Failed,
         }
     }
 }
@@ -368,6 +368,22 @@ pub fn sync(ctx: &Ctx, input: &SyncInput) -> Outcome<SyncOutcome> {
     // Built once, not once per provider: the block every provider gets is the
     // same bytes, and `Provider::ALL` will only grow.
     sync_providers(&layout, &manifest, &mut entries, &mut warnings);
+    match crate::action::skill::sync::reconcile_preserving_untracked(
+        &layout,
+        &manifest,
+        &mut warnings,
+    ) {
+        Ok(steps) => entries.push(Entry::new(
+            "hall",
+            "hall skills",
+            if steps == 0 {
+                Change::Unchanged
+            } else {
+                Change::Updated
+            },
+        )),
+        Err(failure) => record_failure(&mut entries, &mut warnings, "hall", "hall skills", failure),
+    }
     refresh_graph(ctx, &layout, &manifest, &mut warnings);
     report_remote_features(&git, &layout, &mut entries, &mut warnings);
     let _ = crate::action::memory::reindex::refresh_if_free(&layout);

@@ -1,0 +1,30 @@
+//! A pure model of agent context: sources, their cost, and what was loaded.
+//!
+//! `policy` is the class ivar must never cut. [`SourceClass::is_protected`] is
+//! the one place that says so, and [`policy`] holds the explicit
+//! `ivar:policy` block rules the guard and `ivar sync` enforce.
+
+pub mod diagnosis;
+pub mod gateway;
+pub mod inventory;
+pub mod load;
+pub mod measurement;
+pub mod policy;
+pub mod pricing;
+pub mod snapshot;
+pub mod source;
+pub mod usage;
+
+pub use inventory::{ClassTotal, Entry, by_class, counted_entries};
+pub use load::ContextLoad;
+pub use measurement::{ContextMeasurement, Part, TokenRange, TruncationRisk};
+pub use snapshot::{Change, Diff, Record, diff};
+pub use source::{
+    ContextSource, Delivery, Freshness, HallRegion, Observability, ObservabilityState, Owner,
+    Scope, SourceClass, SourceId, Trust, Usage, UsageValue, Verified, classify_hall, content_hash,
+    counted, cuttable,
+};
+
+#[cfg(test)]
+#[path = "../../../tests/unit/domain/context/mod.rs"]
+mod tests;

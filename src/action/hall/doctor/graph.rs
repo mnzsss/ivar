@@ -7,7 +7,7 @@ pub(super) fn graph_diagnoses(
     layout: &Layout,
     manifest: &Manifest,
     git: &impl Git,
-) -> Vec<Diagnosis> {
+) -> Vec<Finding> {
     let db_path = layout.graph_db();
     if !db_path.as_std_path().exists() {
         return Vec::new();
@@ -15,11 +15,12 @@ pub(super) fn graph_diagnoses(
     let db = match GraphDb::open_read_only(db_path.as_std_path()) {
         Ok(db) => db,
         Err(error) => {
-            return vec![Diagnosis {
-                code: "graph.open_failed",
-                what: format!("could not open the graph database at `{db_path}`: {error}"),
-                fix: "Remove it and run `ivar graph index` to rebuild it.".to_owned(),
-            }];
+            return vec![Finding::new(
+                "graph.open_failed",
+                db_path.to_string(),
+                format!("could not open the graph database at `{db_path}`: {error}"),
+                "Remove it and run `ivar graph index` to rebuild it.".to_owned(),
+            )];
         }
     };
 
@@ -29,14 +30,62 @@ pub(super) fn graph_diagnoses(
         .query_row("PRAGMA user_version;", [], |row| row.get(0))
         .unwrap_or(0);
     if version != SCHEMA_VERSION {
-        findings.push(Diagnosis {
-            code: "graph.schema_mismatch",
-            what: format!("graph schema is version {version}, this ivar expects {SCHEMA_VERSION}"),
-            fix: "Run `ivar graph index` to migrate it, or run `ivar upgrade` if it is newer."
+        findings.push(Finding::new(
+            "graph.schema_mismatch",
+            db_path.to_string(),
+            format!("graph schema is version {version}, this ivar expects {SCHEMA_VERSION}"),
+            "Run `ivar graph index` to migrate it, or run `ivar upgrade` if it is newer."
                 .to_owned(),
-        });
+        ));
     }
 
+    findings.extend(repo_diagnoses(layout, manifest, git, &db));
+    findings.extend(unindexed_hall_dirs_diagnosis(layout, manifest));
+    let facts = HallFacts::gather(layout, manifest);
+    findings.extend(orphan_graph_diagnoses(&db, &facts));
+    let leader = crate::action::graph::watch::lease::leader_pid(layout);
+    for row in db.watch_scopes().unwrap_or_default() {
+        if !facts.scope_is_live(&row.scope) {
+            findings.push(Finding::new(
+                "graph.watch_scope_orphaned",
+                row.scope.clone(),
+                format!(
+                    "graph scope `{}` has no repo, feature or path behind it",
+                    row.scope
+                ),
+                "Run `ivar graph index`.".to_owned(),
+            ));
+        } else if let Some(error) = &row.error {
+            findings.push(Finding::new(
+                "graph.watch_scope_failed",
+                row.scope.clone(),
+                format!(
+                    "the graph watcher could not reindex `{}`: {error}",
+                    row.scope
+                ),
+                "Run `ivar graph index`; a leader retries once the scope is watched again."
+                    .to_owned(),
+            ));
+        } else if leader.is_none() && (row.needs_catchup || row.indexed < row.observed) {
+            findings.push(Finding::new(
+                "graph.watch_catchup_pending",
+                row.scope.clone(),
+                format!("graph scope `{}` has changes no watcher indexed", row.scope),
+                "Run `ivar graph index`, or start `ivar graph mcp` to catch up.".to_owned(),
+            ));
+        }
+    }
+    findings
+}
+
+/// Each indexed base repo against its worktree: behind HEAD, or missing files.
+fn repo_diagnoses(
+    layout: &Layout,
+    manifest: &Manifest,
+    git: &impl Git,
+    db: &GraphDb,
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
     for repo in manifest.repos() {
         let Ok(Some(row)) = db.get_repo(repo.name().as_str()) else {
             continue;
@@ -47,61 +96,31 @@ pub(super) fn graph_diagnoses(
         };
         if row.last_indexed_commit.as_deref() != Some(head.as_str()) {
             let indexed = row.last_indexed_commit.as_deref().unwrap_or("nothing");
-            findings.push(Diagnosis {
-                code: "graph.repo_stale",
-                what: format!(
+            findings.push(Finding::new(
+                "graph.repo_stale",
+                repo.name().to_string(),
+                format!(
                     "graph for `{}` is indexed at {indexed} but its worktree HEAD is {head}",
                     repo.name()
                 ),
-                fix: format!("Run `ivar graph index --repo {}`.", repo.name()),
-            });
+                format!("Run `ivar graph index --repo {}`.", repo.name()),
+            ));
         }
         if let Ok(Some((indexed, tracked))) = crate::action::graph::index::incomplete_repo_counts(
             git,
-            &db,
+            db,
             repo.name().as_str(),
             &worktree,
         ) {
-            findings.push(Diagnosis {
-                code: "graph.repo_incomplete",
-                what: format!(
+            findings.push(Finding::new(
+                "graph.repo_incomplete",
+                repo.name().to_string(),
+                format!(
                     "graph for `{}` has {indexed} indexed files out of {tracked} eligible tracked files",
                     repo.name()
                 ),
-                fix: format!("Run `ivar graph index --repo {} --full`.", repo.name()),
-            });
-        }
-    }
-    findings.extend(unindexed_hall_dirs_diagnosis(layout, manifest));
-    let facts = HallFacts::gather(layout, manifest);
-    findings.extend(orphan_graph_diagnoses(&db, &facts));
-    let leader = crate::action::graph::watch::lease::leader_pid(layout);
-    for row in db.watch_scopes().unwrap_or_default() {
-        if !facts.scope_is_live(&row.scope) {
-            findings.push(Diagnosis {
-                code: "graph.watch_scope_orphaned",
-                what: format!(
-                    "graph scope `{}` has no repo, feature or path behind it",
-                    row.scope
-                ),
-                fix: "Run `ivar graph index`.".to_owned(),
-            });
-        } else if let Some(error) = &row.error {
-            findings.push(Diagnosis {
-                code: "graph.watch_scope_failed",
-                what: format!(
-                    "the graph watcher could not reindex `{}`: {error}",
-                    row.scope
-                ),
-                fix: "Run `ivar graph index`; a leader retries once the scope is watched again."
-                    .to_owned(),
-            });
-        } else if leader.is_none() && (row.needs_catchup || row.indexed < row.observed) {
-            findings.push(Diagnosis {
-                code: "graph.watch_catchup_pending",
-                what: format!("graph scope `{}` has changes no watcher indexed", row.scope),
-                fix: "Run `ivar graph index`, or start `ivar graph mcp` to catch up.".to_owned(),
-            });
+                format!("Run `ivar graph index --repo {} --full`.", repo.name()),
+            ));
         }
     }
     findings
@@ -113,7 +132,7 @@ const HALL_DOC_DIRS: &[&str] = &["docs", "brand", ".ivar/skills"];
 
 /// A hall with documentation directories and an empty `graph.paths`: the graph
 /// answers for the repos only, and every path in those directories misses.
-fn unindexed_hall_dirs_diagnosis(layout: &Layout, manifest: &Manifest) -> Option<Diagnosis> {
+fn unindexed_hall_dirs_diagnosis(layout: &Layout, manifest: &Manifest) -> Option<Finding> {
     if !manifest.graph_paths().is_empty() {
         return None;
     }
@@ -139,22 +158,21 @@ fn unindexed_hall_dirs_diagnosis(layout: &Layout, manifest: &Manifest) -> Option
         .map(|dir| format!("--path {dir}"))
         .collect::<Vec<_>>()
         .join(" ");
-    Some(Diagnosis {
-        code: "graph.hall_paths_unset",
-        what: format!(
+    Some(Finding::new(
+        "graph.hall_paths_unset",
+        "ivar.json",
+        format!(
             "the hall has {names} but `graph.paths` in `ivar.json` is empty, so the graph \
              cannot answer for files in them"
         ),
-        fix: format!(
-            "Run `ivar graph index {flags}` to list them in `graph.paths` and index them."
-        ),
-    })
+        format!("Run `ivar graph index {flags}` to list them in `graph.paths` and index them."),
+    ))
 }
 
 /// Base repos the manifest no longer declares and layers whose feature is
 /// gone: the rows `ivar graph index` reconciles away, named so a user learns
 /// why the graph is bigger than the hall.
-fn orphan_graph_diagnoses(db: &GraphDb, facts: &HallFacts) -> Vec<Diagnosis> {
+fn orphan_graph_diagnoses(db: &GraphDb, facts: &HallFacts) -> Vec<Finding> {
     let mut findings = Vec::new();
     for row in db.list_base_repos().unwrap_or_default() {
         if row.id == crate::action::graph::index::HALL_REPO || facts.repo_is_declared(&row.id) {
@@ -167,28 +185,30 @@ fn orphan_graph_diagnoses(db: &GraphDb, facts: &HallFacts) -> Vec<Diagnosis> {
             ),
             Err(error) => format!("counts unavailable: {error}"),
         };
-        findings.push(Diagnosis {
-            code: "graph.repo_not_in_manifest",
-            what: format!(
+        findings.push(Finding::new(
+            "graph.repo_not_in_manifest",
+            row.id.clone(),
+            format!(
                 "graph still holds `{}` ({held}) but `ivar.json` no longer declares it",
                 row.id
             ),
-            fix: format!(
+            format!(
                 "Run `ivar graph clean --repo {}`, or `ivar graph index` to reconcile everything.",
                 row.id
             ),
-        });
+        ));
     }
     for layer in db.list_layer_records().unwrap_or_default() {
         if !facts.layer_is_live(&layer.feature) {
-            findings.push(Diagnosis {
-                code: "graph.layer_orphaned",
-                what: format!(
+            findings.push(Finding::new(
+                "graph.layer_orphaned",
+                layer.feature.clone(),
+                format!(
                     "graph layer `{}` for `{}` belongs to a feature that no longer exists",
                     layer.feature, layer.repo
                 ),
-                fix: "Run `ivar graph index`.".to_owned(),
-            });
+                "Run `ivar graph index`.".to_owned(),
+            ));
         }
     }
     findings

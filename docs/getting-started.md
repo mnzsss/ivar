@@ -135,7 +135,8 @@ relative symlink (`CLAUDE.md` for Claude Code, `AGENTS.md` for OpenCode) — and
 installs the selected provider's `/ivar-*` workflow commands into its native
 command directory. Adding a provider later with `ivar provider add` creates
 that provider's alias and installs its commands in the same run; `ivar sync`
-repairs the whole topology.
+repairs the whole topology. See [Codex project trust](guides/codex.md) when
+using Codex directly or through T3.
 
 Add the repos the team's work spans:
 

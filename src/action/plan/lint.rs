@@ -159,7 +159,7 @@ pub(super) fn require_structural_packets(
     .actual(
         findings
             .iter()
-            .map(|finding| format!("{}: {}: {}", finding.subject(), finding.code, finding.what))
+            .map(|finding| format!("{}: {}: {}", finding.subject, finding.code, finding.message))
             .collect::<Vec<_>>()
             .join("\n"),
     )
@@ -172,8 +172,8 @@ pub(super) fn require_structural_packets(
 fn warning(finding: &Finding) -> Warning {
     Warning::new(
         finding.code,
-        finding.subject(),
-        format!("{}: {}", finding.code, finding.what),
+        finding.subject.clone(),
+        format!("{}: {}", finding.code, finding.message),
     )
 }
 

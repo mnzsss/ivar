@@ -93,6 +93,12 @@ pub enum Command {
     /// A hall whose sync is stuck (diverged from its upstream, a merge, rebase
     /// or cherry-pick stopped, commits not pushed) is reported too, from git,
     /// with no network.
+    ///
+    /// Every finding has a severity: error, warning or info. Exit 1 when
+    /// there is any error (with `--strict`, any warning too); exit 0 when
+    /// there are only warnings or info. `--json` prints the `ivar.doctor/1`
+    /// schema and keeps every finding whatever the exit code. The severity
+    /// of each code is in docs/reference/doctor-findings.md.
     Doctor(DoctorArgs),
     /// Reconcile stale state (interactive; asks before deleting).
     Cleanup,
@@ -152,6 +158,9 @@ pub enum Command {
     /// Schedule and run unattended agents in containers.
     #[command(subcommand)]
     Agent(super::agent::AgentCommand),
+    /// Inspect the context agents receive: what it is and what it costs.
+    #[command(subcommand)]
+    Context(super::context::ContextCommand),
     /// Guard: evaluate a tool request against the session's writable set.
     Guard(GuardArgs),
     /// Upgrade ivar through the channel that installed it.
@@ -349,6 +358,22 @@ pub struct DoctorArgs {
     /// pushed to its upstream, or whose work is not already integrated.
     #[arg(long)]
     pub fix: bool,
+
+    /// Exit 1 on a warning too, not only on an error.
+    ///
+    /// Without it, `ivar doctor` exits 1 when it finds an error and 0 when it
+    /// finds only warnings or info.
+    #[arg(long)]
+    pub strict: bool,
+
+    /// Report what changed since an earlier run: `last`, a run id, or a date
+    /// (`YYYY-MM-DD`).
+    ///
+    /// Each finding is resolved, persistent, new, or not evaluable (its check
+    /// did not run this time). With `--strict`, only new warnings fail; errors
+    /// always do. A run is recorded in `memory.db` and kept 90 days.
+    #[arg(long, value_name = "RUN|DATE|last")]
+    pub since: Option<String>,
 }
 
 // -- args → input ------------------------------------------------------------
@@ -397,8 +422,15 @@ impl From<SyncArgs> for SyncInput {
 
 impl From<DoctorArgs> for DoctorInput {
     fn from(args: DoctorArgs) -> Self {
-        let DoctorArgs { github, fix } = args;
-        Self { github, fix }
+        // `strict` only picks the exit code, which `app` decides from the
+        // outcome; the action reads the same hall either way.
+        let DoctorArgs {
+            github,
+            fix,
+            strict: _,
+            since,
+        } = args;
+        Self { github, fix, since }
     }
 }
 

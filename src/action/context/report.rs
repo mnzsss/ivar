@@ -1,0 +1,384 @@
+//! `ivar context report`: what a session's requests observed, how much of that
+//! its inventory explains, and what it cost.
+
+use std::io;
+
+use serde::{Serialize, Serializer};
+
+use crate::action::session::env::SessionEnv;
+use crate::action::{Ctx, discover_hall, read_manifest};
+use crate::domain::context::TokenRange;
+use crate::domain::context::usage::Harness;
+use crate::domain::provider::Provider;
+use crate::error::{Failure, Outcome, Report, WriteHuman};
+use crate::providers;
+use crate::store::memory::db::MemoryDb;
+use crate::store::memory::telemetry::{self, Totals};
+
+use super::capabilities::{self, ContextCapabilities};
+use super::gateway::{self, GatewayReport};
+use super::usage::{Imported, Roots, import};
+
+/// The schema name of `--json`.
+pub const SCHEMA: &str = "ivar.context.report/1";
+
+#[derive(Debug, Clone, Default)]
+pub struct ReportInput {
+    /// An `ivar` or harness session id. `None` reports the last one imported.
+    pub session: Option<String>,
+}
+
+/// A count, or `unknown`. Never zero for something that was not observed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Count(pub Option<u64>);
+
+impl Serialize for Count {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Some(n) => s.serialize_u64(n),
+            None => s.serialize_str("unknown"),
+        }
+    }
+}
+
+impl std::fmt::Display for Count {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Some(n) => write!(f, "{n}"),
+            None => f.write_str("unknown"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Range {
+    pub min: u64,
+    pub max: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ContextReport {
+    pub schema: &'static str,
+    /// `off` when the hall disabled `context.telemetry`.
+    pub telemetry: &'static str,
+    pub sessions: Vec<Session>,
+    /// The opt-in gateway source, apart from the sessions: absent unless the
+    /// hall set `context.gateway`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gateway: Option<GatewayReport>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Session {
+    pub harness: String,
+    pub capabilities: ContextCapabilities,
+    pub session: String,
+    pub native_session: String,
+    pub harness_version: Option<String>,
+    pub host: Option<String>,
+    pub requests: u64,
+    pub observed_input: u64,
+    pub cached: Count,
+    pub cache_written: Count,
+    pub output: u64,
+    pub tool_calls: Count,
+    /// What the inventory explains of one request of the main agent; `None`
+    /// when the session has no inventory.
+    pub attributed: Option<Range>,
+    pub cost_usd: Option<f64>,
+    pub cost_source: String,
+    pub pricing_version: String,
+    pub latency: &'static str,
+    pub lost_lines: u64,
+    pub log: &'static str,
+    pub coverage: &'static str,
+    pub parser_version: &'static str,
+    pub per_request: Vec<RequestRow>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RequestRow {
+    pub request: String,
+    pub agent: String,
+    pub model: Option<String>,
+    pub observed: u64,
+    pub cached: Count,
+    pub output: u64,
+    pub tool_calls: Count,
+    pub context_window: Count,
+    /// `None`: nothing links this request to an inventory.
+    pub attributed: Option<Range>,
+    pub unattributed: Range,
+}
+
+fn request_rows(
+    requests: Vec<crate::domain::context::usage::Request>,
+    loaded: Option<TokenRange>,
+) -> Vec<RequestRow> {
+    requests
+        .into_iter()
+        .map(|r| {
+            // A subagent has its own context: the session's inventory says
+            // nothing about it.
+            let attributed = loaded.filter(|_| r.agent_id.is_empty()).map(|t| Range {
+                min: t.min.min(r.input),
+                max: t.max.min(r.input),
+            });
+            let unattributed = attributed.map_or(
+                Range {
+                    min: r.input,
+                    max: r.input,
+                },
+                |a| Range {
+                    min: r.input - a.max,
+                    max: r.input - a.min,
+                },
+            );
+            RequestRow {
+                request: r.request_id,
+                agent: r.agent_id,
+                model: r.model,
+                observed: r.input,
+                cached: Count(r.cache_read),
+                output: r.output,
+                tool_calls: Count(r.tool_calls),
+                context_window: Count(r.context_window),
+                attributed,
+                unattributed,
+            }
+        })
+        .collect()
+}
+
+/// The harness sessions a reference names, from what capture recorded.
+fn captured(conn: &rusqlite::Connection, reference: Option<&str>) -> Vec<(String, String, String)> {
+    let query = "SELECT session_id, native_session_id, provider FROM observations
+                 WHERE native_session_id <> ''
+                   AND (?1 IS NULL OR session_id = ?1 OR native_session_id = ?1)
+                 ORDER BY id DESC LIMIT 1";
+    let all = "SELECT DISTINCT session_id, native_session_id, provider FROM observations
+               WHERE native_session_id <> '' AND (session_id = ?1 OR native_session_id = ?1)";
+    let sql = if reference.is_some() { all } else { query };
+    let Ok(mut stmt) = conn.prepare(sql) else {
+        return Vec::new();
+    };
+    stmt.query_map([reference], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })
+    .map(|rows| rows.flatten().collect())
+    .unwrap_or_default()
+}
+
+/// Import what is new in the session's logs, then report it.
+pub fn run(ctx: &Ctx, input: &ReportInput) -> Outcome<ContextReport> {
+    run_with(ctx, input, &Roots::from_env())
+}
+
+pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome<ContextReport> {
+    let layout = discover_hall(ctx)?;
+    let reference = input.session.as_deref();
+    let provider = match reference {
+        Some(id) => SessionEnv::from_ambient(&layout, id).map(|env| env.provider),
+        None => capabilities::current_provider(ctx),
+    };
+    if let Some(provider) = provider {
+        capabilities::require_support(provider)?;
+    }
+    let manifest = read_manifest(&layout)?;
+    let enabled = manifest.context_telemetry();
+    let gateway_on = enabled && manifest.context_gateway().is_some();
+    let failed =
+        |e: &dyn std::fmt::Display| Failure::failed("context.telemetry_failed", e.to_string());
+    let mut db = MemoryDb::open(layout.memory_db().as_std_path()).map_err(|e| failed(&e))?;
+    let mut missing = false;
+    let mut targets = captured(db.conn(), reference);
+    let unsupported = targets
+        .iter()
+        .filter_map(|(_, _, provider)| provider.parse().ok())
+        .find(|provider| !capabilities::supports_context(*provider));
+    if let (Some(_), Some(provider)) = (reference, unsupported) {
+        capabilities::require_support(provider)?;
+    }
+    if enabled {
+        if targets.is_empty()
+            && let Some(id) = reference
+        {
+            targets.push((String::new(), id.to_owned(), String::new()));
+        }
+        for (session, native, provider) in &targets {
+            if provider
+                .parse()
+                .ok()
+                .is_some_and(|p| !capabilities::supports_context(p))
+            {
+                continue;
+            }
+            let done = import(db.conn_mut(), roots, session, native).map_err(|e| failed(&e))?;
+            missing |= done == Imported::Missing;
+        }
+    }
+    let gateway = if gateway_on {
+        let path = gateway::configured_path(&manifest, roots);
+        let status = gateway::import(db.conn_mut(), path.as_deref()).map_err(|e| failed(&e))?;
+        Some(gateway::report(db.conn(), &status).map_err(|e| failed(&e))?)
+    } else {
+        None
+    };
+    let found = telemetry::totals(db.conn(), reference).map_err(|e| failed(&e))?;
+    if found.is_empty() && gateway.is_none() {
+        if let Some(provider) = unsupported {
+            capabilities::require_support(provider)?;
+        }
+        let why = if !enabled {
+            "the hall disabled `context.telemetry`"
+        } else if missing {
+            "no harness log was found for it"
+        } else {
+            "nothing was imported yet"
+        };
+        return Err(Failure::blocked(
+            "context.no_telemetry",
+            format!("there is no usage to report: {why}"),
+        ));
+    }
+    let sessions = found
+        .into_iter()
+        .map(|t| {
+            let hosted = db.conn().query_row(
+                "SELECT EXISTS (
+                     SELECT 1 FROM observations
+                     WHERE session_id = ?1 AND native_session_id = ?2
+                       AND native_session_id <> '' AND provider = ?3
+                 )",
+                [
+                    t.session_id.as_str(),
+                    t.native_session_id.as_str(),
+                    Provider::T3.id(),
+                ],
+                |row| row.get(0),
+            )?;
+            session(db.conn(), t, missing, hosted)
+        })
+        .collect::<rusqlite::Result<_>>()
+        .map_err(|e| failed(&e))?;
+    Ok(Report::new(ContextReport {
+        schema: SCHEMA,
+        telemetry: if enabled { "on" } else { "off" },
+        sessions,
+        gateway,
+    }))
+}
+
+fn session(
+    conn: &rusqlite::Connection,
+    t: Totals,
+    missing: bool,
+    hosted: bool,
+) -> rusqlite::Result<Session> {
+    let loaded = telemetry::loaded(conn, &t.harness, &t.native_session_id)?;
+    let requests = telemetry::requests(conn, &t.harness, &t.native_session_id)?;
+    let harness = if t.harness == Harness::Codex.as_str() {
+        Harness::Codex
+    } else {
+        Harness::ClaudeCode
+    };
+    let declared = providers::usage::declaration(harness);
+    let provider = if hosted || t.host.as_deref() == Some("T3 Code") {
+        Provider::T3
+    } else {
+        match harness {
+            Harness::ClaudeCode => Provider::ClaudeCode,
+            Harness::Codex => Provider::Codex,
+        }
+    };
+    Ok(Session {
+        capabilities: ContextCapabilities::new(provider, Some(harness)),
+        harness: t.harness,
+        session: t.session_id,
+        native_session: t.native_session_id,
+        harness_version: t.harness_version,
+        host: t.host,
+        requests: t.requests,
+        observed_input: t.input,
+        cached: Count(t.cache_read),
+        cache_written: Count(t.cache_write),
+        output: t.output,
+        tool_calls: Count(t.tool_calls),
+        attributed: loaded.map(|r| Range {
+            min: r.min,
+            max: r.max,
+        }),
+        cost_usd: t.cost_usd,
+        cost_source: t.cost_source,
+        pricing_version: t.pricing_version,
+        latency: "deferred",
+        lost_lines: t.lost_lines,
+        log: if missing { "missing" } else { "read" },
+        coverage: declared.coverage,
+        parser_version: declared.harness_version,
+        per_request: request_rows(requests, loaded),
+    })
+}
+
+impl WriteHuman for ContextReport {
+    fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
+        if self.telemetry == "off" {
+            writeln!(w, "Telemetry is off: showing what was imported before.")?;
+        }
+        for s in &self.sessions {
+            writeln!(
+                w,
+                "{} session {} ({}{})",
+                s.harness,
+                s.native_session,
+                s.harness_version.as_deref().unwrap_or("version unknown"),
+                s.host
+                    .as_deref()
+                    .map(|h| format!(", hosted by {h}"))
+                    .unwrap_or_default()
+            )?;
+            writeln!(
+                w,
+                "  {} requests: {} input observed ({} cached), {} output, {} tool calls",
+                s.requests, s.observed_input, s.cached, s.output, s.tool_calls
+            )?;
+            s.capabilities.write_human(w)?;
+            let first = s.per_request.iter().find(|r| r.agent.is_empty());
+            if let Some(r) = first {
+                writeln!(
+                    w,
+                    "  First request model: {}",
+                    r.model.as_deref().unwrap_or("unknown")
+                )?;
+                match r.attributed {
+                    Some(a) => writeln!(
+                        w,
+                        "  first request: {} observed, {}-{} attributed, {}-{} unattributed",
+                        r.observed, a.min, a.max, r.unattributed.min, r.unattributed.max
+                    )?,
+                    None => writeln!(
+                        w,
+                        "  first request: {} observed, none attributed (no inventory for this session)",
+                        r.observed
+                    )?,
+                }
+            }
+            match s.cost_usd {
+                Some(cost) => writeln!(w, "  cost: ${cost:.4} ({})", s.cost_source)?,
+                None => writeln!(w, "  cost: unknown")?,
+            }
+            writeln!(w, "  latency: {}", s.latency)?;
+            if s.lost_lines > 0 {
+                writeln!(w, "  {} log lines could not be read", s.lost_lines)?;
+            }
+            if s.log == "missing" {
+                writeln!(w, "  a log of this session is missing")?;
+            }
+            writeln!(w, "  coverage: {}", s.coverage)?;
+        }
+        if let Some(gateway) = &self.gateway {
+            gateway.write_human(w)?;
+        }
+        Ok(())
+    }
+}

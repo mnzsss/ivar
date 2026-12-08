@@ -127,7 +127,7 @@ fn synced_hall_with_bare() -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
     (guard, root, bare)
 }
 
-fn orphan_findings(report: &DoctorOutcome) -> Vec<&Diagnosis> {
+fn orphan_findings(report: &DoctorOutcome) -> Vec<&Finding> {
     report
         .findings
         .iter()
@@ -137,7 +137,7 @@ fn orphan_findings(report: &DoctorOutcome) -> Vec<&Diagnosis> {
 
 // -- doctor: shipped workflow commands ------------------------------------
 
-fn finding<'a>(report: &'a DoctorOutcome, code: &str) -> &'a Diagnosis {
+fn finding<'a>(report: &'a DoctorOutcome, code: &str) -> &'a Finding {
     report
         .findings
         .iter()

@@ -10,7 +10,7 @@ fn doctor_finds_nothing_in_a_healthy_hall() {
 
     let report = doctor(&ctx).unwrap();
 
-    assert!(report.value.findings.is_empty());
+    assert_eq!(problems(&report.value), Vec::<&str>::new());
 }
 
 #[test]
@@ -23,7 +23,7 @@ fn doctor_never_runs_t3_for_a_hall_that_does_not_list_it() {
 
     let report = doctor(&ctx).unwrap();
 
-    assert!(report.value.findings.is_empty());
+    assert_eq!(problems(&report.value), Vec::<&str>::new());
     assert_eq!(fake.log(), "");
 }
 
@@ -38,7 +38,7 @@ fn doctor_is_clean_when_t3_answers() {
 
     let report = doctor(&ctx).unwrap();
 
-    assert!(report.value.findings.is_empty());
+    assert_eq!(problems(&report.value), Vec::<&str>::new());
     assert!(fake.log().starts_with("--version\nproject remove "));
 }
 
@@ -58,8 +58,8 @@ fn doctor_reports_an_outdated_t3_and_runs_no_project_command() {
         .iter()
         .find(|finding| finding.code == "t3.version_unsupported")
         .expect("an outdated t3 is reported");
-    assert!(finding.what.contains("v0.0.45"));
-    assert!(finding.fix.contains("T3CODE_CLI_PATH"));
+    assert!(finding.message.contains("v0.0.45"));
+    assert!(finding.fix.action.contains("T3CODE_CLI_PATH"));
     assert_eq!(fake.log(), "--version\n");
 }
 
@@ -80,10 +80,10 @@ fn doctor_names_an_unreachable_t3_server_and_a_missing_t3_binary() {
             .expect("an unanswered probe is reported");
         assert!(
             finding
-                .what
+                .message
                 .contains("DesktopAppRequestFailedError: fake failure")
         );
-        assert!(finding.fix.contains("Start the T3 Code desktop app"));
+        assert!(finding.fix.action.contains("Start the T3 Code desktop app"));
     }
     {
         let _gone =
@@ -145,11 +145,15 @@ fn doctor_names_an_active_run_whose_coordinating_session_is_gone() {
     let report = doctor(&ctx).unwrap();
 
     let finding = finding(&report.value, "execute.run_orphaned");
-    assert!(finding.what.contains("checkout"), "was: {}", finding.what);
     assert!(
-        finding.fix.contains("--resume") && finding.fix.contains("--restart"),
+        finding.message.contains("checkout"),
+        "was: {}",
+        finding.message
+    );
+    assert!(
+        finding.fix.action.contains("--resume") && finding.fix.action.contains("--restart"),
         "the fix must offer resume and restart: {}",
-        finding.fix
+        finding.fix.action
     );
 }
 
@@ -241,9 +245,9 @@ fn doctor_reports_working_docs_in_legacy_locations() {
     );
     for finding in &legacy_findings {
         assert!(
-            finding.fix.contains(".ivar/features/"),
+            finding.fix.action.contains(".ivar/features/"),
             "fix must guide user to .ivar/features/: {}",
-            finding.fix
+            finding.fix.action
         );
     }
 }
@@ -296,8 +300,13 @@ fn doctor_diagnoses_missing_mcp_auth() {
     let diagnoses = diagnose_mcp_auth(&updated, &mock_state);
     assert_eq!(diagnoses.len(), updated.providers().available().len());
     assert_eq!(diagnoses[0].code, "mcp.auth_missing");
-    assert!(diagnoses[0].what.contains("figma"));
-    assert!(diagnoses[0].fix.contains("ivar mcp auth figma --provider"));
+    assert!(diagnoses[0].message.contains("figma"));
+    assert!(
+        diagnoses[0]
+            .fix
+            .action
+            .contains("ivar mcp auth figma --provider")
+    );
 }
 
 #[test]
@@ -322,7 +331,7 @@ fn doctor_diagnoses_missing_auth_for_a_server_marked_oauth_without_a_client() {
     let diagnoses = diagnose_mcp_auth(&updated, &mock_state);
     assert_eq!(diagnoses.len(), updated.providers().available().len());
     assert!(diagnoses.iter().all(|d| d.code == "mcp.auth_missing"));
-    assert!(diagnoses[0].what.contains("prisda"));
+    assert!(diagnoses[0].message.contains("prisda"));
 }
 
 #[test]
@@ -345,4 +354,15 @@ fn doctor_ignores_mcp_servers_not_requiring_auth() {
 
     let diagnoses = diagnose_mcp_auth(&updated, &mock_state);
     assert!(diagnoses.is_empty());
+}
+
+/// The codes a hall has to fix or look at: `info` findings, such as a
+/// provider that declares no instruction size limit, are not problems.
+fn problems(outcome: &DoctorOutcome) -> Vec<&'static str> {
+    outcome
+        .findings
+        .iter()
+        .filter(|f| f.severity != crate::domain::finding::Severity::Info)
+        .map(|f| f.code)
+        .collect()
 }

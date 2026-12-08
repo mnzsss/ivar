@@ -954,3 +954,20 @@ fn find_flag_help(help_output: &str, flag_name: &str) -> String {
     }
     result
 }
+
+#[test]
+fn context_inspect_forwards_live_mcp_only_when_requested() {
+    for live in [false, true] {
+        let mut argv = vec!["ivar", "context", "inspect"];
+        if live {
+            argv.push("--live-mcp");
+        }
+        let cli = Cli::try_parse_from(argv).unwrap();
+        let Command::Context(crate::cli::context::ContextCommand::Inspect(args)) = cli.command
+        else {
+            panic!("expected context inspect");
+        };
+        let input: crate::action::context::inspect::InspectInput = args.into();
+        assert_eq!(input.live_mcp, live);
+    }
+}

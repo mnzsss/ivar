@@ -1,16 +1,16 @@
 # MCP tools
 
 Part of the [command reference](commands.md). `ivar graph mcp` serves one MCP server
-for the hall. It carries the code graph tools and the hall memory tools.
+for the hall. It carries the code graph, hall memory and context inventory tools.
 
 ## Server name
 
 The server is `ivar`, so a provider sees it as `<hall>-ivar`. The command is still
 `ivar graph mcp`. `serverInfo.name` is `ivar`.
 
-The default surface lists 20 tools: `graph_explore`, `graph_feedback` and the eighteen
-`memory_*` tools below. `ivar graph mcp --tools all` also lists the remaining graph tools,
-30 in all.
+The default surface lists 21 tools, including `graph_explore`, `graph_feedback`,
+`context_inspect` and the eighteen `memory_*` tools below.
+`ivar graph mcp --tools all` lists 31 tools.
 `graph_explore` and `memory_query` carry `anthropic/alwaysLoad`.
 
 ## Migration from `<hall>-graph`
@@ -33,9 +33,19 @@ Earlier versions registered the server as `graph`.
 ## Approval
 
 `ivar` approves the server, not single tools. On Claude Code the entry is
-`<hall>-ivar` in `enabledMcpjsonServers`, so one approval covers all twenty tools,
+`<hall>-ivar` in `enabledMcpjsonServers`, so one approval covers all tools on the server,
 including `memory_write_page`, `memory_patch_page` and `memory_delete_page`. Each
 provider's permission mode decides whether it asks before a call.
+
+## Context inventory
+
+Call the read-only `context_inspect` tool to list source stubs with their IDs
+and classes. The default page has 20 stubs. Set `limit` from 1 to 50 and pass
+`next_cursor` as `cursor` when `truncated` is true. Pass a stub's ID as
+`source_id` to open its measurement evidence. `fields` selects `origin` and
+`scope` on either call, plus `cost` and `evidence` when opening a stub. Opening
+a stub defaults to all four fields. This tool uses the static inventory, where
+MCP catalog costs are unknown.
 
 ## Memory tools
 
@@ -50,7 +60,7 @@ is the scope. The read tools carry `readOnlyHint`. `memory_delete_page` carries
 | `memory_write_page` | `kind` and `title` (required), `body`, `slug`, `tags`, `pinned`, `relations[{type,target}]`, `expires_at`, `replace`, `feature` | `path`, `hash`, `indexed`, `similar`. |
 | `memory_patch_page` | `path` (required), `old`, `new`, `tags`, `pinned`, `relations`, `expires_at`, `feature`; only `pinned` and `expires_at` on a `session` page | `path`, `hash`, `indexed`. |
 | `memory_delete_page` | `path`, `feature` | `path`, `indexed`. |
-| `memory_lint` | none | `issues`: a list of `{path, code, severity, message}`. |
+| `memory_lint` | none | `issues`: a list of findings (`{subject, code, severity, message, evidence, fix, suppressible}`); `subject` is the page path. |
 | `memory_review` | `feature`, `confirm`, `stale[{path, verdict: updated \| still_valid}]`, `not_required` | `feature`, `written`, `gaps`, `stale`, `preexisting_broken`, `warnings` and `last`. Without `confirm` it only reads. With `confirm: true` it records `memory.reviewed`, and refuses while a stale page has no verdict, or when `not_required` is given and the feature wrote a page. Outside a feature session it needs `feature`. |
 | `memory_status` | none | The same block as `ivar memory status`, plus `anchors_pending` and 30-day `usage`: `queries_cli`, `queries_mcp`, `empty`, `followup`, `skipped` and `miss_rate_cli` / `miss_rate_mcp` (empty queries over queries, per source). |
 | `memory_recent` | `limit` (default 20, maximum 100), `source_event` (prefix), `feature` | Observations, newest first, each with a one-line summary, and `drain_error` when the spool drain failed. |

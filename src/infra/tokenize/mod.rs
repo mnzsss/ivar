@@ -15,7 +15,8 @@
 //! - [`Tokens::compare`] refuses to compare numbers made with a different
 //!   method, encoder, family or factors version: they are
 //!   [`Comparison::Incomparable`].
-//! - [`TokenCache`] keeps counts in memory by content hash and basis.
+//! - Counts are reused across runs from the context snapshots in `memory.db`,
+//!   by content hash and [`Basis::key`].
 //!
 //! # Families
 //!
@@ -29,7 +30,6 @@
 //! Every factor other than 1.00 is uncalibrated. See
 //! `docs/guides/token-calibration.md` and ADR-0015.
 
-mod cache;
 mod factors;
 
 use std::cmp::Ordering;
@@ -37,7 +37,6 @@ use std::fmt;
 
 use tiktoken_rs::tokenizer::{Tokenizer, get_tokenizer};
 
-pub use cache::TokenCache;
 pub use factors::{FACTORS_VERSION, Factor};
 
 /// How a number was obtained.
@@ -102,6 +101,24 @@ pub struct Basis {
     pub encoder: Encoder,
     pub family: Family,
     pub factors_version: u32,
+}
+
+impl Basis {
+    /// The stable spelling stored next to a count.
+    #[must_use]
+    pub fn key(self) -> String {
+        let family = match self.family {
+            Family::OpenAi => "openai",
+            Family::Anthropic => "anthropic",
+            Family::Local => "local",
+        };
+        format!(
+            "{}:{}:{family}:v{}",
+            self.method.as_str(),
+            self.encoder.name(),
+            self.factors_version
+        )
+    }
 }
 
 /// A token count: always a range, and always with its provenance.
@@ -201,9 +218,18 @@ impl Plan {
 
     pub(crate) fn count(&self, text: &str) -> Tokens {
         let count = self.basis.encoder.count(text);
+        self.with_range(
+            self.factor.scale_min(count),
+            self.factor.scale_max(count),
+            text,
+        )
+    }
+
+    /// `text` with a range already counted on this basis.
+    pub(crate) fn with_range(&self, min: u64, max: u64, text: &str) -> Tokens {
         Tokens {
-            min: self.factor.scale_min(count),
-            max: self.factor.scale_max(count),
+            min,
+            max,
             bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
             basis: self.basis,
             factor: self.factor,

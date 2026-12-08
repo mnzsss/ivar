@@ -159,7 +159,7 @@ fn doctor_names_a_failed_promotion_with_the_retry_command() {
     promote_with_failing_setup(&root, "checkout");
 
     let doctor = run_ok(&root, &["doctor"]);
-    let fix = finding(&doctor, "feature.promotion_failed")["fix"]
+    let fix = finding(&doctor, "feature.promotion_failed")["fix"]["action"]
         .as_str()
         .unwrap();
     assert!(fix.contains("ivar feature promote checkout app"), "{fix}");
@@ -209,7 +209,7 @@ fn doctor_names_two_features_on_one_branch() {
     .unwrap();
 
     let doctor = run_ok(&root, &["doctor"]);
-    let what = finding(&doctor, "feature.branch_shared")["what"]
+    let what = finding(&doctor, "feature.branch_shared")["message"]
         .as_str()
         .unwrap();
     assert!(what.contains("feat/login"), "{what}");
@@ -237,7 +237,7 @@ fn doctor_names_stale_integrate_staging() {
     );
 
     let doctor = run_ok(&root, &["doctor"]);
-    let fix = finding(&doctor, "integrate.staging_stale")["fix"]
+    let fix = finding(&doctor, "integrate.staging_stale")["fix"]["action"]
         .as_str()
         .unwrap();
     assert!(fix.contains("worktree remove"), "{fix}");

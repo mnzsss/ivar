@@ -1,0 +1,18 @@
+Context capabilities for codex (harness codex)
+  Gateway: OmniRouter: partial — opt-in, unattributed totals
+  Static inventory: verified — Static inventory of visible context sources
+  Telemetry import: verified (harness 0.174.0) — Rollout token_count
+  Gateway importer: partial — opt-in, unattributed totals
+  MCP tool filters: verified — enabled_tools / disabled_tools require a trusted project (planned for M2)
+  Per-profile native agents: verified — .codex/agents (planned for M2)
+  Tool search / deferred schemas: unknown — Tool search and deferred schema loading are unverified
+  Instruction limit: 32768 bytes
+Problems in <fixture>/hall:
+  - [error] skill.target_missing — materialised target for `ledger` at `<fixture>/hall/.agents/skills/ledger` is missing
+    fix: Run `ivar skill sync` to repair.
+  - [error] codex.hall_untrusted — Codex does not trust the hall, so its MCP servers and guard and capture hooks do not load
+    fix: Set `trust_level = "trusted"` in `[projects."<fixture>/hall"]` in `<fixture>/home/.codex/config.toml` (create the table if needed), then run `ivar doctor` to verify.
+  - [warning] context.duplicate (external:.agents/skills/personal/SKILL.md) — 2 sources carry the same 68 bytes, so an edit to one leaves the others stale and a harness that reads both loads it twice
+    fix: Keep one copy and link or remove the others.
+  - [info] context.measurement_gap (external:../AGENTS.md) — ../AGENTS.md sits above the hall and ivar cannot tell whether the harness loads its 21 bytes
+    fix: Check the harness's own context report, or move the file into the hall.

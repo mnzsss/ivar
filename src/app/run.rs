@@ -144,12 +144,15 @@ pub fn run(cli: Cli) -> ExitCode {
             &mut stderr,
         ),
         Command::Status => respond(hall::status(&ctx), json, &mut stdout, &mut stderr),
-        Command::Doctor(args) => respond(
-            hall::doctor_with(&ctx, &args.into(), &hall::GhLookup),
-            json,
-            &mut stdout,
-            &mut stderr,
-        ),
+        Command::Doctor(args) => {
+            let strict = args.strict;
+            let outcome = hall::doctor_with(&ctx, &args.into(), &hall::GhLookup);
+            let failing = outcome
+                .as_ref()
+                .is_ok_and(|report| report.value.exit_code(strict) != 0);
+            let code = respond(outcome, json, &mut stdout, &mut stderr);
+            if failing { ExitCode::FAILURE } else { code }
+        }
         Command::Cleanup => respond(hall::cleanup(&ctx), json, &mut stdout, &mut stderr),
         Command::Migrate => respond(hall::migrate(&ctx), json, &mut stdout, &mut stderr),
         Command::Hall(HallCommand::Sync) => {
@@ -280,6 +283,32 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Feedback(cmd) => {
             super::skill_dispatch::dispatch_feedback(cmd, &ctx, json, &mut stdout, &mut stderr)
         }
+        Command::Context(cmd) => match cmd {
+            crate::cli::context::ContextCommand::Inspect(args) => respond(
+                crate::action::context::inspect::inspect(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
+            crate::cli::context::ContextCommand::Diff(args) => respond(
+                crate::action::context::diff::run(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
+            crate::cli::context::ContextCommand::Report(args) => respond(
+                crate::action::context::report::run(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
+            crate::cli::context::ContextCommand::Forget(args) => respond(
+                crate::action::context::forget::run(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
+        },
         Command::Guard(args) => {
             let input = match session_guard_cmd::GuardInput::try_from(args) {
                 Ok(input) => input,

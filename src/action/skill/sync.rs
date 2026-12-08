@@ -61,7 +61,7 @@ pub fn sync(ctx: &Ctx) -> Outcome<SyncOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
     let mut warnings = Vec::new();
-    let (steps, written) = reconcile_with_paths(&layout, &manifest, &mut warnings)?;
+    let (steps, written) = reconcile_with_paths(&layout, &manifest, &mut warnings, false)?;
     if steps > 0 {
         warnings.extend(sync_changes(&layout, &written));
     }
@@ -100,7 +100,16 @@ pub(crate) fn reconcile(
     manifest: &Manifest,
     warnings: &mut Vec<Warning>,
 ) -> Result<u64, Failure> {
-    reconcile_with_paths(layout, manifest, warnings).map(|(steps, _)| steps)
+    reconcile_with_paths(layout, manifest, warnings, false).map(|(steps, _)| steps)
+}
+
+/// Reconcile during general sync without taking over untracked targets.
+pub(crate) fn reconcile_preserving_untracked(
+    layout: &Layout,
+    manifest: &Manifest,
+    warnings: &mut Vec<Warning>,
+) -> Result<u64, Failure> {
+    reconcile_with_paths(layout, manifest, warnings, true).map(|(steps, _)| steps)
 }
 
 /// [`reconcile`], plus what it may have written: the hall's `state.json` and
@@ -110,6 +119,7 @@ fn reconcile_with_paths(
     layout: &Layout,
     manifest: &Manifest,
     warnings: &mut Vec<Warning>,
+    preserve_untracked: bool,
 ) -> Result<(u64, Vec<Utf8PathBuf>), Failure> {
     let (skills, enumerate_warnings) =
         enumerate::enumerate_both(&layout.hall_skills(), &layout.hall_skills_local())?;
@@ -134,6 +144,33 @@ fn reconcile_with_paths(
         &available,
         &PlanOptions::default(),
     );
+    if preserve_untracked {
+        steps.retain(|step| {
+            if !matches!(step.action, Action::Create | Action::Update) {
+                return true;
+            }
+            let occupied = targets.iter().any(|target| {
+                target.skill == step.skill
+                    && target.id == step.target_id
+                    && target.status != crate::domain::skill_sync::MaterialStatus::Missing
+            });
+            let tracked = state
+                .installations
+                .get(step.skill.as_str())
+                .and_then(|entry| entry.providers.get(&step.target_id))
+                .is_some_and(|provider| layout.root().join(&provider.target_path) == step.target);
+            if occupied && !tracked {
+                warnings.push(Warning::new(
+                    "skill.sync.untracked_target",
+                    step.target.to_string(),
+                    "Target is untracked; preserve it or run `ivar skill sync` to reconcile it.",
+                ));
+                false
+            } else {
+                true
+            }
+        });
+    }
     // Recorded paths may be hall-relative (`.claude/skills/x`); a remove
     // must never resolve against the process cwd.
     for step in &mut steps {

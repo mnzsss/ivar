@@ -1,0 +1,80 @@
+# Evaluating context quality
+
+Use this procedure locally to establish the M1 baseline and compare a later
+change in what a session receives. Keep hall content, query labels, prompts,
+session logs and per-task results local. M1 collects evidence. The quality
+gate starts in M2.
+
+## Prepare the task set
+
+Use the labelled JSONL workflow from [`ivar memory eval`](../reference/commands/memory.md#ivar-memory-eval).
+Export representative queries from local usage, label the relevant memory
+pages and freeze the labels before running either variant.
+
+```sh
+labels_dir=$(mktemp -d)
+ivar memory eval sample --out "$labels_dir/context-labels.jsonl"
+# Fill in each expected list in the local label file before evaluating it.
+ivar memory eval run "$labels_dir/context-labels.jsonl" --k 3
+```
+
+Record hit@k, recall@k, MRR and the number of skipped labels as retrieval
+diagnostics. The harness evaluates retrieval ranking. For session quality,
+use those same queries as the retrieval cases in a fixed task set. Add
+representative tasks requiring hall policy, instructions, skills or tools,
+and define expected outcomes, policy checks and what counts as rework before
+scoring. Choose the cost metric used to decide a gain before comparing results.
+Run and score those sessions manually.
+
+## Run and score
+
+1. Pair the baseline and intervention on the same hall revision, task, provider,
+   model and harness version. Record the configuration and vary only the
+   intervention. Alternate which variant runs first across pairs.
+2. Run at least five serial repetitions per task and variant with cold caches.
+   Start fresh sessions, reset task state between runs and clear or disable
+   prompt caching where the provider permits it. Verify cache reads from the
+   harness usage and record any cache state you cannot control.
+3. Record task success and policy compliance as pass or fail and count rework
+   as corrective attempts required to reach the expected outcome. These are the
+   quality metrics that must not regress.
+4. Record initial input tokens, total input and output tokens summed across
+   requests, cost and tool calls. Use the same counting rules for both variants.
+   Use [`ivar context report`](context-report.md) and the local harness logs
+   for observed usage. Count tool calls from the local trace. Record unknown
+   values as unknown.
+5. For source diagnostics, trace `configured ⊇ available ⊇ loaded ⊇ used`.
+   Start with [`ivar context inspect`](context-inspect.md) for declared or
+   discovered sources. Verify which the harness made available, which it loaded
+   and which the trace shows the session used. Record the evidence and the
+   unknowns at each step. Record `unattributed` from the usage report as the
+   observed input the inventory could not explain.
+6. Report the median and range for each metric across serial repetitions. Keep
+   per-task outcomes available locally so aggregate medians cannot hide a
+   policy failure. An intervention wins only when the evidence shows
+   non-inferior quality on all three quality metrics and a cost gain.
+   Record **inconclusive** when the sample cannot decide either condition.
+
+## Baseline report template
+
+Copy this template into a local report for your hall.
+
+| Field | Entry |
+| --- | --- |
+| Method (hall revision, variants, provider/model/harness, cache controls, repetitions and scoring rules) | |
+| Coverage (task mix, source classes, labelled queries, skipped labels) | |
+| Limits (unknown metrics, missing evidence, cache constraints) | |
+| Result and rationale | |
+
+| Numbers | Baseline median (range) | Intervention median (range) |
+| --- | --- | --- |
+| Success rate | | |
+| Policy compliance rate | | |
+| Corrective attempts | | |
+| Initial input tokens | | |
+| Total tokens | | |
+| Cost | | |
+| Tool calls | | |
+| Configured / available / loaded / used | | |
+| Unattributed input tokens | | |
+| Hit@k / recall@k / MRR | | |

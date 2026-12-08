@@ -115,7 +115,7 @@ pub(crate) fn materialise_instructions(layout: &Layout, manifest: &Manifest) -> 
     match reconcile_instructions(layout, manifest) {
         Ok(changes) => changes
             .into_iter()
-            .filter(|entry| entry.change == instructions::Change::Conflict)
+            .filter(is_conflict)
             .map(|entry| adoption_warning(&entry))
             .collect(),
         Err(error) => vec![not_materialised_warning(&error)],
@@ -132,7 +132,36 @@ fn reconcile_instructions(
     let aliases = crate::action::collect_instruction_aliases(layout, manifest);
     let block = config::build_block(manifest.name(), &repo_names(manifest));
     let hall_is_git = crate::git::inside_work_tree(layout.root());
-    instructions::reconcile(&layout.hall_instructions(), &block, &aliases, hall_is_git)
+    let canonical = layout.hall_instructions();
+    if let Some(problem) = marker_problem(&canonical) {
+        // Leave HALL.md as it is; the aliases are still reconciled.
+        let mut entries = vec![instructions::Entry {
+            path: canonical,
+            change: instructions::Change::InvalidMarkers,
+            detail: Some(problem),
+        }];
+        entries.extend(instructions::reconcile_aliases(&aliases, hall_is_git)?);
+        return Ok(entries);
+    }
+    instructions::reconcile(&canonical, &block, &aliases, hall_is_git)
+}
+
+fn is_conflict(entry: &instructions::Entry) -> bool {
+    matches!(
+        entry.change,
+        instructions::Change::Conflict | instructions::Change::InvalidMarkers
+    )
+}
+
+/// What is wrong with the `ivar:policy` / `ivar:managed` markers of the
+/// canonical file, worded for the error. `None` when it is fine, absent or
+/// unreadable (the reconciler reports those itself).
+fn marker_problem(canonical: &camino::Utf8Path) -> Option<String> {
+    let content = crate::infra::fs::read_text(canonical).ok().flatten()?;
+    let problem = crate::domain::context::policy::validate(&content).err()?;
+    Some(format!(
+        "HALL.md was left unchanged: {problem}; fix the markers by hand, then run `ivar sync`"
+    ))
 }
 
 /// The warning for an instruction reconciliation that could not run at all.
@@ -154,7 +183,7 @@ fn record_instruction_entry(
     warnings: &mut Vec<Warning>,
 ) {
     let (surface, label) = instruction_surface_label(entry);
-    if entry.change == instructions::Change::Conflict {
+    if is_conflict(entry) {
         entries.push(Entry::new(surface, label, Change::Failed));
         warnings.push(adoption_warning(entry));
         return;
@@ -187,11 +216,12 @@ fn instruction_surface_label(entry: &instructions::Entry) -> (String, String) {
 fn adoption_warning(entry: &instructions::Entry) -> Warning {
     let (surface, label) = instruction_surface_label(entry);
     let detail = entry.detail.clone().unwrap_or_default();
-    Warning::new(
-        "instructions.adoption_required",
-        surface,
-        format!("{label} needs a decision: {detail}"),
-    )
+    let code = if entry.change == instructions::Change::InvalidMarkers {
+        "instructions.markers_invalid"
+    } else {
+        "instructions.adoption_required"
+    };
+    Warning::new(code, surface, format!("{label} needs a decision: {detail}"))
 }
 
 pub(crate) fn sync_mcp(

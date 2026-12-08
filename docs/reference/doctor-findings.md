@@ -1,0 +1,157 @@
+# `ivar doctor`: findings, severities and exit codes
+
+`ivar doctor` reports every problem as one `Finding`. `ivar skill doctor`, `ivar memory lint`
+and `ivar plan lint` use the same type. It needs no network unless you pass `--github`.
+
+## Exit codes
+
+| situation | exit code |
+| --- | --- |
+| no findings, or only `warning` and `info` findings | 0 |
+| any `error` finding | 1 |
+| any `warning` finding, with `--strict` | 1 |
+
+`info` never changes the exit code. The JSON keeps every finding whatever the exit code; only the
+exit code depends on severity. A hall that cannot be found at all exits 2, as for any command.
+
+## Severities
+
+* `error`: something is broken. Every code not listed below is an `error`, and so is every code
+  added later until it is given another severity.
+* `warning`: advisory; nothing is broken yet.
+  * Legacy layouts and names: `hall.working_docs_legacy_location`, `memory.legacy_docs`,
+    `memory.legacy_hall_index`, `mcp.legacy_name`, `provider.legacy_command_modified`.
+  * Stale state that a sync or a later run fixes: `provider.skill_stale`, `provider.command_stale`,
+    `mcp.provider_config_stale`, `instructions.managed_block_stale`, `integrate.staging_stale`,
+    `graph.repo_stale`, `graph.watch_catchup_pending`.
+  * User edits ivar will not overwrite: `provider.skill_modified`, `provider.command_modified`.
+  * Pending work: `hall.sync_unpushed`, `hall.sync_in_progress`, `memory.page_uncommitted`,
+    `memory.retention_overdue`.
+  * `codex.trust_unverified`: ivar could not read the Codex configuration to check trust.
+  * Context: `context.duplicate`, `context.data_imperative`, `context.budget`,
+    `context.generated_drift`, and `context.size` when a file is within 20% of the limit its
+    provider declares. A budget is advisory and never cuts anything.
+* `info`: `memory.db_not_checked`, `context.scope_overlap`, `context.measurement_gap`,
+  `context.pricing_stale`.
+
+`context.size` is an `error` when a file exceeds the limit its provider declares (the harness
+truncates it). `context.reference_broken` and `context.symlink_outside` are `error`s, and so are
+`context.budget_invalid` and `context.suppression_invalid`, which report a bad `ivar.json` entry.
+
+`ivar skill doctor` problems and `ivar plan lint` findings are `error`. `ivar memory lint` issues
+keep the severity they had: `error` for page rules, `warning` for a broken anchor or a failed
+reindex.
+
+## Human output
+
+Each finding starts with its severity, then the code and the text, then the fix:
+
+```text
+Problems in /home/me/hall:
+  - [error] repo.bare_missing — `api` has not been cloned
+    fix: Run `ivar sync` to clone it.
+```
+
+## `--json`
+
+```json
+{
+  "ok": true,
+  "schema": "ivar.doctor/1",
+  "root": "/home/me/hall",
+  "findings": [
+    {
+      "code": "repo.bare_missing",
+      "severity": "error",
+      "subject": "api",
+      "message": "`api` has not been cloned",
+      "evidence": null,
+      "fix": { "action": "Run `ivar sync` to clone it." },
+      "suppressible": false
+    }
+  ],
+  "summary": { "error": 1, "warning": 0, "info": 0 }
+}
+```
+
+`graph_watch_leader` and `removed` stay next to `findings` when they apply.
+
+| field | meaning |
+| --- | --- |
+| `code` | a stable code, e.g. `repo.bare_missing` |
+| `severity` | `error`, `warning` or `info` |
+| `subject` | what it is about: a source id, a path or a name |
+| `message` | the human text. Existing findings keep their text as it was |
+| `evidence` | numbers and ids only, never file content; `null` when the check has none |
+| `evidence.method` | `exact` (counted), `estimate` (derived) or `unknown` (not measurable) |
+| `fix` | the fix; left out when a finding has no action, as in `memory lint` and `plan lint` |
+| `fix.action` | the action to take |
+| `fix.command` | the command that carries it out or verifies it, when there is one |
+| `suppressible` | whether the finding can be silenced |
+
+A consumer tells an error from a warning by `severity`, and an exact number from an estimate or an
+unknown by `evidence.method`.
+
+## Context findings, suppressions and history
+
+The `context.*` codes come from the deterministic checks of `ivar context inspect`: sizes, hashes,
+references and config, never meaning. Each carries `evidence` (numbers and ids, never content), a
+message that states the impact, and a `fix` with a verify command where there is one. `subject` is
+the origin, such as a source id or a file.
+
+| code | what it says |
+| --- | --- |
+| `context.size` | a file against the instruction limit its provider declares (Codex: `project_doc_max_bytes`, 32 KiB) |
+| `context.measurement_gap` | ivar cannot measure something: a provider that declares no limit, or a file above the hall a harness may or may not load. It never invents a limit |
+| `context.duplicate` | the same content, or copies of one source, in several places |
+| `context.scope_overlap` | two always-loaded instruction files in one scope |
+| `context.reference_broken` | an `@import` of a missing file, or a broken memory link or citation (read from `ivar memory lint`) |
+| `context.symlink_outside` | a link resolving outside the hall, its repos and the home directory. Not suppressible |
+| `context.data_imperative` | a `data` source with lines written as commands |
+| `context.budget` | the initial context above its budget. Advisory |
+| `context.generated_drift` | the generated-file checks above (`instructions.*`, `provider.*_stale`, `provider.*_modified`, `mcp.provider_config_stale`) found drift. It summarises their findings; it does not look again |
+| `context.pricing_stale` | the price table is over 90 days old |
+
+### Budget
+
+`context.budget` in `ivar.json` is optional:
+
+```json
+{ "context": { "budget": { "window_tokens": 200000, "initial_percent": 15, "classes": { "skill": 3000 } } } }
+```
+
+Without a budget, `context.budget` is raised when the initial context (the largest token count,
+skill bodies left out) is above 15% of the model's window. The window is `window_tokens`, else the
+one the harness last reported; an unknown window raises nothing. A class budget applies only when
+declared, and `policy` can never be budgeted. An invalid budget is a `context.budget_invalid`
+finding and is ignored.
+
+### Suppressions
+
+```json
+{ "context": { "suppressions": [
+  { "code": "context.duplicate", "scope": "external:*", "reason": "kept for two harnesses" }
+] } }
+```
+
+A suppression needs a `code`, a `scope` (a subject, or a prefix ending in `*`) and a `reason`.
+One without a reason is a `context.suppression_invalid` finding and silences nothing. `policy`
+sources and `context.symlink_outside` cannot be suppressed. `--json` lists what was silenced in
+`suppressed`, with its reason.
+
+### History and `--since`
+
+Every `ivar doctor` run is recorded in `memory.db` (`findings_runs`, `findings_history`) with its
+time, the hash of `ivar.json` and the ivar version, and kept 90 days. A finding is identified by
+its code, subject and a short hash of its evidence. `--since <run|date|last>` sorts findings into:
+
+* `resolved`: in the baseline, and its check ran again without finding it;
+* `persistent`: in both;
+* `new`: only in this run;
+* `not_evaluable`: in the baseline, and its check did not run this time (for example no provider
+  supports context). It is never reported as resolved.
+
+A date names the last run on or before that day. With no matching run, nothing can be told apart
+and `since.baseline` is `null`. `--strict --since last` fails on an error, and on a warning only
+if it is new. The history is recorded only in a `memory.db` this ivar already owns; doctor does
+not migrate or clean one for it.

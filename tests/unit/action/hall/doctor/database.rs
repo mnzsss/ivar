@@ -8,7 +8,7 @@
 use camino::Utf8PathBuf;
 
 use crate::action::Ctx;
-use crate::action::hall::{Diagnosis, DoctorOutcome, InitInput, doctor, init};
+use crate::action::hall::{DoctorOutcome, Finding, InitInput, doctor, init};
 use crate::domain::mcp::McpServerDef;
 use crate::store::graph::db::GraphDb;
 use crate::store::layout::Layout;
@@ -38,7 +38,7 @@ fn legacy_graph_at(layout: &Layout) {
     db.insert_repo("legacy", "/x/legacy", "main", None).unwrap();
 }
 
-fn finding<'a>(report: &'a DoctorOutcome, code: &str) -> &'a Diagnosis {
+fn finding<'a>(report: &'a DoctorOutcome, code: &str) -> &'a Finding {
     report
         .findings
         .iter()
@@ -85,7 +85,11 @@ fn doctor_names_a_legacy_graph_another_process_holds_open() {
     let report = doctor(&Ctx::new(root)).unwrap();
 
     let busy = finding(&report.value, "memory.split_busy");
-    assert!(busy.fix.contains("older `ivar`"), "{}", busy.fix);
+    assert!(
+        busy.fix.action.contains("older `ivar`"),
+        "{}",
+        busy.fix.action
+    );
     assert!(!layout.graph_db().as_std_path().exists());
     drop(holder);
 }
@@ -107,7 +111,11 @@ fn doctor_names_a_missing_graph_database_when_the_graph_mcp_is_registered() {
     let report = doctor(&Ctx::new(root)).unwrap();
 
     let missing = finding(&report.value, "graph.db_missing");
-    assert!(missing.fix.contains("ivar graph index"), "{}", missing.fix);
+    assert!(
+        missing.fix.action.contains("ivar graph index"),
+        "{}",
+        missing.fix.action
+    );
 }
 
 #[test]
@@ -132,9 +140,9 @@ fn doctor_names_a_missing_memory_database_next_to_a_graph() {
 
     let missing = finding(&report.value, "memory.db_missing");
     assert!(
-        missing.fix.contains("ivar memory status"),
+        missing.fix.action.contains("ivar memory status"),
         "{}",
-        missing.fix
+        missing.fix.action
     );
     assert!(
         !layout.memory_db().as_std_path().exists(),
@@ -155,7 +163,11 @@ fn doctor_names_a_corrupt_memory_database() {
     let report = doctor(&Ctx::new(root)).unwrap();
 
     let corrupt = finding(&report.value, "memory.db_corrupt");
-    assert!(corrupt.fix.contains("ivar memory clean"), "{}", corrupt.fix);
+    assert!(
+        corrupt.fix.action.contains("ivar memory clean"),
+        "{}",
+        corrupt.fix.action
+    );
 }
 
 #[test]
@@ -175,7 +187,11 @@ fn doctor_names_a_memory_schema_newer_than_this_build() {
     let report = doctor(&Ctx::new(root)).unwrap();
 
     let newer = finding(&report.value, "memory.schema_newer");
-    assert!(newer.fix.contains("ivar upgrade"), "{}", newer.fix);
+    assert!(
+        newer.fix.action.contains("ivar upgrade"),
+        "{}",
+        newer.fix.action
+    );
 }
 
 #[test]
@@ -189,9 +205,9 @@ fn doctor_names_a_memory_database_an_older_ivar_polluted_and_leaves_it_alone() {
 
     let polluted = finding(&report.value, "memory.db_polluted");
     assert!(
-        polluted.fix.contains("ivar memory status"),
+        polluted.fix.action.contains("ivar memory status"),
         "{}",
-        polluted.fix
+        polluted.fix.action
     );
     assert!(
         MemoryDb::inspect(layout.memory_db().as_std_path())

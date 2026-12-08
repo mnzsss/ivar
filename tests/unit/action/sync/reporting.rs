@@ -117,3 +117,39 @@ fn listing_t3_adds_no_sync_entry_and_removing_it_strips_nothing() {
         "claude-code skills survive"
     );
 }
+
+#[test]
+fn sync_preserves_untracked_skill_targets_and_syncs_other_skills() {
+    let (_guard, root) = hall_with(&[]);
+    for name in ["audit", "review"] {
+        let dir = root.join(".ivar/skills").join(name);
+        fs::ensure_dir(&dir).unwrap();
+        fs::write_text(
+            &dir.join("SKILL.md"),
+            &format!("---\nname: {name}\ndescription: Test skill\n---\n\nBody.\n"),
+        )
+        .unwrap();
+    }
+    let occupied = root.join(".claude/skills/audit");
+    fs::ensure_dir(occupied.parent().unwrap()).unwrap();
+    fs::write_text(&occupied, "personal contents").unwrap();
+
+    let report = sync(&Ctx::new(root.clone()), &SyncInput::default()).unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(&occupied).unwrap(),
+        "personal contents"
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "skill.sync.untracked_target")
+    );
+    assert!(fs::exists(&root.join(".claude/skills/review/SKILL.md")).unwrap());
+    let state = crate::store::skill::read(&root, crate::domain::skill::SkillRoot::Hall)
+        .unwrap()
+        .unwrap();
+    assert!(!state.installations.contains_key("audit"));
+    assert!(state.installations.contains_key("review"));
+}

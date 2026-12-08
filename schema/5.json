@@ -14,6 +14,53 @@
       },
       "type": "object"
     },
+    "ContextSettings": {
+      "additionalProperties": false,
+      "description": "How `ivar` treats what it learns about the hall's agent context.",
+      "properties": {
+        "budget": {
+          "description": "An advisory budget for the initial context: `window_tokens`, `initial_percent` (15 when absent) and `classes`, tokens per class. Read by `ivar doctor`, which reports an invalid one as a finding."
+        },
+        "gateway": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GatewayKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A local gateway whose usage totals are imported as a separate, unattributed source. Off when absent."
+        },
+        "path": {
+          "description": "Where the gateway keeps its database; the gateway's default when absent. Only read with `gateway`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "suppressions": {
+          "description": "Findings `ivar doctor` leaves out: each entry needs a `code`, a `scope` (a subject, or a prefix ending in `*`) and a `reason`. `policy` and security findings cannot be suppressed.",
+          "items": true,
+          "type": "array"
+        },
+        "telemetry": {
+          "description": "Whether token usage is imported from harness logs. On unless set to `false`.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "GatewayKind": {
+      "description": "The gateways whose usage ivar can import.",
+      "oneOf": [
+        {
+          "const": "omnirouter",
+          "description": "OmniRouter, read from its local SQLite database.",
+          "type": "string"
+        }
+      ]
+    },
     "Graph": {
       "additionalProperties": false,
       "description": "Which hall-root directories `ivar graph index` keeps in the graph.",
@@ -254,6 +301,17 @@
     "auto_resolve": {
       "description": "Whether the hall's sync may run the `hall-sync-resolver` agent on a rebase conflict the fixed rules do not cover. On unless set to `false`; the fixed rules still apply.",
       "type": "boolean"
+    },
+    "context": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ContextSettings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Agent context settings; absent means usage telemetry is on."
     },
     "graph": {
       "anyOf": [

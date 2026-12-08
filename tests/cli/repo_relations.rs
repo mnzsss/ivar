@@ -233,7 +233,7 @@ fn doctor_reports_every_instruction_drift_in_one_run() {
         .current_dir(&root)
         .arg("doctor")
         .assert()
-        .success()
+        .code(1)
         .stdout(predicate::str::contains(
             "instructions.canonical_not_regular",
         ))

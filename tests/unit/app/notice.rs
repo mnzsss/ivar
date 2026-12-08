@@ -30,6 +30,16 @@ fn hook_mcp_credential_and_upgrade_verbs_are_machine_verbs() {
 }
 
 #[test]
+fn context_inspect_skips_the_update_connection() {
+    for args in [
+        &["context", "inspect"][..],
+        &["context", "inspect", "--live-mcp"],
+    ] {
+        assert!(notice_context(false, &command(args)).machine_verb);
+    }
+}
+
+#[test]
 fn ordinary_verbs_are_not_machine_verbs() {
     for args in [
         &["status"][..],

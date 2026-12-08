@@ -195,14 +195,9 @@ pub(super) fn check(
     created: &Created,
 ) -> Result<Vec<Finding>, Failure> {
     let all = lines(&source.text);
-    let mut findings = Vec::new();
+    let mut findings: Vec<(usize, Finding)> = Vec::new();
     let mut found = |line: usize, code: &'static str, what: String| {
-        findings.push(Finding {
-            file: source.file.clone(),
-            line,
-            code,
-            what,
-        });
+        findings.push((line, super::finding(&source.file, line, code, what)));
     };
 
     for line in &all {
@@ -219,8 +214,8 @@ pub(super) fn check(
     if let Some(files) = files {
         file_rules(&all, files, created, &source.file, &mut found)?;
     }
-    findings.sort_by_key(|finding| finding.line);
-    Ok(findings)
+    findings.sort_by_key(|(line, _)| *line);
+    Ok(findings.into_iter().map(|(_, finding)| finding).collect())
 }
 
 fn readers(all: &[Line<'_>], found: &mut impl FnMut(usize, &'static str, String)) {

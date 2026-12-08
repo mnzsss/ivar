@@ -29,9 +29,9 @@ mod repo;
 mod settings;
 
 pub use repo::{Repo, local_ref_prefix};
-pub use settings::Graph;
 pub(crate) use settings::normalise_graph_path;
-use settings::{AgentSettings, MemorySettings};
+use settings::{AgentSettings, ContextSettings, MemorySettings};
+pub use settings::{GatewayConfig, GatewayKind, Graph};
 use settings::{enabled, is_enabled};
 
 /// `ivar.json`'s schema version. v1 was the first public version; v2 adds the
@@ -69,6 +69,9 @@ pub struct Manifest {
     /// Session memory settings; absent means capture is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     memory: Option<MemorySettings>,
+    /// Agent context settings; absent means usage telemetry is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context: Option<ContextSettings>,
     /// Hall-wide scheduled-agent settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agents: Option<AgentSettings>,
@@ -168,6 +171,7 @@ impl Manifest {
             mcp: None,
             graph: None,
             memory: None,
+            context: None,
             agents: None,
             auto_commit: true,
             auto_push: true,
@@ -401,6 +405,7 @@ impl Manifest {
             mcp: self.mcp.clone(),
             graph: self.graph.clone(),
             memory: self.memory.clone(),
+            context: self.context.clone(),
             agents: self.agents.clone(),
             auto_commit: self.auto_commit,
             auto_push: self.auto_push,
