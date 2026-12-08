@@ -241,6 +241,7 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("instructions.managed_block_stale", Severity::Warning),
     ("integrate.staging_stale", Severity::Warning),
     ("graph.repo_stale", Severity::Warning),
+    ("graph.repo_incomplete", Severity::Warning),
     ("graph.watch_catchup_pending", Severity::Warning),
     // User edits ivar will not overwrite.
     ("provider.skill_modified", Severity::Warning),

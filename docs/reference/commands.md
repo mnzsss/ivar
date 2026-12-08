@@ -187,8 +187,8 @@ Misses and usage rows are pruned after 30 days, the window `ivar graph stats` re
 | `memory.spool_orphan` | a capture spool file has waited over an hour to be drained | `ivar memory status` drains it |
 | `memory.spool_dropped` | events were dropped because a session spool reached 8 MiB, and the last drop was within 7 days | `ivar memory status`, or keep `ivar graph mcp` running; clears after 7 days without drops |
 | `memory.drain_failed` | the last capture spool drain failed | `ivar memory status`; if repeated, check `ivar doctor` |
-| `memory.sweep_failed` | the last retention sweep failed | `ivar memory status`; if it repeats, see the `ivar doctor` database findings |
-| `memory.consolidate_failed` | the last consolidation of session pages failed | `ivar memory status`; if it repeats, see the `ivar doctor` database findings |
+| `memory.sweep_failed` | the last retention sweep failed | as above |
+| `memory.consolidate_failed` | the last consolidation of session pages failed | as above |
 | `memory.retention_overdue` | session observations older than 37 days are still stored | keep `ivar graph mcp` running; its leader deletes them hourly |
 | `context.pricing_stale` | the built-in price table is over 90 days old | `ivar upgrade` |
 | `provider.capture_hook_missing` | `memory.capture` is on and a provider has no capture hook | `ivar sync`, or set `memory.capture` to false in `ivar.json` |

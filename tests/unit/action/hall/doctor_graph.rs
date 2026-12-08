@@ -332,15 +332,22 @@ fn doctor_checks_base_repo_file_coverage(
     if incomplete {
         let result = finding(&report.value, "graph.repo_incomplete");
         assert!(
-            result.what.contains("1 indexed files out of 10"),
+            result.message.contains("1 indexed files out of 10"),
             "{result:?}"
         );
-        assert!(result.fix.contains("ivar graph index --repo api --full"));
-    } else {
         assert!(
-            report.value.findings.is_empty(),
-            "{:?}",
-            report.value.findings
+            result
+                .fix
+                .action
+                .contains("ivar graph index --repo api --full")
         );
+    } else {
+        let problems: Vec<_> = report
+            .value
+            .findings
+            .iter()
+            .filter(|f| f.severity != crate::domain::finding::Severity::Info)
+            .collect();
+        assert!(problems.is_empty(), "{problems:?}");
     }
 }

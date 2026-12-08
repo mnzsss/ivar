@@ -32,6 +32,7 @@ const TABLE: &[(&str, Severity)] = &[
     ("graph.hall_paths_unset", Severity::Error),
     ("graph.layer_orphaned", Severity::Error),
     ("graph.open_failed", Severity::Error),
+    ("graph.repo_incomplete", Severity::Warning),
     ("graph.repo_not_in_manifest", Severity::Error),
     ("graph.repo_stale", Severity::Warning),
     ("graph.schema_mismatch", Severity::Error),

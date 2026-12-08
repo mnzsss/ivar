@@ -39,42 +39,7 @@ pub(super) fn graph_diagnoses(
         ));
     }
 
-    for repo in manifest.repos() {
-        let Ok(Some(row)) = db.get_repo(repo.name().as_str()) else {
-            continue;
-        };
-        let worktree = layout.repo_worktree(repo.name(), repo.default_branch());
-        let Ok(head) = git.head_commit(&worktree) else {
-            continue;
-        };
-        if row.last_indexed_commit.as_deref() != Some(head.as_str()) {
-            let indexed = row.last_indexed_commit.as_deref().unwrap_or("nothing");
-            findings.push(Finding::new(
-                "graph.repo_stale",
-                repo.name().to_string(),
-                format!(
-                    "graph for `{}` is indexed at {indexed} but its worktree HEAD is {head}",
-                    repo.name()
-                ),
-                format!("Run `ivar graph index --repo {}`.", repo.name()),
-            ));
-        }
-        if let Ok(Some((indexed, tracked))) = crate::action::graph::index::incomplete_repo_counts(
-            git,
-            &db,
-            repo.name().as_str(),
-            &worktree,
-        ) {
-            findings.push(Diagnosis {
-                code: "graph.repo_incomplete",
-                what: format!(
-                    "graph for `{}` has {indexed} indexed files out of {tracked} eligible tracked files",
-                    repo.name()
-                ),
-                fix: format!("Run `ivar graph index --repo {} --full`.", repo.name()),
-            });
-        }
-    }
+    findings.extend(repo_diagnoses(layout, manifest, git, &db));
     findings.extend(unindexed_hall_dirs_diagnosis(layout, manifest));
     let facts = HallFacts::gather(layout, manifest);
     findings.extend(orphan_graph_diagnoses(&db, &facts));
@@ -107,6 +72,54 @@ pub(super) fn graph_diagnoses(
                 row.scope.clone(),
                 format!("graph scope `{}` has changes no watcher indexed", row.scope),
                 "Run `ivar graph index`, or start `ivar graph mcp` to catch up.".to_owned(),
+            ));
+        }
+    }
+    findings
+}
+
+/// Each indexed base repo against its worktree: behind HEAD, or missing files.
+fn repo_diagnoses(
+    layout: &Layout,
+    manifest: &Manifest,
+    git: &impl Git,
+    db: &GraphDb,
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for repo in manifest.repos() {
+        let Ok(Some(row)) = db.get_repo(repo.name().as_str()) else {
+            continue;
+        };
+        let worktree = layout.repo_worktree(repo.name(), repo.default_branch());
+        let Ok(head) = git.head_commit(&worktree) else {
+            continue;
+        };
+        if row.last_indexed_commit.as_deref() != Some(head.as_str()) {
+            let indexed = row.last_indexed_commit.as_deref().unwrap_or("nothing");
+            findings.push(Finding::new(
+                "graph.repo_stale",
+                repo.name().to_string(),
+                format!(
+                    "graph for `{}` is indexed at {indexed} but its worktree HEAD is {head}",
+                    repo.name()
+                ),
+                format!("Run `ivar graph index --repo {}`.", repo.name()),
+            ));
+        }
+        if let Ok(Some((indexed, tracked))) = crate::action::graph::index::incomplete_repo_counts(
+            git,
+            db,
+            repo.name().as_str(),
+            &worktree,
+        ) {
+            findings.push(Finding::new(
+                "graph.repo_incomplete",
+                repo.name().to_string(),
+                format!(
+                    "graph for `{}` has {indexed} indexed files out of {tracked} eligible tracked files",
+                    repo.name()
+                ),
+                format!("Run `ivar graph index --repo {} --full`.", repo.name()),
             ));
         }
     }
