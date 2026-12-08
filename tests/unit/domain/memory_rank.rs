@@ -20,15 +20,15 @@ fn a_quote_only_input_is_blank() {
 }
 
 #[test]
-fn the_tier_multiplier_is_bounded_and_ordered() {
-    assert!(tier_multiplier(Tier::Semantic) >= tier_multiplier(Tier::Procedural));
-    assert!(tier_multiplier(Tier::Procedural) > tier_multiplier(Tier::Episodic));
+fn the_tier_tie_break_weight_is_bounded_and_ordered() {
+    assert!(tier_tie_break_weight(Tier::Semantic) >= tier_tie_break_weight(Tier::Procedural));
+    assert!(tier_tie_break_weight(Tier::Procedural) > tier_tie_break_weight(Tier::Episodic));
     for tier in [
         Tier::Semantic,
         Tier::Procedural,
         Tier::Episodic,
         Tier::Working,
     ] {
-        assert!((0.8..=1.2).contains(&tier_multiplier(tier)));
+        assert!((0.8..=1.2).contains(&tier_tie_break_weight(tier)));
     }
 }

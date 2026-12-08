@@ -12,7 +12,7 @@ use crate::action::{Ctx, discover_hall};
 use crate::domain::memory_anchor::AnchorView;
 use crate::domain::memory_page::{PageKind, Tier};
 use crate::domain::memory_rank::{
-    NEIGHBOUR_SEEDS, PINNED_BONUS, fts_expression, rrf_contribution, tier_multiplier,
+    NEIGHBOUR_SEEDS, PINNED_BONUS, fts_expression, rrf_contribution, tier_tie_break_weight,
 };
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
@@ -229,6 +229,18 @@ fn fuse(
     Ok(ranked.into_values().collect())
 }
 
+/// Orders hits by score, then tier, then path: the tier only separates equal scores.
+fn sort_hits(hits: &mut [QueryHit]) {
+    let weight =
+        |hit: &QueryHit| tier_tie_break_weight(Tier::parse(&hit.tier).unwrap_or(Tier::Working));
+    hits.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| weight(b).total_cmp(&weight(a)))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+}
+
 fn into_query_hit(ranked: Ranked, explain: bool) -> QueryHit {
     let Ranked {
         hit,
@@ -237,7 +249,7 @@ fn into_query_hit(ranked: Ranked, explain: bool) -> QueryHit {
     } = ranked;
     let pinned_bonus = if hit.pinned { PINNED_BONUS } else { 1.0 };
     QueryHit {
-        score: score * tier_multiplier(hit.tier) * pinned_bonus,
+        score: score * pinned_bonus,
         path: hit.path,
         kind: hit.kind.as_str().to_owned(),
         tier: hit.tier.as_str().to_owned(),
@@ -372,11 +384,7 @@ pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcom
     .into_iter()
     .map(|ranked| into_query_hit(ranked, input.explain))
     .collect();
-    pages.sort_by(|a, b| {
-        b.score
-            .total_cmp(&a.score)
-            .then_with(|| a.path.cmp(&b.path))
-    });
+    sort_hits(&mut pages);
     pages.truncate(limit);
     let attached = anchors::attach_graph(db.conn(), &layout.graph_db()).is_attached();
     for hit in &mut pages {

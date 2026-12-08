@@ -6,8 +6,9 @@ pub const RRF_K: f64 = 60.0;
 pub const NEIGHBOUR_SEEDS: usize = 10;
 pub const PINNED_BONUS: f64 = 1.1;
 
+/// Weight used only to break ties between equal fused scores; it is not a score factor.
 #[must_use]
-pub const fn tier_multiplier(tier: Tier) -> f64 {
+pub const fn tier_tie_break_weight(tier: Tier) -> f64 {
     match tier {
         Tier::Semantic => 1.05,
         Tier::Procedural => 1.0,

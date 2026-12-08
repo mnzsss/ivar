@@ -92,6 +92,37 @@ fn run_scores_hits_and_misses_without_recording_usage() {
 }
 
 #[test]
+fn run_ranks_the_named_page_first_despite_follow_up_pages() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    page(
+        &layout,
+        "docs/memory/procedure/follow-up-preference.md",
+        "# Follow-up preference\nHow to treat follow-ups.\n",
+    );
+    for f in ["a", "b", "c", "d", "e"] {
+        page(
+            &layout,
+            &format!("docs/memory/decision/follow-ups-in-{f}.md"),
+            &format!(
+                "---\ntags: [follow-ups]\n---\n# Follow-ups in {f}: fixed now\nSee Follow-up preference for the rule.\n"
+            ),
+        );
+    }
+    let file = labels(
+        &layout,
+        &[
+            r#"{"query":"Follow-up preference","expected":["docs/memory/procedure/follow-up-preference.md"]}"#,
+        ],
+    );
+
+    let out = run(&Ctx::new(root), &file, 3).unwrap().value;
+
+    assert!(out.queries[0].hit);
+    assert!((out.queries[0].reciprocal_rank - 1.0).abs() < f64::EPSILON);
+}
+
+#[test]
 fn run_skips_unlabelled_lines_and_warns_about_missing_pages() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root.clone());

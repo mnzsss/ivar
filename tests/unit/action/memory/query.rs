@@ -101,7 +101,7 @@ fn a_linked_page_rides_along_without_matching_the_text() {
 }
 
 #[test]
-fn pinned_and_tier_adjust_the_order_of_equal_matches() {
+fn the_pinned_bonus_ranks_an_equal_match_first() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root.clone());
     page(
@@ -118,6 +118,75 @@ fn pinned_and_tier_adjust_the_order_of_equal_matches() {
     let outcome = query(&Ctx::new(root), &input("same words")).unwrap().value;
 
     assert_eq!(outcome.pages[0].path, "docs/memory/decision/pinned.md");
+}
+
+fn hit(path: &str, tier: &str, score: f64) -> QueryHit {
+    QueryHit {
+        path: path.into(),
+        kind: String::new(),
+        tier: tier.into(),
+        title: String::new(),
+        snippet: String::new(),
+        pinned: false,
+        score,
+        sources: vec![],
+        anchors: vec![],
+    }
+}
+
+fn sorted_paths(mut hits: Vec<QueryHit>) -> Vec<String> {
+    sort_hits(&mut hits);
+    hits.into_iter().map(|h| h.path).collect()
+}
+
+#[test]
+fn tier_breaks_an_exact_score_tie_ahead_of_the_path() {
+    let paths = sorted_paths(vec![
+        hit("a", "episodic", 0.5),
+        hit("b", "procedural", 0.5),
+        hit("c", "semantic", 0.5),
+    ]);
+
+    assert_eq!(paths, ["c", "b", "a"]);
+}
+
+#[test]
+fn tier_never_outranks_a_higher_score() {
+    let paths = sorted_paths(vec![
+        hit("semantic", "semantic", 0.016_406),
+        hit("procedure", "procedural", 0.016_407),
+    ]);
+
+    assert_eq!(paths, ["procedure", "semantic"]);
+}
+
+#[test]
+fn a_semantic_page_does_not_outrank_the_procedure_the_query_names() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    page(
+        &layout,
+        "docs/memory/procedure/follow-up-preference.md",
+        "# Follow-up preference\nHow to treat follow-ups.\n",
+    );
+    for f in ["a", "b", "c", "d", "e"] {
+        page(
+            &layout,
+            &format!("docs/memory/decision/follow-ups-in-{f}.md"),
+            &format!(
+                "---\ntags: [follow-ups]\n---\n# Follow-ups in {f}: fixed now\nSee Follow-up preference for the rule.\n"
+            ),
+        );
+    }
+
+    let outcome = query(&Ctx::new(root), &input("Follow-up preference"))
+        .unwrap()
+        .value;
+
+    assert_eq!(
+        outcome.pages[0].path,
+        "docs/memory/procedure/follow-up-preference.md"
+    );
 }
 
 #[test]

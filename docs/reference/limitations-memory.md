@@ -116,7 +116,7 @@ wait for the lock.
   `last_reindex_at` is the last pass that changed the index, not the last tick.
 - Wikilinks resolve by slug. Two pages with the same slug in different kinds make a
   bare `[[slug]]` ambiguous; write `[[kind/slug]]`.
-- Ranking constants (the fusion constant, the tier multipliers, the pinned bonus) belong
+- Ranking constants (the fusion constant, the tier tie-break weights, the pinned bonus) belong
   to the binary and are not configurable.
 - Link expansion adds the neighbours of the ten best matches, ranked behind them. It is
   skipped when `--kind`, `--tier` or `--tag` is set.
