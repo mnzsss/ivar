@@ -266,6 +266,11 @@ harness did not report it. Sessions are pruned 30 days after their last import.
 | `context_requests` | model request of that session, by agent and request id |
 | `context_loads` | source the session's snapshot says it loaded |
 
+The opt-in OmniRouter gateway uses the same tables with `harness = 'omnirouter'`: one
+`context_session_totals` row per OmniRouter session id and one `context_requests` row per
+provider and model of it (`request_id` is `provider/model`). Its `session_id` is always
+empty and it has no `context_loads`.
+
 ### Moving a legacy graph
 
 Before the split the graph lived at `.ivar/memory.db`. The first command that opens

@@ -19,6 +19,8 @@ use crate::store::memory::telemetry::{self, Load, Totals};
 pub(crate) struct Roots {
     pub claude_projects: Option<Utf8PathBuf>,
     pub codex_sessions: Option<Utf8PathBuf>,
+    /// The home directory, where the gateway keeps its database by default.
+    pub home: Option<Utf8PathBuf>,
 }
 
 impl Roots {
@@ -36,6 +38,7 @@ impl Roots {
         Self {
             claude_projects: dir("CLAUDE_CONFIG_DIR", ".claude").map(|d| d.join("projects")),
             codex_sessions: dir("CODEX_HOME", ".codex").map(|d| d.join("sessions")),
+            home: var("HOME").map(Utf8PathBuf::from),
         }
     }
 }

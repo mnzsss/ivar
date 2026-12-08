@@ -49,6 +49,44 @@ pub(super) fn pricing_diagnosis(telemetry: bool, now_epoch_secs: u64) -> Option<
     })
 }
 
+/// The opt-in gateway: a missing database or an unexpected schema is reported
+/// and never fatal. Reads the gateway database read-only and imports nothing.
+pub(super) fn gateway_diagnoses(manifest: &Manifest) -> Vec<Finding> {
+    if !manifest.context_telemetry() || manifest.context_gateway().is_none() {
+        return Vec::new();
+    }
+    let path = crate::action::context::gateway::configured_path(
+        manifest,
+        &crate::action::context::usage::Roots::from_env(),
+    );
+    let read = path
+        .as_deref()
+        .map_or(crate::store::omnirouter::Read::Missing, |p| {
+            crate::store::omnirouter::read(p)
+        });
+    match read {
+        crate::store::omnirouter::Read::Data(_) => Vec::new(),
+        crate::store::omnirouter::Read::Missing => vec![Finding::new(
+            "context.gateway_missing",
+            "context.gateway",
+            "`context.gateway` is set but the OmniRouter database was not found",
+            "Start OmniRouter, or set `context.path` in `ivar.json` to its database.",
+        )],
+        crate::store::omnirouter::Read::Gap(gaps) => vec![Finding::new(
+            "context.measurement_gap",
+            "context.gateway",
+            format!(
+                "the OmniRouter database lacks {}; its usage is not imported",
+                gaps.join(", ")
+            ),
+            format!(
+                "Use OmniRouter {}, the version the importer was verified against.",
+                crate::domain::context::gateway::VERIFIED_VERSION
+            ),
+        )],
+    }
+}
+
 fn spool_diagnoses(layout: &Layout) -> Vec<Finding> {
     let dir = layout.memory_spool_dir();
     let mut findings = Vec::new();

@@ -21,6 +21,8 @@ const TABLE: &[(&str, Severity)] = &[
     ("agent.unsupported_platform", Severity::Error),
     ("automation.artifact_missing", Severity::Error),
     ("codex.hall_untrusted", Severity::Error),
+    ("context.gateway_missing", Severity::Info),
+    ("context.measurement_gap", Severity::Warning),
     ("codex.trust_unverified", Severity::Warning),
     ("execute.run_orphaned", Severity::Error),
     ("feature.branch_shared", Severity::Error),

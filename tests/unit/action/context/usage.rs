@@ -23,6 +23,7 @@ fn roots(base: &Utf8Path) -> Roots {
     Roots {
         claude_projects: Some(base.join("claude")),
         codex_sessions: Some(base.join("codex")),
+        home: None,
     }
 }
 

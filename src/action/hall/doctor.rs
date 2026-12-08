@@ -212,6 +212,7 @@ pub fn doctor_with(
         manifest.context_telemetry(),
         crate::action::memory::drain::epoch_secs_now(),
     ));
+    findings.extend(memory::gateway_diagnoses(&manifest));
     findings.extend(pages::page_diagnoses(&layout, hall_is_git));
     findings.extend(scripts::script_diagnoses(&layout));
     findings.extend(automation::automation_diagnoses(&layout));
