@@ -1,7 +1,7 @@
 //! Named groups of the tools `ivar graph mcp` serves.
 //!
-//! A profile enables ivar's own tools by group name (`ivar_tools`) instead of by tool
-//! name, so a new tool joins the surface of every profile that already names its group.
+//! `--groups` enables ivar's own tools by group name instead of by tool name, so a new
+//! tool joins every surface that already names its group.
 //! Every tool belongs to exactly one group; the tests keep that true.
 
 use std::fmt;
@@ -92,19 +92,6 @@ impl FromStr for ToolGroup {
                 )
             })
     }
-}
-
-/// Parses a comma-separated group list such as `graph,memory.read`.
-///
-/// # Errors
-///
-/// The message naming the first unknown group.
-pub fn parse_groups(list: &str) -> Result<Vec<ToolGroup>, String> {
-    list.split(',')
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::parse)
-        .collect()
 }
 
 #[cfg(test)]

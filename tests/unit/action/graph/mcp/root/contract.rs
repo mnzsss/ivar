@@ -15,10 +15,14 @@ fn call(
         "params": { "name": name, "arguments": arguments }});
     handle_json_rpc_as(
         db,
-        Some(root),
-        &cwd,
-        ToolSurface::All,
-        groups,
+        Workdir {
+            hall_root: Some(root),
+            cwd: &cwd,
+        },
+        Surface {
+            tools: ToolSurface::All,
+            groups,
+        },
         &request,
         &mut |_| Ok(json!({"status": "ok"})),
         None,
@@ -200,10 +204,11 @@ fn a_graph_error_is_kept_whole_and_still_measured() {
         // No hall root: `graph_explore` answers with an error.
         let response = handle_json_rpc_as(
             &db,
-            None,
-            &cwd,
-            ToolSurface::All,
-            None,
+            Workdir {
+                hall_root: None,
+                cwd: &cwd,
+            },
+            Surface::default(),
             &request,
             &mut |_| Ok(json!({"status": "ok"})),
             None,
@@ -415,10 +420,14 @@ fn groups_narrow_the_listed_tools_and_refuse_the_others() {
     );
     let listed = handle_json_rpc_as(
         &db,
-        Some(temp.path()),
-        &camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap(),
-        ToolSurface::Explore,
-        Some(&[ToolGroup::Graph]),
+        Workdir {
+            hall_root: Some(temp.path()),
+            cwd: &camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap(),
+        },
+        Surface {
+            tools: ToolSurface::Explore,
+            groups: Some(&[ToolGroup::Graph]),
+        },
         &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
         &mut |_| Ok(json!({})),
         None,

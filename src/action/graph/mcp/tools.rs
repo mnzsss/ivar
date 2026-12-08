@@ -18,6 +18,13 @@ pub enum ToolSurface {
     All,
 }
 
+/// The tools a server advertises and serves: a [`ToolSurface`], narrowed to `groups`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Surface<'a> {
+    pub tools: ToolSurface,
+    pub groups: Option<&'a [ToolGroup]>,
+}
+
 pub fn list_tools(surface: ToolSurface) -> Value {
     list_tools_in(surface, None)
 }

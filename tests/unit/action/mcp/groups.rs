@@ -44,9 +44,4 @@ fn names_round_trip_and_unknown_names_list_the_known_ones() {
         error.contains("graph, memory.read, memory.write, handoff, context"),
         "{error}"
     );
-    assert_eq!(
-        parse_groups("graph, memory.read,").unwrap(),
-        [ToolGroup::Graph, ToolGroup::MemoryRead]
-    );
-    assert!(parse_groups("graph,nope").is_err());
 }

@@ -297,6 +297,14 @@ fn bound_json(original: &str, doc: Value, request: &Request) -> Result<Page, Str
         original.to_owned()
     };
     let total = full.len();
+    if request.cursor.is_none() && full.len() <= request.cap {
+        return Ok(Page {
+            text: full,
+            total,
+            next: None,
+            omitted: None,
+        });
+    }
     let paging = request
         .cursor
         .as_deref()
@@ -315,12 +323,13 @@ fn bound_json(original: &str, doc: Value, request: &Request) -> Result<Page, Str
     let Some(slot) = pageable(&doc) else {
         return bound_text(&full, request);
     };
-    let items = slot_items(&doc, &slot);
+    let mut shell = doc;
+    let items = take_items(&mut shell, &slot);
     if start > items.len() || (start == items.len() && start > 0) {
         return Err(bad_cursor(request.cursor.as_deref().unwrap_or_default()));
     }
-    let build = |from: usize, to: usize| {
-        let mut shell = doc.clone();
+    let cap = request.cap;
+    let mut build = |from: usize, to: usize| {
         set_items(
             &mut shell,
             &slot,
@@ -328,13 +337,38 @@ fn bound_json(original: &str, doc: Value, request: &Request) -> Result<Page, Str
         );
         render(&shell)
     };
-    if (0..items.len()).any(|i| build(i, i + 1).len() > request.cap) {
+    // Each item is rendered once; a page is the empty shell plus the sum of its items.
+    let depth = match slot {
+        Slot::Root => 1,
+        Slot::Key(_) => 2,
+    };
+    let base = build(0, 0).len() + if pretty { 2 * depth + 2 } else { 0 };
+    let costs = item_costs(&items, pretty, depth, &render);
+    let oversized = costs
+        .iter()
+        .enumerate()
+        .any(|(i, cost)| base + cost > cap && build(i, i + 1).len() > cap);
+    if oversized {
         // One item alone would exceed the cap: no whole-item page can honour it.
         return bound_text(&full, request);
     }
-    let whole = build(start, items.len());
-    if whole.len() <= request.cap {
-        let text = if start == 0 { full } else { whole };
+    let fitting = costs
+        .iter()
+        .skip(start)
+        .scan(base, |size, cost| {
+            *size += cost;
+            (*size <= cap).then_some(())
+        })
+        .count();
+    let mut end = start + fitting;
+    let mut text = build(start, end.max(start + 1));
+    end = end.max(start + 1);
+    while text.len() > cap && end > start + 1 {
+        end -= 1;
+        text = build(start, end);
+    }
+    if end == items.len() {
+        let text = if start == 0 { full } else { text };
         return Ok(Page {
             text,
             total,
@@ -342,22 +376,33 @@ fn bound_json(original: &str, doc: Value, request: &Request) -> Result<Page, Str
             omitted: None,
         });
     }
-    let (mut low, mut high) = (1, items.len() - start);
-    while low < high {
-        let mid = low + (high - low).div_ceil(2);
-        if build(start, start + mid).len() <= request.cap {
-            low = mid;
-        } else {
-            high = mid - 1;
-        }
-    }
-    let end = start + low;
     Ok(Page {
-        text: build(start, end),
+        text,
         total,
         next: Some(format!("i{end}")),
         omitted: Some(format!("{} of {} items", items.len() - end, items.len())),
     })
+}
+
+/// The bytes each item adds to a page: its rendering, its indentation and its separator.
+fn item_costs(
+    items: &[Value],
+    pretty: bool,
+    depth: usize,
+    render: &dyn Fn(&Value) -> String,
+) -> Vec<usize> {
+    items
+        .iter()
+        .map(|item| {
+            let alone = render(item);
+            if pretty {
+                let newlines = alone.bytes().filter(|byte| *byte == b'\n').count();
+                alone.len() + newlines * 2 * depth + 2 * depth + 2
+            } else {
+                alone.len() + 1
+            }
+        })
+        .collect()
 }
 
 fn pageable(doc: &Value) -> Option<Slot> {
@@ -372,12 +417,15 @@ fn pageable(doc: &Value) -> Option<Slot> {
     }
 }
 
-fn slot_items<'a>(doc: &'a Value, slot: &Slot) -> &'a [Value] {
+fn take_items(doc: &mut Value, slot: &Slot) -> Vec<Value> {
     let array = match slot {
         Slot::Root => Some(doc),
-        Slot::Key(key) => doc.get(key),
+        Slot::Key(key) => doc.get_mut(key),
     };
-    array.and_then(Value::as_array).map_or(&[], Vec::as_slice)
+    match array {
+        Some(Value::Array(items)) => std::mem::take(items),
+        _ => Vec::new(),
+    }
 }
 
 fn set_items(doc: &mut Value, slot: &Slot, items: Vec<Value>) {

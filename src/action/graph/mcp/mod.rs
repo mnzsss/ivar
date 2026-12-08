@@ -99,8 +99,10 @@ where
     serve(
         db,
         hall_root,
-        tools,
-        None,
+        Surface {
+            tools,
+            groups: None,
+        },
         reader,
         writer,
         refresh_index,
@@ -109,12 +111,10 @@ where
 }
 
 /// Runs the MCP server loop with an active file watcher on `watch`.
-#[allow(clippy::too_many_arguments)]
 pub fn run_mcp_server_watched<R, W, F>(
     db: &GraphDb,
     hall_root: Option<&Path>,
-    tools: ToolSurface,
-    groups: Option<&[ToolGroup]>,
+    surface: Surface<'_>,
     reader: R,
     writer: W,
     refresh_index: F,
@@ -128,8 +128,7 @@ where
     serve(
         db,
         hall_root,
-        tools,
-        groups,
+        surface,
         reader,
         writer,
         refresh_index,
@@ -137,12 +136,10 @@ where
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn serve<R, W, F>(
     db: &GraphDb,
     hall_root: Option<&Path>,
-    tools: ToolSurface,
-    groups: Option<&[ToolGroup]>,
+    surface: Surface<'_>,
     reader: R,
     mut writer: W,
     mut refresh_index: F,
@@ -168,8 +165,7 @@ where
             if let Some(resp) = handle_json_rpc(
                 db,
                 hall_root,
-                tools,
-                groups,
+                surface,
                 &req,
                 &mut refresh_index,
                 watch.as_deref_mut(),
@@ -200,12 +196,10 @@ where
 }
 
 /// Dispatches a single JSON-RPC request and produces a response value (or None for notifications).
-#[allow(clippy::too_many_arguments)]
 pub fn handle_json_rpc<F>(
     db: &GraphDb,
     hall_root: Option<&Path>,
-    tools: ToolSurface,
-    groups: Option<&[ToolGroup]>,
+    surface: Surface<'_>,
     req: &Value,
     refresh_index: &mut F,
     watch: Option<&mut crate::action::graph::watch::Watch>,
@@ -218,10 +212,11 @@ where
         .unwrap_or_default();
     handle_json_rpc_as(
         db,
-        hall_root,
-        &cwd,
-        tools,
-        groups,
+        Workdir {
+            hall_root,
+            cwd: &cwd,
+        },
+        surface,
         req,
         refresh_index,
         watch,
@@ -244,10 +239,11 @@ where
 {
     handle_json_rpc_as(
         db,
-        hall_root,
-        cwd,
-        tools,
-        None,
+        Workdir { hall_root, cwd },
+        Surface {
+            tools,
+            groups: None,
+        },
         req,
         refresh_index,
         watch,
@@ -255,13 +251,24 @@ where
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Where a call runs: the hall its memory tools use and the directory it was made from.
+#[derive(Clone, Copy)]
+struct Workdir<'a> {
+    hall_root: Option<&'a Path>,
+    cwd: &'a camino::Utf8Path,
+}
+
+/// The tool a `tools/call` request names.
+struct Call<'a> {
+    id: Option<&'a Value>,
+    name: &'a str,
+    args: &'a Value,
+}
+
 fn handle_json_rpc_as<F>(
     db: &GraphDb,
-    hall_root: Option<&Path>,
-    cwd: &camino::Utf8Path,
-    tools: ToolSurface,
-    groups: Option<&[ToolGroup]>,
+    workdir: Workdir<'_>,
+    surface: Surface<'_>,
     req: &Value,
     refresh_index: &mut F,
     watch: Option<&mut crate::action::graph::watch::Watch>,
@@ -307,7 +314,7 @@ where
             "jsonrpc": "2.0",
             "id": id,
             "result": {
-                "tools": list_tools_in(tools, groups)
+                "tools": list_tools_in(surface.tools, surface.groups)
             }
         })),
 
@@ -321,7 +328,9 @@ where
                 .cloned()
                 .unwrap_or(json!({}));
             if let Some(group) = ToolGroup::of(name)
-                && groups.is_some_and(|enabled| !enabled.contains(&group))
+                && surface
+                    .groups
+                    .is_some_and(|enabled| !enabled.contains(&group))
             {
                 return Some(tool_error(
                     id.as_ref(),
@@ -332,11 +341,12 @@ where
             }
             let response = tool_call_response(
                 db,
-                hall_root,
-                cwd,
-                id.as_ref(),
-                name,
-                &tool_args,
+                workdir,
+                &Call {
+                    id: id.as_ref(),
+                    name,
+                    args: &tool_args,
+                },
                 refresh_index,
                 watch,
                 client,
@@ -360,27 +370,29 @@ where
 
 /// Whether `name` is a tool that only reads, so a cursor may repeat its call.
 fn is_read_only(name: &str) -> bool {
-    list_tools(ToolSurface::All)
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|tool| {
-            tool.get("name").and_then(Value::as_str) == Some(name)
-                && tool
-                    .get("annotations")
-                    .and_then(|annotations| annotations.get("readOnlyHint"))
-                    == Some(&Value::Bool(true))
+    static READ_ONLY: std::sync::OnceLock<std::collections::HashSet<String>> =
+        std::sync::OnceLock::new();
+    READ_ONLY
+        .get_or_init(|| {
+            list_tools(ToolSurface::All)
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|tool| {
+                    tool.get("annotations")
+                        .and_then(|annotations| annotations.get("readOnlyHint"))
+                        == Some(&Value::Bool(true))
+                })
+                .filter_map(|tool| tool.get("name").and_then(Value::as_str).map(str::to_owned))
+                .collect()
         })
+        .contains(name)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn tool_call_response<F>(
     db: &GraphDb,
-    hall_root: Option<&Path>,
-    cwd: &camino::Utf8Path,
-    id: Option<&Value>,
-    name: &str,
-    tool_args: &Value,
+    Workdir { hall_root, cwd }: Workdir<'_>,
+    call: &Call<'_>,
     refresh_index: &mut F,
     watch: Option<&mut crate::action::graph::watch::Watch>,
     client: Option<&McpClient>,
@@ -388,6 +400,11 @@ fn tool_call_response<F>(
 where
     F: FnMut(Option<&str>) -> Result<Value, String>,
 {
+    let Call {
+        id,
+        name,
+        args: tool_args,
+    } = *call;
     if name == context_inspect::NAME {
         return context_tool_response(id, hall_root, cwd, tool_args);
     }

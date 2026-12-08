@@ -38,8 +38,7 @@ group.
 | `context` | `context_inspect` |
 
 `ivar graph mcp --groups graph,memory.read` serves only the tools of those groups, among
-the tools `--tools` lists. A call to a tool of another group is a tool error. A profile
-names groups in `ivar_tools`.
+the tools `--tools` lists. A call to a tool of another group is a tool error.
 
 ## Size of the default surface
 

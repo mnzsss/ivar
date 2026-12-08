@@ -427,8 +427,7 @@ pub fn mcp_cmd(
     mcp::run_mcp_server_watched(
         &db,
         Some(layout.root().as_std_path()),
-        tools,
-        groups,
+        mcp::Surface { tools, groups },
         stdin_lock,
         stdout_lock,
         |repo| {
