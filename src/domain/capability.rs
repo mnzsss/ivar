@@ -76,12 +76,15 @@ const UNSUPPORTED_CONTEXT: ContextSupport = ContextSupport {
     deferred_schemas: NO_CONTEXT,
 };
 
+/// What the OmniRouter importer covers in M1: usage totals, not tied to a session.
+pub const GATEWAY_IMPORTER: ContextCapability = capability(Partial, "opt-in, unattributed totals");
+
 const CLAUDE_CONTEXT: ContextSupport = ContextSupport {
     static_inventory: capability(Verified, "Static inventory of visible context sources"),
     telemetry_import: capability(Verified, "Transcript usage by requestId"),
     verified_telemetry_version: Some(Harness::ClaudeCode.verified_telemetry_version()),
     instruction_limit_bytes: None,
-    gateway_importer: capability(Partial, "opt-in"),
+    gateway_importer: GATEWAY_IMPORTER,
     mcp_tool_filters: capability(Verified, "disallowedTools / alwaysLoad (planned for M2)"),
     native_agents: capability(Verified, ".claude/agents (planned for M2)"),
     deferred_schemas: capability(
@@ -95,7 +98,6 @@ const CODEX_CONTEXT: ContextSupport = ContextSupport {
     verified_telemetry_version: Some(Harness::Codex.verified_telemetry_version()),
     // `project_doc_max_bytes`: 32 KiB unless the user's Codex config changes it.
     instruction_limit_bytes: Some(32 * 1024),
-    gateway_importer: capability(Partial, "opt-in, header injection is unverified"),
     mcp_tool_filters: capability(
         Verified,
         "enabled_tools / disabled_tools require a trusted project (planned for M2)",

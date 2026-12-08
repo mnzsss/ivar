@@ -3,6 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::domain::context::TokenRange;
+use crate::domain::context::gateway::OMNIROUTER;
 use crate::domain::context::usage::Request;
 
 /// How long an imported session is kept.
@@ -152,12 +153,32 @@ pub fn log_bytes(
 ///
 /// When `SQLite` fails.
 pub fn totals(conn: &Connection, reference: Option<&str>) -> rusqlite::Result<Vec<Totals>> {
+    // A gateway is a source of its own, never one of the sessions.
     let mut stmt = conn.prepare(
         "SELECT * FROM context_session_totals
-         WHERE ?1 IS NULL OR native_session_id = ?1 OR session_id = ?1
+         WHERE harness <> ?2 AND (?1 IS NULL OR native_session_id = ?1 OR session_id = ?1)
          ORDER BY imported_at DESC LIMIT CASE WHEN ?1 IS NULL THEN 1 ELSE -1 END",
     )?;
-    let rows = stmt.query_map([reference], |row| {
+    read_totals(&mut stmt, params![reference, OMNIROUTER])
+}
+
+/// Every session one source imported, by native id.
+///
+/// # Errors
+///
+/// When `SQLite` fails.
+pub fn totals_of(conn: &Connection, harness: &str) -> rusqlite::Result<Vec<Totals>> {
+    let mut stmt = conn.prepare(
+        "SELECT * FROM context_session_totals WHERE harness = ?1 ORDER BY native_session_id",
+    )?;
+    read_totals(&mut stmt, params![harness])
+}
+
+fn read_totals(
+    stmt: &mut rusqlite::Statement<'_>,
+    args: impl rusqlite::Params,
+) -> rusqlite::Result<Vec<Totals>> {
+    let rows = stmt.query_map(args, |row| {
         Ok(Totals {
             harness: row.get(0)?,
             native_session_id: row.get(1)?,

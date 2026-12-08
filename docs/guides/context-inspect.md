@@ -48,6 +48,25 @@ clone is a catalog, so it is left out.
 The target is the session the working directory belongs to. In a feature
 session, promoted repos are read from the feature's worktrees.
 
+## Gateway usage
+
+A hall that routes models through a local OmniRouter can opt in with
+`"context": { "gateway": "omnirouter" }` in `ivar.json`; `path` overrides the
+default database, `~/.omniroute/storage.sqlite`. Off by default: without it ivar
+never opens that file. `ivar context report` and the drain after a session then
+read the database in read-only mode and store, per OmniRouter session and model,
+token counts and ids. Verified against OmniRouter 16.4.2. Account labels, keys and
+call logs are never read.
+
+These totals are `partial — opt-in, unattributed totals`: OmniRouter exposes no id
+that links its sessions to an `ivar` session, and ivar correlates by id only, so no
+row carries an `ivar` session id and ivar sends no `x-ivar-session` header.
+The counts come from the provider's tokenizer. They are labelled `provider` and
+are never to be compared with the `o200k` estimates of an inventory. The report
+names the model the gateway routed to. A missing database is reported, never
+fatal; a missing table or column raises `context.measurement_gap` in
+`ivar doctor` and imports nothing.
+
 ## How to read a number
 
 Totals cover what loads when the session starts. Skill bodies load on use and

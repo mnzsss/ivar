@@ -263,6 +263,7 @@ pub fn doctor_with(
     findings.extend(diagnose_instructions(&manifest, &layout, hall_is_git));
     findings.extend(database::database_diagnoses(&layout, &manifest));
     findings.extend(memory::memory_capture_diagnoses(&layout, &manifest));
+    findings.extend(memory::gateway_diagnoses(&manifest));
     findings.extend(pages::page_diagnoses(&layout, hall_is_git));
     findings.extend(scripts::script_diagnoses(&layout));
     findings.extend(automation::automation_diagnoses(&layout));

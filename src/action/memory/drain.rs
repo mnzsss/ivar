@@ -11,6 +11,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::capture::sanitize_context;
+use crate::action::context::gateway::Status;
 use crate::action::context::usage::{self, Roots};
 use crate::action::read_manifest;
 use crate::domain::observation::Observation;
@@ -181,13 +182,37 @@ fn drain_files(layout: &Layout, dir: &Utf8Path, max_files: usize) -> DrainResult
 
 /// Telemetry is a by-product of a drain: a failure never fails it.
 fn import_usage(layout: &Layout, db: &mut MemoryDb, finished: &BTreeSet<(String, String)>) {
-    let enabled = read_manifest(layout).is_ok_and(|m| m.context_telemetry());
-    if !enabled {
+    let Ok(manifest) = read_manifest(layout) else {
+        return;
+    };
+    if !manifest.context_telemetry() {
         return;
     }
     let roots = Roots::from_env();
+    if manifest.context_gateway().is_some() && !finished.is_empty() {
+        let path = crate::action::context::gateway::configured_path(&manifest, &roots);
+        match crate::action::context::gateway::import(db.conn_mut(), path.as_deref()) {
+            Ok(Status::Gap(gaps)) => debug(&format!(
+                "gateway import skipped, lacks {}",
+                gaps.join(", ")
+            )),
+            Ok(_) => {}
+            Err(e) => debug(&format!("gateway import failed: {e}")),
+        }
+    }
     for (session, native) in finished {
         let _ = usage::import(db.conn_mut(), &roots, session, native);
+    }
+}
+
+/// Diagnostics for failures a drain swallows; shown with `IVAR_DEBUG` set.
+#[expect(
+    clippy::print_stderr,
+    reason = "a drain has no Report to carry a swallowed failure; opt-in via IVAR_DEBUG"
+)]
+fn debug(message: &str) {
+    if std::env::var_os("IVAR_DEBUG").is_some() {
+        eprintln!("[ivar] drain: {message}");
     }
 }
 

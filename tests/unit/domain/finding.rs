@@ -21,6 +21,7 @@ const TABLE: &[(&str, Severity)] = &[
     ("agent.unsupported_platform", Severity::Error),
     ("automation.artifact_missing", Severity::Error),
     ("codex.hall_untrusted", Severity::Error),
+    ("context.gateway_missing", Severity::Info),
     ("codex.trust_unverified", Severity::Warning),
     ("execute.run_orphaned", Severity::Error),
     ("feature.branch_shared", Severity::Error),
@@ -183,6 +184,7 @@ fn every_code_literal_in_the_doctor_sources_is_in_the_table() {
     // Literals that are file names or fix-action ids, not finding codes.
     let not_codes = [
         "graph.db",
+        "context.gateway",
         "memory.db",
         "graph.paths",
         "memory.capture",

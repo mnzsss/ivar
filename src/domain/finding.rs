@@ -251,6 +251,8 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("memory.page_uncommitted", Severity::Warning),
     ("memory.retention_overdue", Severity::Warning),
     ("memory.db_not_checked", Severity::Info),
+    // An opt-in gateway that is absent or has another schema: reported, never fatal.
+    ("context.gateway_missing", Severity::Info),
     // Kept from before the table: Codex trust that could not be checked.
     ("codex.trust_unverified", Severity::Warning),
     // Context findings: advisory, except what is broken or truncated.

@@ -5,6 +5,7 @@
 //! `ivar:policy` block rules the guard and `ivar sync` enforce.
 
 pub mod diagnosis;
+pub mod gateway;
 pub mod inventory;
 pub mod load;
 pub mod measurement;

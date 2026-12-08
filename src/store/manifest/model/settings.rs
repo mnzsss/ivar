@@ -79,6 +79,28 @@ pub(super) struct ContextSettings {
     /// Findings `ivar doctor` leaves out: each entry needs a `code`, a `scope` (a subject, or a prefix ending in `*`) and a `reason`. `policy` and security findings cannot be suppressed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     suppressions: Vec<serde_json::Value>,
+    /// A local gateway whose usage totals are imported as a separate, unattributed source. Off when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gateway: Option<GatewayKind>,
+    /// Where the gateway keeps its database; the gateway's default when absent. Only read with `gateway`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+}
+
+/// The gateways whose usage ivar can import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum GatewayKind {
+    /// OmniRouter, read from its local SQLite database.
+    Omnirouter,
+}
+
+/// The opt-in gateway of a hall.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewayConfig {
+    pub kind: GatewayKind,
+    /// `context.path`, as written.
+    pub path: Option<String>,
 }
 
 /// How `ivar` treats the hall's scheduled agents as a whole.
@@ -150,6 +172,16 @@ impl Manifest {
         self.context
             .as_ref()
             .map_or(&[], |settings| settings.suppressions.as_slice())
+    }
+
+    /// The gateway `context.gateway` opts into; `None` unless the hall named one.
+    #[must_use]
+    pub fn context_gateway(&self) -> Option<GatewayConfig> {
+        let settings = self.context.as_ref()?;
+        Some(GatewayConfig {
+            kind: settings.gateway?,
+            path: settings.path.clone().filter(|p| !p.trim().is_empty()),
+        })
     }
 
     /// Whether session hooks record Observations; on unless the hall opted out.
