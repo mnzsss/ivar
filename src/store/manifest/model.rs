@@ -29,9 +29,9 @@ mod repo;
 mod settings;
 
 pub use repo::{Repo, local_ref_prefix};
-pub use settings::Graph;
 pub(crate) use settings::normalise_graph_path;
 use settings::{AgentSettings, ContextSettings, MemorySettings};
+pub use settings::{GatewayConfig, GatewayKind, Graph};
 use settings::{enabled, is_enabled};
 
 /// `ivar.json`'s schema version. v1 was the first public version; v2 adds the

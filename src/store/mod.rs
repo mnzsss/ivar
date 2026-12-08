@@ -17,6 +17,7 @@ pub mod layout;
 pub mod manifest;
 pub mod mcp_secrets;
 pub mod memory;
+pub mod omnirouter;
 pub mod render;
 pub mod review;
 pub mod script;

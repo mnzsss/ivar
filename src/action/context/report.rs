@@ -16,6 +16,7 @@ use crate::store::memory::db::MemoryDb;
 use crate::store::memory::telemetry::{self, Totals};
 
 use super::capabilities::{self, ContextCapabilities};
+use super::gateway::{self, GatewayReport};
 use super::usage::{Imported, Roots, import};
 
 /// The schema name of `--json`.
@@ -61,6 +62,10 @@ pub struct ContextReport {
     /// `off` when the hall disabled `context.telemetry`.
     pub telemetry: &'static str,
     pub sessions: Vec<Session>,
+    /// The opt-in gateway source, apart from the sessions: absent unless the
+    /// hall set `context.gateway`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gateway: Option<GatewayReport>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -179,7 +184,9 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
     if let Some(provider) = provider {
         capabilities::require_support(provider)?;
     }
-    let enabled = read_manifest(&layout)?.context_telemetry();
+    let manifest = read_manifest(&layout)?;
+    let enabled = manifest.context_telemetry();
+    let gateway_on = enabled && manifest.context_gateway().is_some();
     let failed =
         |e: &dyn std::fmt::Display| Failure::failed("context.telemetry_failed", e.to_string());
     let mut db = MemoryDb::open(layout.memory_db().as_std_path()).map_err(|e| failed(&e))?;
@@ -210,8 +217,15 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
             missing |= done == Imported::Missing;
         }
     }
+    let gateway = if gateway_on {
+        let path = gateway::configured_path(&manifest);
+        let status = gateway::import(db.conn_mut(), path.as_deref()).map_err(|e| failed(&e))?;
+        Some(gateway::report(db.conn(), &status).map_err(|e| failed(&e))?)
+    } else {
+        None
+    };
     let found = telemetry::totals(db.conn(), reference).map_err(|e| failed(&e))?;
-    if found.is_empty() {
+    if found.is_empty() && gateway.is_none() {
         if let Some(provider) = unsupported {
             capabilities::require_support(provider)?;
         }
@@ -251,6 +265,7 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
         schema: SCHEMA,
         telemetry: if enabled { "on" } else { "off" },
         sessions,
+        gateway,
     }))
 }
 
@@ -360,6 +375,9 @@ impl WriteHuman for ContextReport {
                 writeln!(w, "  a log of this session is missing")?;
             }
             writeln!(w, "  coverage: {}", s.coverage)?;
+        }
+        if let Some(gateway) = &self.gateway {
+            gateway.write_human(w)?;
         }
         Ok(())
     }

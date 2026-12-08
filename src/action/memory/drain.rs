@@ -181,9 +181,15 @@ fn drain_files(layout: &Layout, dir: &Utf8Path, max_files: usize) -> DrainResult
 
 /// Telemetry is a by-product of a drain: a failure never fails it.
 fn import_usage(layout: &Layout, db: &mut MemoryDb, finished: &BTreeSet<(String, String)>) {
-    let enabled = read_manifest(layout).is_ok_and(|m| m.context_telemetry());
-    if !enabled {
+    let Ok(manifest) = read_manifest(layout) else {
         return;
+    };
+    if !manifest.context_telemetry() {
+        return;
+    }
+    if manifest.context_gateway().is_some() && !finished.is_empty() {
+        let path = crate::action::context::gateway::configured_path(&manifest);
+        let _ = crate::action::context::gateway::import(db.conn_mut(), path.as_deref());
     }
     let roots = Roots::from_env();
     for (session, native) in finished {

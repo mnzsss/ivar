@@ -158,12 +158,16 @@ are back at their defaults, the key is removed.
 
 ### `ivar.json` `context` key
 
-An optional object with one field, `telemetry`, on unless set to `false`, which stops
-the [usage import](../guides/context-inspect.md#session-usage). It adds no `ivar.json`
-version, and an `ivar` older than the key rejects a file that sets it.
+An optional object. `telemetry`, on unless set to `false`, stops
+the [usage import](../guides/context-inspect.md#session-usage). `gateway`, off unless
+set to `"omnirouter"`, opts into [the gateway source](../guides/context-inspect.md#gateway-usage);
+`path` then overrides the default database, `~/.omniroute/storage.sqlite` (a leading `~/` is
+the home directory). It adds no `ivar.json` version, and an `ivar` older than a key
+rejects a file that sets it.
 
 ```json
 { "context": { "telemetry": false } }
+{ "context": { "gateway": "omnirouter", "path": "~/.omniroute/storage.sqlite" } }
 ```
 
 ### `ivar.json` `auto_commit` and `auto_push` keys
