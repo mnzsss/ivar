@@ -29,7 +29,9 @@ pub struct Totals {
     pub cost_source: String,
     pub pricing_version: String,
     pub lost_lines: u64,
-    pub log_bytes: u64,
+    /// Each log file's path, size and modification time, hashed: a
+    /// rewrite of the same size still changes it.
+    pub log_fingerprint: String,
     /// RFC 3339, fixed width.
     pub imported_at: String,
 }
@@ -84,7 +86,7 @@ pub fn replace(
             totals.cost_source,
             totals.pricing_version,
             totals.lost_lines,
-            totals.log_bytes,
+            totals.log_fingerprint,
             totals.imported_at,
         ],
     )?;
@@ -127,18 +129,18 @@ pub fn replace(
     tx.commit()
 }
 
-/// The size the log had when it was last imported.
+/// The fingerprint the logs had when they were last imported.
 ///
 /// # Errors
 ///
 /// When `SQLite` fails.
-pub fn log_bytes(
+pub fn log_fingerprint(
     conn: &Connection,
     harness: &str,
     native_session_id: &str,
-) -> rusqlite::Result<Option<u64>> {
+) -> rusqlite::Result<Option<String>> {
     conn.query_row(
-        "SELECT log_bytes FROM context_session_totals
+        "SELECT log_fingerprint FROM context_session_totals
          WHERE harness = ?1 AND native_session_id = ?2",
         [harness, native_session_id],
         |row| row.get(0),
@@ -195,7 +197,7 @@ fn read_totals(
             cost_source: row.get(12)?,
             pricing_version: row.get(13)?,
             lost_lines: row.get(14)?,
-            log_bytes: row.get(15)?,
+            log_fingerprint: row.get(15)?,
             imported_at: row.get(16)?,
         })
     })?;

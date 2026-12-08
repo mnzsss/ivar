@@ -362,7 +362,7 @@ CREATE TABLE context_session_totals (
     cost_source       TEXT NOT NULL,
     pricing_version   TEXT NOT NULL,
     lost_lines        INTEGER NOT NULL,
-    log_bytes         INTEGER NOT NULL,
+    log_fingerprint   TEXT NOT NULL,
     imported_at       TEXT NOT NULL,
     PRIMARY KEY (harness, native_session_id)
 );

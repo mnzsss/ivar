@@ -240,3 +240,27 @@ fn a_hall_that_disabled_telemetry_imports_nothing() {
 
     assert!(refused.what.contains("context.telemetry"));
 }
+
+#[test]
+fn a_log_rewritten_to_the_same_size_is_imported_again() {
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    claude_log(&logs, "native-1", 10);
+    let path: Utf8PathBuf = root.join(".ivar/memory.db");
+    let mut db = MemoryDb::open(path.as_std_path()).unwrap();
+    let run = |db: &mut MemoryDb| import(db.conn_mut(), &roots(&logs), "", "native-1").unwrap();
+    assert_eq!(run(&mut db), Imported::Yes);
+
+    // Same byte length, different usage, and a later modification time.
+    claude_log(&logs, "native-1", 20);
+    let log = logs.join("claude/project/native-1.jsonl");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::File::options()
+        .write(true)
+        .open(&log)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+
+    assert_eq!(run(&mut db), Imported::Yes);
+}

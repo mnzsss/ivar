@@ -103,7 +103,7 @@ fn store(conn: &mut Connection, dump: &Dump) -> rusqlite::Result<Status> {
             cost_source: "unknown".to_owned(),
             pricing_version: PRICING_VERSION.to_owned(),
             lost_lines: 0,
-            log_bytes: 0,
+            log_fingerprint: String::new(),
             imported_at: now.clone(),
         };
         let requests: Vec<Request> = session

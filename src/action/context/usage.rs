@@ -75,22 +75,38 @@ pub(crate) fn import(
         if files.is_empty() {
             continue;
         }
-        let bytes = files
-            .iter()
-            .filter_map(|f| std::fs::metadata(f).ok())
-            .map(|m| m.len())
-            .sum();
-        if telemetry::log_bytes(conn, harness.as_str(), native_session_id)? == Some(bytes) {
+        let fingerprint = fingerprint(&files);
+        if telemetry::log_fingerprint(conn, harness.as_str(), native_session_id)?.as_deref()
+            == Some(fingerprint.as_str())
+        {
             result = Imported::Unchanged;
             continue;
         }
         let parsed = read(harness, &files);
-        let totals = totals(harness, session_id, native_session_id, bytes, &parsed);
+        let totals = totals(harness, session_id, native_session_id, fingerprint, &parsed);
         let loads = loads(conn, session_id)?;
         telemetry::replace(conn, &totals, &parsed.requests, &loads)?;
         result = Imported::Yes;
     }
     Ok(result)
+}
+
+/// Each file's path, size and modification time, hashed. The size alone misses
+/// a log rewritten to the same length.
+fn fingerprint(files: &[Utf8PathBuf]) -> String {
+    use std::fmt::Write as _;
+    let mut seen = String::new();
+    for file in files {
+        let meta = std::fs::metadata(file).ok();
+        let modified = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        let size = meta.map_or(0, |m| m.len());
+        let _ = writeln!(seen, "{file}\0{size}\0{modified}");
+    }
+    crate::domain::context::source::content_hash(seen.as_bytes())
 }
 
 fn entries(dir: &Utf8Path) -> Vec<Utf8PathBuf> {
@@ -156,7 +172,7 @@ fn totals(
     harness: Harness,
     session_id: &str,
     native_session_id: &str,
-    log_bytes: u64,
+    log_fingerprint: String,
     parsed: &Parsed,
 ) -> Totals {
     let requests = &parsed.requests;
@@ -190,7 +206,7 @@ fn totals(
         cost_source: cost_source.to_owned(),
         pricing_version: PRICING_VERSION.to_owned(),
         lost_lines: parsed.lost_lines,
-        log_bytes,
+        log_fingerprint,
         imported_at: rfc3339_now(),
     }
 }
