@@ -253,6 +253,8 @@ fn doctor_reports_a_missing_host_tool_as_json() {
 fn doctor_reports_unsupported_agents_without_linux_fixes() {
     let (_guard, root) = hall_root();
     ivar().current_dir(&root).arg("init").assert().success();
+    // Without sync the capture hook is missing, an error of its own.
+    ivar().current_dir(&root).arg("sync").assert().success();
     std::fs::create_dir_all(root.join("agents")).unwrap();
     for definition in [
         "---\nschedule: \"@daily\"\nruntime: host\ntool: codex\n---\nGo.\n",
