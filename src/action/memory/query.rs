@@ -237,7 +237,7 @@ fn into_query_hit(ranked: Ranked, explain: bool) -> QueryHit {
     } = ranked;
     let pinned_bonus = if hit.pinned { PINNED_BONUS } else { 1.0 };
     QueryHit {
-        score: score * tier_multiplier(hit.tier) * pinned_bonus,
+        score: score * pinned_bonus,
         path: hit.path,
         kind: hit.kind.as_str().to_owned(),
         tier: hit.tier.as_str().to_owned(),
@@ -361,7 +361,7 @@ pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcom
     };
     let db = MemoryDb::open(layout.memory_db().as_std_path())
         .map_err(|error| Failure::failed("memory.db_unavailable", error.to_string()))?;
-    let mut pages: Vec<QueryHit> = fuse(
+    let mut ranked_hits: Vec<(QueryHit, f64)> = fuse(
         &db,
         &expression,
         &query_terms(&input.text),
@@ -370,13 +370,19 @@ pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcom
     )
     .map_err(|error| sqlite_failure(&error))?
     .into_iter()
-    .map(|ranked| into_query_hit(ranked, input.explain))
+    .map(|ranked| {
+        let weight = tier_multiplier(ranked.hit.tier);
+        (into_query_hit(ranked, input.explain), weight)
+    })
     .collect();
-    pages.sort_by(|a, b| {
+    // The tier only separates equal scores; it never overrides the fused order.
+    ranked_hits.sort_by(|(a, a_tier), (b, b_tier)| {
         b.score
             .total_cmp(&a.score)
+            .then_with(|| b_tier.total_cmp(a_tier))
             .then_with(|| a.path.cmp(&b.path))
     });
+    let mut pages: Vec<QueryHit> = ranked_hits.into_iter().map(|(hit, _)| hit).collect();
     pages.truncate(limit);
     let attached = anchors::attach_graph(db.conn(), &layout.graph_db()).is_attached();
     for hit in &mut pages {
