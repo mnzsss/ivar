@@ -127,10 +127,11 @@ impl DoctorOutcome {
 
     /// The process exit code: 1 for an error, or for a warning under
     /// `strict`; 0 otherwise. With `--since`, `strict` fails only on warnings
-    /// that are new since the baseline.
+    /// that are new since the baseline. Without a baseline there is nothing to
+    /// compare against, so `strict` fails on every warning.
     #[must_use]
     pub fn exit_code(&self, strict: bool) -> u8 {
-        if strict && self.since.is_some() {
+        if strict && self.since.as_ref().is_some_and(|s| s.baseline.is_some()) {
             return u8::from(self.summary.error > 0 || self.new_warnings > 0);
         }
         self.summary.exit_code(strict)

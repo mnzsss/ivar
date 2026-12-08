@@ -57,6 +57,22 @@ pub(super) fn evaluate(
     existing: &[Finding],
     now_epoch_secs: u64,
 ) -> Evaluation {
+    let mut evaluation = evaluate_checks(ctx, layout, manifest, existing, now_epoch_secs);
+    for finding in &mut evaluation.findings {
+        if finding.code.starts_with("context.") && !is_policy(finding) {
+            finding.suppressible = !NOT_SUPPRESSIBLE.contains(&finding.code);
+        }
+    }
+    evaluation
+}
+
+fn evaluate_checks(
+    ctx: &Ctx,
+    layout: &Layout,
+    manifest: &Manifest,
+    existing: &[Finding],
+    now_epoch_secs: u64,
+) -> Evaluation {
     let mut findings = Vec::new();
     findings.extend(super::memory::pricing_diagnosis(
         manifest.context_telemetry(),
@@ -110,11 +126,6 @@ pub(super) fn evaluate(
     findings.extend(inventory.gaps());
     findings.extend(inventory.budget(&budget, window(layout)));
     findings.extend(memory_references(layout));
-    for finding in &mut findings {
-        if finding.code.starts_with("context.") && !is_policy(finding) {
-            finding.suppressible = !NOT_SUPPRESSIBLE.contains(&finding.code);
-        }
-    }
     Evaluation {
         findings,
         inventory_ran: true,

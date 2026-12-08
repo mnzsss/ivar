@@ -35,7 +35,8 @@ const INVENTORY_CODES: &[&str] = &[
 #[derive(Debug, Clone, Serialize)]
 pub struct SinceReport {
     /// The run compared against; `None` when no recorded run matches, in which
-    /// case nothing can be told apart and nothing fails.
+    /// case nothing can be told apart and `--strict` falls back to failing on
+    /// every warning.
     pub baseline: Option<Run>,
     pub resolved: Vec<Key>,
     pub persistent: Vec<Key>,
