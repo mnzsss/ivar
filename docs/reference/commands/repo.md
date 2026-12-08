@@ -58,7 +58,7 @@ Remove a repo from ivar.json and tear down its files. Refuses while the repo is 
 
 ## `ivar repo pull`
 
-Refresh one or all repos' default branches from their remotes
+Refresh one or all repos' default branches from their remotes. A repo whose branch moved re-runs its setup script
 
 | argument | required | description |
 | --- | --- | --- |
