@@ -28,6 +28,7 @@ mod memory_usage;
 mod policy;
 mod resolution;
 mod set;
+mod shell;
 mod usage;
 
 /// A hall with `api` declared and promoted onto `checkout`. Built once per
