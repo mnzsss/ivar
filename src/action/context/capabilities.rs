@@ -101,7 +101,13 @@ impl WriteHuman for ContextCapabilities {
             return writeln!(w, "  unsupported — {CONTEXT_ALTERNATIVE}");
         }
         if let Some(gateway) = self.gateway {
-            writeln!(w, "  Gateway: {gateway}")?;
+            let importer = self.features.gateway_importer;
+            writeln!(
+                w,
+                "  Gateway: {gateway}: {} — {}",
+                importer.state.as_str(),
+                importer.detail
+            )?;
         }
         let features = self.features;
         for (name, capability) in [

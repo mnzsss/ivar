@@ -18,12 +18,40 @@
       "additionalProperties": false,
       "description": "How `ivar` treats what it learns about the hall's agent context.",
       "properties": {
+        "gateway": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GatewayKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A local gateway whose usage totals are imported as a separate, unattributed source. Off when absent."
+        },
+        "path": {
+          "description": "Where the gateway keeps its database; the gateway's default when absent. Only read with `gateway`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "telemetry": {
           "description": "Whether token usage is imported from harness logs. On unless set to `false`.",
           "type": "boolean"
         }
       },
       "type": "object"
+    },
+    "GatewayKind": {
+      "description": "The gateways whose usage ivar can import.",
+      "oneOf": [
+        {
+          "const": "omnirouter",
+          "description": "OmniRouter, read from its local SQLite database.",
+          "type": "string"
+        }
+      ]
     },
     "Graph": {
       "additionalProperties": false,

@@ -3,6 +3,7 @@
 pub mod capabilities;
 pub mod diff;
 pub mod forget;
+pub(crate) mod gateway;
 pub mod inspect;
 pub mod report;
 mod scan;
