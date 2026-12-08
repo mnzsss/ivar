@@ -8,7 +8,7 @@ Inspect the context agents receive: what it is and what it costs
 
 ## `ivar context inspect`
 
-Show what context a session here will receive, what it costs and what ivar cannot see. A static inventory: nothing is started, and only `--save` writes. Tokens are always a range with the method that made them; bytes are exact. `--json` prints the `ivar.context.inspect/1` schema with every source.
+Show what context a session here will receive, what it costs and what ivar cannot see. Static by default. Only `--save` writes a snapshot. Tokens are always a range with the method that made them; bytes are exact. `--json` prints the `ivar.context.inspect/1` schema with every source.
 
 | flag | value | default | description |
 | --- | --- | --- | --- |
@@ -16,6 +16,7 @@ Show what context a session here will receive, what it costs and what ivar canno
 | `--class` | `<class>` |  | Show one class and its sources: policy, instruction, skill, tool_schema, memory, injected or external |
 | `--model` | `<model>` |  | Count tokens for this model (default: claude) |
 | `--save` | `<name>` |  | Keep this inventory as a snapshot until you delete it |
+| `--live-mcp` |  |  | Connect to each hall MCP server to measure its tool catalog |
 | `--full` |  |  | Add absolute paths and full hashes to the export. Check it before sharing |
 
 

@@ -275,24 +275,6 @@ impl Walker {
             SourceClass::Skill,
             Owner::Project,
         );
-        for provider in Provider::ALL {
-            let path = layout.mcp_config(&provider);
-            let shown = logical(&root, &path);
-            if let Some(text) = self.read(&path, &shown) {
-                let source = ContextSource::new(
-                    SourceClass::ToolSchema,
-                    &shown,
-                    Scope::Hall,
-                    Owner::Ivar,
-                    Delivery::Always,
-                    ObservabilityState::Unknown {
-                        reason: "static inventory: MCP servers are not started".to_owned(),
-                    },
-                    text.as_bytes(),
-                );
-                self.push(source, &path, vec![(Part::Whole, text)]);
-            }
-        }
         for rel in [".claude/settings.json", ".codex/hooks.json"] {
             let path = root.join(rel);
             if let Some(text) = self.read(&path, rel) {

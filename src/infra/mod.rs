@@ -19,6 +19,7 @@ pub mod graph;
 pub mod hash;
 pub mod http_callback;
 pub mod json;
+pub(crate) mod mcp_catalog;
 pub mod mcp_oauth;
 pub mod oauth;
 pub mod proc;

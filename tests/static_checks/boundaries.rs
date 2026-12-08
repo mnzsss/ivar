@@ -152,6 +152,7 @@ fn pure_modules_do_not_read_the_clock() {
 const NETWORK_BOUNDARIES: &[&str] = &[
     "src/infra/figma.rs",
     "src/infra/github.rs",
+    "src/infra/mcp_catalog.rs",
     "src/infra/mcp_oauth.rs",
     "src/infra/oauth.rs",
     "src/infra/release.rs",

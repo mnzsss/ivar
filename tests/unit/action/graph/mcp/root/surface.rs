@@ -36,7 +36,8 @@ fn test_mcp_initialize_and_tools_list() {
     let tools = list_resp["result"]["tools"]
         .as_array()
         .expect("tools array");
-    assert_eq!(tools.len(), 30);
+    assert_eq!(tools.len(), 31);
+    assert!(tools.iter().any(|tool| tool["name"] == "context_inspect"));
     let tool_names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert!(tool_names.contains(&"graph_feedback"));
     assert!(tool_names.contains(&"graph_explore"));
@@ -211,4 +212,79 @@ fn a_query_mixing_words_and_paths_keeps_intent_behavior() {
     assert!(answer.contains("`bulky`"), "{answer}");
     assert!(!answer.contains("// line 300"), "intent slices: {answer}");
     assert!(!answer.contains("Not indexed"), "{answer}");
+}
+
+#[test]
+fn context_inspect_pages_stubs_and_opens_one_source_without_graph_refresh() {
+    use crate::domain::mcp::McpServerDef;
+    use crate::store::manifest::Manifest;
+
+    let (_guard, root) = crate::test_support::seeded_hall();
+    let layout = Layout::at(root.clone());
+    let mut server = McpServerDef::new("demo", "local").command("does-not-exist");
+    server.env = Some([("TOKEN".to_owned(), "private-config-value".to_owned())].into());
+    let manifest = Manifest::read(&layout)
+        .unwrap()
+        .unwrap()
+        .with_mcp_servers(vec![server])
+        .unwrap();
+    Manifest::write(&layout, &manifest).unwrap();
+    std::fs::write(root.join("HALL.md"), "private policy text").unwrap();
+    let db = GraphDb::open_in_memory().unwrap();
+
+    let call = |args| {
+        let req = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "context_inspect", "arguments": args }
+        });
+        let resp = handle_json_rpc_at(
+            &db,
+            Some(root.as_std_path()),
+            &root,
+            ToolSurface::Explore,
+            &req,
+            &mut |_| panic!("context_inspect called graph refresh"),
+            None,
+        )
+        .unwrap();
+        assert_ne!(resp["result"]["isError"], true, "{resp}");
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(!text.contains("private-config-value") && !text.contains("private policy text"));
+        serde_json::from_str::<Value>(text).unwrap()
+    };
+
+    let first = call(json!({"limit": 1, "fields": ["scope"]}));
+    assert_eq!(first["truncated"], true);
+    assert_eq!(first["sources"][0]["scope"], "hall");
+    assert!(first["sources"][0].get("origin").is_none());
+    assert_eq!(first["next_cursor"], first["sources"][0]["id"]);
+    let next = call(json!({"cursor": first["next_cursor"], "limit": 1}));
+    assert_ne!(next["sources"][0]["id"], first["sources"][0]["id"]);
+
+    let page = call(json!({"limit": 50}));
+    let stub = page["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["class"] == "tool_schema")
+        .unwrap();
+    let evidence = call(json!({"source_id": stub["id"], "fields": ["cost", "evidence"]}));
+    let rows = evidence["sources"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], stub["id"]);
+    assert_eq!(rows[0]["bytes"], Value::Null);
+    assert!(rows[0].get("scope").is_none());
+    assert_eq!(rows[0]["mcp"]["secret_keys"], json!(["TOKEN"]));
+    assert_eq!(evidence["truncated"], false);
+    assert_eq!(evidence["next_cursor"], Value::Null);
+
+    let policy = page["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["class"] == "policy")
+        .unwrap();
+    let evidence = call(json!({"source_id": policy["id"]}));
+    assert_eq!(evidence["sources"][0]["bytes"], 19);
+    assert!(!layout.memory_db().exists());
 }

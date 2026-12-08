@@ -4,7 +4,7 @@ use clap::{Args, Subcommand};
 pub enum ContextCommand {
     /// Show what context a session here will receive, what it costs and what ivar cannot see.
     ///
-    /// A static inventory: nothing is started, and only `--save` writes. Tokens
+    /// Static by default. Only `--save` writes a snapshot. Tokens
     /// are always a range with the method that made them; bytes are exact.
     /// `--json` prints the `ivar.context.inspect/1` schema with every source.
     Inspect(InspectArgs),
@@ -103,6 +103,10 @@ pub struct InspectArgs {
     #[arg(long, value_name = "name")]
     pub save: Option<String>,
 
+    /// Connect to each hall MCP server to measure its tool catalog.
+    #[arg(long)]
+    pub live_mcp: bool,
+
     /// Add absolute paths and full hashes to the export. Check it before sharing.
     #[arg(long)]
     pub full: bool,
@@ -115,6 +119,7 @@ impl From<InspectArgs> for crate::action::context::inspect::InspectInput {
             class,
             model,
             save,
+            live_mcp,
             full,
         } = args;
         Self {
@@ -122,6 +127,7 @@ impl From<InspectArgs> for crate::action::context::inspect::InspectInput {
             class,
             model,
             save,
+            live_mcp,
             full,
             home: None,
             hall_only: false,
