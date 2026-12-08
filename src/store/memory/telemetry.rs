@@ -260,6 +260,22 @@ pub fn loaded(
     )
 }
 
+/// The context window the harness reported on its most recent request that
+/// reported one.
+///
+/// # Errors
+///
+/// When `SQLite` fails.
+pub fn latest_context_window(conn: &Connection) -> rusqlite::Result<Option<u64>> {
+    conn.query_row(
+        "SELECT context_window FROM context_requests WHERE context_window IS NOT NULL
+         ORDER BY at DESC LIMIT 1",
+        [],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
 fn delete_where(conn: &Connection, condition: &str, args: &[&str]) -> rusqlite::Result<usize> {
     for table in ["context_requests", "context_loads"] {
         conn.execute(

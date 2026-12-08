@@ -19,13 +19,16 @@ use super::*;
 use crate::action::feature::pull_requests;
 
 /// What `ivar doctor` was asked to do beyond reading the hall.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DoctorInput {
     /// Ask GitHub, through `gh`, what became of each orphan branch's pull
     /// request. Off by default: it is a network call.
     pub github: bool,
     /// Remove the orphan worktrees classified safe, and only those.
     pub fix: bool,
+    /// Report what changed since this run: a run id, a `YYYY-MM-DD` date or
+    /// `last`.
+    pub since: Option<String>,
 }
 
 /// Whether a pull request is open, merged, or closed without merging.

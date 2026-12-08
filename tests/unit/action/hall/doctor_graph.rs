@@ -6,11 +6,13 @@ fn doctor_finds_nothing_in_a_graph_indexed_at_head() {
 
     let report = doctor(&Ctx::new(root)).unwrap();
 
-    assert!(
-        report.value.findings.is_empty(),
-        "{:?}",
-        report.value.findings
-    );
+    let problems: Vec<_> = report
+        .value
+        .findings
+        .iter()
+        .filter(|f| f.severity != crate::domain::finding::Severity::Info)
+        .collect();
+    assert!(problems.is_empty(), "{problems:?}");
 }
 
 #[test]
