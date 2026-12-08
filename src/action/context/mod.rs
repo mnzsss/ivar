@@ -1,6 +1,7 @@
 //! `ivar context`: what context a session receives, and what it costs.
 
 pub mod capabilities;
+mod catalog;
 pub mod diff;
 pub mod forget;
 pub(crate) mod gateway;

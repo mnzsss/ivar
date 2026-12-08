@@ -75,12 +75,16 @@ fn the_maintainer_release_smoke_passes_for_every_provider() {
         assert_eq!(stopped["stopped"], 1, "{provider}: {stopped}");
         assert!(!view_dir.exists(), "{provider}: view dir survived stop");
 
+        // Info findings (such as `context.measurement_gap` for a provider
+        // that declares no instruction limit) are not problems.
         let doctor = run_ok(&root, &["doctor"]);
-        assert_eq!(
-            doctor["findings"],
-            serde_json::json!([]),
-            "{provider}: {doctor}"
-        );
+        let problems: Vec<_> = doctor["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["severity"] != "info")
+            .collect();
+        assert!(problems.is_empty(), "{provider}: {doctor}");
     }
 }
 

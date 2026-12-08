@@ -1,16 +1,16 @@
 # MCP tools
 
 Part of the [command reference](commands.md). `ivar graph mcp` serves one MCP server
-for the hall. It carries the code graph tools and the hall memory tools.
+for the hall. It carries the code graph, hall memory and context inventory tools.
 
 ## Server name
 
 The server is `ivar`, so a provider sees it as `<hall>-ivar`. The command is still
 `ivar graph mcp`. `serverInfo.name` is `ivar`.
 
-The default surface lists 20 tools: `graph_explore`, `graph_feedback` and the eighteen
-`memory_*` tools below. `ivar graph mcp --tools all` also lists the remaining graph tools,
-30 in all.
+The default surface lists 21 tools, including `graph_explore`, `graph_feedback`,
+`context_inspect` and the eighteen `memory_*` tools below.
+`ivar graph mcp --tools all` lists 31 tools.
 `graph_explore` and `memory_query` carry `anthropic/alwaysLoad`.
 
 ## Migration from `<hall>-graph`
@@ -33,9 +33,19 @@ Earlier versions registered the server as `graph`.
 ## Approval
 
 `ivar` approves the server, not single tools. On Claude Code the entry is
-`<hall>-ivar` in `enabledMcpjsonServers`, so one approval covers all twenty tools,
+`<hall>-ivar` in `enabledMcpjsonServers`, so one approval covers all tools on the server,
 including `memory_write_page`, `memory_patch_page` and `memory_delete_page`. Each
 provider's permission mode decides whether it asks before a call.
+
+## Context inventory
+
+Call the read-only `context_inspect` tool to list source stubs with their IDs
+and classes. The default page has 20 stubs. Set `limit` from 1 to 50 and pass
+`next_cursor` as `cursor` when `truncated` is true. Pass a stub's ID as
+`source_id` to open its measurement evidence. `fields` selects `origin` and
+`scope` on either call, plus `cost` and `evidence` when opening a stub. Opening
+a stub defaults to all four fields. This tool uses the static inventory, where
+MCP catalog costs are unknown.
 
 ## Memory tools
 
