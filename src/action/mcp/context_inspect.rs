@@ -82,7 +82,6 @@ pub(crate) fn call(root: &Utf8Path, cwd: &Utf8Path, args: &Value) -> Result<Valu
         .map_err(|_| "could not read the hall context inventory")?;
     match sources {
         DeferredSources::Stubs(mut sources) => {
-            let deferred = recorded(&layout)?;
             sources.sort_by(|a, b| a.id.cmp(&b.id));
             sources.dedup_by(|a, b| a.id == b.id);
             let mut page = sources
@@ -100,6 +99,18 @@ pub(crate) fn call(root: &Utf8Path, cwd: &Utf8Path, args: &Value) -> Result<Valu
                 .last()
                 .filter(|_| truncated)
                 .map(|source| source.id.as_str());
+            // Listing never depends on the profiles: an unreadable layer
+            // means no source is shown as deferred.
+            let deferred = if page.is_empty() {
+                Vec::new()
+            } else {
+                recorded(&layout).unwrap_or_default()
+            };
+            let hall = if deferred.is_empty() {
+                None
+            } else {
+                hall_text(&layout).ok()
+            };
             let stubs: Vec<_> = page
                 .iter()
                 .map(|source| {
@@ -113,7 +124,12 @@ pub(crate) fn call(root: &Utf8Path, cwd: &Utf8Path, args: &Value) -> Result<Valu
                     if fields.contains(&Field::Scope) {
                         stub.insert("scope".to_owned(), json!(source.scope.to_string()));
                     }
-                    if let Some(d) = deferred.iter().find(|d| d.source == source.id.as_str()) {
+                    let decision = hall.as_deref().and_then(|text| {
+                        deferred.iter().find(|d| {
+                            d.source == source.id.as_str() && is_current(d, text, &d.source)
+                        })
+                    });
+                    if let Some(d) = decision {
                         stub.insert("deferred".to_owned(), json!(true));
                         stub.insert("reason".to_owned(), json!(d.reason));
                     }
@@ -126,7 +142,8 @@ pub(crate) fn call(root: &Utf8Path, cwd: &Utf8Path, args: &Value) -> Result<Valu
         DeferredSources::Evidence(rows) => {
             let sources: Vec<_> = rows.iter().map(|row| project(row, &fields)).collect();
             let id = args.source_id.as_deref().unwrap_or_default();
-            let Some(page) = retrieve(&layout, id, args.cursor.as_deref())? else {
+            let deferred = recorded(&layout).unwrap_or_default();
+            let Some(page) = retrieve(&layout, &deferred, id, args.cursor.as_deref())? else {
                 if args.cursor.is_some() {
                     return Err("cursor applies only to the content of a deferred source");
                 }
@@ -156,26 +173,41 @@ fn recorded(layout: &Layout) -> Result<Vec<Deferral>, &'static str> {
     recorded_deferrals(layout, &manifest).map_err(|_| "could not read the context profiles")
 }
 
+fn hall_text(layout: &Layout) -> Result<String, &'static str> {
+    let canonical = layout.hall_instructions();
+    match fs::read_symlink(&canonical) {
+        Ok(fs::SymlinkTarget::NotASymlink) if matches!(fs::is_file(&canonical), Ok(true)) => {
+            fs::read_text(&canonical)
+                .ok()
+                .flatten()
+                .ok_or("could not read HALL.md")
+        }
+        _ => Err("HALL.md is not a regular file"),
+    }
+}
+
+/// Whether `decision` is about the text `source` has in `hall` now.
+fn is_current(decision: &Deferral, hall: &str, source: &str) -> bool {
+    deferral::locate("HALL.md", hall, source)
+        .is_some_and(|located| decision.covers(located.inventoried.as_bytes()))
+}
+
 /// The content of `id` when the user recorded a decision to defer it, one page
 /// from byte `cursor`. `None` for any other source: opening never reads what
 /// the user did not defer.
 ///
 /// The decision is checked against the text it was about, so a source that
 /// changed since is not served as if it were the deferred one.
-fn retrieve(layout: &Layout, id: &str, cursor: Option<&str>) -> Result<Option<Page>, &'static str> {
-    let Some(decision) = recorded(layout)?.into_iter().find(|d| d.source == id) else {
+fn retrieve(
+    layout: &Layout,
+    deferred: &[Deferral],
+    id: &str,
+    cursor: Option<&str>,
+) -> Result<Option<Page>, &'static str> {
+    let Some(decision) = deferred.iter().find(|d| d.source == id) else {
         return Ok(None);
     };
-    let canonical = layout.hall_instructions();
-    let text = match fs::read_symlink(&canonical) {
-        Ok(fs::SymlinkTarget::NotASymlink) if matches!(fs::is_file(&canonical), Ok(true)) => {
-            fs::read_text(&canonical)
-                .ok()
-                .flatten()
-                .ok_or("could not read HALL.md")?
-        }
-        _ => return Err("HALL.md is not a regular file"),
-    };
+    let text = hall_text(layout)?;
     let located = deferral::locate("HALL.md", &text, id)
         .ok_or("the deferred source is no longer in HALL.md")?;
     if !decision.covers(located.inventoried.as_bytes()) {

@@ -64,19 +64,12 @@ pub fn apply(path: &str, text: &str, deferrals: &[&Deferral]) -> Applied {
     let mut stubs = Vec::new();
     let mut skipped = Vec::new();
     for d in deferrals {
-        let found = regions.iter().find(|r| {
-            SourceId::new(
-                r.class,
-                &format!("{path}#L{}-{}", r.lines.start, r.lines.end),
-            )
-            .as_str()
-                == d.source
-        });
+        let found = find_region(&regions, path, &d.source);
         let Some(region) = found else {
             skipped.push((d.source.clone(), "not in the file"));
             continue;
         };
-        if region.class.is_protected() || region.class != SourceClass::Instruction {
+        if region.class != SourceClass::Instruction {
             skipped.push((d.source.clone(), "not an instruction"));
             continue;
         }
@@ -144,20 +137,25 @@ fn owned_lines(regions: &[HallRegion], region: &HallRegion) -> Option<LineRange>
     (start <= end).then_some(LineRange { start, end })
 }
 
-/// The id of the instruction region of `text` that `source` names, with the
-/// lines a stub for it stands for, when the file still holds it.
+/// The region of `regions` whose source id in `path` is `source`.
+fn find_region<'a>(regions: &'a [HallRegion], path: &str, source: &str) -> Option<&'a HallRegion> {
+    regions.iter().find(|r| {
+        SourceId::new(
+            r.class,
+            &format!("{path}#L{}-{}", r.lines.start, r.lines.end),
+        )
+        .as_str()
+            == source
+    })
+}
+
+/// The instruction region of `text` that `source` names, with the lines a
+/// stub for it stands for, when the file still holds it.
 #[must_use]
 pub fn locate(path: &str, text: &str, source: &str) -> Option<Located> {
     let regions = classify_hall(text);
-    let region = regions.iter().find(|r| {
-        r.class == SourceClass::Instruction
-            && SourceId::new(
-                r.class,
-                &format!("{path}#L{}-{}", r.lines.start, r.lines.end),
-            )
-            .as_str()
-                == source
-    })?;
+    let region =
+        find_region(&regions, path, source).filter(|r| r.class == SourceClass::Instruction)?;
     let owned = owned_lines(&regions, region)?;
     Some(Located {
         lines: owned,
