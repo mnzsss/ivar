@@ -104,6 +104,7 @@ fn a_hidden_or_unknown_command_in_the_default_checkout_is_denied() {
     let main = root.join(".ivar/repos/api/main");
     for command in [
         "echo $(touch x)",
+        r#"printf '%s\n' "${v#$(touch x)}""#,
         "echo `touch x`",
         r#"echo "$(touch x)""#,
         r#"echo "`touch x`""#,
@@ -147,6 +148,10 @@ fn quoted_and_escaped_separators_are_allowed_in_read_only_commands() {
     }
     let main = root.join(".ivar/repos/api/main");
     assert!(!denied(&decision_for(r#"echo "a;b" "#, &main)));
+    assert!(!denied(&decision_for(
+        r#"printf '%s\n' "${v#'$(text)'}""#,
+        &main,
+    )));
 }
 
 #[test]

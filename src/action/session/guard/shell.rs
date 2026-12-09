@@ -10,7 +10,8 @@
 
 use std::borrow::Cow;
 
-use brush_parser::{Token, TokenizerOptions, uncached_tokenize_str};
+use brush_parser::word::{self as shell_word, ParameterExpr, WordPiece, WordPieceWithSource};
+use brush_parser::{ParserOptions, Token, TokenizerOptions, uncached_tokenize_str};
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::set::canonicalize_lenient;
@@ -199,6 +200,49 @@ fn harmless_redirect_len(tokens: &[Token]) -> usize {
 }
 
 fn contains_substitution(word: &str) -> bool {
+    if !scan_substitution(word) {
+        return false;
+    }
+    if !word.contains("${") {
+        return true;
+    }
+    let Ok(pieces) = shell_word::parse(word, &ParserOptions::default()) else {
+        return true;
+    };
+    let mut remaining = word.to_owned();
+    mask_literal_removal_patterns(&pieces, &mut remaining);
+    scan_substitution(&remaining)
+}
+
+/// Bash gives prefix and suffix removal patterns their own quoting rules,
+/// including when the surrounding parameter expansion is double-quoted.
+fn mask_literal_removal_patterns(pieces: &[WordPieceWithSource], word: &mut String) {
+    // Work backwards so shortening a pattern preserves earlier source offsets.
+    for piece in pieces.iter().rev() {
+        match &piece.piece {
+            WordPiece::DoubleQuotedSequence(children)
+            | WordPiece::GettextDoubleQuotedSequence(children) => {
+                mask_literal_removal_patterns(children, word);
+            }
+            WordPiece::ParameterExpansion(
+                ParameterExpr::RemoveSmallestPrefixPattern { pattern, .. }
+                | ParameterExpr::RemoveLargestPrefixPattern { pattern, .. }
+                | ParameterExpr::RemoveSmallestSuffixPattern { pattern, .. }
+                | ParameterExpr::RemoveLargestSuffixPattern { pattern, .. },
+            ) => {
+                if let Some(pattern) = pattern
+                    && !contains_substitution(pattern)
+                {
+                    let end = piece.end_index - 1; // The closing brace.
+                    word.replace_range(end - pattern.len()..end, " ");
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn scan_substitution(word: &str) -> bool {
     let mut chars = word.chars().peekable();
     let mut quote = None;
     let mut ansi_c_quote = false;
