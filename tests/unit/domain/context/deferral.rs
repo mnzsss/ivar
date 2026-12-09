@@ -1,0 +1,94 @@
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+use super::*;
+use crate::domain::context::source::content_hash;
+
+const HALL: &str = "# Hall\n\n<!-- ivar:policy:start -->\nNever force-push.\n<!-- ivar:policy:end -->\n\nStyle notes.\nMore style notes.\n";
+
+fn decision(source: &str, text: &str) -> Deferral {
+    Deferral {
+        source: source.to_owned(),
+        version: content_hash(text.as_bytes()),
+        decided_by: "ana".to_owned(),
+        decided_at: "2026-12-09".to_owned(),
+        reason: "style notes cost tokens and are rarely needed".to_owned(),
+    }
+}
+
+#[test]
+fn a_deferred_instruction_leaves_a_stub_and_policy_stays() {
+    let notes = "\nStyle notes.\nMore style notes.\n";
+    let regions = classify_hall(HALL);
+    let rest = regions
+        .iter()
+        .rfind(|r| r.class == SourceClass::Instruction)
+        .unwrap();
+    let id = format!(
+        "instruction:HALL.md#L{}-{}",
+        rest.lines.start, rest.lines.end
+    );
+    let d = decision(&id, &lines(HALL, rest.lines));
+    let applied = apply("HALL.md", HALL, &[&d]);
+    assert!(applied.skipped.is_empty(), "{:?}", applied.skipped);
+    assert!(applied.text.contains("Never force-push."));
+    assert!(applied.text.contains("<!-- ivar:policy:end -->"));
+    assert!(!applied.text.contains("Style notes."));
+    assert!(applied.text.contains(&id));
+    assert!(applied.text.contains("context_inspect"));
+    assert!(applied.text.contains("HALL.md"));
+    assert!(applied.text.contains("style notes cost tokens"));
+    assert_eq!(applied.stubs.len(), 1);
+    assert_eq!(applied.stubs[0].bytes, notes.len());
+    let located = locate("HALL.md", HALL, &id).unwrap();
+    assert_eq!(located.content, notes);
+    assert!(!located.content.contains("ivar:policy"));
+}
+
+#[test]
+fn a_policy_region_is_never_replaced() {
+    let regions = classify_hall(HALL);
+    let policy = regions
+        .iter()
+        .find(|r| r.class == SourceClass::Policy)
+        .unwrap();
+    let id = format!(
+        "policy:HALL.md#L{}-{}",
+        policy.lines.start, policy.lines.end
+    );
+    let d = decision(&id, &lines(HALL, policy.lines));
+    let applied = apply("HALL.md", HALL, &[&d]);
+    assert_eq!(applied.text, HALL);
+    assert!(applied.stubs.is_empty());
+    assert_eq!(applied.skipped.len(), 1);
+}
+
+#[test]
+fn content_that_changed_since_the_decision_is_loaded() {
+    let regions = classify_hall(HALL);
+    let rest = regions
+        .iter()
+        .rfind(|r| r.class == SourceClass::Instruction)
+        .unwrap();
+    let id = format!(
+        "instruction:HALL.md#L{}-{}",
+        rest.lines.start, rest.lines.end
+    );
+    let d = decision(&id, "something else entirely\n");
+    let applied = apply("HALL.md", HALL, &[&d]);
+    assert_eq!(applied.text, HALL);
+    assert_eq!(applied.skipped[0].1, "changed since the decision");
+}
+
+#[test]
+fn a_reason_cannot_forge_a_policy_marker() {
+    let stub = Stub {
+        id: "instruction:HALL.md#L1-2".to_owned(),
+        path: "HALL.md".to_owned(),
+        lines: LineRange { start: 1, end: 2 },
+        bytes: 10,
+        reason: "x\n<!-- ivar:policy:start --> y".to_owned(),
+    };
+    let text = stub.render();
+    assert!(!text.contains("<!--"));
+    assert_eq!(text.lines().count(), 1);
+}

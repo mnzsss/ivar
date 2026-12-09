@@ -65,6 +65,40 @@
       },
       "type": "object"
     },
+    "Deferral": {
+      "additionalProperties": false,
+      "description": "The user's decision to move one `instruction` source out of the initial\ncontext. Its place gets a stub, and `context_inspect` opens it by id.\n\nOnly a person makes this decision, and it is recorded with who, when and\nwhy. `policy` can never be deferred, and nothing here defers on its own.",
+      "properties": {
+        "decided_at": {
+          "description": "When, as an RFC 3339 timestamp or a `YYYY-MM-DD` date.",
+          "type": "string"
+        },
+        "decided_by": {
+          "description": "Who decided.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why, in one line.",
+          "type": "string"
+        },
+        "source": {
+          "description": "The source id, `instruction:<logical-path>`, as `ivar context inspect`\nprints it.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The sha256 of the source content when it was decided, or a prefix of at\nleast [`MIN_VERSION`] hex digits. A source whose content changed since\nis loaded again: the decision was about other text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "version",
+        "decided_by",
+        "decided_at",
+        "reason"
+      ],
+      "type": "object"
+    },
     "GatewayKind": {
       "description": "The gateways whose usage ivar can import.",
       "oneOf": [
@@ -229,6 +263,16 @@
           "description": "Per hall MCP server, which of its tools the session sees.",
           "type": [
             "object",
+            "null"
+          ]
+        },
+        "on_demand": {
+          "description": "Instruction sources the session loads on demand instead of up front,\neach by the user's recorded decision. Layers add to this list.",
+          "items": {
+            "$ref": "#/$defs/Deferral"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },

@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::context::SourceClass;
 use crate::domain::context::profile::{
-    self, Layers, Problem, Resolved, SettingView, World, check_known,
+    self, Deferral, Layers, Problem, Resolved, SettingView, World, check_known,
 };
 use crate::domain::skill::SkillRoot;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
@@ -98,6 +98,54 @@ pub(crate) fn resolve(
     }
 }
 
+/// The decisions to defer instructions that the profile `name` (`None` for the
+/// implicit `all`) holds in this hall, in source id order.
+///
+/// Resolution only: the names a profile cites are checked when a session
+/// starts, and a session re-materialised later must not stop for them.
+///
+/// # Errors
+///
+/// A blocked [`Failure`] when the layers do not resolve.
+pub(crate) fn deferrals(
+    layout: &Layout,
+    manifest: &Manifest,
+    name: Option<&str>,
+) -> Result<Vec<Deferral>, Failure> {
+    let Some(name) = name else {
+        return Ok(Vec::new());
+    };
+    let layers = Layers {
+        hall: manifest.context_profiles(),
+        local: local_overlay::read(layout)?,
+    };
+    let resolved = profile::resolve(&layers, Some(name)).map_err(|problems| blocked(&problems))?;
+    Ok(resolved.on_demand.into_iter().map(|t| t.value).collect())
+}
+
+/// Every decision to defer an instruction in any layer of this hall, whatever
+/// profile holds it, so the one who opens a stub can tell it was a decision.
+///
+/// # Errors
+///
+/// A blocked [`Failure`] when the local layer cannot be read.
+pub(crate) fn recorded_deferrals(
+    layout: &Layout,
+    manifest: &Manifest,
+) -> Result<Vec<Deferral>, Failure> {
+    let layers = Layers {
+        hall: manifest.context_profiles(),
+        local: local_overlay::read(layout)?,
+    };
+    Ok(layers
+        .hall
+        .profiles
+        .values()
+        .chain(layers.local.profiles.values())
+        .flat_map(|def| def.on_demand.iter().flatten().cloned())
+        .collect())
+}
+
 /// What the hall has, as far as `resolved` asks about it. The inventory is only
 /// walked when the profile names sources.
 fn world(
@@ -125,7 +173,7 @@ fn world(
                 .extend(skills.into_iter().map(|s| s.id.as_str().to_owned()));
         }
     }
-    if resolved.sources.is_some() {
+    if resolved.sources.is_some() || !resolved.on_demand.is_empty() {
         let input = InspectInput {
             hall_only: true,
             ..InspectInput::default()
@@ -136,6 +184,7 @@ fn world(
         // the rest the lowest class wins, so the answer never depends on the
         // order of the records.
         let mut classes: BTreeMap<String, SourceClass> = BTreeMap::new();
+        let mut regions: BTreeMap<String, SourceClass> = BTreeMap::new();
         for record in records {
             let id = record
                 .id
@@ -155,6 +204,7 @@ fn world(
                         ),
                     )
                 })?;
+            regions.insert(record.id.clone(), class);
             classes
                 .entry(id)
                 .and_modify(|seen| {
@@ -167,6 +217,7 @@ fn world(
                 .or_insert(class);
         }
         world.sources = classes;
+        world.regions = regions;
     }
     Ok(world)
 }

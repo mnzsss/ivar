@@ -252,3 +252,128 @@ fn only_a_reconnect_with_a_profile_switches_it() {
     connect_with(Some("all")).unwrap();
     assert_eq!(state_of().profile(), None);
 }
+
+/// A hall whose `HALL.md` has a policy block and a loose instruction, and a
+/// profile `lean` deferring that instruction by the user's recorded decision.
+fn deferring_hall(source: Option<&str>) -> (tempfile::TempDir, Utf8PathBuf, String) {
+    let text = "# Hall\n\n<!-- ivar:policy:start -->\nNever force-push.\n<!-- ivar:policy:end -->\n\nPrefer small commits.\nName tests after behaviour.\n";
+    let region = crate::domain::context::classify_hall(text);
+    let rest = region
+        .iter()
+        .rfind(|r| r.class == SourceClass::Instruction)
+        .unwrap();
+    let id = format!(
+        "instruction:HALL.md#L{}-{}",
+        rest.lines.start, rest.lines.end
+    );
+    let slice: String = text
+        .split_inclusive('\n')
+        .skip(rest.lines.start - 1)
+        .take(rest.lines.end - rest.lines.start + 1)
+        .collect();
+    let context = serde_json::json!({"profiles": {"lean": {"on_demand": [{
+        "source": source.unwrap_or(&id),
+        "version": crate::domain::context::content_hash(slice.as_bytes()),
+        "decided_by": "ana",
+        "decided_at": "2026-12-09",
+        "reason": "style rules are rarely needed",
+    }]}}});
+    let (guard, root) = hall(&context, None);
+    std::fs::write(root.join("HALL.md"), text).unwrap();
+    (guard, root, id)
+}
+
+fn session_instructions(root: &Utf8PathBuf, session: &str) -> String {
+    let dir = Layout::at(root.clone())
+        .discovery_session(&crate::domain::name::SessionId::new(session).unwrap());
+    let provider = crate::domain::provider::Provider::ClaudeCode;
+    std::fs::read_to_string(dir.join(provider.instruction_file())).unwrap()
+}
+
+#[test]
+fn a_session_under_a_deferring_profile_gets_a_stub_and_keeps_policy() {
+    let (_g, root, id) = deferring_hall(None);
+    let ctx = Ctx::new(root.clone());
+    let session = start_detached(&ctx, Some("lean")).unwrap();
+    let file = session_instructions(&root, &session);
+    assert!(file.contains("Never force-push."), "{file}");
+    assert!(file.contains("<!-- ivar:policy:end -->"), "{file}");
+    assert!(!file.contains("Prefer small commits."), "{file}");
+    assert!(
+        file.contains(&id) && file.contains("HALL.md") && file.contains("bytes"),
+        "{file}"
+    );
+    assert!(file.contains("style rules are rarely needed"), "{file}");
+
+    // Another session under the implicit profile still loads everything.
+    let plain = start_detached(&ctx, None).unwrap();
+    assert!(session_instructions(&root, &plain).contains("Prefer small commits."));
+}
+
+#[test]
+fn an_attempt_to_defer_policy_is_refused_before_any_session_exists() {
+    let (_g, root, _) = deferring_hall(Some("policy:HALL.md#L3-5"));
+    let failure = start_detached(&Ctx::new(root.clone()), Some("lean")).unwrap_err();
+    assert_eq!(failure.status, crate::error::Status::Blocked);
+    assert_eq!(failure.code, "profile.defers_policy");
+    assert!(!Layout::at(root).discovery_sessions_dir().exists());
+}
+
+#[test]
+fn a_deferral_of_a_source_the_inventory_lacks_is_refused() {
+    let (_g, root, _) = deferring_hall(Some("instruction:HALL.md#L90-99"));
+    let failure = resolve_in(&root, Some("lean")).unwrap_err();
+    assert_eq!(failure.code, "profile.unknown_source");
+}
+
+#[test]
+fn an_agent_opens_the_deferred_content_by_stub_id_and_nothing_else() {
+    let (_g, root, id) = deferring_hall(None);
+    let call =
+        |args: serde_json::Value| crate::action::mcp::context_inspect::call(&root, &root, &args);
+    let stubs = call(serde_json::json!({"limit": 50})).unwrap();
+    let stub = stubs["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(stub["deferred"], true);
+
+    let opened = call(serde_json::json!({"source_id": id})).unwrap();
+    let content = opened["content"].as_str().unwrap();
+    assert!(content.contains("Prefer small commits.") && content.contains("Name tests"));
+    assert!(!content.contains("Never force-push."));
+    assert_eq!(opened["trust"], "data");
+    assert_eq!(opened["truncated"], false);
+
+    // A source nobody deferred has no content to open, policy included.
+    let policy = stubs["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["class"] == "policy")
+        .unwrap();
+    let other = call(serde_json::json!({"source_id": policy["id"]})).unwrap();
+    assert!(other.get("content").is_none());
+
+    // Unknown ids and paths are refused: a request names a stub, never a path.
+    assert!(call(serde_json::json!({"source_id": "instruction:../../etc/passwd"})).is_err());
+}
+
+#[test]
+fn a_source_changed_since_the_decision_is_not_served_as_deferred() {
+    let (_g, root, id) = deferring_hall(None);
+    let text = std::fs::read_to_string(root.join("HALL.md")).unwrap();
+    std::fs::write(
+        root.join("HALL.md"),
+        text.replace("small commits", "huge commits"),
+    )
+    .unwrap();
+    let result = crate::action::mcp::context_inspect::call(
+        &root,
+        &root,
+        &serde_json::json!({"source_id": id}),
+    );
+    assert!(result.is_err());
+}

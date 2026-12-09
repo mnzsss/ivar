@@ -126,6 +126,45 @@ pub struct ProfileDef {
     /// `graph`, `memory`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ivar_tools: Option<Vec<String>>,
+    /// Instruction sources the session loads on demand instead of up front,
+    /// each by the user's recorded decision. Layers add to this list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_demand: Option<Vec<Deferral>>,
+}
+
+/// The user's decision to move one `instruction` source out of the initial
+/// context. Its place gets a stub, and `context_inspect` opens it by id.
+///
+/// Only a person makes this decision, and it is recorded with who, when and
+/// why. `policy` can never be deferred, and nothing here defers on its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Deferral {
+    /// The source id, `instruction:<logical-path>`, as `ivar context inspect`
+    /// prints it.
+    pub source: String,
+    /// The sha256 of the source content when it was decided, or a prefix of at
+    /// least [`MIN_VERSION`] hex digits. A source whose content changed since
+    /// is loaded again: the decision was about other text.
+    pub version: String,
+    /// Who decided.
+    pub decided_by: String,
+    /// When, as an RFC 3339 timestamp or a `YYYY-MM-DD` date.
+    pub decided_at: String,
+    /// Why, in one line.
+    pub reason: String,
+}
+
+/// The fewest hex digits of a content hash a [`Deferral`] may cite.
+pub const MIN_VERSION: usize = 12;
+
+impl Deferral {
+    /// Whether the decision was about exactly this content.
+    #[must_use]
+    pub fn covers(&self, content: &[u8]) -> bool {
+        let hash = content_hash(content);
+        self.version.len() >= MIN_VERSION && hash.starts_with(&self.version.to_ascii_lowercase())
+    }
 }
 
 /// The profiles one layer declares, and the one it makes the default.
@@ -225,6 +264,9 @@ pub struct Resolved {
     pub mcp: BTreeMap<String, Tracked<Selection>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ivar_tools: Option<Tracked<Vec<String>>>,
+    /// The sources this profile defers, by recorded decision, in id order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub on_demand: Vec<Tracked<Deferral>>,
     /// A digest of the name and every setting, never of an origin: two halls
     /// that resolve to the same choice hash alike.
     pub hash: String,
@@ -249,6 +291,7 @@ impl Resolved {
             None,
             BTreeMap::new(),
             None,
+            Vec::new(),
         )
     }
 
@@ -259,7 +302,9 @@ impl Resolved {
         sources: Option<Tracked<Selection>>,
         mcp: BTreeMap<String, Tracked<Selection>>,
         ivar_tools: Option<Tracked<Vec<String>>>,
+        mut on_demand: Vec<Tracked<Deferral>>,
     ) -> Self {
+        on_demand.sort_by(|a, b| a.value.source.cmp(&b.value.source));
         let mut resolved = Self {
             name,
             chosen_by,
@@ -267,6 +312,7 @@ impl Resolved {
             sources,
             mcp,
             ivar_tools,
+            on_demand,
             hash: String::new(),
         };
         resolved.hash = resolved.digest();
@@ -286,6 +332,15 @@ impl Resolved {
             "mcp": self.mcp.iter().map(|(k, t)| (k, &t.value)).collect::<BTreeMap<_, _>>(),
             "ivar_tools": self.ivar_tools.as_ref().map(|t| &t.value),
         });
+        let mut value = value;
+        if !self.on_demand.is_empty()
+            && let Some(object) = value.as_object_mut()
+        {
+            object.insert(
+                "on_demand".to_owned(),
+                json!(self.on_demand.iter().map(|t| &t.value).collect::<Vec<_>>()),
+            );
+        }
         content_hash(value.to_string().as_bytes())
     }
 
@@ -302,6 +357,7 @@ impl Resolved {
             && self.sources.is_none()
             && self.mcp.is_empty()
             && self.ivar_tools.is_none()
+            && self.on_demand.is_empty()
     }
 
     /// Whether a source is loaded under this profile. A protected class is
@@ -342,6 +398,13 @@ impl Resolved {
         if let Some(t) = &self.ivar_tools {
             out.push(view("ivar_tools".into(), json!(t.value), &t.origin));
         }
+        for t in &self.on_demand {
+            out.push(view(
+                format!("on_demand.{}", t.value.source),
+                json!(t.value),
+                &t.origin,
+            ));
+        }
         out
     }
 }
@@ -364,6 +427,7 @@ struct Merged {
     sources: Option<Tracked<Selection>>,
     mcp: BTreeMap<String, Tracked<Selection>>,
     ivar_tools: Option<Tracked<Vec<String>>>,
+    on_demand: Vec<Tracked<Deferral>>,
 }
 
 fn tracked<T>(value: T, layer: LayerKind, profile: &str) -> Tracked<T> {
@@ -397,6 +461,12 @@ fn from_def(def: &ProfileDef, layer: LayerKind, name: &str) -> Merged {
             let groups: BTreeSet<String> = g.into_iter().collect();
             tracked(groups.into_iter().collect(), layer, name)
         }),
+        on_demand: def
+            .on_demand
+            .iter()
+            .flatten()
+            .map(|d| tracked(d.clone(), layer, name))
+            .collect(),
     }
 }
 
@@ -438,6 +508,17 @@ fn narrow(
         match &out.ivar_tools {
             Some(base) if !l.value.iter().all(|g| base.value.contains(g)) => widen("ivar_tools"),
             _ => out.ivar_tools = Some(l.clone()),
+        }
+    }
+    // A deferral only takes content out, so a layer adds its own. The first
+    // decision about a source stands.
+    for d in &over.on_demand {
+        if !out
+            .on_demand
+            .iter()
+            .any(|t| t.value.source == d.value.source)
+        {
+            out.on_demand.push(d.clone());
         }
     }
     out
@@ -576,6 +657,7 @@ pub fn resolve(layers: &Layers, explicit: Option<&str>) -> Result<Resolved, Vec<
             def.sources,
             def.mcp,
             def.ivar_tools,
+            def.on_demand,
         ),
     })
 }
@@ -659,6 +741,9 @@ fn check_static(name: &str, def: &Merged, problems: &mut Vec<Problem>) {
             ));
         }
     }
+    for d in &def.on_demand {
+        check_deferral(name, &d.value, problems);
+    }
     if let Some(sources) = &def.sources {
         let policy = format!("{CLASS_PREFIX}{}", SourceClass::Policy.as_str());
         if sources.value.names().contains(&policy) {
@@ -671,12 +756,91 @@ fn check_static(name: &str, def: &Merged, problems: &mut Vec<Problem>) {
     }
 }
 
+/// What can be refused about a deferral without looking at the hall: the class
+/// it names, and a decision that is not recorded in full.
+fn check_deferral(profile: &str, d: &Deferral, problems: &mut Vec<Problem>) {
+    let subject = format!("{profile}.on_demand");
+    let policy = SourceClass::Policy.as_str().to_owned();
+    let instruction = format!("{}:", SourceClass::Instruction.as_str());
+    if d.source.starts_with(&policy) || d.source.starts_with(&format!("{CLASS_PREFIX}{policy}")) {
+        problems.push(Problem::new(
+            "profile.defers_policy",
+            &subject,
+            format!("`{}` is policy, which is never deferred", d.source),
+        ));
+    } else if !d.source.starts_with(&instruction) {
+        problems.push(Problem::new(
+            "profile.defers_non_instruction",
+            &subject,
+            format!(
+                "`{}` is not an instruction source id (`{instruction}<path>`); only instructions can be deferred",
+                d.source
+            ),
+        ));
+    }
+    let hex = d.version.chars().all(|c| c.is_ascii_hexdigit());
+    if d.version.len() < MIN_VERSION || d.version.len() > 64 || !hex {
+        problems.push(Problem::new(
+            "profile.deferral_version",
+            &subject,
+            format!(
+                "`{}` needs `version`: {MIN_VERSION} to 64 hex digits of the sha256 of the content decided about",
+                d.source
+            ),
+        ));
+    }
+    for (field, value) in [
+        ("decided_by", &d.decided_by),
+        ("decided_at", &d.decided_at),
+        ("reason", &d.reason),
+    ] {
+        if value.trim().is_empty() {
+            problems.push(Problem::new(
+                "profile.deferral_unrecorded",
+                &subject,
+                format!("the decision to defer `{}` has no `{field}`", d.source),
+            ));
+        }
+    }
+    let dated = d.decided_at.len() >= 10
+        && d.decided_at.is_char_boundary(10)
+        && d.decided_at[..10]
+            .chars()
+            .enumerate()
+            .all(|(i, c)| match i {
+                4 | 7 => c == '-',
+                _ => c.is_ascii_digit(),
+            });
+    if !d.decided_at.trim().is_empty() && !dated {
+        problems.push(Problem::new(
+            "profile.deferral_unrecorded",
+            &subject,
+            format!(
+                "`decided_at` of `{}` is not a date: use RFC 3339 or `YYYY-MM-DD`",
+                d.source
+            ),
+        ));
+    }
+    if d.reason.contains("<!--") || d.reason.contains("-->") {
+        problems.push(Problem::new(
+            "profile.deferral_unrecorded",
+            &subject,
+            format!(
+                "the reason to defer `{}` may not hold a comment marker",
+                d.source
+            ),
+        ));
+    }
+}
+
 /// What exists in the hall, for [`check_known`].
 #[derive(Debug, Clone, Default)]
 pub struct World {
     pub skills: BTreeSet<String>,
     /// Source ids without a line range, with their class.
     pub sources: BTreeMap<String, SourceClass>,
+    /// Every source id, region included, with its class: what a deferral names.
+    pub regions: BTreeMap<String, SourceClass>,
     /// The hall's MCP server names.
     pub servers: BTreeSet<String>,
 }
@@ -725,6 +889,22 @@ pub fn check_known(profile: &Resolved, world: &World) -> Vec<Problem> {
                     format!("`{entry}` holds policy, which a profile never cuts"),
                 ));
             }
+        }
+    }
+    for t in &profile.on_demand {
+        let id = &t.value.source;
+        match world.regions.get(id) {
+            None => problems.push(Problem::new(
+                "profile.unknown_source",
+                subject("on_demand"),
+                format!("source `{id}` ({}) is not in the inventory", t.origin),
+            )),
+            Some(class) if class.is_protected() => problems.push(Problem::new(
+                "profile.defers_policy",
+                subject("on_demand"),
+                format!("`{id}` is policy, which is never deferred"),
+            )),
+            Some(_) => {}
         }
     }
     for (server, selection) in &profile.mcp {
