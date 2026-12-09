@@ -8,6 +8,13 @@ pub enum ContextCommand {
     /// are always a range with the method that made them; bytes are exact.
     /// `--json` prints the `ivar.context.inspect/1` schema with every source.
     Inspect(InspectArgs),
+    /// Show the context profile a session here would use, and where each
+    /// setting comes from.
+    ///
+    /// Layers apply hall, then `.ivar/local.json`; `--profile` chooses which
+    /// profile resolves. Names the profile cites that the hall does not have
+    /// are errors, as they are for `session start`.
+    Profile(ProfileArgs),
     /// Compare two context snapshots: sources added, removed and changed.
     ///
     /// Name a snapshot saved with `inspect --save`, or a session id for the
@@ -22,6 +29,21 @@ pub enum ContextCommand {
     /// was observed, cached, attributed to the inventory and what it cost.
     /// Prompts and outputs are never stored.
     Report(ReportArgs),
+}
+
+/// Options for `ivar context profile`.
+#[derive(Debug, Args)]
+pub struct ProfileArgs {
+    /// Resolve this profile instead of the default.
+    #[arg(long, value_name = "name")]
+    pub profile: Option<String>,
+}
+
+impl From<ProfileArgs> for crate::action::context::profile::ProfileInput {
+    fn from(args: ProfileArgs) -> Self {
+        let ProfileArgs { profile } = args;
+        Self { profile }
+    }
 }
 
 /// Options for `ivar context report`.

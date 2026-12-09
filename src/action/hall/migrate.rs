@@ -168,3 +168,79 @@ pub fn migrate(ctx: &Ctx) -> Outcome<MigrateOutcome> {
         migrated: true,
     }))
 }
+
+/// What `ivar migrate --rollback` found, and whether it acted.
+#[derive(Debug, Clone, Serialize)]
+pub struct RollbackOutcome {
+    /// The file this is about. Always the hall's `ivar.json`.
+    pub manifest: Utf8PathBuf,
+    /// The version the file is at.
+    pub from: u32,
+    /// The version a rollback takes it to.
+    pub to: u32,
+    /// Whether the file was actually rewritten.
+    pub rolled_back: bool,
+}
+
+impl WriteHuman for RollbackOutcome {
+    fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
+        if self.rolled_back {
+            writeln!(
+                w,
+                "Rolled {} back from version {} to {}.",
+                self.manifest, self.from, self.to
+            )?;
+            writeln!(
+                w,
+                "Commit it, and have teammates on a newer ivar run `ivar migrate` again when they are ready."
+            )
+        } else {
+            writeln!(
+                w,
+                "{} would roll back from version {} to {}.",
+                self.manifest, self.from, self.to
+            )?;
+            writeln!(w, "Nothing was written.")
+        }
+    }
+}
+
+/// Take `ivar.json` back one schema version: the reverse of [`migrate`], for a
+/// hall that migrated and needs a teammate's older `ivar` to open it again.
+///
+/// Asks first, on the same rule as [`migrate`]: unattended it writes nothing.
+/// It refuses, naming them, while the file uses settings the older version
+/// cannot hold, so a rollback never changes what a session sees.
+pub fn rollback(ctx: &Ctx) -> Outcome<RollbackOutcome> {
+    let layout = discover_hall(ctx)?;
+    let manifest_path = layout.manifest().to_path_buf();
+
+    // Reading first refuses a file this build cannot open, and one that fails
+    // validation, before anything is offered.
+    let manifest = super::read_manifest(&layout)?;
+    let to = manifest.version().saturating_sub(1);
+    let outcome = |rolled_back| RollbackOutcome {
+        manifest: manifest_path.clone(),
+        from: manifest.version(),
+        to,
+        rolled_back,
+    };
+
+    // The dry run is the real thing minus the write: refuse what a rollback
+    // would lose before asking anyone to confirm it.
+    Manifest::check_rollback(&layout)?;
+
+    let question = format!(
+        "Roll `{manifest_path}` back from version {} to {to}?",
+        manifest.version()
+    );
+    if !ctx.confirm(
+        &question,
+        Some("This rewrites a committed file. Commit the result."),
+    )? {
+        return Ok(Report::new(outcome(false)));
+    }
+
+    Manifest::rollback(&layout)?;
+    Ok(Report::new(outcome(true)))
+}

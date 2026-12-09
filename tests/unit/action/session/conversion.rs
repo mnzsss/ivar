@@ -128,6 +128,7 @@ fn start_discovery_session(ctx: &Ctx) -> String {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap()

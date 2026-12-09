@@ -72,6 +72,21 @@ pub enum Error {
     #[error("repo `{name}` is not in ivar.json")]
     RepoNotFound { name: RepoName },
 
+    /// `ivar migrate --rollback` was asked to roll back a file that is not at
+    /// the version this build writes.
+    #[error("{path}: is at version {found}, so there is no migration to roll back")]
+    RollbackNotApplicable {
+        path: camino::Utf8PathBuf,
+        found: u32,
+    },
+
+    /// A rollback would drop settings the previous version cannot hold.
+    #[error("{path}: uses {}, which the previous version cannot hold", .lost.join(", "))]
+    RollbackWouldLose {
+        path: camino::Utf8PathBuf,
+        lost: Vec<String>,
+    },
+
     /// Two MCP server definitions in `mcp` share the same `name`.
     #[error("MCP server name `{name}` is used by more than one definition")]
     DuplicateMcpServerName { name: String },
@@ -233,6 +248,20 @@ impl From<Error> for Failure {
             .fix(FixAction::safe(
                 "manifest.fix_problem_notify",
                 "Set `agents.problem_notify` to a webhook URL or `telegram:<chat_id>`, or remove it.",
+            )),
+            Error::RollbackNotApplicable { path, found } => Failure::blocked("manifest.rollback_not_applicable", what)
+            .expected("an ivar.json at the version this build writes")
+            .actual(format!("`{path}` is at version {found}"))
+            .fix(FixAction::safe(
+                "manifest.migrate_first",
+                "Run `ivar migrate` first; a rollback undoes the last migration only.",
+            )),
+            Error::RollbackWouldLose { path, lost } => Failure::blocked("manifest.rollback_would_lose", what)
+            .expected("an ivar.json that uses nothing the previous version lacks")
+            .actual(format!("`{path}` uses {}", lost.join(", ")))
+            .fix(FixAction::safe(
+                "manifest.remove_v6_settings",
+                "Remove those settings, or stay on this version: a rollback never drops what changes what a session sees.",
             )),
             Error::GraphPathNotFound { path } => Failure::blocked("manifest.graph_path_not_found", what)
             .expected(format!("`{path}` to be listed in `graph.paths`"))

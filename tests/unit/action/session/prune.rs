@@ -80,6 +80,7 @@ fn hall_with_two_sessions() -> (tempfile::TempDir, Utf8PathBuf) {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -92,6 +93,7 @@ fn hall_with_two_sessions() -> (tempfile::TempDir, Utf8PathBuf) {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -286,6 +288,7 @@ fn hall_with_detached_session() -> (tempfile::TempDir, Utf8PathBuf) {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();

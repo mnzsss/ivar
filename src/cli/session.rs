@@ -16,7 +16,9 @@ pub enum SessionCommand {
     /// sessions — oldest first. Read-only.
     List,
     /// Re-bind to an existing live session: locate it, re-materialise its
-    /// view dir, and emit the binding as `IVAR_*` env vars.
+    /// view dir, and emit the binding as `IVAR_*` env vars. With `--profile`,
+    /// also switch the session's context profile.
+    #[command(alias = "reconnect")]
     Connect(SessionConnectArgs),
     /// Promote a discovery session to a feature session, keeping its name.
     Convert(SessionConvertArgs),
@@ -81,6 +83,10 @@ pub struct SessionStartArgs {
     /// Passed as one argument, never through a shell, and never persisted.
     #[arg(long, allow_hyphen_values = true, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     pub prompt: Option<String>,
+    /// The context profile to start under, instead of the default. See
+    /// `ivar context profile`.
+    #[arg(long, value_name = "name")]
+    pub profile: Option<String>,
 }
 
 /// Arguments for `ivar session connect`.
@@ -96,6 +102,10 @@ pub struct SessionConnectArgs {
     /// candidate is busy or none exist. Needs `--feature`.
     #[arg(long)]
     pub create: bool,
+    /// Switch the session to this context profile. The only way a running
+    /// session changes profile; `all` returns to the unrestricted default.
+    #[arg(long, value_name = "name")]
+    pub profile: Option<String>,
 }
 
 /// Arguments for `ivar session convert`.
@@ -157,6 +167,7 @@ impl From<SessionStartArgs> for session_start::StartInput {
             detached,
             relay,
             prompt,
+            profile,
         } = args;
         Self {
             feature,
@@ -165,6 +176,7 @@ impl From<SessionStartArgs> for session_start::StartInput {
             detached,
             relay,
             prompt,
+            profile,
         }
     }
 }
@@ -175,11 +187,13 @@ impl From<SessionConnectArgs> for session_connect::ConnectInput {
             session_id,
             feature,
             create,
+            profile,
         } = args;
         Self {
             session_id,
             feature,
             create,
+            profile,
         }
     }
 }

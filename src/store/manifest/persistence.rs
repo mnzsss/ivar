@@ -94,6 +94,51 @@ fn v4_to_v5(mut value: serde_json::Value) -> Result<serde_json::Value, String> {
     Ok(value)
 }
 
+/// Migrate a manifest from v5 → v6.
+///
+/// v6 adds `context.profiles`, `context.default_profile` and each MCP
+/// server's `tools` filter. All three are optional and skipped when absent, so
+/// a v5 manifest already reads as v6 with nothing declared — the implicit `all`
+/// profile, which restricts nothing — and this step touches no data. That is
+/// also what makes it reversible: [`Manifest::rollback`] can restore the v5
+/// file byte for byte for as long as none of the three is used.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "signature is fixed by MigrateFn (store/versioned/mod.rs), shared across every migration step"
+)]
+fn v5_to_v6(value: serde_json::Value) -> Result<serde_json::Value, String> {
+    Ok(value)
+}
+
+/// What a v6 manifest uses that v5 has no place for, as `ivar.json` paths.
+fn v6_only_content(root: &serde_json::Value) -> Vec<String> {
+    let mut found = Vec::new();
+    if let Some(context) = root.get("context") {
+        for key in ["profiles", "default_profile"] {
+            if context.get(key).is_some() {
+                found.push(format!("context.{key}"));
+            }
+        }
+    }
+    let servers = root.get("mcp").and_then(serde_json::Value::as_array);
+    for server in servers.into_iter().flatten() {
+        if server.get("tools").is_some() {
+            let name = server
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("?");
+            found.push(format!("mcp[{name}].tools"));
+        }
+    }
+    found
+}
+
+/// The rollbacks this build knows: from a version, the version before it and
+/// what the file may not use for that step. A migration that ships without a
+/// row here is not reversible, and [`Manifest::rollback`] refuses it.
+type LostFn = fn(&serde_json::Value) -> Vec<String>;
+const ROLLBACKS: [(u32, u32, LostFn); 1] = [(6, 5, v6_only_content)];
+
 /// What migrating `ivar.json` would do. Produced by [`Manifest::plan`], which
 /// never touches the file.
 ///
@@ -245,6 +290,73 @@ impl Manifest {
         Ok(Some(manifest))
     }
 
+    /// Take `ivar.json` back from v6 to v5, the reverse of [`Self::migrate`]'s
+    /// last step.
+    ///
+    /// Refuses while the file uses anything v5 cannot hold
+    /// (`context.profiles`, `context.default_profile`, `mcp[].tools`): dropping
+    /// it would change what sessions see, and a rollback must not. Remove those
+    /// first, or stay on v6. `Ok(None)` if there is no `ivar.json`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::RollbackNotApplicable`] when the file is not at v6,
+    /// [`Error::RollbackWouldLose`] naming what v5 cannot hold, or another
+    /// [`Error`] if the file cannot be read or written.
+    pub fn rollback(layout: &Layout) -> Result<Option<u32>, Error> {
+        let Some(mut raw) = Self::check_rollback_raw(layout)? else {
+            return Ok(None);
+        };
+        let path = layout.manifest();
+        let previous = Self::rollback_target(CURRENT_VERSION);
+        if let Some(root) = raw.as_object_mut() {
+            root.insert("version".to_owned(), serde_json::json!(previous));
+            root.insert(
+                "$schema".to_owned(),
+                serde_json::json!(super::model::manifest_schema_url(previous)),
+            );
+        }
+        crate::infra::json::write_canonical(&path, &raw).map_err(versioned::Error::from)?;
+        Ok(Some(previous))
+    }
+
+    fn rollback_target(from: u32) -> u32 {
+        ROLLBACKS
+            .iter()
+            .find(|(f, ..)| *f == from)
+            .map_or(from, |(_, to, _)| *to)
+    }
+
+    /// Refuse a rollback that cannot happen, without writing anything.
+    ///
+    /// # Errors
+    ///
+    /// The refusals of [`Self::rollback`].
+    pub fn check_rollback(layout: &Layout) -> Result<(), Error> {
+        Self::check_rollback_raw(layout).map(drop)
+    }
+
+    fn check_rollback_raw(layout: &Layout) -> Result<Option<serde_json::Value>, Error> {
+        let path = layout.manifest();
+        let Some(raw) =
+            crate::infra::json::read::<serde_json::Value>(&path).map_err(versioned::Error::from)?
+        else {
+            return Ok(None);
+        };
+        let found = versioned::detect_version(&raw);
+        let Some((_, _, only_in_found)) = ROLLBACKS.iter().find(|(from, ..)| *from == found) else {
+            return Err(Error::RollbackNotApplicable { path, found });
+        };
+        if found != CURRENT_VERSION {
+            return Err(Error::RollbackNotApplicable { path, found });
+        }
+        let lost = only_in_found(&raw);
+        if !lost.is_empty() {
+            return Err(Error::RollbackWouldLose { path, lost });
+        }
+        Ok(Some(raw))
+    }
+
     /// The [`Store`] this module reads and writes `ivar.json` through. Built
     /// fresh on every call — cheap, and keeps this module stateless.
     ///
@@ -261,6 +373,7 @@ impl Manifest {
                 Migration::new(2, 3, v2_to_v3),
                 Migration::new(3, 4, v3_to_v4),
                 Migration::new(4, 5, v4_to_v5),
+                Migration::new(5, 6, v5_to_v6),
             ],
             CURRENT_VERSION,
             Policy::Committed,

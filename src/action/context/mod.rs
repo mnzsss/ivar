@@ -6,6 +6,7 @@ pub mod diff;
 pub mod forget;
 pub(crate) mod gateway;
 pub mod inspect;
+pub mod profile;
 pub mod report;
 mod scan;
 pub(crate) mod snapshot;

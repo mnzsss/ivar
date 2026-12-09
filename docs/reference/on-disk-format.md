@@ -290,8 +290,8 @@ at the document for the version it was written as:
 
 ```json
 {
-  "$schema": "https://ivar.run/schema/5.json",
-  "version": 5,
+  "$schema": "https://ivar.run/schema/6.json",
+  "version": 6,
   "graph": {
     "paths": ["brand"]
   },

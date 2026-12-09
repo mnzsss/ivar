@@ -36,6 +36,7 @@ fn hall_with_detached_session() -> (tempfile::TempDir, Utf8PathBuf) {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -203,6 +204,7 @@ fn stop_all_stops_every_live_session() {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -261,6 +263,7 @@ fn start_t3_session(root: &Utf8PathBuf) -> (String, Utf8PathBuf) {
             detached: false,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap()

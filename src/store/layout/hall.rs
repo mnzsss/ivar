@@ -432,6 +432,14 @@ impl Layout {
         self.ivar_dir().join("graph.lock")
     }
 
+    /// `<hall>/.ivar/local.json` — one user's overlay on the hall's context
+    /// profiles. Optional, and ignored by the `.ivar/*` line like the rest of
+    /// local state.
+    #[must_use]
+    pub fn local_overlay(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("local.json")
+    }
+
     /// `<hall>/.ivar/memory.db` — the hall memory. Only `ivar memory clean`
     /// deletes it.
     #[must_use]

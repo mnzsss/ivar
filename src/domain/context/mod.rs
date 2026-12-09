@@ -11,6 +11,7 @@ pub mod load;
 pub mod measurement;
 pub mod policy;
 pub mod pricing;
+pub mod profile;
 pub mod snapshot;
 pub mod source;
 pub mod usage;
