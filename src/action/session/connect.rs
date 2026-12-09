@@ -186,12 +186,13 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
         .as_ref()
         .map(SessionState::provider)
         .unwrap_or_else(|| manifest.providers().default_provider());
-    let materialise_report = view::materialise(
+    let materialise_report = rematerialise(
         &layout,
         &manifest,
         feature.as_ref(),
         provider,
         &session.view_dir,
+        switch.as_ref(),
     )?;
 
     warnings.extend(materialise_report.warnings);
@@ -217,6 +218,29 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
         },
         warnings,
     ))
+}
+
+/// Re-materialise the view. A switch goes under the new profile, before its
+/// record is written; without one the view keeps the profile its record holds.
+fn rematerialise(
+    layout: &Layout,
+    manifest: &crate::store::manifest::Manifest,
+    feature: Option<&Feature>,
+    provider: Provider,
+    view_dir: &camino::Utf8Path,
+    switch: Option<&Resolved>,
+) -> Result<view::MaterialiseReport, Failure> {
+    match switch {
+        Some(profile) => view::materialise_under(
+            layout,
+            manifest,
+            feature,
+            provider,
+            view_dir,
+            profile.recorded_name().as_deref(),
+        ),
+        None => view::materialise(layout, manifest, feature, provider, view_dir),
+    }
 }
 
 /// Record `profile` as the session's own and take a new snapshot under its

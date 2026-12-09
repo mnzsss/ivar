@@ -49,6 +49,14 @@ and classes. The default page has 20 stubs. Set `limit` from 1 to 50 and pass
 a stub defaults to all four fields. This tool uses the static inventory, where
 MCP catalog costs are unknown.
 
+A source the user deferred on demand (see
+[Deferring an instruction on demand](../guides/context-inspect.md#deferring-an-instruction-on-demand))
+is listed with `deferred: true` and its `reason`. Opening it also returns its
+`content`, marked `trust: data`, in pages of up to 16,000 bytes; pass
+`next_cursor` as `cursor` with the same `source_id` to continue. No other
+source returns content, and the call takes no path, so it never widens what the
+agent may read or do.
+
 ## Memory tools
 
 None of the schemas takes `workspace`, `project`, `cwd`, `scopes` or `global`. The hall

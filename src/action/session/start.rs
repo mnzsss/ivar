@@ -277,7 +277,15 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         None => layout.discovery_session(&session_id),
     };
     warnings.extend(
-        view::materialise(&layout, &manifest, feature.as_ref(), provider, &view_dir)?.warnings,
+        view::materialise_under(
+            &layout,
+            &manifest,
+            feature.as_ref(),
+            provider,
+            &view_dir,
+            profile.recorded_name().as_deref(),
+        )?
+        .warnings,
     );
     let started_at = rfc3339_now();
     let state = new_state(provider, &started_at, feature.as_ref(), &profile);

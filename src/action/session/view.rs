@@ -77,8 +77,10 @@ use std::collections::BTreeSet;
 use camino::Utf8Path;
 
 use crate::action::session::{base_view, instructions, repo_skills};
+use crate::domain::context::deferral;
 use crate::domain::feature::Feature;
 use crate::domain::provider::Provider;
+use crate::domain::session::SessionState;
 use crate::error::{Failure, Warning};
 use crate::harness::config;
 use crate::infra::fs;
@@ -129,6 +131,34 @@ pub(crate) fn materialise(
     feature: Option<&Feature>,
     provider: Provider,
     view_dir: &Utf8Path,
+) -> Result<MaterialiseReport, Failure> {
+    let recorded = SessionState::read(view_dir)
+        .ok()
+        .flatten()
+        .and_then(|state| state.profile);
+    materialise_under(
+        layout,
+        manifest,
+        feature,
+        provider,
+        view_dir,
+        recorded.as_deref(),
+    )
+}
+
+/// [`materialise`] under the context profile `profile` (`None` is the implicit
+/// `all`) instead of the one the view dir's record holds: `session start`
+/// writes the record after the view, and a switch writes it after too.
+///
+/// The profile decides which instruction sources the generated instruction
+/// file defers behind a stub.
+pub(crate) fn materialise_under(
+    layout: &Layout,
+    manifest: &Manifest,
+    feature: Option<&Feature>,
+    provider: Provider,
+    view_dir: &Utf8Path,
+    profile: Option<&str>,
 ) -> Result<MaterialiseReport, Failure> {
     fs::ensure_dir(view_dir)?;
 
@@ -221,7 +251,15 @@ pub(crate) fn materialise(
         focus.as_ref(),
         &mut report,
     );
-    materialise_session_instructions(layout, manifest, provider, feature, view_dir, &mut report)?;
+    materialise_session_instructions(
+        layout,
+        manifest,
+        provider,
+        feature,
+        view_dir,
+        profile,
+        &mut report,
+    )?;
     // Opening a session is the first command most halls run after an
     // upgrade, so it finishes the split; a legacy database still held by an
     // older ivar must not keep the session from opening.
@@ -330,6 +368,7 @@ fn materialise_session_instructions(
     provider: Provider,
     feature: Option<&Feature>,
     view_dir: &Utf8Path,
+    profile: Option<&str>,
     report: &mut MaterialiseReport,
 ) -> Result<(), Failure> {
     let target = view_dir.join(provider.instruction_file());
@@ -351,6 +390,8 @@ fn materialise_session_instructions(
             "`HALL.md` is missing or not a regular file; the session opens without the hall's              shared instructions",
         ));
     }
+
+    let hall = defer_instructions(layout, manifest, profile, hall, report);
 
     let content = match feature {
         Some(feature) => {
@@ -386,6 +427,47 @@ fn materialise_session_instructions(
         fs::write_text(&target, &content)?;
     }
     Ok(())
+}
+
+/// `hall` with the instruction regions the profile defers replaced by stubs.
+///
+/// Fails open: a profile that does not resolve, or a decision that no longer
+/// matches the text, leaves the content in and says so, because hiding
+/// instructions on a guess is worse than loading them.
+fn defer_instructions(
+    layout: &Layout,
+    manifest: &Manifest,
+    profile: Option<&str>,
+    hall: String,
+    report: &mut MaterialiseReport,
+) -> String {
+    if hall.is_empty() {
+        return hall;
+    }
+    let deferrals = match crate::action::context::profile::deferrals(layout, manifest, profile) {
+        Ok(deferrals) => deferrals,
+        Err(failure) => {
+            report.warnings.push(Warning::new(
+                "context.deferral_unavailable",
+                profile.unwrap_or_default(),
+                format!("no instruction was deferred: {}", failure.what),
+            ));
+            return hall;
+        }
+    };
+    if deferrals.is_empty() {
+        return hall;
+    }
+    let refs: Vec<_> = deferrals.iter().collect();
+    let applied = deferral::apply("HALL.md", &hall, &refs);
+    for (source, why) in applied.skipped {
+        report.warnings.push(Warning::new(
+            "context.deferral_skipped",
+            source,
+            format!("loaded in full, not deferred: {why}"),
+        ));
+    }
+    applied.text
 }
 
 /// The generated `## Repository instructions` section: one absolute pointer,

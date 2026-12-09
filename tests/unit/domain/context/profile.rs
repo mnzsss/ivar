@@ -289,6 +289,7 @@ fn what_the_hall_does_not_have_is_reported_before_the_session_starts() {
     let world = World {
         skills: ["real".to_owned()].into(),
         sources: BTreeMap::from([("rules.md".to_owned(), SourceClass::Policy)]),
+        regions: BTreeMap::new(),
         servers: ["ivar".to_owned()].into(),
     };
     let problems = check_known(&resolved, &world);
@@ -342,5 +343,136 @@ fn the_hash_ignores_where_a_setting_came_from() {
     assert_ne!(
         from_hall.settings()[0].origin,
         narrowed.settings()[0].origin
+    );
+}
+
+fn deferral(source: &str) -> Deferral {
+    Deferral {
+        source: source.to_owned(),
+        version: "0123456789abcdef".to_owned(),
+        decided_by: "ana".to_owned(),
+        decided_at: "2026-12-09T10:00:00Z".to_owned(),
+        reason: "rarely needed".to_owned(),
+    }
+}
+
+fn deferring(items: Vec<Deferral>) -> ProfileDef {
+    ProfileDef {
+        on_demand: Some(items),
+        ..ProfileDef::default()
+    }
+}
+
+#[test]
+fn a_recorded_deferral_of_an_instruction_resolves_with_its_origin() {
+    let hall = layer(
+        &[(
+            "lean",
+            deferring(vec![deferral("instruction:HALL.md#L5-9")]),
+        )],
+        Some("lean"),
+    );
+    let resolved = resolve(&layers(hall, Layer::default()), None).unwrap();
+    assert_eq!(resolved.on_demand.len(), 1);
+    assert!(!resolved.is_unrestricted());
+    assert_eq!(resolved.on_demand[0].value.decided_by, "ana");
+    assert_eq!(resolved.on_demand[0].origin.to_string(), "hall:lean");
+    assert!(
+        resolved
+            .settings()
+            .iter()
+            .any(|s| s.key.starts_with("on_demand."))
+    );
+}
+
+#[test]
+fn deferring_policy_is_refused() {
+    for source in ["policy:HALL.md#L1-4", "policy:HALL.md", "class:policy"] {
+        let hall = layer(&[("lean", deferring(vec![deferral(source)]))], None);
+        let problems = resolve(&layers(hall, Layer::default()), Some("lean")).unwrap_err();
+        assert!(
+            codes(&problems).contains(&"profile.defers_policy"),
+            "{source}: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn only_instructions_can_be_deferred() {
+    let hall = layer(&[("lean", deferring(vec![deferral("skill:big")]))], None);
+    let problems = resolve(&layers(hall, Layer::default()), Some("lean")).unwrap_err();
+    assert!(codes(&problems).contains(&"profile.defers_non_instruction"));
+}
+
+#[test]
+fn a_decision_must_record_who_when_and_why() {
+    for blank in ["decided_by", "decided_at", "reason"] {
+        let mut d = deferral("instruction:HALL.md#L5-9");
+        match blank {
+            "decided_by" => d.decided_by.clear(),
+            "decided_at" => d.decided_at.clear(),
+            _ => d.reason = "  ".to_owned(),
+        }
+        let hall = layer(&[("lean", deferring(vec![d]))], None);
+        let problems = resolve(&layers(hall, Layer::default()), Some("lean")).unwrap_err();
+        assert!(
+            codes(&problems).contains(&"profile.deferral_unrecorded"),
+            "{blank}"
+        );
+    }
+}
+
+#[test]
+fn the_local_layer_adds_deferrals_and_never_removes_the_halls() {
+    let hall = layer(
+        &[(
+            "lean",
+            deferring(vec![deferral("instruction:HALL.md#L5-9")]),
+        )],
+        None,
+    );
+    let local = layer(
+        &[(
+            "lean",
+            deferring(vec![deferral("instruction:HALL.md#L12-20")]),
+        )],
+        None,
+    );
+    let resolved = resolve(&layers(hall, local), Some("lean")).unwrap();
+    let ids: Vec<_> = resolved
+        .on_demand
+        .iter()
+        .map(|t| t.value.source.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        ["instruction:HALL.md#L12-20", "instruction:HALL.md#L5-9"]
+    );
+}
+
+#[test]
+fn a_deferral_the_inventory_lacks_or_holds_as_policy_is_refused() {
+    let hall = layer(
+        &[(
+            "lean",
+            deferring(vec![deferral("instruction:HALL.md#L5-9")]),
+        )],
+        None,
+    );
+    let resolved = resolve(&layers(hall, Layer::default()), Some("lean")).unwrap();
+    let problems = check_known(&resolved, &World::default());
+    assert_eq!(codes(&problems), ["profile.unknown_source"]);
+    let mut world = World::default();
+    world.regions.insert(
+        "instruction:HALL.md#L5-9".to_owned(),
+        SourceClass::Instruction,
+    );
+    assert!(check_known(&resolved, &world).is_empty());
+    world
+        .regions
+        .insert("instruction:HALL.md#L5-9".to_owned(), SourceClass::Policy);
+    assert_eq!(
+        codes(&check_known(&resolved, &world)),
+        ["profile.defers_policy"]
     );
 }

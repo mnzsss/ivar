@@ -4,6 +4,7 @@
 //! the one place that says so, and [`policy`] holds the explicit
 //! `ivar:policy` block rules the guard and `ivar sync` enforce.
 
+pub mod deferral;
 pub mod diagnosis;
 pub mod gateway;
 pub mod inventory;
