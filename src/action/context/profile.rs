@@ -12,6 +12,7 @@ use crate::domain::context::SourceClass;
 use crate::domain::context::profile::{
     self, Layers, Problem, Resolved, SettingView, World, check_known,
 };
+use crate::domain::skill::SkillRoot;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
 use crate::store::layout::Layout;
 use crate::store::local_overlay;
@@ -39,7 +40,7 @@ pub struct ProfileReport {
 pub fn run(ctx: &Ctx, input: &ProfileInput) -> Outcome<ProfileReport> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
-    let resolved = resolve(&layout, &manifest, input.profile.as_deref())?;
+    let resolved = resolve(ctx, &layout, &manifest, input.profile.as_deref())?;
     Ok(Report::new(ProfileReport {
         schema: "ivar.context.profile/1",
         profile: resolved.name.clone(),
@@ -76,6 +77,7 @@ impl WriteHuman for ProfileReport {
 ///
 /// A blocked [`Failure`] naming every problem found.
 pub(crate) fn resolve(
+    ctx: &Ctx,
     layout: &Layout,
     manifest: &Manifest,
     explicit: Option<&str>,
@@ -88,7 +90,7 @@ pub(crate) fn resolve(
     if resolved.is_unrestricted() {
         return Ok(resolved);
     }
-    let problems = check_known(&resolved, &world(layout, manifest, &resolved)?);
+    let problems = check_known(&resolved, &world(ctx, layout, manifest, &resolved)?);
     if problems.is_empty() {
         Ok(resolved)
     } else {
@@ -98,7 +100,12 @@ pub(crate) fn resolve(
 
 /// What the hall has, as far as `resolved` asks about it. The inventory is only
 /// walked when the profile names sources.
-fn world(layout: &Layout, manifest: &Manifest, resolved: &Resolved) -> Result<World, Failure> {
+fn world(
+    ctx: &Ctx,
+    layout: &Layout,
+    manifest: &Manifest,
+    resolved: &Resolved,
+) -> Result<World, Failure> {
     let mut world = World {
         servers: manifest
             .mcp_servers()
@@ -108,15 +115,11 @@ fn world(layout: &Layout, manifest: &Manifest, resolved: &Resolved) -> Result<Wo
         ..World::default()
     };
     if resolved.skills.is_some() {
-        for dir in [layout.hall_skills(), layout.hall_skills_local()] {
-            let skills = crate::action::skill::enumerate::enumerate(
-                &dir,
-                if dir == layout.hall_skills() {
-                    crate::domain::skill::SkillRoot::Hall
-                } else {
-                    crate::domain::skill::SkillRoot::Local
-                },
-            )?;
+        for (dir, root) in [
+            (layout.hall_skills(), SkillRoot::Hall),
+            (layout.hall_skills_local(), SkillRoot::Local),
+        ] {
+            let skills = crate::action::skill::enumerate::enumerate(&dir, root)?;
             world
                 .skills
                 .extend(skills.into_iter().map(|s| s.id.as_str().to_owned()));
@@ -127,12 +130,11 @@ fn world(layout: &Layout, manifest: &Manifest, resolved: &Resolved) -> Result<Wo
             hall_only: true,
             ..InspectInput::default()
         };
-        let records = inventory(
-            &Ctx::new(layout.root().to_path_buf()),
-            layout,
-            &input,
-            DEFAULT_MODEL,
-        )?;
+        let records = inventory(ctx, layout, &input, DEFAULT_MODEL)?;
+        // A file holds policy whatever is denied unless every region of it is
+        // policy, so a file is protected only when all its records are. Among
+        // the rest the lowest class wins, so the answer never depends on the
+        // order of the records.
         let mut classes: BTreeMap<String, SourceClass> = BTreeMap::new();
         for record in records {
             let id = record
@@ -144,15 +146,23 @@ fn world(layout: &Layout, manifest: &Manifest, resolved: &Resolved) -> Result<Wo
                 .iter()
                 .copied()
                 .find(|c| c.as_str() == record.class)
-                .unwrap_or(SourceClass::External);
-            // A file with a policy region and other text keeps its policy
-            // whatever is denied, so only a file that is all policy counts.
+                .ok_or_else(|| {
+                    Failure::failed(
+                        "context.unknown_source_class",
+                        format!(
+                            "source `{}` has the unknown class `{}`",
+                            record.id, record.class
+                        ),
+                    )
+                })?;
             classes
                 .entry(id)
                 .and_modify(|seen| {
-                    if seen.is_protected() {
-                        *seen = class;
-                    }
+                    *seen = match (seen.is_protected(), class.is_protected()) {
+                        (true, _) => class,
+                        (false, true) => *seen,
+                        (false, false) => (*seen).min(class),
+                    };
                 })
                 .or_insert(class);
         }

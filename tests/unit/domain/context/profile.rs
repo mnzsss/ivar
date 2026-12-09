@@ -306,6 +306,20 @@ fn what_the_hall_does_not_have_is_reported_before_the_session_starts() {
 }
 
 #[test]
+fn an_allow_list_naming_a_policy_source_is_refused_too() {
+    let hall = layer(&[("dev", sources(allow(&["rules.md"])))], None);
+    let resolved = resolve(&layers(hall, Layer::default()), Some("dev")).unwrap();
+    let world = World {
+        sources: BTreeMap::from([("rules.md".to_owned(), SourceClass::Policy)]),
+        ..World::default()
+    };
+    assert_eq!(
+        codes(&check_known(&resolved, &world)),
+        ["profile.drops_policy"]
+    );
+}
+
+#[test]
 fn resolution_is_deterministic_whatever_the_order_of_a_list() {
     let make = |names: &[&str]| {
         let hall = layer(&[("dev", skills(allow(names)))], None);

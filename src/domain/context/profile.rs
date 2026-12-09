@@ -12,8 +12,8 @@
 //!   narrow it for the same reason.
 //! - `extends` goes one level deep.
 //! - `policy` is never dropped: [`Resolved::admits_source`] answers yes for a
-//!   protected class whatever the lists say, and a list that names the class
-//!   is refused.
+//!   protected class whatever the lists say, and a list that names the class,
+//!   or the id of a source that is all policy, is refused.
 //! - The implicit `all` profile restricts nothing and is the default.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,7 +38,8 @@ const MAX_NAME: usize = 32;
 /// The prefix that makes a `sources` entry name a whole class.
 const CLASS_PREFIX: &str = "class:";
 
-/// A list of names to keep or to remove. Exactly one side is ever written.
+/// A list of names to keep or to remove. Exactly one side is ever written: a
+/// definition with both `allow` and `deny` does not parse.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Selection {
@@ -482,7 +483,9 @@ pub fn resolve(layers: &Layers, explicit: Option<&str>) -> Result<Resolved, Vec<
                 problems.push(Problem::new(
                     "profile.reserved",
                     name,
-                    format!("`{IMPLICIT}` is the implicit profile and cannot be defined in the {label} layer"),
+                    format!(
+                        "`{IMPLICIT}` is the implicit profile and cannot be defined in the {label} layer"
+                    ),
                 ));
             } else if !valid_name(name) {
                 problems.push(invalid_name(name));
@@ -715,7 +718,6 @@ pub fn check_known(profile: &Resolved, world: &World) -> Vec<Problem> {
                 ));
             } else if let Some(class) = world.sources.get(entry)
                 && class.is_protected()
-                && matches!(sources.value, Selection::Deny(_))
             {
                 problems.push(Problem::new(
                     "profile.drops_policy",

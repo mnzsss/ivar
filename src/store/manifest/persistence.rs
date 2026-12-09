@@ -133,6 +133,12 @@ fn v6_only_content(root: &serde_json::Value) -> Vec<String> {
     found
 }
 
+/// The rollbacks this build knows: from a version, the version before it and
+/// what the file may not use for that step. A migration that ships without a
+/// row here is not reversible, and [`Manifest::rollback`] refuses it.
+type LostFn = fn(&serde_json::Value) -> Vec<String>;
+const ROLLBACKS: [(u32, u32, LostFn); 1] = [(6, 5, v6_only_content)];
+
 /// What migrating `ivar.json` would do. Produced by [`Manifest::plan`], which
 /// never touches the file.
 ///
@@ -302,7 +308,7 @@ impl Manifest {
             return Ok(None);
         };
         let path = layout.manifest();
-        let previous = CURRENT_VERSION - 1;
+        let previous = Self::rollback_target(CURRENT_VERSION);
         if let Some(root) = raw.as_object_mut() {
             root.insert("version".to_owned(), serde_json::json!(previous));
             root.insert(
@@ -312,6 +318,13 @@ impl Manifest {
         }
         crate::infra::json::write_canonical(&path, &raw).map_err(versioned::Error::from)?;
         Ok(Some(previous))
+    }
+
+    fn rollback_target(from: u32) -> u32 {
+        ROLLBACKS
+            .iter()
+            .find(|(f, ..)| *f == from)
+            .map_or(from, |(_, to, _)| *to)
     }
 
     /// Refuse a rollback that cannot happen, without writing anything.
@@ -331,10 +344,13 @@ impl Manifest {
             return Ok(None);
         };
         let found = versioned::detect_version(&raw);
+        let Some((_, _, only_in_found)) = ROLLBACKS.iter().find(|(from, ..)| *from == found) else {
+            return Err(Error::RollbackNotApplicable { path, found });
+        };
         if found != CURRENT_VERSION {
             return Err(Error::RollbackNotApplicable { path, found });
         }
-        let lost = v6_only_content(&raw);
+        let lost = only_in_found(&raw);
         if !lost.is_empty() {
             return Err(Error::RollbackWouldLose { path, lost });
         }

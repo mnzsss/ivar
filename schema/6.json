@@ -339,7 +339,7 @@
       "type": "object"
     },
     "Selection": {
-      "description": "A list of names to keep or to remove. Exactly one side is ever written.",
+      "description": "A list of names to keep or to remove. Exactly one side is ever written: a\ndefinition with both `allow` and `deny` does not parse.",
       "oneOf": [
         {
           "additionalProperties": false,

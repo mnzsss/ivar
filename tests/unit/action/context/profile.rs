@@ -57,7 +57,7 @@ fn resolve_in(root: &Utf8PathBuf, explicit: Option<&str>) -> Result<Resolved, Fa
     let manifest = crate::store::manifest::Manifest::read(&layout)
         .unwrap()
         .unwrap();
-    resolve(&layout, &manifest, explicit)
+    resolve(&Ctx::new(root.clone()), &layout, &manifest, explicit)
 }
 
 fn start_detached(ctx: &Ctx, profile: Option<&str>) -> Result<String, Failure> {

@@ -14,6 +14,7 @@ use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use crate::action::feature::promote::{self, PromoteInput};
+use crate::domain::context::profile::Resolved;
 use crate::domain::feature::{Feature, GateState};
 use crate::domain::name::{FeatureName, RepoName};
 use crate::domain::provider::Provider;
@@ -95,6 +96,7 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
     // name leaves the session as it was.
     let switch = match input.profile.as_deref() {
         Some(name) => Some(crate::action::context::profile::resolve(
+            ctx,
             &layout,
             &manifest,
             Some(name),
@@ -113,6 +115,12 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
             Vec::new(),
         ),
     };
+
+    // Recording a profile needs the session's record; refuse before the view
+    // is touched rather than after.
+    if switch.is_some() && session.state.is_none() {
+        return Err(no_record(&session));
+    }
 
     // The feature to materialise against, if the session is feature-bound.
     // A feature session whose feature record is gone cannot be re-materialised
@@ -213,35 +221,44 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
 
 /// Record `profile` as the session's own and take a new snapshot under its
 /// hash, so the session's history says which configuration each inventory
-/// used. A session with no record (it predates them) cannot hold a profile.
+/// used. Nothing is written when the session already holds that profile, which
+/// is the case for a session `--create` just started under it.
 fn switch_profile(
     session: &SessionRef,
     provider: Provider,
-    profile: &crate::domain::context::profile::Resolved,
+    profile: &Resolved,
 ) -> Result<Option<Warning>, Failure> {
     let Some(mut state) = session.state.clone() else {
-        return Err(Failure::blocked(
-            "context.session_has_no_record",
-            format!(
-                "session `{}` has no state.json to record a profile in",
-                session.id
-            ),
-        )
-        .expected("a session started by this ivar")
-        .actual("a view dir without a readable record")
-        .fix(FixAction::safe(
-            "context.start_again",
-            "Start a new session with `ivar session start --profile <name>`.",
-        )));
+        return Err(no_record(session));
     };
-    state.profile =
-        (profile.name != crate::domain::context::profile::IMPLICIT).then(|| profile.name.clone());
+    let recorded = profile.recorded_name();
+    if state.profile == recorded {
+        return Ok(None);
+    }
+    state.profile = recorded;
     state.write(&session.view_dir)?;
     Ok(crate::action::context::snapshot::on_session_start(
         &session.view_dir,
         session.id.as_str(),
         provider,
         &profile.hash,
+    ))
+}
+
+/// A session with no record (it predates them) cannot hold a profile.
+fn no_record(session: &SessionRef) -> Failure {
+    Failure::blocked(
+        "context.session_has_no_record",
+        format!(
+            "session `{}` has no state.json to record a profile in",
+            session.id
+        ),
+    )
+    .expected("a session started by this ivar")
+    .actual("a view dir without a readable record")
+    .fix(FixAction::safe(
+        "context.start_again",
+        "Start a new session with `ivar session start --profile <name>`.",
     ))
 }
 
@@ -292,7 +309,7 @@ fn attach_or_create(
             detached: true,
             relay: false,
             prompt: None,
-            profile: None,
+            profile: input.profile.clone(),
         },
     )?;
     let warnings = started.warnings;

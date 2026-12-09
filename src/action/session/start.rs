@@ -195,6 +195,10 @@ fn detached_command(
 /// requested or forced by a missing tty) skips the spawn entirely — the
 /// View Dir persists, discoverable by `session connect`, until an explicit
 /// stop.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one linear sequence of checks, then the launch"
+)]
 pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
@@ -215,8 +219,12 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     }
 
     // Resolved and checked against the hall before anything is created.
-    let profile =
-        crate::action::context::profile::resolve(&layout, &manifest, input.profile.as_deref())?;
+    let profile = crate::action::context::profile::resolve(
+        ctx,
+        &layout,
+        &manifest,
+        input.profile.as_deref(),
+    )?;
 
     let provider = resolve_provider(&manifest, input.provider.as_deref())?;
     if input.resume {

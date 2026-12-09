@@ -667,3 +667,19 @@ fn migration_plan_reports_available_from_v3_to_v5() {
     let plan = Manifest::plan(&layout).unwrap().unwrap();
     assert_eq!(plan, MigrationPlan::Available { from: 3, to: 6 });
 }
+
+#[test]
+fn a_selection_with_both_allow_and_deny_is_refused_in_the_manifest() {
+    let (_dir, root) = utf8_temp_dir();
+    let layout = Layout::at(root);
+    let mut hall = v5_hall();
+    hall["version"] = serde_json::json!(6);
+    hall["context"]["profiles"] =
+        serde_json::json!({ "lean": { "skills": { "allow": ["a"], "deny": ["b"] } } });
+    fs::write_text(
+        &layout.manifest(),
+        &json::to_canonical_string(&hall).unwrap(),
+    )
+    .unwrap();
+    assert!(Manifest::read(&layout).is_err());
+}
