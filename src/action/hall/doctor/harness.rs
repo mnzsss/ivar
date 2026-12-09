@@ -352,7 +352,40 @@ pub(super) fn diagnose_codex_trust(manifest: &Manifest, layout: &Layout) -> Vec<
     let Some(home) = providers::codex_config_home() else {
         return vec![codex_trust_warning("Codex home is unknown")];
     };
-    codex_trust_at(layout.root(), &home.join("config.toml"))
+    codex_home_findings(layout.root(), &home.join("config.toml"))
+}
+
+/// The project trust of one Codex home, then, once the hall is trusted there,
+/// the guard hook's.
+fn codex_home_findings(root: &Utf8Path, config: &Utf8Path) -> Vec<Finding> {
+    let findings = codex_trust_at(root, config);
+    if findings.is_empty() {
+        codex_guard_at(root, config)
+    } else {
+        findings
+    }
+}
+
+/// A warning when a Codex reading `config` would run without ivar's guard
+/// hook. ivar's own launches check this anyway; a Codex started elsewhere (a
+/// T3 Code child) does not, and Codex skips an untrusted hook without a word.
+fn codex_guard_at(root: &Utf8Path, config: &Utf8Path) -> Vec<Finding> {
+    let Err(failure) = providers::codex_guard_trust_at(root, config) else {
+        return Vec::new();
+    };
+    let fix = failure.fix_actions.first().map_or_else(
+        || format!("Open Codex with `CODEX_HOME` set to the folder of `{config}` and trust the hall's hooks."),
+        |action| action.what.clone(),
+    );
+    vec![Finding::new(
+        "codex.guard_untrusted",
+        config.to_string(),
+        format!(
+            "a Codex started outside ivar with this config (a T3 Code child) runs without ivar's guard: {}",
+            failure.what
+        ),
+        fix,
+    )]
 }
 
 fn codex_trust_warning(reason: &str) -> Finding {

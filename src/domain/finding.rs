@@ -260,6 +260,9 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("context.gateway_missing", Severity::Info),
     // Kept from before the table: Codex trust that could not be checked.
     ("codex.trust_unverified", Severity::Warning),
+    // A Codex home whose guard hook is untrusted: ivar's launches refuse it
+    // anyway, so it only bites Codex started elsewhere.
+    ("codex.guard_untrusted", Severity::Warning),
     // Context findings: advisory, except what is broken or truncated.
     ("context.duplicate", Severity::Warning),
     ("context.scope_overlap", Severity::Info),

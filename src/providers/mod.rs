@@ -23,6 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use capture::capture_artifacts;
 pub use codex::trust::codex_home as codex_config_home;
+pub use codex::trust::guard_trust_at as codex_guard_trust_at;
 pub use home::{user_home, user_home_from};
 
 /// A managed standalone file artifact owned by a provider.

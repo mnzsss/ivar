@@ -94,6 +94,27 @@ pub fn preflight(hall_root: &Utf8Path, cwd: &Utf8Path) -> Result<(), Failure> {
     })
 }
 
+/// Whether a Codex reading `config_path` runs the hall's guard hook: the hall
+/// a trusted project and the guard hook trusted as it is now, with no bypass.
+/// [`preflight`] covers the launches ivar makes; this covers a Codex home ivar
+/// never launches, such as the home a T3 Code child runs under.
+///
+/// # Errors
+///
+/// Returns [`Failure`] when either trust is missing or a file cannot be read.
+pub fn guard_trust_at(hall_root: &Utf8Path, config_path: &Utf8Path) -> Result<(), Failure> {
+    let config = read(config_path)?;
+    let hooks = read(&hall_root.join(crate::domain::provider::Provider::CODEX_HOOKS))?;
+    let roots = hall_roots(hall_root);
+    check(&Inputs {
+        roots: &roots,
+        config_path,
+        config: config.as_deref(),
+        hooks: hooks.as_deref(),
+        bypass: false,
+    })
+}
+
 /// Refuse unless Codex trusts the hall at `hall_root` as a project, which is
 /// what makes it load the hall's `.codex/config.toml` (MCP servers included).
 /// Reads `$CODEX_HOME/config.toml` as [`preflight`] does, and asks nothing of

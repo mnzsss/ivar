@@ -23,6 +23,7 @@ const TABLE: &[(&str, Severity)] = &[
     ("codex.hall_untrusted", Severity::Error),
     ("context.gateway_missing", Severity::Info),
     ("codex.trust_unverified", Severity::Warning),
+    ("codex.guard_untrusted", Severity::Warning),
     ("execute.run_orphaned", Severity::Error),
     ("feature.branch_shared", Severity::Error),
     ("feature.promotion_failed", Severity::Error),
