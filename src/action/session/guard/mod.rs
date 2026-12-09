@@ -25,6 +25,7 @@ struct Evaluation {
     cwd: Option<Utf8PathBuf>,
     session_env: Option<crate::action::session::env::SessionEnv>,
     decision: GuardDecision,
+    denied_by: Option<&'static str>,
 }
 
 /// Run the guard: parse stdin JSON, resolve the session, decide, attach the
@@ -44,7 +45,20 @@ pub fn guard(
     stdin_json: &str,
     slice: Option<usize>,
 ) -> Result<GuardOutcome, Failure> {
-    let ambient = std::env::var("IVAR_SESSION_ID").ok();
+    guard_with_session(
+        provider,
+        stdin_json,
+        slice,
+        std::env::var("IVAR_SESSION_ID").ok(),
+    )
+}
+
+fn guard_with_session(
+    provider: Provider,
+    stdin_json: &str,
+    slice: Option<usize>,
+    ambient: Option<String>,
+) -> Result<GuardOutcome, Failure> {
     if let Some(index) = slice {
         let context = evaluate(provider, stdin_json, ambient.as_deref())
             .ok()
@@ -61,6 +75,25 @@ pub fn guard(
         && let Some(cwd) = evaluation.cwd.as_deref()
     {
         record_graph_call_at(cwd, evaluation.session_env.as_ref(), ambient.clone());
+    }
+    if let GuardDecision::Deny { reason } = &evaluation.decision
+        && let Some(check) = evaluation.denied_by
+        && let Some(cwd) = evaluation.cwd.as_deref()
+        && let Some((layout, session_id)) =
+            session_layout(cwd, evaluation.session_env.as_ref(), ambient.clone())
+    {
+        use crate::action::memory::events::{MemoryEventScope, record_guard_denial};
+
+        let scope = MemoryEventScope {
+            session_id,
+            feature: evaluation
+                .session_env
+                .as_ref()
+                .and_then(|env| env.feature.as_ref())
+                .map_or_else(String::new, ToString::to_string),
+            ..MemoryEventScope::default()
+        };
+        record_guard_denial(&layout, &scope, &evaluation.request, reason, check);
     }
     let mut memory_hint = false;
     if let Some(cwd) = evaluation.cwd.as_deref()
@@ -190,21 +223,23 @@ fn evaluate(
     } else {
         decide(&resolution, &tool_request, &targets)
     };
-    if matches!(decision, GuardDecision::Allow)
-        && let Some(reason) = policy::check(&tool_request, cwd.as_deref(), &targets)
-    {
+    let denied_by = if matches!(decision, GuardDecision::Deny { .. }) {
+        Some("path")
+    } else if let Some(reason) = policy::check(&tool_request, cwd.as_deref(), &targets) {
         decision = GuardDecision::Deny { reason };
-    }
-    if matches!(decision, GuardDecision::Allow)
-        && let Some(reason) = shell::check(&tool_request, cwd.as_deref())
-    {
+        Some("policy")
+    } else if let Some(reason) = shell::check(&tool_request, cwd.as_deref()) {
         decision = GuardDecision::Deny { reason };
-    }
+        Some("shell")
+    } else {
+        None
+    };
     Ok(Evaluation {
         request: tool_request,
         cwd,
         session_env,
         decision,
+        denied_by,
     })
 }
 

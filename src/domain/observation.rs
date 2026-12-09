@@ -32,10 +32,11 @@ pub enum SourceEvent {
     MessageSent,
     MessagePopped,
     AgentTaskConcluded,
+    GuardDenied,
 }
 
 impl SourceEvent {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::SessionStarted,
         Self::SessionPrompted,
         Self::SessionTool,
@@ -62,6 +63,7 @@ impl SourceEvent {
         Self::MessageSent,
         Self::MessagePopped,
         Self::AgentTaskConcluded,
+        Self::GuardDenied,
     ];
 
     #[must_use]
@@ -93,6 +95,7 @@ impl SourceEvent {
             Self::MessageSent => "message.sent",
             Self::MessagePopped => "message.popped",
             Self::AgentTaskConcluded => "agent_task.concluded",
+            Self::GuardDenied => "guard.denied",
         }
     }
 
@@ -169,6 +172,11 @@ impl Importance {
             ToolEffect::Writes => Self(4),
             ToolEffect::Reads => Self(2),
         }
+    }
+
+    #[must_use]
+    pub const fn guard_denied() -> Self {
+        Self(6)
     }
 
     #[must_use]

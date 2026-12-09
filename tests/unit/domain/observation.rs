@@ -100,7 +100,7 @@ fn all_lists_every_event_once() {
         .map(|event| event.as_str())
         .collect();
     assert_eq!(names.len(), SourceEvent::ALL.len());
-    assert_eq!(SourceEvent::ALL.len(), 26);
+    assert_eq!(SourceEvent::ALL.len(), 27);
     assert!(names.contains("delivery.plan_skipped"));
     assert!(names.contains("memory.review_skipped"));
     assert!(names.contains("message.popped"));

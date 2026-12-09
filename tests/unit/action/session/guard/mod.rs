@@ -23,6 +23,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 mod adapter;
 mod decide;
+mod denial_observation;
 mod instructions;
 mod memory_usage;
 mod policy;
