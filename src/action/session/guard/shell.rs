@@ -8,6 +8,9 @@
 //! on a read-only allowlist. Like the rest of the guard it fails open: a hall or
 //! manifest it cannot read allows.
 
+use std::borrow::Cow;
+
+use brush_parser::{Token, TokenizerOptions, uncached_tokenize_str};
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::set::canonicalize_lenient;
@@ -65,15 +68,29 @@ pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String>
     for redirect in HARMLESS_REDIRECTS {
         command = command.replace(redirect, " ");
     }
+    let tokens = uncached_tokenize_str(&command, &TokenizerOptions::default()).ok()?;
     let mut dir = cwd.to_owned();
-    for segment in segments(&command) {
-        let words = words(segment);
+    for (segment, tokens) in segments(&command, &tokens) {
+        let words: Vec<_> = tokens.iter().map(word).collect();
+        let words: Vec<_> = words.iter().map(Cow::as_ref).collect();
         if words.first() == Some(&"cd")
             && let Some(target) = words.get(1)
         {
             dir = dir.join(target);
         }
-        let Some(repo) = touched_checkout(&words, &dir, &checkouts) else {
+        let repo = touched_checkout(&words, &dir, &checkouts).or_else(|| {
+            // Substitutions are lexical words. Keep checking their raw text
+            // for checkout paths without attempting to expand them.
+            if !contains_substitution(segment) {
+                return None;
+            }
+            let raw_words: Vec<_> = segment
+                .split_whitespace()
+                .map(|word| word.trim_matches(['\'', '"']))
+                .collect();
+            touched_checkout(&raw_words, &dir, &checkouts)
+        });
+        let Some(repo) = repo else {
             continue;
         };
         if !segment_is_read_only(segment, &words) {
@@ -87,21 +104,40 @@ pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String>
     None
 }
 
-/// The command split into simple commands.
-// ponytail: plain separator split, no real shell parser; a quoted path with
-// spaces or a lone `&` slips through. Bring in a shell lexer if that bites.
-fn segments(command: &str) -> impl Iterator<Item = &str> {
-    command
-        .split(['\n', ';', '|', '&'])
-        .filter(|segment| !segment.trim().is_empty())
+/// Pair each simple command's source text with its tokens.
+fn segments<'a>(
+    command: &'a str,
+    tokens: &'a [Token],
+) -> impl Iterator<Item = (&'a str, &'a [Token])> {
+    // The lexer reports character offsets. String slicing needs byte offsets.
+    let offsets: Vec<_> = command
+        .char_indices()
+        .map(|(offset, _)| offset)
+        .chain(std::iter::once(command.len()))
+        .collect();
+    tokens
+        .split(|token| {
+            matches!(token, Token::Operator(op, _) if matches!(
+                op.as_str(), "|" | "||" | "|&" | "&&" | "&" | ";" | ";;" | ";&" | ";;&" | "\n"
+            ))
+        })
+        .filter_map(move |tokens| {
+            let start = *offsets.get(tokens.first()?.location().start.index)?;
+            let end = *offsets.get(tokens.last()?.location().end.index)?;
+            Some((command.get(start..end)?, tokens))
+        })
 }
 
-fn words(segment: &str) -> Vec<&str> {
-    segment
-        .split_whitespace()
-        .map(|w| w.trim_matches(|c| c == '\'' || c == '"'))
-        .filter(|w| !w.is_empty())
-        .collect()
+fn word(token: &Token) -> Cow<'_, str> {
+    let raw = token.to_str();
+    if let Token::Word(..) = token
+        && let Some(words) = shlex::split(raw)
+        && let Ok([literal]) = <[String; 1]>::try_from(words)
+    {
+        return literal.into();
+    }
+    // Keep shell constructs that shlex cannot express as one literal word.
+    raw.into()
 }
 
 /// The repo whose default checkout this simple command reaches, run from `dir`.
@@ -130,10 +166,11 @@ fn touched_checkout(
 /// Whether this simple command, with harmless redirects already removed, only
 /// reads: no command substitution, no `>` and an allowlisted program.
 fn segment_is_read_only(segment: &str, words: &[&str]) -> bool {
-    !segment.contains("$(")
-        && !segment.contains('`')
-        && !segment.contains('>')
-        && segment_reads(words)
+    !contains_substitution(segment) && !segment.contains('>') && segment_reads(words)
+}
+
+fn contains_substitution(segment: &str) -> bool {
+    segment.contains("$(") || segment.contains('`')
 }
 
 fn segment_reads(words: &[&str]) -> bool {
