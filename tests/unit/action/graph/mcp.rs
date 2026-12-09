@@ -338,6 +338,8 @@ fn explore_content(db: &GraphDb, root: &std::path::Path, cwd: &camino::Utf8Path)
 mod client;
 #[path = "mcp/root/compat.rs"]
 mod compat;
+#[path = "mcp/root/contract.rs"]
+mod contract;
 #[path = "mcp/root/fanout.rs"]
 mod fanout;
 #[path = "mcp/root/memory_tools.rs"]

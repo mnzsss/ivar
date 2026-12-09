@@ -20,6 +20,8 @@ use crate::action::graph::freshness::ensure_session_freshness_watched;
 use crate::action::graph::provenance::index_notice;
 use crate::action::graph::session::{SessionView, resolve_session_key, resolve_session_view};
 use crate::action::mcp::context_inspect;
+use crate::action::mcp::groups::ToolGroup;
+use crate::action::mcp::output;
 use crate::domain::graph::{UsageEvent, UsageSource, truncate_for_storage};
 use crate::store::graph::db::GraphDb;
 use crate::store::layout::Layout;
@@ -50,7 +52,12 @@ it fell short, instead of silently falling back to grep.
 
 Structured compact and JSON exploration responses are byte-bounded. When a \
 response reports partial output, follow its next graph_explore arguments to \
-inspect omitted evidence; partial does not mean that other callers do not exist.";
+inspect omitted evidence; partial does not mean that other callers do not exist.
+
+Every read-only tool bounds its answer. An answer over max_bytes (default 24000) is cut and \
+followed by a block naming the cursor: repeat the same call with that cursor for the next \
+part. fields keeps only the named keys of a JSON answer; errors and evidence always stay. \
+_meta[\"ivar/output\"] gives the measured bytes, truncated and next_cursor of every answer.";
 /// Runs the MCP server loop advertising every graph tool.
 pub fn run_mcp_server<R, W, F>(
     db: &GraphDb,
@@ -89,14 +96,25 @@ where
     W: Write,
     F: FnMut(Option<&str>) -> Result<Value, String>,
 {
-    serve(db, hall_root, tools, reader, writer, refresh_index, None)
+    serve(
+        db,
+        hall_root,
+        Surface {
+            tools,
+            groups: None,
+        },
+        reader,
+        writer,
+        refresh_index,
+        None,
+    )
 }
 
 /// Runs the MCP server loop with an active file watcher on `watch`.
 pub fn run_mcp_server_watched<R, W, F>(
     db: &GraphDb,
     hall_root: Option<&Path>,
-    tools: ToolSurface,
+    surface: Surface<'_>,
     reader: R,
     writer: W,
     refresh_index: F,
@@ -110,7 +128,7 @@ where
     serve(
         db,
         hall_root,
-        tools,
+        surface,
         reader,
         writer,
         refresh_index,
@@ -121,7 +139,7 @@ where
 fn serve<R, W, F>(
     db: &GraphDb,
     hall_root: Option<&Path>,
-    tools: ToolSurface,
+    surface: Surface<'_>,
     reader: R,
     mut writer: W,
     mut refresh_index: F,
@@ -147,7 +165,7 @@ where
             if let Some(resp) = handle_json_rpc(
                 db,
                 hall_root,
-                tools,
+                surface,
                 &req,
                 &mut refresh_index,
                 watch.as_deref_mut(),
@@ -181,7 +199,7 @@ where
 pub fn handle_json_rpc<F>(
     db: &GraphDb,
     hall_root: Option<&Path>,
-    tools: ToolSurface,
+    surface: Surface<'_>,
     req: &Value,
     refresh_index: &mut F,
     watch: Option<&mut crate::action::graph::watch::Watch>,
@@ -194,9 +212,11 @@ where
         .unwrap_or_default();
     handle_json_rpc_as(
         db,
-        hall_root,
-        &cwd,
-        tools,
+        Workdir {
+            hall_root,
+            cwd: &cwd,
+        },
+        surface,
         req,
         refresh_index,
         watch,
@@ -217,15 +237,38 @@ fn handle_json_rpc_at<F>(
 where
     F: FnMut(Option<&str>) -> Result<Value, String>,
 {
-    handle_json_rpc_as(db, hall_root, cwd, tools, req, refresh_index, watch, None)
+    handle_json_rpc_as(
+        db,
+        Workdir { hall_root, cwd },
+        Surface {
+            tools,
+            groups: None,
+        },
+        req,
+        refresh_index,
+        watch,
+        None,
+    )
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Where a call runs: the hall its memory tools use and the directory it was made from.
+#[derive(Clone, Copy)]
+struct Workdir<'a> {
+    hall_root: Option<&'a Path>,
+    cwd: &'a camino::Utf8Path,
+}
+
+/// The tool a `tools/call` request names.
+struct Call<'a> {
+    id: Option<&'a Value>,
+    name: &'a str,
+    args: &'a Value,
+}
+
 fn handle_json_rpc_as<F>(
     db: &GraphDb,
-    hall_root: Option<&Path>,
-    cwd: &camino::Utf8Path,
-    tools: ToolSurface,
+    workdir: Workdir<'_>,
+    surface: Surface<'_>,
     req: &Value,
     refresh_index: &mut F,
     watch: Option<&mut crate::action::graph::watch::Watch>,
@@ -271,68 +314,47 @@ where
             "jsonrpc": "2.0",
             "id": id,
             "result": {
-                "tools": list_tools(tools)
+                "tools": list_tools_in(surface.tools, surface.groups)
             }
         })),
 
         "tools/call" => {
             let params = req.get("params");
-            let tool_name = params.and_then(|p| p.get("name")).and_then(Value::as_str);
+            let Some(name) = params.and_then(|p| p.get("name")).and_then(Value::as_str) else {
+                return Some(missing_tool_name(id.as_ref()));
+            };
             let tool_args = params
                 .and_then(|p| p.get("arguments"))
                 .cloned()
                 .unwrap_or(json!({}));
-
-            let Some(name) = tool_name else {
-                return Some(missing_tool_name(id.as_ref()));
-            };
-
-            if name == context_inspect::NAME {
-                return Some(context_tool_response(
+            if let Some(group) = ToolGroup::of(name)
+                && surface
+                    .groups
+                    .is_some_and(|enabled| !enabled.contains(&group))
+            {
+                return Some(tool_error(
                     id.as_ref(),
-                    hall_root,
-                    cwd,
-                    &tool_args,
+                    &format!(
+                        "`{name}` is in the `{group}` tool group, which this server does not serve"
+                    ),
                 ));
             }
-
-            if crate::action::memory::mcp::is_memory_tool(name) {
-                return Some(memory_tool_response(
-                    id.as_ref(),
-                    hall_root,
-                    cwd,
+            let response = tool_call_response(
+                db,
+                workdir,
+                &Call {
+                    id: id.as_ref(),
                     name,
-                    &tool_args,
-                    client,
-                ));
-            }
-
-            let started = std::time::Instant::now();
-            let query = dispatch::explore_query(&tool_args).map(|q| truncate_for_storage(&q));
-            let (session, notice, outcome) =
-                call_tool_in_session(db, hall_root, cwd, name, &tool_args, refresh_index, watch);
-            let _ = db.record_usage(&UsageEvent {
-                command: usage_command(name),
-                source: UsageSource::Mcp,
-                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                result_count: outcome.as_ref().ok().and_then(|(_, count)| *count),
-                error: outcome.is_err(),
-                session,
-                query,
-            });
-            match outcome {
-                Ok((text_content, _)) => {
-                    // The notice is its own block: JSON and compact answers stay parseable.
-                    let mut content = vec![json!({"type": "text", "text": text_content})];
-                    content.extend(notice.map(|text| json!({"type": "text", "text": text})));
-                    Some(json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": { "content": content }
-                    }))
-                }
-                Err(err_msg) => Some(tool_error(id.as_ref(), &err_msg)),
-            }
+                    args: &tool_args,
+                },
+                refresh_index,
+                watch,
+                client,
+            );
+            Some(
+                output::apply(name, &tool_args, is_read_only(name), response)
+                    .unwrap_or_else(|message| tool_error(id.as_ref(), &message)),
+            )
         }
 
         _ => Some(json!({
@@ -343,6 +365,79 @@ where
                 "message": format!("Method not found: {method}")
             }
         })),
+    }
+}
+
+/// Whether `name` is a tool that only reads, so a cursor may repeat its call.
+fn is_read_only(name: &str) -> bool {
+    static READ_ONLY: std::sync::OnceLock<std::collections::HashSet<String>> =
+        std::sync::OnceLock::new();
+    READ_ONLY
+        .get_or_init(|| {
+            list_tools(ToolSurface::All)
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|tool| {
+                    tool.get("annotations")
+                        .and_then(|annotations| annotations.get("readOnlyHint"))
+                        == Some(&Value::Bool(true))
+                })
+                .filter_map(|tool| tool.get("name").and_then(Value::as_str).map(str::to_owned))
+                .collect()
+        })
+        .contains(name)
+}
+
+fn tool_call_response<F>(
+    db: &GraphDb,
+    Workdir { hall_root, cwd }: Workdir<'_>,
+    call: &Call<'_>,
+    refresh_index: &mut F,
+    watch: Option<&mut crate::action::graph::watch::Watch>,
+    client: Option<&McpClient>,
+) -> Value
+where
+    F: FnMut(Option<&str>) -> Result<Value, String>,
+{
+    let Call {
+        id,
+        name,
+        args: tool_args,
+    } = *call;
+    if name == context_inspect::NAME {
+        return context_tool_response(id, hall_root, cwd, tool_args);
+    }
+
+    if crate::action::memory::mcp::is_memory_tool(name) {
+        return memory_tool_response(id, hall_root, cwd, name, tool_args, client);
+    }
+
+    let started = std::time::Instant::now();
+    let query = dispatch::explore_query(tool_args).map(|q| truncate_for_storage(&q));
+    let (session, notice, outcome) =
+        call_tool_in_session(db, hall_root, cwd, name, tool_args, refresh_index, watch);
+    let _ = db.record_usage(&UsageEvent {
+        command: usage_command(name),
+        source: UsageSource::Mcp,
+        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        result_count: outcome.as_ref().ok().and_then(|(_, count)| *count),
+        error: outcome.is_err(),
+        session,
+        query,
+    });
+    match outcome {
+        Ok((text_content, _)) => {
+            // The notice is its own block: JSON and compact answers stay parseable.
+            let mut content = vec![json!({"type": "text", "text": text_content})];
+            content.extend(notice.map(|text| json!({"type": "text", "text": text})));
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": { "content": content }
+            })
+        }
+        Err(err_msg) => tool_error(id, &err_msg),
     }
 }
 
