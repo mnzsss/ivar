@@ -76,6 +76,27 @@ fn shell_writes_outside_the_default_checkout_are_left_alone() {
 }
 
 #[test]
+fn read_only_filters_in_a_pipeline_are_allowed() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let main = root.join(".ivar/repos/api/main");
+    let command = "rg -o 'fn [a-z_]+' src | sort | uniq -c | cut -c1-40 | tr a-z A-Z | nl";
+    assert!(!denied(&decision_for(command, &main)), "{command}");
+}
+
+#[test]
+fn only_the_parts_that_reach_the_default_checkout_must_be_read_only() {
+    let (_guard, root) = hall_with_promoted_feature();
+    for command in [
+        "ln -sfn /opt/ivar/bin/ivar /tmp/ivar && git -C .ivar/repos/api/main status --short",
+        "git -C .ivar/repos/api/main log -1; touch docs/smoke.md",
+    ] {
+        assert!(!denied(&decision_for(command, &root)), "{command}");
+    }
+    let mixed = "touch docs/smoke.md && rm .ivar/repos/api/main/README.md";
+    assert!(denied(&decision_for(mixed, &root)), "{mixed}");
+}
+
+#[test]
 fn a_hidden_or_unknown_command_in_the_default_checkout_is_denied() {
     let (_guard, root) = hall_with_promoted_feature();
     let main = root.join(".ivar/repos/api/main");

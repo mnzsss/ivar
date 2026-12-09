@@ -3,9 +3,9 @@
 //! The path decision sees only file-edit tool calls. A subagent started at the
 //! hall root (a T3 Code child, a provider with no kernel sandbox) can still
 //! change `.ivar/repos/<repo>/<default>` through the shell. This check denies
-//! a shell command that reaches a default checkout, through its cwd, a `cd` or
-//! `git -C` directory or a path argument, unless every command in it is on a
-//! read-only allowlist. Like the rest of the guard it fails open: a hall or
+//! a shell command when one of its simple commands reaches a default checkout,
+//! through its cwd, a `cd` or `git -C` directory or a path argument, and is not
+//! on a read-only allowlist. Like the rest of the guard it fails open: a hall or
 //! manifest it cannot read allows.
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -16,9 +16,10 @@ use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
 /// Commands that only read, whatever their arguments.
-const READ_ONLY: [&str; 18] = [
+const READ_ONLY: [&str; 29] = [
     "cd", "pwd", "ls", "cat", "head", "tail", "wc", "rg", "grep", "echo", "printf", "true", "test",
-    "stat", "file", "tree", "which", "ivar",
+    "stat", "file", "tree", "which", "ivar", "sort", "uniq", "cut", "tr", "jq", "nl", "column",
+    "basename", "dirname", "realpath", "readlink",
 ];
 /// `git` subcommands that only read.
 const GIT_READ: [&str; 13] = [
@@ -42,7 +43,7 @@ const CARGO_READ: [&str; 6] = ["test", "check", "build", "clippy", "tree", "meta
 const HARMLESS_REDIRECTS: [&str; 4] = ["2>&1", "2>/dev/null", "&>/dev/null", ">/dev/null"];
 
 /// The denial reason when this shell call can change a default checkout, or
-/// `None`.
+/// `None`. Only the parts of the command that reach a checkout must read.
 pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String> {
     if !matches!(req.tool.to_ascii_lowercase().as_str(), "bash" | "shell") {
         return None;
@@ -60,90 +61,79 @@ pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String>
         })
         .collect();
 
-    let segments = segments(command);
-    let repo = touched_checkout(&segments, cwd, &checkouts)?;
-    if is_read_only(command, &segments) {
-        return None;
+    let mut command = command.to_owned();
+    for redirect in HARMLESS_REDIRECTS {
+        command = command.replace(redirect, " ");
     }
-    Some(format!(
-        "this shell command can change `{repo}`'s default-branch checkout, which is read-only; \
-         run it in the feature's promoted worktree (`ivar feature promote {repo}`), \
-         or keep to read-only commands there"
-    ))
+    let mut dir = cwd.to_owned();
+    for segment in segments(&command) {
+        let words = words(segment);
+        if words.first() == Some(&"cd")
+            && let Some(target) = words.get(1)
+        {
+            dir = dir.join(target);
+        }
+        let Some(repo) = touched_checkout(&words, &dir, &checkouts) else {
+            continue;
+        };
+        if !segment_is_read_only(segment, &words) {
+            return Some(format!(
+                "this shell command can change `{repo}`'s default-branch checkout, which is read-only; \
+                 run it in the feature's promoted worktree (`ivar feature promote {repo}`), \
+                 or keep to read-only commands there"
+            ));
+        }
+    }
+    None
 }
 
-/// The command split into simple commands, each as its words.
-// ponytail: whitespace split with quote trimming, no real shell parser; a quoted
-// path with spaces or a lone `&` slips through. Bring in a shell lexer if that bites.
-fn segments(command: &str) -> Vec<Vec<String>> {
-    let mut text = command.to_owned();
-    for separator in ["&&", "||", ";", "|"] {
-        text = text.replace(separator, "\n");
-    }
-    text.lines()
-        .map(|line| {
-            line.split_whitespace()
-                .map(|w| w.trim_matches(|c| c == '\'' || c == '"').to_owned())
-                .filter(|w| !w.is_empty())
-                .collect::<Vec<_>>()
-        })
-        .filter(|words| !words.is_empty())
+/// The command split into simple commands.
+// ponytail: plain separator split, no real shell parser; a quoted path with
+// spaces or a lone `&` slips through. Bring in a shell lexer if that bites.
+fn segments(command: &str) -> impl Iterator<Item = &str> {
+    command
+        .split(['\n', ';', '|', '&'])
+        .filter(|segment| !segment.trim().is_empty())
+}
+
+fn words(segment: &str) -> Vec<&str> {
+    segment
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c| c == '\'' || c == '"'))
+        .filter(|w| !w.is_empty())
         .collect()
 }
 
-/// The repo whose default checkout one of the segments reaches.
+/// The repo whose default checkout this simple command reaches, run from `dir`.
 fn touched_checkout(
-    segments: &[Vec<String>],
-    cwd: &Utf8Path,
+    words: &[&str],
+    dir: &Utf8Path,
     checkouts: &[(String, Utf8PathBuf)],
 ) -> Option<String> {
     let inside = |path: &Utf8Path| {
         let path = canonicalize_lenient(path);
         checkouts
             .iter()
-            .find(|(_, dir)| path.starts_with(dir))
+            .find(|(_, checkout)| path.starts_with(checkout))
             .map(|(repo, _)| repo.clone())
     };
-    let mut dir = cwd.to_owned();
-    if let Some(repo) = inside(&dir) {
-        return Some(repo);
-    }
-    for words in segments {
-        if words.first().is_some_and(|w| w == "cd")
-            && let Some(target) = words.get(1)
-        {
-            dir = dir.join(target);
-        }
-        for word in words.iter().skip(1) {
-            if word.contains('/') || word.starts_with('.') {
-                let word = word.trim_start_matches(['>', '<']);
-                if let Some(repo) = inside(&dir.join(word)) {
-                    return Some(repo);
-                }
-            }
-        }
-        if let Some(repo) = inside(&dir) {
-            return Some(repo);
-        }
-    }
-    None
+    inside(dir).or_else(|| {
+        words
+            .iter()
+            .skip(1)
+            .map(|word| word.trim_start_matches(['>', '<']))
+            .filter(|word| word.contains('/') || word.starts_with('.'))
+            .find_map(|word| inside(&dir.join(word)))
+    })
 }
 
-fn is_read_only(command: &str, segments: &[Vec<String>]) -> bool {
-    if command.contains("$(") || command.contains('`') {
-        return false;
-    }
-    let mut rest = command.to_owned();
-    for redirect in HARMLESS_REDIRECTS {
-        rest = rest.replace(redirect, "");
-    }
-    if rest.contains('>') {
-        return false;
-    }
-    segments.iter().all(|words| {
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        segment_reads(&words)
-    })
+/// Whether this simple command, with harmless redirects already removed, only
+/// reads: no command substitution, no `>` and an allowlisted program.
+fn segment_is_read_only(segment: &str, words: &[&str]) -> bool {
+    !segment.contains("$(")
+        && !segment.contains('`')
+        && !segment.contains('>')
+        && segment_reads(words)
 }
 
 fn segment_reads(words: &[&str]) -> bool {
