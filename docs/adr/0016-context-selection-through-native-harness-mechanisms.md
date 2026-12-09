@@ -1,0 +1,59 @@
+# ADR-0016 — Context selection through native harness mechanisms
+
+- **Status:** Proposed
+- **Date:** 2026-12-09
+
+## Context
+
+Profiles need to reduce initial model context while keeping infrequently used tools discoverable. MCP catalog size, bytes sent in a model request, and tokens visible to the model can differ. CTX-R064 asks how native tool search changes filtering and measurement.
+
+## Decisions
+
+### D1 — Emit filters and agents through the harness
+
+Materialise a selected profile through the harness's native configuration. Per-server `tools: {allow|deny}` in `ivar.json` maps to Claude Code's `disallowedTools` and Codex's `enabled_tools` / `disabled_tools`. Codex project settings require a trusted project. Claude Code's `alwaysLoad` controls schema loading. Emit agents in each provider's native format and connect directly to the configured MCP servers. The guard remains the enforcement point. Schema visibility grants no permission.
+
+### D2 — Prefer native deferral when the goal is lower initial context
+
+Where the exact harness, model and route support search, prefer native deferral for tools the user wants to keep available. Preserve explicit allow and deny selections. If deferral support is unknown or unavailable, keep the harness's ordinary loading behavior. By default, ivar hides nothing. The doctor presents measurements and suggestions for the user to accept. Catalog size alone supports no claim of token savings.
+
+### D3 — Account for catalog size and observed use independently
+
+- **Static** inventory records the configured server. Its tool count and schema cost are unknown without catalog evidence.
+- **Active** measurement with `ivar context inspect --live-mcp --class tool_schema --json` calls MCP `tools/list` directly. Count a deferred tool once per catalog entry, with the byte length of its compact JSON definition, including the input schema and excluding the protocol envelope. The harness's deferral setting has no effect on this catalog measurement. An unavailable catalog stays unknown. See [MCP catalog cost](../guides/context-inspect.md#mcp-catalog-cost).
+- **Observed** request totals include whatever the provider charges as input, including cached input. For per-tool attribution, record the tool name and bytes of the representation exposed on that request when the harness reports them. A name or namespace hint contributes its observed bytes, and a subsequently loaded definition contributes its observed schema bytes on the request that carries it. If telemetry gives no per-tool evidence, leave the schema bytes unknown. Store no schema, description, arguments or result text. Count discovery separately from execution. A search hit is zero executions of that MCP tool, and an actual invocation contributes one call.
+
+The current importers store usage and aggregate call counts. Claude Code counts logged assistant `tool_use` blocks, and Codex counts logged response items whose type ends in `_call`. Those totals can include search calls. The importers leave per-tool request schema bytes and the first request that exposes a schema unknown.
+
+The existing fake-catalog test verifies opt-in schema byte counts. CTX-R064 records the remaining limitation here. A fake harness would have to supply the schema observation that ivar currently lacks. Verifying deferral, discovery and invocation requires a runtime trace from the harness, alongside the catalog measurement. [Catalog measurement test](../../tests/unit/action/context/mod.rs#L841)
+
+## Compatibility
+
+The CLI versions below came from local `--version` output. Both CLIs reported unauthenticated, and no local T3 installation or usable request capture was available. Each cell records the status of runtime verification. Documentation and version-matched source describe expected behavior below.
+
+| Capability | Claude Code | Codex | T3 + Claude Code | T3 + Codex | OpenCode / OMP |
+| --- | --- | --- | --- | --- | --- |
+| Tool search / deferred schemas | unknown (2.1.337, documented) | unknown (0.172.0, source inspected) | unknown (T3 and hosted harness versions unavailable) | unknown (T3 and hosted harness versions unavailable) | unknown (versions unmeasured, out of scope) |
+
+### Claude Code standalone
+
+Anthropic documents search as enabled by default on supported models and routes in this version. With deferral on, the first model context can carry names and server instructions for connected servers, plus full definitions for tools that load upfront. The request protocol can carry `defer_loading` fields, so model context alone cannot establish whether the first HTTP request carries full deferred schemas. That payload is unknown for this installation. Claude searches by name or description with `ToolSearch`, the result references the matching tool, and Claude can then invoke the named MCP tool through the harness. `ENABLE_TOOL_SEARCH=false` loads tools upfront, and unsupported routes and models can do the same. When search is active, a server's `alwaysLoad: false` can defer tools that declare `anthropic/alwaysLoad`. [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search)
+
+### Codex standalone
+
+In 0.172.0, `codex features list` reports the old `tool_search` and `tool_search_always_defer_mcp_tools` flags as removed. The tagged implementation describes the first request on the client-side search path as carrying the `tool_search` declaration and discovery hints for sources, which can include namespace descriptions. Full schemas for deferred tools are supplied in a subsequent `tool_search_output` with namespaced definitions. The model can then invoke the namespaced tool, which Codex dispatches to the MCP server. Whether this path is active and the exact first payload depend on the selected model and route and remain unknown for the local installation. [Search declaration](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/core/src/tools/handlers/tool_search_spec.rs) · [Search output](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/core/src/tools/context.rs) · [MCP dispatch](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/core/src/tools/handlers/mcp.rs)
+
+### Hosted by T3
+
+For T3 + Claude Code and T3 + Codex, activation, first-request contents and search-to-call behavior are each unknown. Standalone results provide hypotheses. The host may select a different harness build, model, route or config.
+
+### Runtime verification
+
+On a machine with existing provider authentication, use one local stdio MCP server that lists a benign marker tool with a distinctive input schema and returns a fixed marker on `tools/call`. For Claude Code, launch `ENABLE_TOOL_SEARCH=true claude --strict-mcp-config --mcp-config <mcp.json>` on a supported model and repeat in a fresh session with `ENABLE_TOOL_SEARCH=false`. For Codex, register the same server in a trusted project's `.codex/config.toml` and run `codex exec -C <project> -m <model> "<prompt>"` on the route being evaluated. Use a prompt that asks each harness to find and invoke the marker tool. Repeat from fresh T3 threads with each backend and record the T3 version and the version of the harness actually launched.
+
+For each run, inspect a local request trace that exposes the payload structure and the server's list and call events. Record whether the first request includes names, namespace hints or complete definitions, whether those definitions are marked deferred, and where the search result supplies the schema before invocation. Record only names, sizes, event types and versions in the verification notes. A rollout showing a search and a call can verify that sequence. A capture with first-request fields is needed to verify the payload. Run `ivar context inspect --live-mcp --class tool_schema --json` against the same server configured in the hall and compare its catalog bytes with the request evidence.
+
+## Consequences
+
+- A deferred tool can remain discoverable and callable under the same guard checks while costing fewer initial model-context tokens. Discovery and later schema loads can add round trips and input tokens.
+- Use the compatibility row to scope profile advice to the tested harness and route. The quality eval gates savings claims.
