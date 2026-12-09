@@ -42,8 +42,6 @@ const GIT_READ: [&str; 13] = [
 ];
 /// `cargo` subcommands that write only to the ignored `target/`.
 const CARGO_READ: [&str; 6] = ["test", "check", "build", "clippy", "tree", "metadata"];
-/// Redirections that write nowhere a checkout can see.
-const HARMLESS_REDIRECTS: [&str; 4] = ["2>&1", "2>/dev/null", "&>/dev/null", ">/dev/null"];
 
 /// The denial reason when this shell call can change a default checkout, or
 /// `None`. Only the parts of the command that reach a checkout must read.
@@ -64,14 +62,25 @@ pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String>
         })
         .collect();
 
-    let mut command = command.to_owned();
-    for redirect in HARMLESS_REDIRECTS {
-        command = command.replace(redirect, " ");
-    }
-    let tokens = uncached_tokenize_str(&command, &TokenizerOptions::default()).ok()?;
+    let tokens = uncached_tokenize_str(command, &TokenizerOptions::default()).ok()?;
     let mut dir = cwd.to_owned();
-    for (segment, tokens) in segments(&command, &tokens) {
-        let words: Vec<_> = tokens.iter().map(word).collect();
+    for (segment, tokens) in segments(command, &tokens) {
+        let mut words = Vec::new();
+        let mut writes = false;
+        let mut remaining = tokens;
+        while let [token, rest @ ..] = remaining {
+            let skip = harmless_redirect_len(remaining);
+            if skip > 0 {
+                remaining = &remaining[skip..];
+                continue;
+            }
+            writes |= matches!(token, Token::Operator(op, _) if op.contains('>'));
+            words.push(word(token));
+            remaining = rest;
+        }
+        let substitutes = tokens
+            .iter()
+            .any(|token| matches!(token, Token::Word(raw, _) if contains_substitution(raw)));
         let words: Vec<_> = words.iter().map(Cow::as_ref).collect();
         if words.first() == Some(&"cd")
             && let Some(target) = words.get(1)
@@ -81,7 +90,7 @@ pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String>
         let repo = touched_checkout(&words, &dir, &checkouts).or_else(|| {
             // Substitutions are lexical words. Keep checking their raw text
             // for checkout paths without attempting to expand them.
-            if !contains_substitution(segment) {
+            if !substitutes {
                 return None;
             }
             let raw_words: Vec<_> = segment
@@ -93,7 +102,7 @@ pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String>
         let Some(repo) = repo else {
             continue;
         };
-        if !segment_is_read_only(segment, &words) {
+        if writes || substitutes || !segment_reads(&words) {
             return Some(format!(
                 "this shell command can change `{repo}`'s default-branch checkout, which is read-only; \
                  run it in the feature's promoted worktree (`ivar feature promote {repo}`), \
@@ -163,14 +172,61 @@ fn touched_checkout(
     })
 }
 
-/// Whether this simple command, with harmless redirects already removed, only
-/// reads: no command substitution, no `>` and an allowlisted program.
-fn segment_is_read_only(segment: &str, words: &[&str]) -> bool {
-    !contains_substitution(segment) && !segment.contains('>') && segment_reads(words)
+/// Skip the allowlisted redirects only when the lexer sees redirect syntax.
+fn harmless_redirect_len(tokens: &[Token]) -> usize {
+    match tokens {
+        [
+            Token::Word(fd, fd_location),
+            Token::Operator(op, op_location),
+            Token::Word(target, _),
+            ..,
+        ] if fd == "2"
+            && fd_location.end.index == op_location.start.index
+            && matches!(
+                (op.as_str(), target.as_str()),
+                (">&", "1") | (">", "/dev/null")
+            ) =>
+        {
+            3
+        }
+        [Token::Operator(op, _), Token::Word(target, _), ..]
+            if matches!(op.as_str(), ">" | "&>") && target == "/dev/null" =>
+        {
+            2
+        }
+        _ => 0,
+    }
 }
 
-fn contains_substitution(segment: &str) -> bool {
-    segment.contains("$(") || segment.contains('`')
+fn contains_substitution(word: &str) -> bool {
+    let mut chars = word.chars().peekable();
+    let mut quote = None;
+    let mut ansi_c_quote = false;
+    while let Some(ch) = chars.next() {
+        match (quote, ch) {
+            (Some('\''), '\\') if ansi_c_quote => {
+                chars.next();
+            }
+            (Some('\''), '\'') | (Some('"'), '"') => quote = None,
+            (Some('\''), _) => {}
+            (_, '\\') => {
+                chars.next();
+            }
+            (_, '`') => return true,
+            (_, '$') if chars.peek() == Some(&'(') => return true,
+            (None, '$') if chars.peek() == Some(&'\'') => {
+                chars.next();
+                quote = Some('\'');
+                ansi_c_quote = true;
+            }
+            (None, '\'' | '"') => {
+                quote = Some(ch);
+                ansi_c_quote = false;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn segment_reads(words: &[&str]) -> bool {

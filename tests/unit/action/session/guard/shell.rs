@@ -105,7 +105,10 @@ fn a_hidden_or_unknown_command_in_the_default_checkout_is_denied() {
     for command in [
         "echo $(touch x)",
         "echo `touch x`",
+        r#"echo "$(touch x)""#,
+        r#"echo "`touch x`""#,
         "echo x >notes.txt",
+        "echo x &>>notes.txt",
         "python3 script.py",
         "find . -name '*.tmp' -delete",
         "git branch -D old",
@@ -134,6 +137,10 @@ fn quoted_and_escaped_separators_are_allowed_in_read_only_commands() {
         "grep -E 'x&y' .ivar/repos/api/main",
         r#"rg "a|b" .ivar/repos/api/main|head"#,
         r"rg a\|b .ivar/repos/api/main",
+        "rg 'a|b>c' .ivar/repos/api/main",
+        r"rg a\>b .ivar/repos/api/main",
+        "rg '$(text) `text`' .ivar/repos/api/main",
+        r#"rg "\$(text) \`text\`" .ivar/repos/api/main"#,
         "rg 'a\nb' .ivar/repos/api/main",
     ] {
         assert!(!denied(&decision_for(command, &root)), "{command}");
