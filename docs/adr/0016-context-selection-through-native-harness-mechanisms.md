@@ -11,7 +11,9 @@ Profiles need to reduce initial model context while keeping infrequently used to
 
 ### D1 — Emit filters and agents through the harness
 
-Materialise a selected profile through the harness's native configuration. Per-server `tools: {allow|deny}` in `ivar.json` maps to Claude Code's `disallowedTools` and Codex's `enabled_tools` / `disabled_tools`. Codex project settings require a trusted project. Claude Code's `alwaysLoad` controls schema loading. Emit agents in each provider's native format and connect directly to the configured MCP servers. The guard remains the enforcement point. Schema visibility grants no permission.
+Materialise a selected profile through the harness's native configuration. Codex maps per-server `tools.allow` and `tools.deny` to `enabled_tools` and `disabled_tools`, respectively. Codex project settings require a trusted project. Claude Code maps `tools.deny` to `disallowedTools`. For Claude Code, reject any resolved profile with a per-server `tools.allow` before starting or reconnecting the session, and name the affected server in the error. Support requires a native allow-only mechanism that excludes newly added tools by default. Profile resolution does not enumerate third-party tools ([ADR 0017, D7](0017-profile-precedence-and-the-local-overlay.md#d7--names-are-checked-before-the-session-exists)), and a deny list derived from a catalog snapshot would leave later additions available.
+
+Claude Code's `alwaysLoad` controls schema loading. Emit agents in each provider's native format and connect directly to the configured MCP servers. The guard remains the enforcement point. Schema visibility grants no permission.
 
 ### D2 — Prefer native deferral when the goal is lower initial context
 
