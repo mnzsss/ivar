@@ -105,6 +105,9 @@ fn a_hidden_or_unknown_command_in_the_default_checkout_is_denied() {
     for command in [
         "echo $(touch x)",
         r#"printf '%s\n' "${v#$(touch x)}""#,
+        r#"printf '%s\n' "${outer:-${v#$(touch x)}}""#,
+        r#"printf '%s\n' "${outer:-${v#'$(text)'}$(touch x)}""#,
+        r#"printf '%s\n' "${outer:-'$(touch x)'}""#,
         "echo `touch x`",
         r#"echo "$(touch x)""#,
         r#"echo "`touch x`""#,
@@ -148,10 +151,13 @@ fn quoted_and_escaped_separators_are_allowed_in_read_only_commands() {
     }
     let main = root.join(".ivar/repos/api/main");
     assert!(!denied(&decision_for(r#"echo "a;b" "#, &main)));
-    assert!(!denied(&decision_for(
+    for command in [
         r#"printf '%s\n' "${v#'$(text)'}""#,
-        &main,
-    )));
+        r#"printf '%s\n' "${outer:-${v#'$(text)'}}""#,
+        r#"printf '%s\n' "${outer:+${middle:=${inner:?${v%'$(text)'}}}}""#,
+    ] {
+        assert!(!denied(&decision_for(command, &main)), "{command}");
+    }
 }
 
 #[test]

@@ -210,19 +210,47 @@ fn contains_substitution(word: &str) -> bool {
         return true;
     };
     let mut remaining = word.to_owned();
-    mask_literal_removal_patterns(&pieces, &mut remaining);
+    mask_literal_removal_patterns(&pieces, 0, &mut remaining);
     scan_substitution(&remaining)
 }
 
 /// Bash gives prefix and suffix removal patterns their own quoting rules,
 /// including when the surrounding parameter expansion is double-quoted.
-fn mask_literal_removal_patterns(pieces: &[WordPieceWithSource], word: &mut String) {
+fn mask_literal_removal_patterns(pieces: &[WordPieceWithSource], offset: usize, word: &mut String) {
     // Work backwards so shortening a pattern preserves earlier source offsets.
     for piece in pieces.iter().rev() {
         match &piece.piece {
             WordPiece::DoubleQuotedSequence(children)
             | WordPiece::GettextDoubleQuotedSequence(children) => {
-                mask_literal_removal_patterns(children, word);
+                mask_literal_removal_patterns(children, offset, word);
+            }
+            WordPiece::ParameterExpansion(
+                ParameterExpr::UseDefaultValues {
+                    default_value: operand,
+                    ..
+                }
+                | ParameterExpr::AssignDefaultValues {
+                    default_value: operand,
+                    ..
+                }
+                | ParameterExpr::IndicateErrorIfNullOrUnset {
+                    error_message: operand,
+                    ..
+                }
+                | ParameterExpr::UseAlternativeValue {
+                    alternative_value: operand,
+                    ..
+                },
+            ) => {
+                // Reparse the operand to locate nested removal patterns. The
+                // final scan still sees ordinary operand text in its outer quotes.
+                if let Some(operand) = operand
+                    && operand.contains("${")
+                    && let Ok(children) = shell_word::parse(operand, &ParserOptions::default())
+                {
+                    let end = offset + piece.end_index - 1;
+                    mask_literal_removal_patterns(&children, end - operand.len(), word);
+                }
             }
             WordPiece::ParameterExpansion(
                 ParameterExpr::RemoveSmallestPrefixPattern { pattern, .. }
@@ -233,7 +261,7 @@ fn mask_literal_removal_patterns(pieces: &[WordPieceWithSource], word: &mut Stri
                 if let Some(pattern) = pattern
                     && !contains_substitution(pattern)
                 {
-                    let end = piece.end_index - 1; // The closing brace.
+                    let end = offset + piece.end_index - 1; // The closing brace.
                     word.replace_range(end - pattern.len()..end, " ");
                 }
             }
