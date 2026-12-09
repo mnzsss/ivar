@@ -30,6 +30,10 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
   * Pending work: `hall.sync_unpushed`, `hall.sync_in_progress`, `memory.page_uncommitted`,
     `memory.retention_overdue`.
   * `codex.trust_unverified`: ivar could not read the Codex configuration to check trust.
+  * `codex.guard_untrusted`: the Codex home trusts the hall but not its guard hook, so a Codex
+    started outside ivar with that home (a T3 Code child) runs unguarded. ivar checks
+    `$CODEX_HOME`, or `~/.codex`; for a T3 Code provider instance with its own home, run
+    `CODEX_HOME=<that home> ivar doctor`.
   * Context: `context.duplicate`, `context.data_imperative`, `context.budget`,
     `context.generated_drift`, and `context.size` when a file is within 20% of the limit its
     provider declares. A budget is advisory and never cuts anything.

@@ -60,6 +60,16 @@ fn managed_block_says_the_hall_root_outside_dot_ivar_is_writable() {
 }
 
 #[test]
+fn managed_block_tells_agents_to_brief_subagents_with_the_feature_worktree() {
+    let block = build_block(&hall(), &[repo("api")]);
+    assert!(block.contains("## Delegating to subagents"));
+    assert!(block.contains("`.ivar/repos/<repo>/<feature-branch>`"));
+    assert!(block.contains("never `.ivar/repos/<repo>/main`"));
+    assert!(block.contains("`$IVAR_SESSION_PATH`"));
+    assert!(block.contains("names no worktree"));
+}
+
+#[test]
 fn managed_block_tells_agents_to_pull_a_stale_default_branch_before_consulting_it() {
     let block = build_block(&hall(), &[repo("api")]);
     assert!(block.contains("`ivar repo pull <repo>`"));

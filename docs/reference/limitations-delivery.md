@@ -90,11 +90,23 @@ with no promoted feature may write its own notes and nothing else. This closes a
 gap where a session with no feature previously resolved to no set at all, which
 disarmed the guard entirely.
 
-**Shell commands are governed at the kernel boundary on Linux.** At the hook layer,
-shell commands are not inspected: pattern-matching arbitrary shell syntax is unreliable.
-Instead, on Linux, Landlock restricts the spawned shell and all child processes
-at the syscall layer. On platforms without Landlock, shell writes outside promoted
-worktrees remain unblocked by the advisory hook layer.
+**Shell commands are governed at the kernel boundary on Linux.** On Linux,
+Landlock restricts the spawned shell and all child processes at the syscall
+layer. On platforms without Landlock, and for agents `ivar` did not launch (a
+T3 Code subagent started at the hall root), shell writes outside promoted
+worktrees are not blocked in general: pattern-matching arbitrary shell syntax is
+unreliable.
+
+**The hook layer denies shell commands that reach a default-branch checkout.**
+One narrow exception: a shell command whose cwd, `cd` or `git -C` directory, or
+path argument lands in `.ivar/repos/<repo>/<default-branch>` is denied unless
+every command in it is on a read-only allowlist (`git log`/`status`/`diff`/`show`
+and other read subcommands, `rg`, `cat`, `ls`, `sed -n`, `find` without
+`-delete`/`-exec`, `cargo test`/`check`/`build`/`clippy` without `--fix`). A
+`>` redirection other than to `/dev/null`, `$(...)` or a backtick counts as a
+write. The parse is a whitespace split, so a quoted path with spaces can slip
+past it. It catches an agent editing `main` by mistake and will not stop a
+determined process.
 `ivar:policy` blocks are protected against file-edit tools only (`Edit`, `MultiEdit`, `Write`, `apply_patch` and their OpenCode and OMP equivalents), not against shell writes.
 **The pre-commit hook is deterministic and does not depend on the provider.**
 `ivar sync` installs a `pre-commit` hook that refuses any commit on a repo's

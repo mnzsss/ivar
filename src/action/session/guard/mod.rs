@@ -9,6 +9,7 @@ use camino::Utf8PathBuf;
 mod decide;
 mod policy;
 mod set;
+mod shell;
 mod target;
 mod usage;
 
@@ -191,6 +192,11 @@ fn evaluate(
     };
     if matches!(decision, GuardDecision::Allow)
         && let Some(reason) = policy::check(&tool_request, cwd.as_deref(), &targets)
+    {
+        decision = GuardDecision::Deny { reason };
+    }
+    if matches!(decision, GuardDecision::Allow)
+        && let Some(reason) = shell::check(&tool_request, cwd.as_deref())
     {
         decision = GuardDecision::Deny { reason };
     }

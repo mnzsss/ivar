@@ -72,6 +72,22 @@ pub fn build_block(hall: &HallName, repos: &[RepoName]) -> String {
          Its contents are temporary: `ivar session stop` removes the view dir and\n\
          everything in it. Nothing you need to keep belongs there.\n"
     );
+    let _ = write!(
+        block,
+        "\n## Delegating to subagents\n\n\
+         A subagent does not inherit your working directory or your `ivar`\n\
+         session: it starts at the hall root with no session bound, so its brief\n\
+         is all it knows. When you delegate work that touches a repo, the brief\n\
+         names:\n\n\
+         - the absolute path of the feature's promoted worktree,\n  \
+         `.ivar/repos/<repo>/<feature-branch>`, as its working directory,\n  \
+         and never `.ivar/repos/<repo>/main`, the read-only default-branch checkout;\n\
+         - your session's view dir (`$IVAR_SESSION_PATH`) and its `{SCRATCH_DIR}/`\n  \
+         for working files;\n\
+         - the absolute paths of the plan, task packet and other files it must read.\n\n\
+         If you are a subagent and your brief names no worktree, do not pick one:\n\
+         write nothing under `.ivar/repos/`, and report back asking for the path.\n"
+    );
 
     block.push('\n');
     block.push_str(MANAGED_END);

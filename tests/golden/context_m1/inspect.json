@@ -1,7 +1,7 @@
 {
   "by_class": [
     {
-      "bytes": 2129,
+      "bytes": 2885,
       "class": "instruction",
       "on_demand": {
         "bytes": 0,
@@ -17,9 +17,9 @@
       "tokens": {
         "encoder": "o200k_base",
         "factors_version": 1,
-        "max": 671,
+        "max": 907,
         "method": "estimate",
-        "min": 516
+        "min": 697
       }
     },
     {
@@ -208,10 +208,10 @@
   "schema": "ivar.context.inspect/1",
   "sources": [
     {
-      "bytes": 2174,
+      "bytes": 2930,
       "class": "instruction",
       "counted": false,
-      "derived_from": "instruction:HALL.md#L1-48",
+      "derived_from": "instruction:HALL.md#L1-65",
       "id": "instruction:AGENTS.md",
       "observability": "inferred",
       "origin": "AGENTS.md",
@@ -220,18 +220,18 @@
       "tokens": {
         "encoder": "o200k_base",
         "factors_version": 1,
-        "max": 684,
+        "max": 920,
         "method": "estimate",
-        "min": 526
+        "min": 707
       },
-      "version": "f65bc18f08f4"
+      "version": "30ff1970ba0d"
     },
     {
-      "bytes": 2129,
+      "bytes": 2885,
       "class": "instruction",
       "counted": true,
       "derived_from": null,
-      "id": "instruction:HALL.md#L1-48",
+      "id": "instruction:HALL.md#L1-65",
       "observability": "inferred",
       "origin": "HALL.md",
       "part": "whole",
@@ -239,11 +239,11 @@
       "tokens": {
         "encoder": "o200k_base",
         "factors_version": 1,
-        "max": 671,
+        "max": 907,
         "method": "estimate",
-        "min": 516
+        "min": 697
       },
-      "version": "604e4541246a"
+      "version": "e2597be85a4e"
     },
     {
       "bytes": 1236,
@@ -288,7 +288,7 @@
       "class": "policy",
       "counted": true,
       "derived_from": null,
-      "id": "policy:HALL.md#L48-52",
+      "id": "policy:HALL.md#L65-69",
       "observability": "inferred",
       "origin": "HALL.md",
       "part": "whole",
@@ -459,7 +459,7 @@
     "name": null
   },
   "totals": {
-    "bytes": 3721,
+    "bytes": 4477,
     "on_demand": {
       "bytes": 39,
       "tokens": {
@@ -474,9 +474,9 @@
     "tokens": {
       "encoder": "o200k_base",
       "factors_version": 1,
-      "max": 1149,
+      "max": 1385,
       "method": "estimate",
-      "min": 881
+      "min": 1062
     }
   },
   "unattributed": "unknown"
