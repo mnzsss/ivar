@@ -92,7 +92,7 @@ pub(super) fn record_search_miss(layout: &Layout, session: &str, pattern: &str) 
     };
 }
 
-fn session_layout(
+pub(super) fn session_layout(
     cwd: &Utf8Path,
     session_env: Option<&SessionEnv>,
     ambient_session: Option<String>,

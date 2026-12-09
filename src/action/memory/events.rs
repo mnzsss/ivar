@@ -1,4 +1,4 @@
-//! `memory.*`, `handoff.*` and `message.*` Observations the binary records through the delivery spool.
+//! Memory, coordination and guard observations recorded through the delivery spool.
 
 use std::io::Write;
 
@@ -29,13 +29,14 @@ const fn importance(event: SourceEvent) -> Option<Importance> {
         SourceEvent::HandoffExpired => Some(Importance::handoff_expired()),
         SourceEvent::MessageSent => Some(Importance::message_sent()),
         SourceEvent::MessagePopped => Some(Importance::message_popped()),
+        SourceEvent::GuardDenied => Some(Importance::guard_denied()),
         _ => None,
     }
 }
 
 /// # Errors
 ///
-/// When `event` is not a `memory.*` event, the body cannot be sanitized,
+/// When `event` is unsupported by this recorder, the body cannot be sanitized,
 /// or the spool refuses the line.
 pub fn record_memory_event(
     layout: &Layout,
@@ -96,6 +97,22 @@ pub fn record_memory_event_part(
         Ok(Appended::Dropped) => Err("the delivery spool reached its size cap".to_owned()),
         Err(error) => Err(error.to_string()),
     }
+}
+
+pub(crate) fn record_guard_denial(
+    layout: &Layout,
+    scope: &MemoryEventScope,
+    request: &crate::domain::guard::ToolRequest,
+    reason: &str,
+    check: &str,
+) {
+    let body = serde_json::json!({
+        "tool": request.tool,
+        "targets": request.targets,
+        "reason": reason,
+        "check": check,
+    });
+    let _ = record_memory_event(layout, scope, SourceEvent::GuardDenied, &body);
 }
 
 pub fn report_memory_event(

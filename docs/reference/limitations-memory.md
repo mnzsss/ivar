@@ -7,6 +7,12 @@ Capture records four events per session into `.ivar/memory.db`: `session.started
 `session.prompted`, `session.tool` and `session.ended`. It records an event only when
 the provider's hook exposes it.
 
+The guard appends a sanitized `guard.denied` event to the delivery spool for
+denials associated with a session in a hall. The body includes the tool, requested
+targets, reason and the check that denied it (`path`, `policy` or `shell`).
+After a drain, the event appears in `memory_read_session_observations`.
+Only the decision hook writes it, and spool errors leave the decision unchanged.
+
 ## Hook cost on every tool call
 
 Each captured event is one `ivar memory capture` process. On Claude Code the hook
