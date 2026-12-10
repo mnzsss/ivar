@@ -122,7 +122,15 @@ fn guard_with_session(
         record_search_miss_at(cwd, evaluation.session_env.as_ref(), ambient, pattern);
     }
 
-    let context = with_hint(instructions_for(provider, &evaluation, 0), memory_hint);
+    let mut context = with_hint(instructions_for(provider, &evaluation, 0), memory_hint);
+    if matches!(evaluation.decision, GuardDecision::Allow)
+        && let Some(warning) = shell::destructive_warning(&evaluation.request)
+    {
+        context = Some(match context {
+            Some(context) => format!("{context}\n\n{warning}"),
+            None => warning,
+        });
+    }
     Ok(crate::providers::render_decision(
         provider,
         &evaluation.decision,
