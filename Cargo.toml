@@ -47,6 +47,8 @@ path = "src/bin/ivar.rs"
 [dependencies]
 # --- CLI -------------------------------------------------------------------
 clap = { version = "4.6", features = ["derive", "wrap_help"] }
+brush-parser = "0.4"
+shlex = "2"
 
 # --- styling & terminal output ---------------------------------------
 anstyle = "1"
