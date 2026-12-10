@@ -211,6 +211,8 @@ fn every_destructive_command_gets_a_warning() {
         "sudo apt install x",
         "ls && sudo rm x",
         "FOO=1 rm -rf x",
+        "git --git-dir x push --force",
+        "git restore --staged --worktree .",
     ] {
         let warning = warning_for(command).unwrap_or_default();
         assert!(warning.contains("destructive"), "{command}: {warning}");
@@ -229,6 +231,10 @@ fn harmless_and_quoted_commands_get_no_warning() {
         "git branch -d old",
         "git checkout main",
         "ls -la",
+        "git restore --staged .",
+        "git clean -nf",
+        "git clean --dry-run -f",
+        "./a=b rm",
     ] {
         assert_eq!(warning_for(command), None, "{command}");
     }
@@ -248,10 +254,23 @@ fn an_allowed_call_carries_the_warning_and_a_denied_call_does_not() {
             .body
     };
     let allowed = run("git reset --hard", &root);
-    assert!(allowed.contains("git reset --hard"), "{allowed}");
-    assert!(allowed.contains("allow"), "{allowed}");
+    let allowed: serde_json::Value = serde_json::from_str(&allowed).unwrap();
+    assert_eq!(
+        allowed["hookSpecificOutput"]["permissionDecision"], "allow",
+        "{allowed}"
+    );
+    let context = allowed["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(context.contains("`git reset --hard`"), "{context}");
     let main = root.join(".ivar/repos/api/main");
     let denied = run("rm -rf src", &main);
     assert!(denied.contains("deny"), "{denied}");
     assert!(!denied.contains("destructive command"), "{denied}");
+}
+
+#[test]
+fn a_repeated_destructive_command_is_listed_once() {
+    let warning = warning_for("rm -rf a; ls; rm -rf b").unwrap();
+    assert_eq!(warning.matches("`rm -rf`").count(), 1, "{warning}");
 }

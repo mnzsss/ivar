@@ -119,6 +119,11 @@ pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String>
 /// `git branch -D`, `git checkout -- .`, `git restore .`, `sudo`), or `None`.
 /// It only informs: the call stays allowed. Quoted text is one word of its
 /// command, so `echo "rm -rf /"` does not warn.
+///
+/// Best effort: git global options that take a separate value are skipped only
+/// for `-C`, `-c`, `--git-dir`, `--work-tree` and `--namespace`, and `sudo`
+/// options with a value (`sudo -u root rm -rf x`) end the look-through, so the
+/// inner command is not inspected (`sudo` itself still warns).
 pub(super) fn destructive_warning(req: &ToolRequest) -> Option<String> {
     if !matches!(req.tool.to_ascii_lowercase().as_str(), "bash" | "shell") {
         return None;
@@ -137,10 +142,13 @@ pub(super) fn destructive_warning(req: &ToolRequest) -> Option<String> {
         // Look through env assignments, `sudo` and `rtk` to the real command.
         while let [first, tail @ ..] = rest {
             let program = first.rsplit('/').next().unwrap_or(first);
-            if first.contains('=') && !first.starts_with('-') {
+            if is_env_assignment(first) {
                 rest = tail;
             } else if program == "sudo" {
-                found.push(("sudo", "runs the command with elevated privileges"));
+                let hit = ("sudo", "runs the command with elevated privileges");
+                if !found.contains(&hit) {
+                    found.push(hit);
+                }
                 rest = tail;
             } else if program == "rtk" {
                 rest = tail;
@@ -148,11 +156,12 @@ pub(super) fn destructive_warning(req: &ToolRequest) -> Option<String> {
                 break;
             }
         }
-        if let Some(hit) = destructive_command(rest) {
+        if let Some(hit) = destructive_command(rest)
+            && !found.contains(&hit)
+        {
             found.push(hit);
         }
     }
-    found.dedup();
     if found.is_empty() {
         return None;
     }
@@ -164,6 +173,15 @@ pub(super) fn destructive_warning(req: &ToolRequest) -> Option<String> {
         "ivar: this shell call contains a destructive command: {}. The call was allowed.",
         items.join("; ")
     ))
+}
+
+/// `NAME=value` with `NAME` a shell identifier.
+fn is_env_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty()
+            && !name.starts_with(|c: char| c.is_ascii_digit())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
 }
 
 fn short_flag(arg: &str, letters: &[char]) -> bool {
@@ -191,7 +209,7 @@ fn destructive_command(words: &[&str]) -> Option<(&'static str, &'static str)> {
             let mut sub = None;
             while let Some(arg) = iter.next() {
                 match *arg {
-                    "-C" | "-c" => {
+                    "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
                         iter.next();
                     }
                     option if option.starts_with('-') => {}
@@ -214,10 +232,13 @@ fn destructive_command(words: &[&str]) -> Option<(&'static str, &'static str)> {
                 "reset" => rest
                     .contains(&"--hard")
                     .then_some(("git reset --hard", "discards uncommitted changes")),
-                "clean" => rest
+                "clean" => (rest
                     .iter()
                     .any(|a| *a == "--force" || short_flag(a, &['f']))
-                    .then_some(("git clean -f", "deletes untracked files")),
+                    && !rest
+                        .iter()
+                        .any(|a| *a == "--dry-run" || short_flag(a, &['n'])))
+                .then_some(("git clean -f", "deletes untracked files")),
                 "branch" => rest
                     .contains(&"-D")
                     .then_some(("git branch -D", "force-deletes a branch even if unmerged")),
@@ -225,9 +246,9 @@ fn destructive_command(words: &[&str]) -> Option<(&'static str, &'static str)> {
                     .windows(2)
                     .any(|w| w == ["--", "."])
                     .then_some(("git checkout -- .", "discards unstaged changes in the tree")),
-                "restore" => rest
-                    .contains(&".")
-                    .then_some(("git restore .", "discards changes in the tree")),
+                "restore" => (rest.contains(&".")
+                    && (!rest.contains(&"--staged") || rest.contains(&"--worktree")))
+                .then_some(("git restore .", "discards changes in the tree")),
                 _ => None,
             }
         }
@@ -453,7 +474,7 @@ fn git_reads(args: &[&str]) -> bool {
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match *arg {
-            "-C" | "-c" => {
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
                 args.next();
             }
             option if option.starts_with('-') => {}
