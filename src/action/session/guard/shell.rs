@@ -72,7 +72,7 @@ pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String>
         while let [token, rest @ ..] = remaining {
             let skip = harmless_redirect_len(remaining);
             if skip > 0 {
-                remaining = &remaining[skip..];
+                remaining = remaining.get(skip..).unwrap_or_default();
                 continue;
             }
             writes |= matches!(token, Token::Operator(op, _) if op.contains('>'));
