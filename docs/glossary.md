@@ -64,9 +64,9 @@ files on the path of every tool call that touches the repo, once per agent, and
 again marked `UPDATED` when they change.
 
 **Provider** — the agent harness that runs inside a session: Claude Code,
-OpenCode, OMP or Codex (T3 Code hosts Claude Code). Chosen at `ivar init`, added later with `ivar provider add`, removed
-with `ivar provider remove`, made the default with `ivar provider default`,
-selected per session with `--provider`. Each
+OpenCode, OMP or Codex (T3 Code hosts Claude Code). Chosen at `ivar init`, added
+later with `ivar provider add`, removed with `ivar provider remove`, made the
+default with `ivar provider default`, selected per session with `--provider`. Each
 discovers config differently, so hall config and view dir contents are
 generated per provider. During execution, the provider coordinates work and
 Ivar records the Run Receipt.
@@ -302,15 +302,16 @@ optional degradation warns. Repair with `ivar sync`.
 skill targets and MCP servers. Committed, hand-edited, and parsed strictly — an
 unknown key is a hard error naming the key, never a warning.
 
-**MCP** — hall-scoped, per-provider MCP server definitions, part of `ivar.json`
-and materialised at the hall root (`.mcp.json` for Claude Code and T3, `opencode.json` for OpenCode, `.omp/mcp.json` for
-OMP, `.codex/config.toml` for Codex), discovered by walk-up from the view dir. Stores definitions only, and
-references secrets through env vars rather than holding them. The name stored in
-`ivar.json` is canonical and unqualified — `figma`, say — and reusable across
-halls; at each provider boundary `ivar` derives a materialised name,
-`<hall>-<server>`, so `acme-figma` is what actually reaches `.mcp.json`,
-`opencode.json`, `claude mcp login`, `codex mcp login`, and the OAuth secret variable name. The
-materialised name is never stored back into `ivar.json`.
+**MCP** — hall-scoped, per-provider MCP server definitions, part of
+`ivar.json` and materialised at the hall root (`.mcp.json` for Claude Code and
+T3, `opencode.json` for OpenCode, `.omp/mcp.json` for OMP, `.codex/config.toml`
+for Codex), discovered by walk-up from the view dir. Stores definitions only,
+and references secrets through env vars rather than holding them. The name
+stored in `ivar.json` is canonical and unqualified — `figma`, say — and
+reusable across halls; at each provider boundary `ivar` derives a materialised
+name, `<hall>-<server>`, so `acme-figma` is what actually reaches `.mcp.json`,
+`opencode.json`, `claude mcp login`, `codex mcp login`, and the OAuth secret
+variable name. The materialised name is never stored back into `ivar.json`.
 
 **Skill** — a reusable instruction bundle (a folder with a `SKILL.md`) shared
 across the hall from `.ivar/skills/` and materialised into each harness's native

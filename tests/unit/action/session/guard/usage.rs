@@ -249,6 +249,16 @@ fn graph_explore_tool_names_are_recognised_across_providers() {
 }
 
 #[test]
+fn codex_mcp_tool_names_are_recognised() {
+    assert!(is_graph_explore_tool(
+        "mcp__valhalla-hall-ivar__graph_explore"
+    ));
+    assert!(!is_graph_explore_tool(
+        "mcp__valhalla-hall-ivar__graph_feedback"
+    ));
+}
+
+#[test]
 fn the_guard_accepts_the_ivar_server_and_drops_the_graph_one() {
     assert!(is_graph_explore_tool("valhalla-hall-ivar_graph_explore"));
     assert!(is_graph_explore_tool("foo_ivar_graph_explore"));
