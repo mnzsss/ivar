@@ -1,10 +1,12 @@
-//! `ivar skill sync` — materialise hall skills to native targets.
+//! `ivar skill sync` — remove the hall-root skill links an earlier ivar made.
 //!
-//! Runs offline-only: reads declared skills from `.ivar/skills/`, builds a
-//! pure sync plan (`domain::skill_sync::plan_with_options`), targets the hall's
-//! available providers, removes orphans, executes each step via the
-//! renderer (`store::render::render` / `store::render::remove`), and writes
-//! the updated installation state (`store::skill::write`).
+//! Hall skills are delivered in a session's view dir
+//! (`action::session::repo_skills`), filtered by its profile, and never at the
+//! hall root, which every session under it reads whatever its profile says.
+//! So this plans against no declared skill: every link recorded in a state
+//! file is an orphan, removed through the renderer
+//! (`store::render::remove`) only while it is still what ivar made, and its
+//! record dropped (`store::skill::write`). A path ivar did not record stays.
 //!
 //! Best-effort per target: a step that fails becomes a [`Warning`] and does
 //! NOT abort the remaining steps. Idempotent — running twice produces no
@@ -12,7 +14,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use crate::action::Ctx;
@@ -52,8 +54,8 @@ impl WriteHuman for SyncOutcome {
     }
 }
 
-/// Materialise hall skills to native targets following `providers.available`
-/// and remove orphaned targets of dropped providers.
+/// Remove the hall-root skill links ivar recorded for hall skills (and those
+/// of providers the hall no longer lists), leaving anything it did not create.
 ///
 /// Offline-only — no remote fetch. Returns a [`Report`] containing the number
 /// of steps executed and any per-step warnings.
@@ -61,7 +63,7 @@ pub fn sync(ctx: &Ctx) -> Outcome<SyncOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
     let mut warnings = Vec::new();
-    let (steps, written) = reconcile_with_paths(&layout, &manifest, &mut warnings, false)?;
+    let (steps, written) = reconcile_with_paths(&layout, &manifest, &mut warnings)?;
     if steps > 0 {
         warnings.extend(sync_changes(&layout, &written));
     }
@@ -100,16 +102,7 @@ pub(crate) fn reconcile(
     manifest: &Manifest,
     warnings: &mut Vec<Warning>,
 ) -> Result<u64, Failure> {
-    reconcile_with_paths(layout, manifest, warnings, false).map(|(steps, _)| steps)
-}
-
-/// Reconcile during general sync without taking over untracked targets.
-pub(crate) fn reconcile_preserving_untracked(
-    layout: &Layout,
-    manifest: &Manifest,
-    warnings: &mut Vec<Warning>,
-) -> Result<u64, Failure> {
-    reconcile_with_paths(layout, manifest, warnings, true).map(|(steps, _)| steps)
+    reconcile_with_paths(layout, manifest, warnings).map(|(steps, _)| steps)
 }
 
 /// [`reconcile`], plus what it may have written: the hall's `state.json` and
@@ -119,7 +112,6 @@ fn reconcile_with_paths(
     layout: &Layout,
     manifest: &Manifest,
     warnings: &mut Vec<Warning>,
-    preserve_untracked: bool,
 ) -> Result<(u64, Vec<Utf8PathBuf>), Failure> {
     let (skills, enumerate_warnings) =
         enumerate::enumerate_both(&layout.hall_skills(), &layout.hall_skills_local())?;
@@ -127,16 +119,19 @@ fn reconcile_with_paths(
     let disabled = skill::read_disabled(layout.root())?;
     let skills = enumerate::enabled(skills, &disabled);
     warnings.extend(enumerate::unknown_repo_warnings(&skills, manifest));
-    // A repo-scoped skill has no target at the hall root; its stale target
-    // becomes an orphan and is removed.
-    let skills = enumerate::hall_wide(skills);
+    // No hall skill has a target at the hall root: a harness reads the root's
+    // skill dirs whatever the session's profile, so a session links the hall
+    // skills its profile allows into its own view dir instead. Planning
+    // against no declared skill turns every link ivar recorded at the root
+    // into an orphan, which is how a hall that still has them is migrated.
+    let skills: Vec<crate::domain::skill::Skill> = Vec::new();
 
     let hall_state = read_state(layout, SkillRoot::Hall);
     let local_state = read_state(layout, SkillRoot::Local);
-    let state = merge_states(&hall_state, &local_state);
+    let mut state = merge_states(&hall_state, &local_state);
 
     let available = super::available_targets(manifest);
-    let targets = build_sync_targets(&skills, layout, &available);
+    let targets: Vec<Target> = Vec::new();
     let mut steps = crate::domain::skill_sync::plan_with_options(
         &skills,
         &targets,
@@ -144,33 +139,6 @@ fn reconcile_with_paths(
         &available,
         &PlanOptions::default(),
     );
-    if preserve_untracked {
-        steps.retain(|step| {
-            if !matches!(step.action, Action::Create | Action::Update) {
-                return true;
-            }
-            let occupied = targets.iter().any(|target| {
-                target.skill == step.skill
-                    && target.id == step.target_id
-                    && target.status != crate::domain::skill_sync::MaterialStatus::Missing
-            });
-            let tracked = state
-                .installations
-                .get(step.skill.as_str())
-                .and_then(|entry| entry.providers.get(&step.target_id))
-                .is_some_and(|provider| layout.root().join(&provider.target_path) == step.target);
-            if occupied && !tracked {
-                warnings.push(Warning::new(
-                    "skill.sync.untracked_target",
-                    step.target.to_string(),
-                    "Target is untracked; preserve it or run `ivar skill sync` to reconcile it.",
-                ));
-                false
-            } else {
-                true
-            }
-        });
-    }
     // Recorded paths may be hall-relative (`.claude/skills/x`); a remove
     // must never resolve against the process cwd.
     for step in &mut steps {
@@ -179,8 +147,12 @@ fn reconcile_with_paths(
         }
     }
 
+    // Only a link ivar created is removed: a recorded path that is no longer
+    // the symlink ivar made is the user's now. Its record goes, the path stays.
+    let forgotten = forget_replaced_links(&mut steps, &mut state);
+
     let executed_successfully = execute_steps(&steps, warnings);
-    if !steps.is_empty() {
+    if !steps.is_empty() || forgotten {
         persist_sync_state(
             PersistContext {
                 layout,
@@ -214,34 +186,30 @@ fn reconcile_with_paths(
 
 // -- helpers ------------------------------------------------------------------
 
-fn build_sync_targets(
-    skills: &[crate::domain::skill::Skill],
-    layout: &Layout,
-    available: &[TargetId],
-) -> Vec<Target> {
-    let mut targets = Vec::new();
-    for skill in skills {
-        for &target_id in available {
-            // `target_path` is hall-relative (`.claude/skills/<id>`); the
-            // renderer and planner operate on absolute paths, so join it onto
-            // the hall root here.
-            let relative = skill::target_path(target_id, skill.id.as_str());
-            let path = layout.root().join(relative);
-            let source_hash = compute_source_hash(&skill.dir);
-            // The renderer symlinks the whole skill directory (step.source),
-            // so verify the link against that same directory.
-            let status = render::verify_status(&path, &skill.dir, skill.render_mode());
-            targets.push(Target {
-                id: target_id,
-                skill: skill.id.clone(),
-                path,
-                source_path: skill.dir.clone(),
-                source_hash,
-                status,
-            });
+/// Take out of `steps` every removal whose target is no longer what ivar
+/// recorded (a symlink to the recorded source, or, for a copy, a real
+/// directory) and drop its record from `state`. A path that is already gone
+/// is still removed, which only clears its record. Whether any record was
+/// dropped.
+fn forget_replaced_links(steps: &mut Vec<Step>, state: &mut State) -> bool {
+    use crate::domain::skill_sync::MaterialStatus;
+    let mut forgotten = false;
+    steps.retain(|step| {
+        if step.action != Action::Remove {
+            return true;
         }
-    }
-    targets
+        // For an undeclared skill the step's source is the recorded one.
+        let ours = matches!(
+            render::verify_status(&step.target, &step.source, step.mode),
+            MaterialStatus::Ok | MaterialStatus::Missing | MaterialStatus::BrokenSymlink
+        );
+        if !ours {
+            remove_provider_entry(state, step);
+            forgotten = true;
+        }
+        ours
+    });
+    forgotten
 }
 
 // Execute best-effort: failures become warnings, never abort.
@@ -376,20 +344,6 @@ fn split_state(
         }
     }
     out
-}
-
-/// Compute a deterministic hash for a source directory.
-///
-/// Uses the directory's last-modified time as a change indicator. Same
-/// directory at the same time → same hash, which makes the planner report
-/// `Unchanged` on the second run (idempotency).
-fn compute_source_hash(dir: &Utf8Path) -> String {
-    let meta = fs::stat(dir).ok().flatten();
-    let mtime = meta
-        .and_then(|m| m.modified().ok())
-        .map(|t| t.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos())
-        .unwrap_or(0);
-    format!("mtime:{mtime}")
 }
 
 /// Execute a single sync step.

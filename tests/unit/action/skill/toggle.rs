@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::*;
+use crate::domain::skill_sync::TargetId;
 use crate::infra::fs;
 use crate::store::layout::Layout;
-use crate::test_support::seeded_hall;
+use crate::test_support::{legacy_root_link, seeded_hall};
 
 const TARGETS: [&str; 3] = [
     ".claude/skills/audit",
@@ -45,7 +46,9 @@ fn disable_removes_the_targets_and_keeps_the_source() {
     let ctx = Ctx::new(root.clone());
     add_provider(&ctx, "opencode");
     add_provider(&ctx, "omp");
-    crate::action::skill::sync::sync(&ctx).unwrap();
+    for target_id in [TargetId::Claude, TargetId::OpenCode, TargetId::Omp] {
+        legacy_root_link(&root, "audit", target_id);
+    }
     for target in TARGETS {
         assert!(fs::exists(&root.join(target)).unwrap(), "{target}");
     }
@@ -78,7 +81,8 @@ fn sync_does_not_bring_a_disabled_skill_back_and_enable_does() {
 
     assert!(outcome.changed);
     assert!(outcome.enabled);
-    assert!(fs::exists(&root.join(".claude/skills/notes")).unwrap());
+    // Enabling brings the skill back into sessions, never to the hall root.
+    assert!(!fs::exists(&root.join(".claude/skills/notes")).unwrap());
     assert!(!fs::exists(&root.join(".ivar/skills-local/disabled.json")).unwrap());
 }
 

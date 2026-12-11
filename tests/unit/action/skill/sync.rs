@@ -11,7 +11,7 @@ use crate::domain::skill::SkillRoot;
 use crate::domain::skill_sync::{InstallationEntry, ProviderEntry, State, TargetId};
 use crate::store::layout::Layout;
 use crate::store::manifest::{Manifest, Providers};
-use crate::test_support::seeded_hall;
+use crate::test_support::{legacy_root_link, seeded_hall};
 
 fn write_skill(root: &camino::Utf8Path, id: &str, description: &str) {
     let dir = Layout::at(root.to_path_buf()).hall_skills().join(id);
@@ -33,17 +33,56 @@ fn set_providers(root: &camino::Utf8Path, available: Vec<Provider>) {
 }
 
 #[test]
-fn sync_materialises_only_the_hall_providers_targets() {
+fn sync_links_no_hall_skill_at_the_hall_root() {
     let (_guard, root) = seeded_hall(); // providers: [claude-code]
     write_skill(&root, "audit", "Review a codebase");
 
     let report = sync(&Ctx::new(root.clone())).unwrap();
 
     assert!(report.is_clean());
-    assert_eq!(report.value.steps, 1);
-    assert!(fs::exists(&root.join(".claude/skills/audit")).unwrap());
+    assert_eq!(report.value.steps, 0);
+    assert!(!fs::exists(&root.join(".claude/skills/audit")).unwrap());
+    assert!(!fs::exists(&root.join(".agents/skills/audit")).unwrap());
     assert!(!fs::exists(&root.join(".opencode")).unwrap());
     assert!(!fs::exists(&root.join(".omp/skills")).unwrap());
+    assert!(skill::read(&root, SkillRoot::Hall).unwrap().is_none());
+}
+
+#[test]
+fn sync_removes_only_the_root_links_ivar_created_and_is_then_a_no_op() {
+    let (_guard, root) = seeded_hall();
+    write_skill(&root, "audit", "Review a codebase");
+    write_skill(&root, "lint", "Check code style");
+    legacy_root_link(&root, "audit", TargetId::Claude);
+    // Not created by ivar: no state entry, so it stays.
+    let mine = root.join(".claude/skills/mine");
+    fs::ensure_dir(&mine).unwrap();
+    fs::write_text(&mine.join("SKILL.md"), "mine\n").unwrap();
+    // A hall skill's name taken by the user's own directory: a recorded
+    // path that is no longer ivar's link is the user's now.
+    legacy_root_link(&root, "lint", TargetId::Claude);
+    fs::remove_path(&root.join(".claude/skills/lint")).unwrap();
+    fs::ensure_dir(&root.join(".claude/skills/lint")).unwrap();
+    fs::write_text(&root.join(".claude/skills/lint/SKILL.md"), "user's lint\n").unwrap();
+
+    let first = sync(&Ctx::new(root.clone())).unwrap();
+
+    assert!(first.is_clean());
+    assert_eq!(first.value.steps, 1);
+    assert!(!fs::exists(&root.join(".claude/skills/audit")).unwrap());
+    assert!(fs::exists(&mine.join("SKILL.md")).unwrap());
+    assert_eq!(
+        fs::read_text(&root.join(".claude/skills/lint/SKILL.md"))
+            .unwrap()
+            .unwrap(),
+        "user's lint\n"
+    );
+    assert!(skill::read(&root, SkillRoot::Hall).unwrap().is_none());
+
+    let second = sync(&Ctx::new(root.clone())).unwrap();
+    assert!(second.is_clean());
+    assert_eq!(second.value.steps, 0);
+    assert!(fs::exists(&root.join(".claude/skills/lint/SKILL.md")).unwrap());
 }
 
 #[test]
@@ -51,8 +90,9 @@ fn a_deleted_config_dir_of_a_removed_provider_is_not_recreated() {
     let (_guard, root) = seeded_hall();
     write_skill(&root, "audit", "Review a codebase");
     set_providers(&root, vec![Provider::ClaudeCode, Provider::OpenCode]);
+    legacy_root_link(&root, "audit", TargetId::OpenCode);
     sync(&Ctx::new(root.clone())).unwrap();
-    assert!(fs::exists(&root.join(".opencode/skills/audit")).unwrap());
+    assert!(!fs::exists(&root.join(".opencode/skills/audit")).unwrap());
 
     set_providers(&root, vec![Provider::ClaudeCode]);
     fs::remove_path(&root.join(".opencode")).unwrap();
@@ -66,7 +106,8 @@ fn sync_removes_targets_of_a_provider_dropped_from_the_manifest() {
     let (_guard, root) = seeded_hall();
     write_skill(&root, "audit", "Review a codebase");
     set_providers(&root, vec![Provider::ClaudeCode, Provider::OpenCode]);
-    sync(&Ctx::new(root.clone())).unwrap();
+    legacy_root_link(&root, "audit", TargetId::Claude);
+    legacy_root_link(&root, "audit", TargetId::OpenCode);
     // A file ivar never recorded, and a hall-owned sibling of skills/.
     fs::ensure_dir(&root.join(".opencode/skills/mine")).unwrap();
     fs::write_text(&root.join(".opencode/package.json"), "{}\n").unwrap();
@@ -75,16 +116,12 @@ fn sync_removes_targets_of_a_provider_dropped_from_the_manifest() {
     let report = sync(&Ctx::new(root.clone())).unwrap();
 
     assert!(report.is_clean());
-    assert_eq!(report.value.steps, 1);
+    assert_eq!(report.value.steps, 2);
     assert!(!fs::exists(&root.join(".opencode/skills/audit")).unwrap());
     assert!(fs::exists(&root.join(".opencode/skills/mine")).unwrap());
     assert!(fs::exists(&root.join(".opencode/package.json")).unwrap());
-    assert!(fs::exists(&root.join(".claude/skills/audit")).unwrap());
-
-    let state = skill::read(&root, SkillRoot::Hall).unwrap().unwrap();
-    let providers = &state.installations.get("audit").unwrap().providers;
-    assert!(providers.contains_key(&TargetId::Claude));
-    assert!(!providers.contains_key(&TargetId::OpenCode));
+    assert!(!fs::exists(&root.join(".claude/skills/audit")).unwrap());
+    assert!(skill::read(&root, SkillRoot::Hall).unwrap().is_none());
 }
 
 #[test]
@@ -92,7 +129,7 @@ fn an_emptied_skills_dir_of_a_removed_provider_is_removed_but_not_its_config_dir
     let (_guard, root) = seeded_hall();
     write_skill(&root, "audit", "Review a codebase");
     set_providers(&root, vec![Provider::ClaudeCode, Provider::OpenCode]);
-    sync(&Ctx::new(root.clone())).unwrap();
+    legacy_root_link(&root, "audit", TargetId::OpenCode);
     fs::write_text(&root.join(".opencode/package.json"), "{}\n").unwrap();
 
     set_providers(&root, vec![Provider::ClaudeCode]);
@@ -198,6 +235,7 @@ fn cleanup_is_idempotent() {
     let (_guard, root) = seeded_hall();
     write_skill(&root, "audit", "Review a codebase");
     set_providers(&root, vec![Provider::ClaudeCode, Provider::OpenCode]);
+    legacy_root_link(&root, "audit", TargetId::OpenCode);
     sync(&Ctx::new(root.clone())).unwrap();
     set_providers(&root, vec![Provider::ClaudeCode]);
     sync(&Ctx::new(root.clone())).unwrap();
@@ -212,51 +250,16 @@ fn cleanup_is_idempotent() {
 fn running_sync_twice_changes_nothing() {
     let (_guard, root) = seeded_hall();
     write_skill(&root, "refactor", "Restructure code");
+    legacy_root_link(&root, "refactor", TargetId::Claude);
     let ctx = Ctx::new(root.clone());
 
-    // First run: creates targets.
+    // First run: migrates the root link away.
     let r1 = sync(&ctx).unwrap();
-    assert_eq!(r1.value.steps, 1); // claude-code is the only provider
+    assert_eq!(r1.value.steps, 1);
 
-    // Second run: no steps because everything matches.
+    // Second run: nothing left to do.
     let r2 = sync(&ctx).unwrap();
     assert!(r2.is_clean());
-    assert_eq!(r2.value.steps, 0);
-}
-
-#[test]
-fn a_removed_target_is_repaired_on_next_sync() {
-    let (_guard, root) = seeded_hall();
-    write_skill(&root, "lint", "Check code style");
-    let ctx = Ctx::new(root.clone());
-
-    // Sync once to create targets.
-    sync(&ctx).unwrap();
-
-    // Remove the Claude target manually.
-    let claude_target = root.join(".claude").join("skills").join("lint");
-    fs::remove_path(&claude_target).unwrap();
-    assert!(!fs::exists(&claude_target).unwrap());
-
-    // Sync again: repairs the missing target.
-    let report = sync(&ctx).unwrap();
-    assert!(report.is_clean());
-
-    assert!(fs::exists(&claude_target).unwrap());
-}
-
-#[test]
-fn sync_is_idempotent_with_multiple_skills() {
-    let (_guard, root) = seeded_hall();
-    write_skill(&root, "alpha", "First skill");
-    write_skill(&root, "beta", "Second skill");
-    write_skill(&root, "gamma", "Third skill");
-    let ctx = Ctx::new(root.clone());
-
-    let r1 = sync(&ctx).unwrap();
-    assert_eq!(r1.value.steps, 3); // 3 skills x 1 target
-
-    let r2 = sync(&ctx).unwrap();
     assert_eq!(r2.value.steps, 0);
 }
 
@@ -271,22 +274,18 @@ fn sync_handles_an_empty_hall() {
 }
 
 #[test]
-fn sync_updates_the_state_lockfile() {
+fn sync_leaves_no_state_for_hall_skills() {
     let (_guard, root) = seeded_hall();
-    write_skill(&root, "persist", "Should survive");
+    write_skill(&root, "persist", "Should not be rooted");
     let ctx = Ctx::new(root.clone());
 
     sync(&ctx).unwrap();
 
-    // State file should exist and contain the skill.
-    let state = skill::read(&root, crate::domain::skill::SkillRoot::Hall)
-        .unwrap()
-        .unwrap();
-    assert!(state.installations.contains_key("persist"));
+    assert!(skill::read(&root, SkillRoot::Hall).unwrap().is_none());
 }
 
 #[test]
-fn sync_external_skill_is_idempotent() {
+fn sync_makes_no_root_copy_of_an_external_skill() {
     let (_guard, root) = seeded_hall();
     let dir = Layout::at(root.to_path_buf()).hall_skills().join("ext");
     fs::ensure_dir(&dir).unwrap();
@@ -296,8 +295,8 @@ fn sync_external_skill_is_idempotent() {
 
     let r1 = sync(&ctx).unwrap();
     assert!(r1.is_clean());
-    assert_eq!(r1.value.steps, 1);
-    assert!(fs::is_real_dir(&root.join(".claude/skills/ext")).unwrap());
+    assert_eq!(r1.value.steps, 0);
+    assert!(!fs::exists(&root.join(".claude/skills/ext")).unwrap());
 
     let r2 = sync(&ctx).unwrap();
     assert!(r2.is_clean());
@@ -305,7 +304,7 @@ fn sync_external_skill_is_idempotent() {
 }
 
 #[test]
-fn reconcile_skips_a_disabled_skill() {
+fn reconcile_adds_nothing_for_a_disabled_or_an_enabled_skill() {
     let (_guard, root) = seeded_hall();
     write_skill(&root, "audit", "Review a codebase");
     write_skill(&root, "refactor", "Restructure code");
@@ -316,7 +315,7 @@ fn reconcile_skips_a_disabled_skill() {
     sync(&Ctx::new(root.clone())).unwrap();
 
     assert!(!fs::exists(&root.join(".claude/skills/audit")).unwrap());
-    assert!(fs::exists(&root.join(".claude/skills/refactor")).unwrap());
+    assert!(!fs::exists(&root.join(".claude/skills/refactor")).unwrap());
 }
 
 fn provider_entries(root: &camino::Utf8Path) -> Vec<crate::action::sync::Entry> {
@@ -463,11 +462,10 @@ fn write_scoped_skill(root: &camino::Utf8Path, id: &str, repos: &str) {
 #[test]
 fn a_skill_with_repos_gets_no_root_target_and_loses_an_existing_one() {
     let (_guard, root) = seeded_hall();
-    write_skill(&root, "audit", "Review a codebase");
-    sync(&Ctx::new(root.clone())).unwrap();
+    write_scoped_skill(&root, "audit", "[api]");
+    legacy_root_link(&root, "audit", TargetId::Claude);
     assert!(fs::exists(&root.join(".claude/skills/audit")).unwrap());
 
-    write_scoped_skill(&root, "audit", "[api]");
     sync(&Ctx::new(root.clone())).unwrap();
 
     assert!(!fs::exists(&root.join(".claude/skills/audit")).unwrap());
@@ -487,4 +485,62 @@ fn repos_naming_an_unknown_repo_warns_without_failing() {
         warnings.iter().any(|w| w.code == "skill.unknown_repo"),
         "{warnings:?}"
     );
+}
+
+#[test]
+fn a_recorded_root_copy_of_an_available_provider_is_removed_and_forgotten() {
+    let (_guard, root) = seeded_hall();
+    let copy = root.join(".claude/skills/ghost");
+    fs::ensure_dir(&copy).unwrap();
+    fs::write_text(&copy.join("SKILL.md"), "copied\n").unwrap();
+    record_root_copy(&root, "ghost", &copy);
+
+    let report = sync(&Ctx::new(root.clone())).unwrap();
+
+    assert!(report.is_clean());
+    assert_eq!(report.value.steps, 1);
+    assert!(!fs::exists(&copy).unwrap());
+    assert!(skill::read(&root, SkillRoot::Hall).unwrap().is_none());
+}
+
+#[test]
+fn a_recorded_copy_the_user_replaced_with_a_link_is_kept_and_forgotten() {
+    let (_guard, root) = seeded_hall();
+    let elsewhere = root.join("elsewhere");
+    fs::ensure_dir(&elsewhere).unwrap();
+    let path = root.join(".claude/skills/ghost");
+    fs::ensure_dir(path.parent().unwrap()).unwrap();
+    fs::replace_symlink_if_changed(&elsewhere, &path).unwrap();
+    record_root_copy(&root, "ghost", &path);
+
+    sync(&Ctx::new(root.clone())).unwrap();
+
+    assert!(fs::exists(&elsewhere).unwrap());
+    assert!(fs::read_symlink(&path).is_ok_and(|t| matches!(t, fs::SymlinkTarget::Target(_))));
+    assert!(skill::read(&root, SkillRoot::Hall).unwrap().is_none());
+}
+
+fn record_root_copy(root: &camino::Utf8Path, id: &str, path: &camino::Utf8Path) {
+    let mut installations = std::collections::HashMap::new();
+    installations.insert(
+        id.to_owned(),
+        InstallationEntry {
+            source_path: root.join(".ivar/skills").join(id),
+            source_hash: "mtime:1".to_owned(),
+            installed_at: "1Z".to_owned(),
+            commit_sha: None,
+            providers: [(
+                TargetId::Claude,
+                ProviderEntry {
+                    target_path: path.strip_prefix(root).unwrap().to_path_buf(),
+                    rendered_hash: "mtime:1".to_owned(),
+                    linked_at: "1Z".to_owned(),
+                    mode: Some(crate::domain::skill::RenderMode::Copy),
+                },
+            )]
+            .into_iter()
+            .collect(),
+        },
+    );
+    skill::write(root, SkillRoot::Hall, &State { installations }).unwrap();
 }

@@ -4,6 +4,7 @@ Context capabilities for codex (harness codex)
   Static inventory: verified — Static inventory of visible context sources
   Telemetry import: verified (harness 0.174.0) — Rollout token_count
   Gateway importer: partial — opt-in, unattributed totals
+  Skill filters: partial — hall skills are linked into the session's `.agents/skills` and none at the hall root; user-level (`~/.agents/skills`) and plugin skills are external and never filtered
   MCP tool filters: verified — enabled_tools / disabled_tools require a trusted project (planned for M2)
   Per-profile native agents: verified — .codex/agents (planned for M2)
   Tool search / deferred schemas: unknown — Tool search and deferred schema loading are unverified

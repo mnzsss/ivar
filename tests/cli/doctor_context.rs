@@ -175,7 +175,7 @@ fn a_hall_without_a_policy_block_keeps_its_hall_md_as_implicit_policy() {
 }
 
 #[test]
-fn hall_skills_missing_from_the_provider_catalog_are_reported_by_the_existing_check() {
+fn a_hall_skill_is_not_expected_at_the_hall_root() {
     let fixture = Fixture::new("claude-code");
     fixture.write(
         &fixture.root.join(".ivar/skills/mine/SKILL.md"),
@@ -190,13 +190,7 @@ fn hall_skills_missing_from_the_provider_catalog_are_reported_by_the_existing_ch
         .iter()
         .filter(|f| f["code"].as_str().unwrap().starts_with("skill."))
         .collect();
-    assert!(!skill_findings.is_empty(), "{doctor}");
-    assert!(
-        skill_findings
-            .iter()
-            .any(|f| f["subject"].as_str().unwrap().contains("mine")
-                || f["message"].as_str().unwrap().contains("mine"))
-    );
+    assert!(skill_findings.is_empty(), "{doctor}");
 }
 
 #[test]

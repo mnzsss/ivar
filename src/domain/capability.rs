@@ -50,6 +50,10 @@ pub struct ContextSupport {
     /// when it declares a limit (Codex `project_doc_max_bytes`).
     pub instruction_limit_bytes: Option<u64>,
     pub gateway_importer: ContextCapability,
+    /// Whether a profile removes excluded hall skills from what the harness
+    /// discovers. ivar owns the session's view dir, never the user's or a
+    /// plugin's skills.
+    pub skill_filters: ContextCapability,
     pub mcp_tool_filters: ContextCapability,
     pub native_agents: ContextCapability,
     pub deferred_schemas: ContextCapability,
@@ -71,6 +75,7 @@ const UNSUPPORTED_CONTEXT: ContextSupport = ContextSupport {
     verified_telemetry_version: None,
     instruction_limit_bytes: None,
     gateway_importer: NO_CONTEXT,
+    skill_filters: NO_CONTEXT,
     mcp_tool_filters: NO_CONTEXT,
     native_agents: NO_CONTEXT,
     deferred_schemas: NO_CONTEXT,
@@ -85,6 +90,10 @@ const CLAUDE_CONTEXT: ContextSupport = ContextSupport {
     verified_telemetry_version: Some(Harness::ClaudeCode.verified_telemetry_version()),
     instruction_limit_bytes: None,
     gateway_importer: GATEWAY_IMPORTER,
+    skill_filters: capability(
+        Partial,
+        "hall skills are linked into the session's `.claude/skills` and none at the hall root; user-level and plugin skills are external and never filtered",
+    ),
     mcp_tool_filters: capability(Verified, "disallowedTools / alwaysLoad (planned for M2)"),
     native_agents: capability(Verified, ".claude/agents (planned for M2)"),
     deferred_schemas: capability(
@@ -98,6 +107,10 @@ const CODEX_CONTEXT: ContextSupport = ContextSupport {
     verified_telemetry_version: Some(Harness::Codex.verified_telemetry_version()),
     // `project_doc_max_bytes`: 32 KiB unless the user's Codex config changes it.
     instruction_limit_bytes: Some(32 * 1024),
+    skill_filters: capability(
+        Partial,
+        "hall skills are linked into the session's `.agents/skills` and none at the hall root; user-level (`~/.agents/skills`) and plugin skills are external and never filtered",
+    ),
     mcp_tool_filters: capability(
         Verified,
         "enabled_tools / disabled_tools require a trusted project (planned for M2)",

@@ -119,7 +119,7 @@ fn listing_t3_adds_no_sync_entry_and_removing_it_strips_nothing() {
 }
 
 #[test]
-fn sync_preserves_untracked_skill_targets_and_syncs_other_skills() {
+fn sync_removes_only_root_links_ivar_created_and_leaves_the_users_own() {
     let (_guard, root) = hall_with(&[]);
     for name in ["audit", "review"] {
         let dir = root.join(".ivar/skills").join(name);
@@ -130,6 +130,11 @@ fn sync_preserves_untracked_skill_targets_and_syncs_other_skills() {
         )
         .unwrap();
     }
+    crate::test_support::legacy_root_link(
+        &root,
+        "review",
+        crate::domain::skill_sync::TargetId::Claude,
+    );
     let occupied = root.join(".claude/skills/audit");
     fs::ensure_dir(occupied.parent().unwrap()).unwrap();
     fs::write_text(&occupied, "personal contents").unwrap();
@@ -141,15 +146,15 @@ fn sync_preserves_untracked_skill_targets_and_syncs_other_skills() {
         "personal contents"
     );
     assert!(
-        report
+        !report
             .warnings
             .iter()
             .any(|warning| warning.code == "skill.sync.untracked_target")
     );
-    assert!(fs::exists(&root.join(".claude/skills/review/SKILL.md")).unwrap());
-    let state = crate::store::skill::read(&root, crate::domain::skill::SkillRoot::Hall)
-        .unwrap()
-        .unwrap();
-    assert!(!state.installations.contains_key("audit"));
-    assert!(state.installations.contains_key("review"));
+    assert!(!fs::exists(&root.join(".claude/skills/review")).unwrap());
+    assert!(
+        crate::store::skill::read(&root, crate::domain::skill::SkillRoot::Hall)
+            .unwrap()
+            .is_none()
+    );
 }

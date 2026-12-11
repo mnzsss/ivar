@@ -20,14 +20,15 @@ pub enum SkillCommand {
     Remove(SkillRemoveArgs),
     /// Convert an external skill into an authored (local) skill.
     Detach(SkillDetachArgs),
-    /// Turn a skill back on and materialise it for the hall's providers.
+    /// Turn a skill back on, so sessions carry it again.
     Enable(SkillToggleArgs),
-    /// Turn a skill off without deleting it: its provider targets are removed
-    /// and `ivar skill sync` leaves it out until it is enabled again. The
-    /// choice is personal (`.ivar/skills-local/disabled.json`).
+    /// Turn a skill off without deleting it: sessions no longer carry it, and
+    /// any hall-root link ivar recorded for it is removed, until it is enabled
+    /// again. The choice is personal (`.ivar/skills-local/disabled.json`).
     Disable(SkillToggleArgs),
-    /// Materialise hall skills for the hall's providers and remove the ones
-    /// left behind by providers it no longer lists. When something changed,
+    /// Remove the hall-root skill links an earlier ivar created: hall skills
+    /// reach a session through its own view dir, never the hall root. Anything
+    /// ivar did not create stays. When something changed,
     /// `.ivar/skills/state.json` and the plan's destinations are committed as
     /// `chore(skills): Sync hall skills`, then every other pending hall change as
     /// `chore(hall): Sync pending hall changes`, and the branch is pushed;

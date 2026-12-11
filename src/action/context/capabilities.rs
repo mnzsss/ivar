@@ -114,6 +114,7 @@ impl WriteHuman for ContextCapabilities {
             ("Static inventory", features.static_inventory),
             ("Telemetry import", features.telemetry_import),
             ("Gateway importer", features.gateway_importer),
+            ("Skill filters", features.skill_filters),
             ("MCP tool filters", features.mcp_tool_filters),
             ("Per-profile native agents", features.native_agents),
             ("Tool search / deferred schemas", features.deferred_schemas),
