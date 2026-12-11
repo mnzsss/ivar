@@ -454,3 +454,96 @@ fn legacy_folder_without_pages_adds_no_fix() {
     assert_eq!(err.code, "feature.cleanup_record_outside_docs_updates");
     assert!(err.fix_actions.is_empty());
 }
+
+fn valid_record_json(fingerprint: &str) -> String {
+    format!(
+        r#"{{
+            "schema_version": 2, "feature": "checkout", "branch": "checkout", "fingerprint": "{fingerprint}",
+            "approvals": {{
+                "delivery": {{ "approved": true, "at": "2026-08-28T12:00:00Z" }},
+                "teardown": {{ "approved": true, "at": "2026-08-28T12:10:00Z" }}
+            }},
+            "outcome": null
+        }}"#
+    )
+}
+
+fn write_update_file(root: &Utf8PathBuf, name: &str, text: &str) {
+    let path = root.join("docs/memory/update").join(name);
+    fs::ensure_dir(path.parent().unwrap()).unwrap();
+    fs::write_text(&path, text).unwrap();
+}
+
+#[test]
+fn record_number_below_the_maximum_is_refused_with_the_expected_path() {
+    let (_guard, root) = hall_with_feature(&["api"], None);
+    let preview = run_preview(&root);
+    write_update_file(&root, "559-x.md", "# X\n");
+    write_update_file(
+        &root,
+        "001-checkout.cleanup.json",
+        &valid_record_json(&preview.fingerprint),
+    );
+
+    let err = refuse_record(&root, "docs/memory/update/001-checkout.cleanup.json");
+
+    assert_eq!(err.code, "feature.cleanup_record_number_invalid");
+    assert!(
+        err.fix_actions.iter().any(|fix| fix
+            .what
+            .contains("docs/memory/update/560-checkout.cleanup.json")),
+        "{:?}",
+        err.fix_actions
+    );
+}
+
+#[test]
+fn record_repeating_another_files_number_is_refused() {
+    let (_guard, root) = hall_with_feature(&["api"], None);
+    let preview = run_preview(&root);
+    write_update_file(&root, "002-other.md", "# Other\n");
+    write_update_file(
+        &root,
+        "002-checkout.cleanup.json",
+        &valid_record_json(&preview.fingerprint),
+    );
+
+    let err = refuse_record(&root, "docs/memory/update/002-checkout.cleanup.json");
+
+    assert_eq!(err.code, "feature.cleanup_record_number_invalid");
+}
+
+#[test]
+fn record_without_a_number_is_refused() {
+    let (_guard, root) = hall_with_feature(&["api"], None);
+    let preview = run_preview(&root);
+    write_update_file(
+        &root,
+        "checkout.cleanup.json",
+        &valid_record_json(&preview.fingerprint),
+    );
+
+    let err = refuse_record(&root, "docs/memory/update/checkout.cleanup.json");
+
+    assert_eq!(err.code, "feature.cleanup_record_number_invalid");
+}
+
+#[test]
+fn record_with_the_next_number_is_accepted_and_a_retry_stays_valid() {
+    let (_guard, root) = hall_with_feature(&["api"], None);
+    let preview = run_preview(&root);
+    write_update_file(&root, "007-x.md", "# X\n");
+    write_update_file(
+        &root,
+        "008-checkout.cleanup.json",
+        &valid_record_json(&preview.fingerprint),
+    );
+
+    // The record's own file is outside the count, so applying it twice
+    // (a retry) never trips the number rule.
+    let layout = Layout::at(root.clone());
+    let record = Utf8PathBuf::from("docs/memory/update/008-checkout.cleanup.json");
+    for _ in 0..2 {
+        super::record::load_and_validate_record(&record, &layout, "checkout").unwrap();
+    }
+}

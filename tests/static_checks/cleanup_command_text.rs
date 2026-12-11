@@ -75,3 +75,13 @@ fn cleanup_command_record_example_parses_as_a_cleanup_record() {
         "the example is an applicable record"
     );
 }
+
+#[test]
+fn cleanup_command_takes_the_record_path_from_the_preview() {
+    let cleanup = shipped("commands/feature-cleanup.md");
+    assert!(cleanup.contains("`record_path`"));
+    assert!(
+        !cleanup.contains("is the maximum of"),
+        "ivar computes the record number, never the agent"
+    );
+}

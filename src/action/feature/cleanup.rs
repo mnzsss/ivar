@@ -19,6 +19,7 @@ use crate::domain::feature::{
     CleanupRepoFacts, Feature, ForgeDelivery, WorktreeRemoval, classify_cleanup,
     classify_descendant_cleanup,
 };
+use crate::domain::memory_page::next_page_number;
 use crate::domain::name::{FeatureName, RepoName, SessionId};
 use crate::error::{Failure, FixAction, Outcome, Report, Warning, WriteHuman};
 use crate::git::{self, Git, TargetState, WorktreeEntry};
@@ -59,6 +60,11 @@ pub struct CleanupInput {
 pub struct CleanupOutcome {
     pub root: Utf8PathBuf,
     pub preview: CleanupPreview,
+    /// Where the cleanup record goes, with the next free number of
+    /// `docs/memory/update/`; set by the preview only. It stays out of
+    /// `CleanupPreview` so it never enters the fingerprint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record_path: Option<Utf8PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub apply_outcome: Option<CleanupApplyOutcome>,
 }
@@ -109,6 +115,9 @@ impl WriteHuman for CleanupOutcome {
                 for path in &self.preview.paths_to_remove {
                     writeln!(w, "  {path}")?;
                 }
+            }
+            if let Some(record_path) = &self.record_path {
+                writeln!(w, "Record path: {record_path}")?;
             }
             writeln!(w, "Fingerprint: {}", self.preview.fingerprint)
         }
@@ -163,9 +172,20 @@ pub fn cleanup(ctx: &Ctx, input: CleanupInput) -> Outcome<CleanupOutcome> {
         CleanupOutcome {
             root: layout.root().to_path_buf(),
             preview: previewed.preview,
+            record_path: Some(next_record_path(&layout, &name)),
             apply_outcome: None,
         },
         memory_warning,
+    ))
+}
+
+/// `docs/memory/update/<NNN>-<feature>.cleanup.json`, `NNN` being the next
+/// free number of the directory.
+fn next_record_path(layout: &Layout, feature: &FeatureName) -> Utf8PathBuf {
+    let number = next_page_number(&record::update_file_names(layout, None));
+    Utf8PathBuf::from(format!(
+        "{}/{number:03}-{feature}.cleanup.json",
+        record::UPDATE_DIR_REL
     ))
 }
 
@@ -244,7 +264,7 @@ fn apply_cleanup(
     record_path: &Utf8Path,
     own_session: Option<&str>,
 ) -> Result<Report<CleanupOutcome>, Failure> {
-    let record = load_and_validate_record(record_path, layout)?;
+    let record = load_and_validate_record(record_path, layout, feature_arg)?;
 
     let manifest = read_manifest(layout)?;
     let name = FeatureName::new(feature_arg.to_owned())?;
@@ -345,6 +365,7 @@ fn apply_cleanup(
         CleanupOutcome {
             root: layout.root().to_path_buf(),
             preview,
+            record_path: None,
             apply_outcome: Some(apply_outcome),
         },
         warnings,
@@ -394,6 +415,7 @@ fn partial_cleanup(
         CleanupOutcome {
             root: layout.root().to_path_buf(),
             preview,
+            record_path: None,
             apply_outcome: Some(apply_outcome),
         },
         warnings,

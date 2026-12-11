@@ -506,8 +506,8 @@ fn feature_cleanup_writes_pages_under_docs_memory_and_leaves_the_hall_index_alon
     assert!(text.contains("docs/memory/product/"));
     assert!(text.contains("must resolve inside `docs/memory/` or `docs/repo-relations/`"));
     assert!(
-        text.contains(".cleanup.json") && text.contains("plus one"),
-        "numbering rule missing: {text}"
+        text.contains("`record_path`") && !text.contains("plus one"),
+        "the record number comes from the preview's `record_path`: {text}"
     );
     for gone in [
         "docs/updates",

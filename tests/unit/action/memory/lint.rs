@@ -203,3 +203,24 @@ fn a_failed_refresh_is_a_warning_and_not_an_error() {
     assert!(!issue.message.is_empty());
     assert!(!LintOutcome { issues }.has_errors());
 }
+
+#[test]
+fn two_update_files_with_one_number_are_a_warning_not_an_error() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    page(&layout, "docs/memory/update/001-a.md", "# A\n");
+    page(&layout, "docs/memory/update/001-b.cleanup.json", "{}");
+    page(&layout, "docs/memory/update/002-c.md", "# C\n");
+
+    let issues = lint_in(&layout);
+    let duplicates: Vec<_> = issues
+        .iter()
+        .filter(|issue| issue.code == "lint.update_number_duplicate")
+        .collect();
+
+    assert_eq!(duplicates.len(), 1);
+    assert_eq!(
+        duplicates.first().map(|issue| issue.severity),
+        Some(Severity::Warning)
+    );
+}

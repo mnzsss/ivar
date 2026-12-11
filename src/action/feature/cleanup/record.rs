@@ -1,7 +1,73 @@
 use super::*;
 use crate::action::memory::legacy;
+use crate::domain::memory_page::{next_page_number, number_prefix};
 
 const FINGERPRINT_PREFIX: &str = "sha256:";
+
+/// The update pages directory, relative to the hall root.
+pub(super) const UPDATE_DIR_REL: &str = "docs/memory/update";
+
+/// The names in the update pages directory, without `except` (the record
+/// being applied) when given.
+pub(super) fn update_file_names(
+    layout: &crate::store::layout::Layout,
+    except: Option<&str>,
+) -> Vec<String> {
+    std::fs::read_dir(layout.update_pages_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| except != Some(name.as_str()))
+        .collect()
+}
+
+/// Refuses a record whose `NNN` is not the next free number of the update
+/// pages directory. The record itself is left out of the count, so a retry
+/// after a partial cleanup stays valid.
+fn check_record_number(
+    layout: &crate::store::layout::Layout,
+    canonical_record: &std::path::Path,
+    canonical_update_pages: &std::path::Path,
+    record_path: &Utf8Path,
+    feature_hint: &str,
+) -> Result<(), Failure> {
+    let file_name = canonical_record
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let direct = canonical_record.parent() == Some(canonical_update_pages);
+    let others = update_file_names(layout, direct.then_some(file_name.as_str()));
+    let expected = next_page_number(&others);
+    let tail = number_prefix(&file_name).map_or_else(
+        || format!("{feature_hint}.cleanup.json"),
+        |(_, rest)| rest.to_owned(),
+    );
+    let expected_path = format!("{UPDATE_DIR_REL}/{expected:03}-{tail}");
+    let reason = match number_prefix(&file_name) {
+        None => format!("cleanup record `{record_path}` has no `NNN-` number in its name"),
+        Some((number, _))
+            if others
+                .iter()
+                .any(|name| number_prefix(name).is_some_and(|(n, _)| n == number)) =>
+        {
+            format!("cleanup record `{record_path}` repeats the number {number:03} of another file")
+        }
+        Some((number, _)) if number != expected => format!(
+            "cleanup record `{record_path}` is numbered {number:03}, not the next free number {expected:03}"
+        ),
+        Some(_) => return Ok(()),
+    };
+    Err(Failure::blocked("feature.cleanup_record_number_invalid", reason)
+        .expected(format!("`{expected_path}`"))
+        .actual(format!("`{record_path}`"))
+        .fix(FixAction::safe(
+            "feature.cleanup_rename_record",
+            format!(
+                "Rename the record, which is not applied yet, to `{expected_path}`, or copy `record_path` from `ivar feature cleanup {feature_hint} --preview --json`."
+            ),
+        )))
+}
 
 pub(super) fn write_record_outcome(
     layout: &crate::store::layout::Layout,
@@ -35,6 +101,7 @@ fn legacy_migration_fix(layout: &crate::store::layout::Layout) -> Option<String>
 pub(super) fn load_and_validate_record(
     record_path: &Utf8Path,
     layout: &crate::store::layout::Layout,
+    feature_hint: &str,
 ) -> Result<CleanupRecord, Failure> {
     let update_pages = layout.update_pages_dir();
 
@@ -76,6 +143,14 @@ pub(super) fn load_and_validate_record(
             "cleanup record `{record_path}` must resolve inside `{update_pages}`"
         )));
     }
+
+    check_record_number(
+        layout,
+        &canonical_record,
+        &canonical_update_pages,
+        record_path,
+        feature_hint,
+    )?;
 
     let content = crate::infra::fs::read_text(&abs_record_path)
         .map_err(|err| {

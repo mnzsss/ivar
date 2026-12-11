@@ -2,7 +2,7 @@ use camino::Utf8Path;
 use serde_json::{Value, json};
 
 use super::page_args::{apply_metadata, body_arg, patched_fields, render, replace_once};
-use super::page_number::{next_page_number, numbered_matches};
+use super::page_number::numbered_matches;
 use super::page_similarity::{overlap, words};
 use super::page_slug::{kebab, validate_slug};
 use super::{MemoryCaller, SIMILAR_TITLE_THRESHOLD, confine, to_text};
@@ -11,6 +11,7 @@ use crate::action::memory::hall_sync::sync_hall_detached;
 use crate::action::memory::page_file::{SESSION_PAGES_DIR, publish, render_meta};
 use crate::action::memory::reindex;
 use crate::action::memory::review::owns_page_locked;
+use crate::domain::memory_page::next_page_number;
 use crate::domain::memory_page::{DURABLE_ROOT, PERSONAL_ROOT, PageIssue, PageKind, PageMeta};
 use crate::domain::observation::SourceEvent;
 use crate::infra::{frontmatter, fs, hash};
