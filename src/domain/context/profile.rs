@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::source::{SourceClass, content_hash};
+use super::tool_filter;
 
 /// The name of the implicit profile. It restricts nothing and cannot be
 /// defined, so a hall that declares no profile behaves as it always did.
@@ -179,6 +180,23 @@ pub struct Layer {
 pub struct Layers {
     pub hall: Layer,
     pub local: Layer,
+}
+
+impl Layers {
+    /// Every profile either layer defines, sorted. The implicit `all` is never
+    /// among them: it cannot be defined.
+    #[must_use]
+    pub fn names(&self) -> Vec<String> {
+        self.hall
+            .profiles
+            .keys()
+            .chain(self.local.profiles.keys())
+            .filter(|name| *name != IMPLICIT)
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
 }
 
 /// Which layer a setting came from.
@@ -342,6 +360,65 @@ impl Resolved {
             );
         }
         content_hash(value.to_string().as_bytes())
+    }
+
+    /// What a subagent running `agent` inside a session running `session` may
+    /// see: what both admit. An agent only narrows its session, never widens
+    /// it ([ADR 0017](../../../docs/adr/0017-profile-precedence-and-the-local-overlay.md)).
+    ///
+    /// The result carries the agent's name. Each setting is the intersection
+    /// of the two: a setting only one side restricts is that side's, and a
+    /// server only one side lists keeps that side's selection. Deferrals only
+    /// take content out, so both sides' are kept, the session's first.
+    #[must_use]
+    pub fn intersect(agent: &Self, session: &Self) -> Self {
+        fn both(
+            a: Option<&Tracked<Selection>>,
+            b: Option<&Tracked<Selection>>,
+        ) -> Option<Tracked<Selection>> {
+            match (a, b) {
+                (Some(a), Some(b)) => Some(Tracked {
+                    value: tool_filter::narrow(&a.value, &b.value),
+                    origin: a.origin.clone(),
+                }),
+                (Some(only), None) | (None, Some(only)) => Some(only.clone()),
+                (None, None) => None,
+            }
+        }
+        let mut mcp = BTreeMap::new();
+        for server in agent.mcp.keys().chain(session.mcp.keys()) {
+            if let Some(both) = both(agent.mcp.get(server), session.mcp.get(server)) {
+                mcp.insert(server.clone(), both);
+            }
+        }
+        let ivar_tools = match (&agent.ivar_tools, &session.ivar_tools) {
+            (Some(a), Some(b)) => Some(Tracked {
+                value: a
+                    .value
+                    .iter()
+                    .filter(|g| b.value.contains(g))
+                    .cloned()
+                    .collect(),
+                origin: a.origin.clone(),
+            }),
+            (Some(only), None) | (None, Some(only)) => Some(only.clone()),
+            (None, None) => None,
+        };
+        let mut on_demand = session.on_demand.clone();
+        for d in &agent.on_demand {
+            if !on_demand.iter().any(|t| t.value.source == d.value.source) {
+                on_demand.push(d.clone());
+            }
+        }
+        Self::build(
+            agent.name.clone(),
+            Choice::Explicit,
+            both(agent.skills.as_ref(), session.skills.as_ref()),
+            both(agent.sources.as_ref(), session.sources.as_ref()),
+            mcp,
+            ivar_tools,
+            on_demand,
+        )
     }
 
     /// The name a session record keeps: `None` for the implicit `all`.

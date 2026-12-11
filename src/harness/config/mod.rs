@@ -50,6 +50,7 @@ use crate::error::{Failure, FixAction};
 use crate::infra::fs;
 use crate::infra::json;
 
+pub(crate) mod agent;
 pub(crate) mod artifact;
 mod codex;
 mod doc;

@@ -63,6 +63,18 @@ The effective filter of a hall server is its `tools` in `ivar.json`, narrowed by
 - T3, OpenCode and OMP are reported `context.tool_filter_unsupported`.
 - Hiding a tool is visibility, not permission: a hidden tool's call is still evaluated by the guard, and the agent cannot lift a filter, because the guard denies writes to the view's provider config layers.
 
+### D7 — Native agents
+
+A subagent can run with a narrower context than its session through each harness's own agent definitions.
+
+- **Which profiles.** Every profile of the resolved `context.profiles` (`ivar.json` v6 plus `.ivar/local.json`) except the implicit `all` becomes one agent named `ivar-<profile>`: `.claude/agents/ivar-<profile>.md` for Claude Code and `.codex/agents/ivar-<profile>.toml` for Codex. No schema field is added.
+- **Precedence.** An agent's effective context is the intersection of its profile and the session's resolved profile. It only narrows the session and never widens it, as [ADR 0017](0017-profile-precedence-and-the-local-overlay.md) requires of every layer. `policy` is always included: each agent's instructions carry the `ivar:policy` blocks of `HALL.md`. A hall with no policy block is all policy and the hall root delivers it whole.
+- **What an agent carries.** The tool restrictions the format supports natively, and a short description naming the profile. Claude Code: `disallowedTools` for denied MCP tools. Codex: `enabled_tools` / `disabled_tools` per server and `[[skills.config]]` entries disabling hidden hall skills. Anything the format cannot express is reported per agent as `context.agent_partial` with the reason, and the capability is `partial`: a server `allow` list and skills for Claude Code (its `skills` field preloads skills, it does not hide any), and instruction sources and ivar's tool groups for both.
+- **Ownership.** ivar writes only `ivar-*` files that carry its `ivar:generated` marker line, and removes the ones whose profile is gone on the next materialisation. A user-written agent is never touched, including one named `ivar-*` without the marker: it is kept and reported `context.agent_conflict`. The files are written into the session's view dir, never the hall root, and the guard denies writes to them (`.claude/agents/**`, `.codex/agents/**`).
+- **Trust.** Codex loads project config only from a trusted project. In an untrusted hall no Codex agent is written and stale ones are removed (`context.agent_not_applied`).
+- **Unsupported.** OpenCode and OMP show `unsupported`, as does T3, whose hosted harness's agent dir is unverified. Nothing is written for them and `context.agent_unsupported` says so: isolation is never faked.
+- Choosing which agent a task uses is out of scope here. A hidden tool is visibility, not permission: the guard stays the enforcement point.
+
 ## Compatibility
 
 The CLI versions below came from local `--version` output. Both CLIs reported unauthenticated, and no local T3 installation or usable request capture was available. Each cell records the status of runtime verification. Documentation and version-matched source describe expected behavior below.
@@ -71,6 +83,7 @@ The CLI versions below came from local `--version` output. Both CLIs reported un
 | --- | --- | --- | --- | --- | --- |
 | Tool search / deferred schemas | unknown (2.1.337, documented) | unknown (0.172.0, source inspected) | unknown (T3 and hosted harness versions unavailable) | unknown (T3 and hosted harness versions unavailable) | unknown (versions unmeasured, out of scope) |
 | Skill filtering ([D5](#d5--skill-delivery)) | partial (view dir `.claude/skills` is ivar's and the root has none; user-level and plugin skills are external; not runtime-verified) | partial (view dir `.agents/skills` is ivar's and the root has none; user-level `~/.agents/skills` and plugin skills are external; not runtime-verified) | partial (as Claude Code; the hosted harness may read other skill dirs) | partial (as Codex; the hosted harness may read other skill dirs) | unsupported (versions unmeasured, out of scope: no filtering is claimed) |
+| Native agents ([D7](#d7--native-agents)) | partial (`.claude/agents/ivar-*.md`; allow lists and skills not expressible; not runtime-verified) | partial (`.codex/agents/ivar-*.toml`; needs a trusted project; not runtime-verified) | unsupported (hosted harness agent dir unverified) | unsupported (hosted harness agent dir unverified) | unsupported (versions unmeasured, out of scope: no agent is written) |
 
 ### Claude Code standalone
 
