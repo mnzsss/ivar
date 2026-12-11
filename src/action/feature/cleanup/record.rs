@@ -7,24 +7,26 @@ const FINGERPRINT_PREFIX: &str = "sha256:";
 /// The update pages directory, relative to the hall root.
 pub(super) const UPDATE_DIR_REL: &str = "docs/memory/update";
 
-/// The names in the update pages directory, without `except` (the record
-/// being applied) when given.
+/// The names in the update pages directory.
 pub(super) fn update_file_names(
     layout: &crate::store::layout::Layout,
-    except: Option<&str>,
-) -> Vec<String> {
-    std::fs::read_dir(layout.update_pages_dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| except != Some(name.as_str()))
-        .collect()
+) -> Result<Vec<String>, Failure> {
+    crate::action::memory::lint::update_file_names(layout).map_err(|source| {
+        Failure::failed(
+            "feature.cleanup_update_dir_unreadable",
+            format!(
+                "could not read the update pages directory `{}`: {source}",
+                layout.update_pages_dir()
+            ),
+        )
+    })
 }
 
-/// Refuses a record whose `NNN` is not the next free number of the update
-/// pages directory. The record itself is left out of the count, so a retry
-/// after a partial cleanup stays valid.
+/// Refuses a record whose `NNN` is missing or repeated in the update pages
+/// directory. Only uniqueness is required, not the next free number: a record
+/// keeps no outcome after a partial cleanup, so a retry cannot be told from a
+/// fresh apply, and files added since the record was written must not refuse
+/// it. The record itself is left out of the count.
 fn check_record_number(
     layout: &crate::store::layout::Layout,
     canonical_record: &std::path::Path,
@@ -37,7 +39,10 @@ fn check_record_number(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let direct = canonical_record.parent() == Some(canonical_update_pages);
-    let others = update_file_names(layout, direct.then_some(file_name.as_str()));
+    let mut others = update_file_names(layout)?;
+    if direct {
+        others.retain(|name| *name != file_name);
+    }
     let expected = next_page_number(&others);
     let tail = number_prefix(&file_name).map_or_else(
         || format!("{feature_hint}.cleanup.json"),
@@ -53,9 +58,6 @@ fn check_record_number(
         {
             format!("cleanup record `{record_path}` repeats the number {number:03} of another file")
         }
-        Some((number, _)) if number != expected => format!(
-            "cleanup record `{record_path}` is numbered {number:03}, not the next free number {expected:03}"
-        ),
         Some(_) => return Ok(()),
     };
     Err(Failure::blocked("feature.cleanup_record_number_invalid", reason)
@@ -64,7 +66,7 @@ fn check_record_number(
         .fix(FixAction::safe(
             "feature.cleanup_rename_record",
             format!(
-                "Rename the record, which is not applied yet, to `{expected_path}`, or copy `record_path` from `ivar feature cleanup {feature_hint} --preview --json`."
+                "Rename the record to `{expected_path}`, or copy `record_path` from `ivar feature cleanup {feature_hint} --preview --json`."
             ),
         )))
 }
@@ -144,14 +146,6 @@ pub(super) fn load_and_validate_record(
         )));
     }
 
-    check_record_number(
-        layout,
-        &canonical_record,
-        &canonical_update_pages,
-        record_path,
-        feature_hint,
-    )?;
-
     let content = crate::infra::fs::read_text(&abs_record_path)
         .map_err(|err| {
             Failure::blocked(
@@ -179,6 +173,14 @@ pub(super) fn load_and_validate_record(
             format!("cleanup record at `{record_path}` is invalid: {err}"),
         )
     })?;
+
+    check_record_number(
+        layout,
+        &canonical_record,
+        &canonical_update_pages,
+        record_path,
+        feature_hint,
+    )?;
 
     Ok(record)
 }

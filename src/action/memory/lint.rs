@@ -72,18 +72,28 @@ pub fn lint_in(layout: &Layout) -> Vec<LintIssue> {
     found
 }
 
+/// The file names in `docs/memory/update/`. A missing directory is empty; any
+/// other read error is returned.
+pub(crate) fn update_file_names(layout: &Layout) -> std::io::Result<Vec<String>> {
+    let entries = match std::fs::read_dir(layout.update_pages_dir()) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err),
+    };
+    entries
+        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+        .collect()
+}
+
 /// A warning for each `NNN-` number that more than one file of
 /// `docs/memory/update/` carries, pages and cleanup records alike. A warning,
 /// not an error: applied records are never renumbered.
 fn duplicate_update_numbers(layout: &Layout) -> Vec<LintIssue> {
     let mut by_number: std::collections::BTreeMap<u32, Vec<String>> =
         std::collections::BTreeMap::new();
-    for entry in std::fs::read_dir(layout.update_pages_dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        let name = entry.file_name().to_string_lossy().into_owned();
+    // An unreadable directory is the lint's own business elsewhere; here it
+    // simply has no numbers to compare.
+    for name in update_file_names(layout).unwrap_or_default() {
         if let Some((number, _)) = crate::domain::memory_page::number_prefix(&name) {
             by_number.entry(number).or_default().push(name);
         }

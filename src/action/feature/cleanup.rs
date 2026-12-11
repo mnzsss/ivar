@@ -172,7 +172,7 @@ pub fn cleanup(ctx: &Ctx, input: CleanupInput) -> Outcome<CleanupOutcome> {
         CleanupOutcome {
             root: layout.root().to_path_buf(),
             preview: previewed.preview,
-            record_path: Some(next_record_path(&layout, &name)),
+            record_path: Some(next_record_path(&layout, &name)?),
             apply_outcome: None,
         },
         memory_warning,
@@ -181,12 +181,12 @@ pub fn cleanup(ctx: &Ctx, input: CleanupInput) -> Outcome<CleanupOutcome> {
 
 /// `docs/memory/update/<NNN>-<feature>.cleanup.json`, `NNN` being the next
 /// free number of the directory.
-fn next_record_path(layout: &Layout, feature: &FeatureName) -> Utf8PathBuf {
-    let number = next_page_number(&record::update_file_names(layout, None));
-    Utf8PathBuf::from(format!(
+fn next_record_path(layout: &Layout, feature: &FeatureName) -> Result<Utf8PathBuf, Failure> {
+    let number = next_page_number(&record::update_file_names(layout)?);
+    Ok(Utf8PathBuf::from(format!(
         "{}/{number:03}-{feature}.cleanup.json",
         record::UPDATE_DIR_REL
-    ))
+    )))
 }
 
 /// What the memory review of `name` says for `delivery.cleaned`, and the
