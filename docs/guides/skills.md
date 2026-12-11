@@ -243,7 +243,7 @@ the sharing.
 
 ## Shipped skills and workflow commands
 
-Alongside hall skills, `ivar` ships built-in **shipped skills** (`ivar-explore`, `ivar-plan`, `ivar-execute`, `ivar-checkpoint`, `ivar-deliver`, `ivar-subfeatures`, `ivar-agent`, `ivar-automate`, and `ivar-feedback`) and **workflow commands** (such as `/ivar-sync` and other official workflows).
+Alongside hall skills, `ivar` ships built-in **shipped skills** (`ivar-explore`, `ivar-plan`, `ivar-execute`, `ivar-checkpoint`, `ivar-deliver`, `ivar-doctor`, `ivar-subfeatures`, `ivar-agent`, `ivar-automate`, and `ivar-feedback`) and **workflow commands** (such as `/ivar-sync` and other official workflows).
 
 `ivar-agent` is a skill because the agent loads it from its description, when you ask for a scheduled agent or an Agent Task, and when you state a deferred check ("look at this again in two days") or a rhythm ("every morning") in the current turn. It suggests an agent only from those live signals, never from repetition across sessions (that is the `ivar-automate` skill's job). It proposes the agent as a block with the name, when, what it does, how it runs, its scripts with their approval state, and where it notifies, and writes nothing until you agree; declining or not answering records nothing. Installing the timers (`ivar agent sync`) and the first run (`ivar agent run`) each wait for your go-ahead too. It also removes an agent when you ask: it deletes the file, asks before `ivar agent sync`, tells you to commit, and undoes the agent's `accepted` automation decision if there is one. See [Scheduled agents](scheduled-agents.md#creating-and-removing-agents-with-the-skill).
 

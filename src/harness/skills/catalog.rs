@@ -93,6 +93,11 @@ const SKILLS: &[ShippedSkill] = &[
         legacy_sha256: None,
     },
     ShippedSkill {
+        id: "doctor",
+        files: &[skill_file!("ivar-doctor", "SKILL.md")],
+        legacy_sha256: None,
+    },
+    ShippedSkill {
         id: "execute",
         files: &[
             skill_file!("ivar-execute", "SKILL.md"),
