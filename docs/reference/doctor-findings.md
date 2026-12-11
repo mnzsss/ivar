@@ -35,7 +35,7 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
     `$CODEX_HOME`, or `~/.codex`; for a T3 Code provider instance with its own home, run
     `CODEX_HOME=<that home> ivar doctor`.
   * Context: `context.duplicate`, `context.data_imperative`, `context.budget`,
-    `context.generated_drift`, and `context.size` when a file is within 20% of the limit its
+    `context.generated_drift`, `context.suppression_unused`, and `context.size` when a file is within 20% of the limit its
     provider declares. A budget is advisory and never cuts anything.
 * `info`: `memory.db_not_checked`, `context.scope_overlap`, `context.measurement_gap`,
   `context.pricing_stale`, `context.gateway_missing`.
@@ -117,6 +117,8 @@ the origin, such as a source id or a file.
 | `context.budget` | the initial context above its budget. Advisory |
 | `context.generated_drift` | the generated-file checks above (`instructions.*`, `provider.*_stale`, `provider.*_modified`, `mcp.provider_config_stale`) found drift. It summarises their findings; it does not look again |
 | `context.pricing_stale` | the price table is over 90 days old |
+| `context.suppression_invalid` | a `context.suppressions` entry that cannot apply. Not suppressible |
+| `context.suppression_unused` | a valid `context.suppressions` entry that matched no finding. Not suppressible |
 
 ### Budget
 
@@ -134,16 +136,38 @@ finding and is ignored.
 
 ### Suppressions
 
+`context.suppressions` in `ivar.json` silences findings the hall cannot fix, such as text in a
+plugin cache that the next update overwrites:
+
 ```json
 { "context": { "suppressions": [
-  { "code": "context.duplicate", "scope": "external:*", "reason": "kept for two harnesses" }
+  { "code": "context.data_imperative", "scope": "external:<plugin-cache>/*", "reason": "third-party plugins, rewritten on update" },
+  { "code": "context.duplicate", "scope": "skill:shared", "reason": "kept for two harnesses" }
 ] } }
 ```
 
-A suppression needs a `code`, a `scope` (a subject, or a prefix ending in `*`) and a `reason`.
-One without a reason is a `context.suppression_invalid` finding and silences nothing. `policy`
-sources and `context.symlink_outside` cannot be suppressed. `--json` lists what was silenced in
-`suppressed`, with its reason.
+| field | required | what it holds |
+| --- | --- | --- |
+| `code` | yes | a suppressible code (below) |
+| `scope` | yes | the finding's `subject`, exactly as `ivar doctor --json` prints it, or a prefix ending in `*` |
+| `reason` | yes | why the finding is silenced; listed beside it in `suppressed` |
+
+`scope` matches the finding's `subject`. Without `*`, it must equal the subject. A trailing `*`
+makes it a prefix: it matches any text, `/` included, so `external:<plugin-cache>/*` covers every
+file below that directory. `**` at the end means the same as `*`. ivar refuses a `*` anywhere else.
+A plain prefix with no `*` (`external:<plugin-cache>/`) matches only a subject equal to it.
+
+Suppressible codes: `context.size`, `context.duplicate`, `context.scope_overlap`,
+`context.data_imperative`, `context.budget`, `context.measurement_gap`, `context.pricing_stale`,
+`context.generated_drift` and `context.reference_broken`. `--json` marks these findings
+`"suppressible": true`. `context.symlink_outside`, `context.budget_invalid`,
+`context.suppression_invalid`, `context.suppression_unused`, any other code, and any finding on a
+`policy` source can never be silenced.
+
+An entry missing a field, naming a code that cannot be suppressed, or with a misplaced `*` is a
+`context.suppression_invalid` error and silences nothing. A valid entry that matched no finding in
+the run is a `context.suppression_unused` warning, so a mistyped `scope` does not fail silently.
+`--json` lists what was silenced in `suppressed`, with its scope and reason.
 
 ### History and `--since`
 
