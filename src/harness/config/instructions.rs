@@ -338,19 +338,15 @@ fn reconcile_alias(alias: &Alias, desired: &RootFile, hall_is_git: bool) -> Resu
 
     if alias.enabled {
         match (desired, &kind) {
+            // A symlink that does not point at `HALL.md` is the user's: it is
+            // reported, never overwritten with generated content.
+            (RootFile::Generated(_), EntryKind::Symlink(current))
+                if current.as_str() != CANONICAL_FILE =>
+            {
+                return Ok(foreign_symlink(path, &name, current));
+            }
             (RootFile::Generated(content), EntryKind::Absent | EntryKind::Symlink(_)) => {
-                let change = if matches!(kind, EntryKind::Absent) {
-                    Change::Created
-                } else {
-                    Change::Updated
-                };
-                write(path, content)?;
-                return Ok(Entry {
-                    path: path.clone(),
-                    change,
-                    detail: matches!(kind, EntryKind::Symlink(_))
-                        .then(|| format!("`{name}` now holds only the policy of `HALL.md`")),
-                });
+                return write_generated(path, &name, content, &kind);
             }
             (RootFile::Generated(content), EntryKind::Regular) => {
                 if let Some(existing) = generated_text(path) {
@@ -434,6 +430,37 @@ fn reconcile_alias(alias: &Alias, desired: &RootFile, hall_is_git: bool) -> Resu
         }
         (EntryKind::Symlink(_), false) => remove_alias_entry(alias),
     }
+}
+
+/// Write the generated root file over an absent alias or one linked to `HALL.md`.
+fn write_generated(
+    path: &Utf8Path,
+    name: &str,
+    content: &str,
+    kind: &EntryKind,
+) -> Result<Entry, Error> {
+    let linked = matches!(kind, EntryKind::Symlink(_));
+    write(path, content)?;
+    Ok(Entry {
+        path: path.to_path_buf(),
+        change: if linked {
+            Change::Updated
+        } else {
+            Change::Created
+        },
+        detail: linked.then(|| format!("`{name}` now holds only the policy of `HALL.md`")),
+    })
+}
+
+/// A symlink the user pointed somewhere other than `HALL.md`: preserved.
+fn foreign_symlink(path: &Utf8Path, name: &str, current: &Utf8Path) -> Entry {
+    conflict(
+        path,
+        &format!(
+            "`{name}` is a symlink to `{current}`, not `HALL.md`, and was \
+             preserved; remove it, then run `ivar sync`"
+        ),
+    )
 }
 
 fn unchanged(path: &Utf8Path) -> Entry {

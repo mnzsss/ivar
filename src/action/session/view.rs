@@ -453,7 +453,24 @@ fn view_instructions(
     hall: &str,
     report: &mut MaterialiseReport,
 ) -> String {
-    if hall.is_empty() || !policy::has_policy(hall) {
+    if hall.is_empty() {
+        return String::new();
+    }
+    if !policy::has_policy(hall) {
+        // The root file holds all of the hall, so the profile cannot filter
+        // or defer any of it: say so rather than ignore it silently.
+        if let Ok(resolved) =
+            crate::action::context::profile::resolved_for_view(layout, manifest, profile)
+            && (!resolved.on_demand.is_empty() || resolved.sources.is_some())
+        {
+            report.warnings.push(Warning::new(
+                "context.profile_inactive",
+                profile.unwrap_or_default(),
+                "`HALL.md` has no policy block, so it is loaded in full: the profile's \
+                 deferrals and source exclusions have no effect"
+                    .to_owned(),
+            ));
+        }
         return String::new();
     }
     let resolved =

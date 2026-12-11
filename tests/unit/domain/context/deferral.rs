@@ -118,3 +118,39 @@ fn a_marker_sharing_its_line_takes_only_its_own_bytes() {
     assert!(applied.text.contains("after"), "{}", applied.text);
     assert!(!applied.text.contains("secret"));
 }
+
+#[test]
+fn a_region_sharing_every_line_with_another_is_not_filtered_or_deferred() {
+    let text = "<!-- ivar:policy:start -->\nrule\n<!-- ivar:policy:end -->\n";
+    let regions = classify_hall(text);
+    for region in &regions {
+        let others: Vec<_> = regions
+            .iter()
+            .filter(|o| !std::ptr::eq(*o, region))
+            .collect();
+        if let Some(owned) = owned_lines(&regions, region) {
+            for n in owned.start..=owned.end {
+                assert!(
+                    others
+                        .iter()
+                        .all(|o| !(o.lines.start <= n && n <= o.lines.end)),
+                    "line {n} is owned but shared"
+                );
+            }
+        }
+    }
+    // Overlapping regions: the shared line is never owned by either.
+    let overlap = vec![
+        HallRegion {
+            class: SourceClass::Instruction,
+            lines: LineRange { start: 1, end: 3 },
+            ..regions[0].clone()
+        },
+        HallRegion {
+            class: SourceClass::Instruction,
+            lines: LineRange { start: 1, end: 3 },
+            ..regions[0].clone()
+        },
+    ];
+    assert!(owned_lines(&overlap, &overlap[0]).is_none());
+}
