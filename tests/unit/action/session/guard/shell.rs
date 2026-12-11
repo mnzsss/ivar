@@ -178,3 +178,99 @@ fn malformed_shell_quoting_fails_open() {
         assert!(!denied(&decision_for(command, &main)), "{command}");
     }
 }
+
+fn warning_for(command: &str) -> Option<String> {
+    let payload = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_input": { "command": command },
+    });
+    let (request, _) =
+        crate::providers::parse_tool_request(Provider::ClaudeCode, &payload.to_string()).unwrap();
+    super::super::shell::destructive_warning(&request)
+}
+
+#[test]
+fn every_destructive_command_gets_a_warning() {
+    for command in [
+        "rm -rf build",
+        "rm -fr build",
+        "rm -r -f build",
+        "rm -Rf build",
+        "rm --recursive --force build",
+        "git push --force",
+        "git push -f origin main",
+        "git push --force-with-lease",
+        "git -C x push --force",
+        "git reset --hard HEAD~1",
+        "git clean -f",
+        "git clean -fd",
+        "git clean -fdx",
+        "git branch -D old",
+        "git checkout -- .",
+        "git restore .",
+        "sudo apt install x",
+        "ls && sudo rm x",
+        "FOO=1 rm -rf x",
+        "git --git-dir x push --force",
+        "git restore --staged --worktree .",
+    ] {
+        let warning = warning_for(command).unwrap_or_default();
+        assert!(warning.contains("destructive"), "{command}: {warning}");
+    }
+}
+
+#[test]
+fn harmless_and_quoted_commands_get_no_warning() {
+    for command in [
+        "echo \"rm -rf /\"",
+        "echo 'git push --force'",
+        "rm file",
+        "rm -r dir",
+        "git push origin main",
+        "git reset --soft HEAD~1",
+        "git branch -d old",
+        "git checkout main",
+        "ls -la",
+        "git restore --staged .",
+        "git clean -nf",
+        "git clean --dry-run -f",
+        "./a=b rm",
+    ] {
+        assert_eq!(warning_for(command), None, "{command}");
+    }
+}
+
+#[test]
+fn an_allowed_call_carries_the_warning_and_a_denied_call_does_not() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let run = |command: &str, cwd: &Utf8Path| {
+        let payload = serde_json::json!({
+            "tool_name": "Bash",
+            "tool_input": { "command": command },
+            "cwd": cwd,
+        });
+        guard_with_session(Provider::ClaudeCode, &payload.to_string(), None, None)
+            .unwrap()
+            .body
+    };
+    let allowed = run("git reset --hard", &root);
+    let allowed: serde_json::Value = serde_json::from_str(&allowed).unwrap();
+    assert_eq!(
+        allowed["hookSpecificOutput"]["permissionDecision"], "allow",
+        "{allowed}"
+    );
+    let context = allowed["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(context.contains("`git reset --hard`"), "{context}");
+    let main = root.join(".ivar/repos/api/main");
+    let denied = run("rm -rf src", &main);
+    assert!(denied.contains("deny"), "{denied}");
+    assert!(!denied.contains("destructive command"), "{denied}");
+}
+
+#[test]
+fn a_repeated_destructive_command_is_listed_once() {
+    let warning = warning_for("rm -rf a; ls; rm -rf b").unwrap();
+    assert_eq!(warning.matches("`rm -rf`").count(), 1, "{warning}");
+}

@@ -107,6 +107,15 @@ and other read subcommands, `rg`, `cat`, `ls`, `sed -n`, `find` without
 write. The parse is a whitespace split, so a quoted path with spaces can slip
 past it. It catches an agent editing `main` by mistake and will not stop a
 determined process.
+
+**The hook layer warns, and does not block, on destructive shell commands.**
+When the guard allows a shell call that contains `rm` with recursive and force
+flags, `git push --force`/`-f`/`--force-with-lease`, `git reset --hard`,
+`git clean -f`, `git branch -D`, `git checkout -- .`, `git restore .` or `sudo`,
+it adds a short factual warning to the call's context, beside the repository
+instructions. A denied call gets only its denial reason. A command inside quotes
+(`echo "rm -rf /"`) does not warn. The list is fixed, not configurable, and the
+warning is not recorded as an observation.
 `ivar:policy` blocks are protected against file-edit tools only (`Edit`, `MultiEdit`, `Write`, `apply_patch` and their OpenCode and OMP equivalents), not against shell writes.
 **The pre-commit hook is deterministic and does not depend on the provider.**
 `ivar sync` installs a `pre-commit` hook that refuses any commit on a repo's

@@ -272,3 +272,24 @@ fn a_call_outside_any_session_carries_no_instructions() {
     assert_eq!(output["permissionDecision"], "allow");
     assert!(output.get("additionalContext").is_none(), "{output}");
 }
+
+#[test]
+fn a_destructive_warning_follows_the_repository_instructions() {
+    let (_guard, view_dir) = session_with_instructions();
+    let payload = serde_json::json!({
+        "session_id": "sess-main",
+        "tool_use_id": "toolu_d",
+        "tool_name": "Bash",
+        "tool_input": { "command": format!("cat {view_dir}/api/src/lib.rs; git reset --hard") },
+        "cwd": view_dir,
+    });
+    let out = guard(Provider::ClaudeCode, &payload.to_string(), None).unwrap();
+    let output = hook_output(&out);
+    assert_eq!(output["permissionDecision"], "allow", "{output}");
+    let context = output["additionalContext"].as_str().unwrap();
+    let instructions = context
+        .find("Run cargo xtask before commit.")
+        .unwrap_or(usize::MAX);
+    let warning = context.find("destructive command").unwrap_or(0);
+    assert!(instructions < warning, "{context}");
+}
