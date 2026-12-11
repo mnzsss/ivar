@@ -101,7 +101,9 @@ fn graph_calls(layout: &Layout) -> Vec<Option<String>> {
         .unwrap()
 }
 
-/// Every file under the hall root outside `.ivar/` and `.git/`, by path.
+/// Every file under the hall root outside `.ivar/` and `.git/` (both only
+/// ever at the root), by path. Take it after `sync` and after seeding user
+/// files, so a later difference is the materialisation's alone.
 fn snapshot(root: &Utf8Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut BTreeMap<String, Vec<u8>>) {
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -131,54 +133,72 @@ fn snapshot(root: &Utf8Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 #[test]
-fn a_profile_that_hides_a_tool_still_has_its_call_evaluated_by_the_guard() {
+fn a_profile_that_hides_a_tool_does_not_change_what_the_guard_decides() {
+    // The guard decides structured writes and allows the rest; it holds no
+    // tool list of its own. So the promise is that the same requests get the
+    // same decisions whatever the profile, denials included.
     let (_g, layout, manifest) = hall(&serde_json::json!({"deny": ["drop"]}));
-    let (view_dir, _) = open(&layout, &manifest, Provider::ClaudeCode, Some("lean"));
     let hall_name = manifest.name();
     let hidden = format!("mcp__{hall_name}-docs__graph_explore");
+    let mut seen: Vec<Vec<bool>> = Vec::new();
 
-    // The profile hides the tool...
-    let settings: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(view_dir.join(".claude/settings.local.json")).unwrap(),
-    )
-    .unwrap();
-    assert!(
-        settings["disallowedTools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t == hidden.as_str()),
-        "{settings}"
-    );
+    for profile in [None, Some("lean"), Some("strict")] {
+        let (view_dir, _) = open(&layout, &manifest, Provider::ClaudeCode, profile);
 
-    // ...and a call to it still goes through the guard: an allow runs the
-    // guard's own bookkeeping, which only the evaluated path performs.
-    let out = guard(
-        Provider::ClaudeCode,
-        &claude_payload(&view_dir, &hidden, serde_json::json!({"query": "x"})),
-        None,
-    )
-    .unwrap();
-    assert!(!denied(&out), "{}", out.body);
-    assert_eq!(graph_calls(&layout), [Some(SESSION.to_owned())]);
+        if profile == Some("lean") {
+            // The profile really hides the tool.
+            let settings: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(view_dir.join(".claude/settings.local.json")).unwrap(),
+            )
+            .unwrap();
+            assert!(
+                settings["disallowedTools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|t| t == hidden.as_str()),
+                "{settings}"
+            );
+        }
 
-    // The guard still denies what it denied before, whatever the profile.
-    for target in [
-        view_dir.join(".claude/settings.local.json"),
-        view_dir.join(".claude/agents/ivar-lean.md"),
-    ] {
-        let out = guard(
-            Provider::ClaudeCode,
-            &claude_payload(
+        let requests = [
+            claude_payload(&view_dir, &hidden, serde_json::json!({"query": "x"})),
+            claude_payload(
                 &view_dir,
                 "Write",
-                serde_json::json!({"file_path": target, "content": "{}"}),
+                serde_json::json!({
+                    "file_path": view_dir.join(".claude/settings.local.json"),
+                    "content": "{}"
+                }),
             ),
-            None,
-        )
-        .unwrap();
-        assert!(denied(&out), "{target}: {}", out.body);
+            claude_payload(
+                &view_dir,
+                "Write",
+                serde_json::json!({
+                    "file_path": view_dir.join(".claude/agents/ivar-lean.md"),
+                    "content": "{}"
+                }),
+            ),
+            claude_payload(
+                &view_dir,
+                "Write",
+                serde_json::json!({"file_path": "/etc/ivar-outside.txt", "content": "x"}),
+            ),
+        ];
+        let decisions: Vec<bool> = requests
+            .iter()
+            .map(|r| denied(&guard(Provider::ClaudeCode, r, None).unwrap()))
+            .collect();
+        assert_eq!(
+            decisions,
+            [false, true, true, true],
+            "{profile:?}: the hidden tool's call is allowed, every write to a protected path denied"
+        );
+        seen.push(decisions);
     }
+    assert!(seen.windows(2).all(|w| w[0] == w[1]), "{seen:?}");
+    // Each allowed call to the hidden tool was evaluated and recorded.
+    assert_eq!(graph_calls(&layout), vec![Some(SESSION.to_owned()); 3]);
 }
 
 #[test]
@@ -305,14 +325,14 @@ fn a_filter_or_profile_never_widens_a_permission() {
     // Codex agent: a profile allowing more than the server's own list gets
     // the overlap only, so the agent never exceeds the server's allow.
     let (_g, layout, manifest) = hall(&serde_json::json!({"allow": ["read", "write"]}));
-    let view_dir = session_view(&layout, Provider::Codex, None);
+    let view_dir = session_view(&layout, Provider::Codex, Some("wide"));
     let mut report = MaterialiseReport::default();
     crate::action::session::agents::materialise(
         &layout,
         &manifest,
         Provider::Codex,
         &view_dir,
-        None,
+        Some("wide"),
         &mut report,
         |_| Ok(()),
     );
@@ -325,7 +345,10 @@ fn a_filter_or_profile_never_widens_a_permission() {
             .iter()
             .filter_map(|v| v.as_str())
             .collect();
+    // The `wide` profile allows read, write and admin; the server only
+    // read and write, so `admin` must not appear.
     assert_eq!(enabled, ["read", "write"], "{text}");
+    assert!(!text.contains("admin"), "{text}");
 }
 
 #[test]
@@ -365,13 +388,15 @@ fn materialisation_never_changes_config_ivar_does_not_own() {
             std::fs::create_dir_all(&agents).unwrap();
             let mine = agents.join("reviewer.md");
             if provider == Provider::Codex {
-                crate::infra::fs::restore_write_bits(&config).ok();
+                // A previous materialisation left the Codex config dir
+                // read-only; lift that so the test can seed its own agent.
+                crate::infra::fs::restore_write_bits(&config).unwrap();
             }
             std::fs::write(&mine, "mine").unwrap();
             view::materialise_under(&layout, &manifest, None, provider, &view_dir, profile)
                 .unwrap();
             assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine");
-            crate::infra::fs::restore_write_bits(&config).ok();
+            crate::infra::fs::restore_write_bits(&config).unwrap();
         }
 
         assert_eq!(

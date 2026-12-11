@@ -62,7 +62,7 @@ The effective filter of a hall server is its `tools` in `ivar.json`, narrowed by
 - **Deferral is unknown, so no `alwaysLoad`.** The compatibility table records tool search as `unknown`, so ivar emits the deny and allow lists and no `alwaysLoad`.
 - **Suggestions, not defaults.** `ivar context inspect --live-mcp` names the heaviest tools per server with their schema bytes. The user accepts one by editing `ivar.json`.
 - T3, OpenCode and OMP are reported `context.tool_filter_unsupported`.
-- Hiding a tool is visibility, not permission: a hidden tool's call is still evaluated by the guard, and the agent cannot lift a filter, because the guard denies writes to the view's provider config layers.
+- Hiding a tool is visibility, not permission: the guard decides the same requests the same way under every profile, and the agent cannot lift a filter, because the guard denies writes to the view's provider config layers.
 
 ### D7 — Native agents
 
@@ -78,10 +78,10 @@ A subagent can run with a narrower context than its session through each harness
 
 ### D8 — Selection never weakens the guard
 
-Profiles, filters and native agents choose what a session sees. They add no permission and remove none, and four cases in the guard regression gate pin that (CTX-R054, CTX-N03). The gate is [`tests/unit/action/session/guard/context_selection.rs`](../../tests/unit/action/session/guard/context_selection.rs) and runs in `cargo test --all-features`:
+Profiles, filters and native agents choose what a session sees. They add no permission and remove none, and the guard regression gate pins that with five tests (CTX-R054, CTX-N03). The gate is [`tests/unit/action/session/guard/context_selection.rs`](../../tests/unit/action/session/guard/context_selection.rs) and runs in `cargo test --all-features`:
 
-- **A hidden tool is still guarded.** Under a profile that hides an MCP tool, a call to it is still evaluated by the guard, and the guard still denies writes to the files ivar materialised (`.claude/settings.local.json`, `.claude/agents/**`).
-- **`policy` is always delivered.** The hall root carries it under every profile, every native agent carries it, and the session's instruction file never repeats it. A profile that names the `policy` class does not resolve.
+- **A hidden tool does not change the guard.** The guard decides structured writes and holds no tool list. Under no profile, `lean` and `strict`, a call to a hidden MCP tool is allowed and recorded, and writes to the files ivar materialised (`.claude/settings.local.json`, `.claude/agents/**`) and outside the writable set are denied, identically each time.
+- **`policy` is always delivered.** The hall root carries it under every profile, every native agent carries it, and the session's instruction file never repeats it. A separate test shows a profile that names the `policy` class does not resolve.
 - **A layer never widens.** The server's own deny survives a profile that adds its own, a Claude Code profile `allow` is reported and nothing is written, and a Codex agent gets the overlap of its profile and the server's own `allow`, never more.
 - **ivar changes only what it owns.** Materialising under every profile and both harnesses leaves every file of the hall root outside `.ivar/` byte for byte unchanged (user settings, MCP config, the guard wiring), and leaves a user-written agent in the view untouched.
 
