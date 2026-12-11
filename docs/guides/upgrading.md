@@ -335,7 +335,7 @@ rename is a hand-edit:
 | `"type": "remote"` | `"type": "http"` (was never a valid Ivar value) |
 
 After editing, re-run `ivar sync` to regenerate each provider's config file.
-Claude Code receives `stdio` and OpenCode receives `local` for a `local`
+Claude Code and OMP receive `stdio`, OpenCode receives `local` and Codex receives no `type` key for a `local`
 entry; both receive their remote spelling for an `http` entry. The full
 translation table and the editor-discoverable schema are in
 [On-disk format](../reference/on-disk-format.md).

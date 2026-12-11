@@ -16,8 +16,9 @@ Only the decision hook writes it, and spool errors leave the decision unchanged.
 ## Hook cost on every tool call
 
 Each captured event is one `ivar memory capture` process. On Claude Code the hook
-adds an entry beside the guard on every tool call. On OMP and OpenCode the plugin
-spawns one process per event. The process reads at most 8 MiB of the payload, cuts
+adds an entry beside the guard on every tool call. On Codex `.codex/hooks.json` runs one
+`ivar memory capture` entry per event (`SessionStart`, `UserPromptSubmit`, `PostToolUse`,
+`SessionEnd`). On OMP and OpenCode the plugin spawns one process per event. The process reads at most 8 MiB of the payload, cuts
 the event body to 32 KiB before redaction and 4 KiB after, and only appends a line to a file under
 `.ivar/spool/memory/`; it never opens SQLite. Measured on an optimised binary,
 the hook's p95 was about 15.8 ms per event. A slow disk or a debug build costs more.
@@ -27,6 +28,7 @@ the hook's p95 was about 15.8 ms per event. A slow disk or a debug build costs m
 | Provider | Gap |
 | --- | --- |
 | OpenCode | No session end, so no `session.ended` is recorded. Its `tool.execute.after` reports `failed: false`, so no OpenCode `session.tool` is recorded as a failure and none gets importance 6. OpenCode has no brief: its plugins cannot inject context at session start, so the MCP instructions ask for `memory_handoff_list` and `memory_message_list`. |
+| Codex | No `PostToolUseFailure` event, so every captured tool arrives with `failed: false`: no Codex `session.tool` is recorded as a failure and none gets importance 6. Its hooks run only after you trust the project and the hook in Codex (`$CODEX_HOME/config.toml`); until then nothing is captured and `ivar doctor` reports `codex.hall_untrusted` or `codex.guard_untrusted`. Measured against codex-cli 0.172.0. |
 | T3 Code | `session.ended` is recorded when the thread is closed (archived) with reason `other`, not when a turn finishes, so an idle open thread has no end yet. Deleting a thread or quitting the app was not tested. T3 hosts Claude Code, so it uses the Claude Code hooks. |
 
 The payload fixtures under `tests/cli/capture_payloads` are written by hand from each
@@ -182,8 +184,8 @@ The tools are in [MCP tools](mcp-tools.md).
   The base is `origin/<base>` when that tracking ref is newer than the local base
   (the local base is its ancestor), else the local base, so a `feature rebase` onto a
   newer remote tip does not count upstream changes as the feature's.
-- OpenCode reports every tool as `failed: false`, so the "failed tool without a
-  gotcha" gap never fires for OpenCode sessions.
+- OpenCode and Codex report every tool as `failed: false`, so the "failed tool without a
+  gotcha" gap never fires for their sessions.
 - "Analysis approved without a query" uses the captured `ivar plan approve <feature> analysis`.
   When that command was not captured, any captured `memory_query` in the feature's
   sessions counts.
@@ -244,7 +246,7 @@ The tools are in [MCP tools](mcp-tools.md#handoffs-and-messages).
   `ivar memory handoff cancel <id>` or the expiry clears its open handoff.
 - A `clientInfo.name` the provider matrix does not know resolves to provider `unknown`.
   Outside an `ivar session` such a caller sees only unaddressed items.
-- `ivar memory brief` runs at session start on Claude Code and T3 (`SessionStart`) and
+- `ivar memory brief` runs at session start on Claude Code, T3 and Codex (`SessionStart`) and
   on OMP (`before_agent_start`, once per process). A reload of the OMP hook resets its
   module flag, so the brief shows again. OpenCode has none.
 - The brief prints at most 5 handoff headers, opened by a header that marks them as

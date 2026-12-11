@@ -27,7 +27,7 @@ half-understood state file is worse than no state file.
   HALL.md                       committed    the canonical standing instructions
   CLAUDE.md AGENTS.md           committed    provider root aliases — relative
                                              symlinks to HALL.md (CLAUDE.md for Claude
-                                             Code; AGENTS.md for OpenCode and OMP)
+                                             Code; AGENTS.md for OpenCode, OMP and Codex)
   .ivar/skills/                 committed    skills the team shares
   .ivar/skills-local/           local        personal skills, plus disabled.json (skills you turned off)
   .ivar/scripts/                committed    scripts the team shares (`.sh`, `.py`); `ivar` only reads them
@@ -56,8 +56,11 @@ half-understood state file is worse than no state file.
   .claude/skills/               local        derived shipped skills (Claude Code, when listed)
   .opencode/skills/             local        derived shipped skills (OpenCode, when listed)
   .omp/skills/                  local        derived shipped skills (OMP, when listed)
+  .agents/skills/               local        derived shipped skills (Codex, when listed)
   .tmp/                         local        scratch files for agents and scripts at the hall root
   .omp/mcp.json                 local        derived MCP configuration (OMP)
+  .codex/config.toml            local        derived MCP configuration (Codex, `[mcp_servers.<hall>-<name>]`)
+  .codex/hooks.json             local        derived guard, brief and capture hooks (Codex)
 ```
 
 "Committed" means it belongs in your hall's git history and your teammates get it
@@ -76,9 +79,9 @@ instructions. It belongs to the user; `ivar` owns exactly the bytes between its
 `<!-- ivar:managed:start -->` and `<!-- ivar:managed:end -->` markers, plus the
 `/ivar-relations` region's own markers (managed by that workflow, never by
 Each enabled provider's root alias — `CLAUDE.md` for Claude Code,
-`AGENTS.md` for OpenCode and OMP — is a committed **relative symlink to `HALL.md`**.
-OMP shares `AGENTS.md` with OpenCode; if both are configured, the single
-physical alias is jointly owned and remains as long as either provider is active.
+`AGENTS.md` for OpenCode, OMP and Codex — is a committed **relative symlink to `HALL.md`**.
+OpenCode, OMP and Codex share `AGENTS.md`; if several are configured, the single
+physical alias is jointly owned and remains as long as any of them is active.
 Aliases are never sources and never workflow edit targets.
 
 - `ivar init` creates `HALL.md` and the first provider's alias; `ivar provider
@@ -101,9 +104,11 @@ already received is recorded under `<view>/<config dir>/ivar/instructions/`
 Claude Code's slices); that state is ephemeral too and dies with the view dir.
 
 The `ivar-*.md` workflow commands under each provider's command directory
-(`.claude/commands/`, `.opencode/commands/`, `.omp/commands/`), MCP documents
-(`.mcp.json`, `opencode.json`, `.omp/mcp.json`), and guard artifacts
-(`.claude/settings.json`, `.opencode/plugins/ivar.js`, `.omp/hooks/pre/ivar.js`) are
+(`.claude/commands/`, `.opencode/commands/`, `.omp/commands/`; Codex has none, because it reads
+prompts only from `$CODEX_HOME/prompts` and its workflows arrive as skills), MCP documents
+(`.mcp.json`, `opencode.json`, `.omp/mcp.json`, `.codex/config.toml`), and guard artifacts
+(`.claude/settings.json`, `.opencode/plugins/ivar.js`, `.omp/hooks/pre/ivar.js`,
+`.codex/hooks.json`, which also holds Codex's capture hooks) are
 local derived state: `ivar init`, `ivar provider add`, and
 `ivar sync` recreate or repair them from the binary, so they are never
 committed and never hand-edited. Every *other* file in those directories is
@@ -274,10 +279,10 @@ An `http` entry keeps its `url`; a `local` entry keeps its `command`, `args`,
 
 ### Provider translation table
 
-| Ivar manifest (`type`) | Claude Code | OpenCode |
-|---|---|---|
-| `http` | `type: "http"` | `type: "remote"` + `url` |
-| `local` | `type: "stdio"` + `command`/`args`/`env` | `type: "local"` + `command` (array) / `environment` |
+| Ivar manifest (`type`) | Claude Code | OpenCode | OMP | Codex |
+|---|---|---|---|---|
+| `http` | `type: "http"` | `type: "remote"` + `url` | `type: "http"` + `url` + an `auth` block | `url` alone; Codex infers streamable HTTP |
+| `local` | `type: "stdio"` + `command`/`args`/`env` | `type: "local"` + `command` (array) / `environment` | `type: "stdio"` + `command`/`args`/`env` | `command`/`args`/`env` table, no `type` key |
 
 Each provider entry is keyed by the hall-qualified name `<hall>-<server>`
 (see above). The translation is one-to-one on shape: only the spelling and the

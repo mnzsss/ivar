@@ -255,7 +255,8 @@ session guard sees the call. Three kinds of miss are recorded:
 ## Session guard and the tool names
 
 The guard recognises `graph_explore` calls by name suffix. Claude Code and T3 use
-`__graph_explore`. OpenCode and OMP use `-ivar_graph_explore` and `_ivar_graph_explore`.
+`__graph_explore`, and so does Codex, whose MCP tools are `mcp__<server>__<tool>` (not yet
+measured in a live guard payload; the pattern comes from Codex's own tool naming). OpenCode and OMP use `-ivar_graph_explore` and `_ivar_graph_explore`.
 Memory tool calls are not written to `usage`.
 
 Capture classifies `memory_query`, `memory_read_page`, `memory_lint`, `memory_status`,

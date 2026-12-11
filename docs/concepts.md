@@ -144,14 +144,15 @@ before every tool call; when it allows a call that touches a path under
 in a shell command), it also returns every instruction file from that repo's
 root down to the touched directory that this agent has not received yet, whole
 and labelled with its absolute path. Each directory contributes the provider's
-own name (`CLAUDE.md` for Claude Code, `AGENTS.md` for OpenCode and OMP), else
+own name (`CLAUDE.md` for Claude Code, `AGENTS.md` for OpenCode, OMP and Codex), else
 the other. A file is delivered once per agent — the main agent and each subagent
 separately — and again, marked `UPDATED`, when its content changes, including
 when `ivar feature promote` retargets the repo to the feature worktree in the
 middle of a session: the view symlink decides which branch is read, with no
 restart. A denied call carries nothing, and a failure while computing the
 instructions never changes the guard's decision. OpenCode receives the same text
-through the plugin `ivar` materialises, appended to the tool's output.
+through the plugin `ivar` materialises, appended to the tool's output; Codex receives it
+as the hook's `additionalContext`, in one entry with no size cap.
 
 A session is **live** while its view dir exists — liveness is not a process. Kill
 the agent, lose the conversation; the branch, the worktrees and the plan are on

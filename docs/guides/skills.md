@@ -38,7 +38,7 @@ skills are not ivar's: they are never filtered.
 
 `.ivar/skills/` is **committed**, along with `.ivar/setups/` — the hall's
 `.gitignore` ignores derived harness targets `.claude/skills/`,
-`.opencode/skills/`, and `.omp/skills/`, and includes `.ivar/*` plus `!.ivar/skills/`, `!.ivar/setups/` and `!.ivar/scripts/` for
+`.opencode/skills/`, `.omp/skills/` and `.agents/skills/`, and includes `.ivar/*` plus `!.ivar/skills/`, `!.ivar/setups/` and `!.ivar/scripts/` for
 exactly this reason. Everything else under `.ivar/` is derived and ignored.
 
 ## Links an earlier ivar left at the hall root
@@ -222,7 +222,7 @@ A repo can ship its own skills in `.omp/skills/`, `.agents/skills/`,
 `.claude/skills/` or `.opencode/skills/`. A feature session projects the skills of
 the repos it works on — those the feature promotes and those an ancestor
 promotes (seen through the parent's worktree) — into its own config dir
-(`<view>/.claude/skills/`, `.omp/skills/`, `.opencode/skills/`), linked through
+(`<view>/.claude/skills/`, `.agents/skills/`, `.omp/skills/`, `.opencode/skills/`), linked through
 the session's repo symlink. The other repos stay linked for reading, but their
 skills are not projected. A discovery session has no repo in focus and projects
 the skills of every repo. Connecting again after promoting a repo projects its
@@ -262,6 +262,7 @@ They are a separate surface with a separate lifecycle:
 .claude/skills/ivar-<id>/...               shipped skill target
 .opencode/skills/ivar-<id>/...             shipped skill target
 .omp/skills/ivar-<id>/...                  shipped skill target
+.agents/skills/ivar-<id>/...               shipped skill target (Codex)
 .claude/commands/ivar-<id>.md              derived Ivar workflow command
 .opencode/commands/ivar-<id>.md            derived Ivar workflow command
 .omp/commands/ivar-<id>.md                 derived Ivar workflow command
