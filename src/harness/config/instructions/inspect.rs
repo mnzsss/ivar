@@ -1,9 +1,10 @@
 use camino::Utf8Path;
 
 use super::{
-    Alias, CANONICAL_FILE, EntryKind, Error, Inspection, Integrity, entry_kind, io_error, locate,
-    read,
+    Alias, CANONICAL_FILE, EntryKind, Error, Inspection, Integrity, desired_root, entry_kind,
+    generated_text, io_error, locate, read,
 };
+use crate::domain::context::root_file::RootFile;
 use crate::infra::fs;
 
 /// Report every root instruction entry's integrity in one pass: the canonical
@@ -21,8 +22,9 @@ pub fn inspect(
 ) -> Result<Vec<Inspection>, Error> {
     let mut inspections = Vec::new();
     inspections.push(inspect_canonical(canonical, block)?);
+    let desired = desired_root(canonical)?;
     for alias in aliases {
-        inspections.push(inspect_alias(alias)?);
+        inspections.push(inspect_alias(alias, &desired)?);
     }
     Ok(inspections)
 }
@@ -56,9 +58,40 @@ fn inspect_canonical(path: &Utf8Path, block: &str) -> Result<Inspection, Error> 
 
 /// Inspect one provider alias. A disabled provider's remaining entry —
 /// whatever it is — is [`Integrity::DisabledAliasPresent`].
-fn inspect_alias(alias: &Alias) -> Result<Inspection, Error> {
+fn inspect_alias(alias: &Alias, desired: &RootFile) -> Result<Inspection, Error> {
     let path = &alias.path;
-    let integrity = match (entry_kind(path)?, alias.enabled) {
+    let kind = entry_kind(path)?;
+    if alias.enabled {
+        let generated = matches!(kind, EntryKind::Regular)
+            .then(|| generated_text(path))
+            .flatten();
+        let integrity = match (desired, &kind, generated) {
+            (RootFile::Generated(content), EntryKind::Regular, Some(existing)) => {
+                Some(if existing == *content {
+                    Integrity::Current
+                } else {
+                    Integrity::AliasGeneratedStale
+                })
+            }
+            // Only a symlink to `HALL.md` is converted; a foreign one falls
+            // through to the wrong-target / broken findings below.
+            (RootFile::Generated(_), EntryKind::Symlink(current), _)
+                if current.as_str() == CANONICAL_FILE =>
+            {
+                Some(Integrity::AliasGeneratedStale)
+            }
+            (RootFile::Full, EntryKind::Regular, Some(_)) => Some(Integrity::AliasGeneratedStale),
+            (RootFile::Invalid, EntryKind::Regular, Some(_)) => Some(Integrity::Current),
+            _ => None,
+        };
+        if let Some(integrity) = integrity {
+            return Ok(Inspection {
+                path: path.clone(),
+                integrity,
+            });
+        }
+    }
+    let integrity = match (kind, alias.enabled) {
         (EntryKind::Absent, true) => Integrity::Missing,
         (EntryKind::Absent, false) => Integrity::Current,
         (EntryKind::Regular | EntryKind::NonRegular, true) => Integrity::AliasIsRegular,

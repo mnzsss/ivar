@@ -48,9 +48,15 @@
 //! canonical `HALL.md` — never from the root alias, whose bytes and target
 //! are irrelevant here:
 //!
-//! - a discovery session's file is the `HALL.md` content;
+//! - a discovery session's file is the `HALL.md` content **without its
+//!   `ivar:policy` blocks**, filtered by the session's profile (excluded
+//!   instructions dropped, deferred ones stubbed): the hall root's generated
+//!   `CLAUDE.md` / `AGENTS.md` delivers the policy once, to every session
+//!   under the root, and a profile cannot filter what a parent directory
+//!   loads. A hall with no policy block is all policy, so the root file holds
+//!   it all and this file adds nothing of `HALL.md`;
 //! - a feature session's file is the session bootstrap block, two newlines,
-//!   then the `HALL.md` content;
+//!   then that content;
 //! - either is followed by a generated `## Repository instructions` section
 //!   listing `<view>/<repo>/<file>` for each linked repo whose root has an
 //!   instruction file (provider-native name, else the other), in manifest
@@ -77,7 +83,8 @@ use std::collections::BTreeSet;
 use camino::Utf8Path;
 
 use crate::action::session::{base_view, instructions, repo_skills};
-use crate::domain::context::deferral;
+use crate::domain::context::profile::{self, Resolved};
+use crate::domain::context::{deferral, policy};
 use crate::domain::feature::Feature;
 use crate::domain::provider::Provider;
 use crate::domain::session::SessionState;
@@ -391,7 +398,7 @@ fn materialise_session_instructions(
         ));
     }
 
-    let hall = defer_instructions(layout, manifest, profile, hall, report);
+    let hall = view_instructions(layout, manifest, profile, &hall, report);
 
     let content = match feature {
         Some(feature) => {
@@ -429,37 +436,59 @@ fn materialise_session_instructions(
     Ok(())
 }
 
-/// `hall` with the instruction regions the profile defers replaced by stubs.
+/// What the view dir carries of `hall`: no `ivar:policy` block (the hall root
+/// delivers policy, once), no instruction the profile excludes, and a stub for
+/// each instruction it defers.
+///
+/// A hall without a policy block is all policy, so the root file holds the
+/// whole of it and the view dir adds nothing.
 ///
 /// Fails open: a profile that does not resolve, or a decision that no longer
 /// matches the text, leaves the content in and says so, because hiding
 /// instructions on a guess is worse than loading them.
-fn defer_instructions(
+fn view_instructions(
     layout: &Layout,
     manifest: &Manifest,
     profile: Option<&str>,
-    hall: String,
+    hall: &str,
     report: &mut MaterialiseReport,
 ) -> String {
     if hall.is_empty() {
-        return hall;
+        return String::new();
     }
-    let deferrals = match crate::action::context::profile::deferrals(layout, manifest, profile) {
-        Ok(deferrals) => deferrals,
-        Err(failure) => {
+    if !policy::has_policy(hall) {
+        // The root file holds all of the hall, so the profile cannot filter
+        // or defer any of it: say so rather than ignore it silently.
+        if let Ok(resolved) =
+            crate::action::context::profile::resolved_for_view(layout, manifest, profile)
+            && (!resolved.on_demand.is_empty() || resolved.sources.is_some())
+        {
             report.warnings.push(Warning::new(
-                "context.deferral_unavailable",
+                "context.profile_inactive",
                 profile.unwrap_or_default(),
-                format!("no instruction was deferred: {}", failure.what),
+                "`HALL.md` has no policy block, so it is loaded in full: the profile's \
+                 deferrals and source exclusions have no effect"
+                    .to_owned(),
             ));
-            return hall;
         }
-    };
-    if deferrals.is_empty() {
-        return hall;
+        return String::new();
     }
-    let refs: Vec<_> = deferrals.iter().collect();
-    let applied = deferral::apply("HALL.md", &hall, &refs);
+    let resolved =
+        match crate::action::context::profile::resolved_for_view(layout, manifest, profile) {
+            Ok(resolved) => resolved,
+            Err(failure) => {
+                report.warnings.push(Warning::new(
+                    "context.profile_unavailable",
+                    profile.unwrap_or_default(),
+                    format!("no instruction was filtered or deferred: {}", failure.what),
+                ));
+                Resolved::implicit(profile::Choice::Implicit)
+            }
+        };
+    let deferrals: Vec<_> = resolved.on_demand.iter().map(|t| &t.value).collect();
+    let applied = deferral::view("HALL.md", hall, &deferrals, &|id, class| {
+        resolved.admits_source(id, class)
+    });
     for (source, why) in applied.skipped {
         report.warnings.push(Warning::new(
             "context.deferral_skipped",

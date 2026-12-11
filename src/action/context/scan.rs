@@ -12,6 +12,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::session::repo_skills::SOURCE_DIRS;
 use crate::domain::context::policy::LineRange;
+use crate::domain::context::root_file;
 use crate::domain::context::{
     ContextSource, Delivery, Observability, ObservabilityState, Owner, Part, Scope, SourceClass,
     SourceId, classify_hall,
@@ -240,7 +241,8 @@ impl Walker {
             }
             hall_text = Some(text);
         }
-        // The provider aliases are copies of HALL.md: one source with
+        // The provider aliases are copies of HALL.md (the whole of it, or its
+        // policy blocks when ivar generated them): one source with
         // `derived_from`, so a double delivery stays visible.
         let mut seen = HashSet::new();
         for provider in Provider::ALL {
@@ -259,7 +261,7 @@ impl Walker {
                     ObservabilityState::Known(Observability::Inferred),
                     text.as_bytes(),
                 );
-                if hall_text.as_deref() == Some(text.as_str())
+                if (hall_text.as_deref() == Some(text.as_str()) || root_file::is_generated(&text))
                     && let Some(first) = hall_ids.first()
                 {
                     source = source.derived_from(first.clone());

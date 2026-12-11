@@ -19,7 +19,6 @@ const POINTER_INTRO: &str = "## Repository instructions\n\nEach linked repositor
 fn the_root_file_lists_each_repo_instruction_file_after_the_canonical_content() {
     let (_guard, root) = hall_with_promoted_feature();
     let layout = Layout::at(root.clone());
-    let hall = fs::read_text(&root.join("HALL.md")).unwrap().unwrap();
     let feature = checkout_feature(&layout);
     write_root_instructions(&api_feature_worktree(&root), "CLAUDE.md", "# api rules\n");
 
@@ -29,11 +28,8 @@ fn the_root_file_lists_each_repo_instruction_file_after_the_canonical_content() 
         crate::harness::config::session::build_session_block(&feature.name, "../../plan.md");
     assert_eq!(
         fs::read_text(&view_dir.join("CLAUDE.md")).unwrap().unwrap(),
-        format!(
-            "{bootstrap}\n\n{}\n\n{POINTER_INTRO}- `api`: {view_dir}/api/CLAUDE.md\n",
-            hall.trim_end_matches('\n')
-        ),
-        "bootstrap, canonical content, then the pointer section with the absolute view path"
+        format!("{bootstrap}\n\n{POINTER_INTRO}- `api`: {view_dir}/api/CLAUDE.md\n"),
+        "bootstrap, then the pointer section with the absolute view path (the policy-less hall's content is at the root)"
     );
     unguard_worktrees(&root);
 }

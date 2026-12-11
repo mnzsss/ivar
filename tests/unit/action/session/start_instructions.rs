@@ -129,8 +129,8 @@ fn a_feature_session_instruction_file_combines_hall_and_bootstrap() {
         "the bootstrap block must say how to re-derive the SPDD stage: {view_instructions}"
     );
     assert!(
-        view_instructions.contains("managed:start"),
-        "the hall's standing instructions must survive into the view file"
+        !view_instructions.contains("managed:start"),
+        "a hall with no policy block is all policy: the root file delivers it, the view adds nothing"
     );
 
     // The hall's own file is untouched.
@@ -140,9 +140,8 @@ fn a_feature_session_instruction_file_combines_hall_and_bootstrap() {
         "the hall's instruction file must never be modified by materialisation"
     );
 
-    // Discovery sessions receive the canonical content as their own
-    // provider-native file — equal to HALL.md, derived from the canonical
-    // source rather than the alias.
+    // A discovery session of a hall with no policy block gets no instruction
+    // file: the root file already holds all of HALL.md.
     let discovery = layout.discovery_session(
         &crate::domain::name::SessionId::new("3d7f7f2e-3e9b-4c4a-8d3b-7b8f8f0a2c3d".to_owned())
             .unwrap(),
@@ -156,11 +155,9 @@ fn a_feature_session_instruction_file_combines_hall_and_bootstrap() {
     )
     .unwrap();
     assert_eq!(
-        fs::read_text(&discovery.join("CLAUDE.md"))
-            .unwrap()
-            .unwrap(),
-        fs::read_text(&root.join("HALL.md")).unwrap().unwrap(),
-        "a discovery session's instruction file must equal HALL.md"
+        fs::read_text(&discovery.join("CLAUDE.md")).unwrap(),
+        None,
+        "a policy-less hall adds nothing in the view of a discovery session"
     );
     unguard_worktrees(&root);
 }
@@ -253,12 +250,15 @@ fn mcp_settings_json_shape_matches_claude_expectations() {
 
 // -- instruction materialisation from HALL.md -----------------------------
 
+/// A `HALL.md` with one policy block and one loose instruction.
+const POLICY_HALL: &str = "# Hall\n\n<!-- ivar:policy:start -->\nNever force-push.\n<!-- ivar:policy:end -->\n\nPrefer small commits.\n";
+
 #[test]
-fn discovery_sessions_materialise_the_canonical_file_for_both_providers() {
+fn discovery_sessions_get_the_hall_minus_its_policy_for_both_providers() {
     let (_guard, root) = hall_with_promoted_feature();
     let layout = Layout::at(root.clone());
     let manifest = manifest_of(&root);
-    let hall = fs::read_text(&root.join("HALL.md")).unwrap().unwrap();
+    fs::write_text(&root.join("HALL.md"), POLICY_HALL).unwrap();
 
     for provider in Provider::ALL {
         let view_dir = layout.discovery_session(
@@ -266,23 +266,44 @@ fn discovery_sessions_materialise_the_canonical_file_for_both_providers() {
         );
         crate::action::session::view::materialise(&layout, &manifest, None, provider, &view_dir)
             .unwrap();
-        assert_eq!(
-            fs::read_text(&view_dir.join(provider.instruction_file()))
-                .unwrap()
-                .unwrap(),
-            hall,
-            "{provider}: a discovery session's instruction file must equal HALL.md"
+        let view = fs::read_text(&view_dir.join(provider.instruction_file()))
+            .unwrap()
+            .unwrap();
+        assert!(view.contains("Prefer small commits."), "{provider}: {view}");
+        assert!(
+            !view.contains("Never force-push.") && !view.contains("ivar:policy"),
+            "{provider}: policy is delivered once, from the root: {view}"
         );
     }
     unguard_worktrees(&root);
 }
 
 #[test]
-fn feature_sessions_prepend_the_bootstrap_then_the_canonical_content() {
+fn a_policy_less_hall_adds_nothing_to_a_discovery_view() {
     let (_guard, root) = hall_with_promoted_feature();
     let layout = Layout::at(root.clone());
     let manifest = manifest_of(&root);
-    let hall = fs::read_text(&root.join("HALL.md")).unwrap().unwrap();
+    for provider in Provider::ALL {
+        let view_dir = layout.discovery_session(
+            &crate::domain::name::SessionId::new(uuid::Uuid::new_v4().to_string()).unwrap(),
+        );
+        crate::action::session::view::materialise(&layout, &manifest, None, provider, &view_dir)
+            .unwrap();
+        assert_eq!(
+            fs::read_text(&view_dir.join(provider.instruction_file())).unwrap(),
+            None,
+            "{provider}"
+        );
+    }
+    unguard_worktrees(&root);
+}
+
+#[test]
+fn feature_sessions_prepend_the_bootstrap_then_the_non_policy_content() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let layout = Layout::at(root.clone());
+    let manifest = manifest_of(&root);
+    fs::write_text(&root.join("HALL.md"), POLICY_HALL).unwrap();
     let feature = checkout_feature(&layout);
     let view_dir = layout.feature_session(
         &feature.name,
@@ -300,11 +321,13 @@ fn feature_sessions_prepend_the_bootstrap_then_the_canonical_content() {
 
     let bootstrap =
         crate::harness::config::session::build_session_block(&feature.name, "../../plan.md");
-    assert_eq!(
-        fs::read_text(&view_dir.join("CLAUDE.md")).unwrap().unwrap(),
-        format!("{bootstrap}\n\n{hall}"),
-        "a feature session's file must be exactly bootstrap, two newlines, then the canonical content"
+    let view = fs::read_text(&view_dir.join("CLAUDE.md")).unwrap().unwrap();
+    assert!(
+        view.starts_with(&format!("{bootstrap}\n\n# Hall")),
+        "{view}"
     );
+    assert!(view.contains("Prefer small commits."), "{view}");
+    assert!(!view.contains("Never force-push."), "{view}");
     unguard_worktrees(&root);
 }
 
@@ -313,7 +336,7 @@ fn the_root_alias_is_irrelevant_to_session_materialisation() {
     let (_guard, root) = hall_with_promoted_feature();
     let layout = Layout::at(root.clone());
     let manifest = manifest_of(&root);
-    let hall = fs::read_text(&root.join("HALL.md")).unwrap().unwrap();
+    fs::write_text(&root.join("HALL.md"), POLICY_HALL).unwrap();
     // Break the alias so any read through it would differ from HALL.md.
     fs::remove_file(&root.join("CLAUDE.md")).unwrap();
     fs::write_text(&root.join("CLAUDE.md"), "alias bytes that must not leak\n").unwrap();
@@ -330,11 +353,9 @@ fn the_root_alias_is_irrelevant_to_session_materialisation() {
     )
     .unwrap();
 
-    assert_eq!(
-        fs::read_text(&view_dir.join("CLAUDE.md")).unwrap().unwrap(),
-        hall,
-        "the view file must come from HALL.md, never from the root alias"
-    );
+    let view = fs::read_text(&view_dir.join("CLAUDE.md")).unwrap().unwrap();
+    assert!(view.contains("Prefer small commits."), "{view}");
+    assert!(!view.contains("alias bytes"), "{view}");
     unguard_worktrees(&root);
 }
 
@@ -343,6 +364,7 @@ fn rematerialisation_repairs_a_modified_session_instruction_file() {
     let (_guard, root) = hall_with_promoted_feature();
     let layout = Layout::at(root.clone());
     let manifest = manifest_of(&root);
+    fs::write_text(&root.join("HALL.md"), POLICY_HALL).unwrap();
     let feature = checkout_feature(&layout);
     let view_dir = layout.feature_session(
         &feature.name,
@@ -373,7 +395,7 @@ fn rematerialisation_repairs_a_modified_session_instruction_file() {
         "the bootstrap must be restored: {restored}"
     );
     assert!(
-        restored.contains("managed:start"),
+        restored.contains("Prefer small commits."),
         "the canonical content must be restored: {restored}"
     );
     unguard_worktrees(&root);

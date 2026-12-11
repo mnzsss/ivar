@@ -243,6 +243,9 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("provider.command_stale", Severity::Warning),
     ("mcp.provider_config_stale", Severity::Warning),
     ("instructions.managed_block_stale", Severity::Warning),
+    ("instructions.alias_generated_stale", Severity::Warning),
+    // Instruction filtering needs a policy block to tell policy from the rest.
+    ("instructions.filtering_unavailable", Severity::Info),
     ("integrate.staging_stale", Severity::Warning),
     ("graph.repo_stale", Severity::Warning),
     ("graph.repo_incomplete", Severity::Warning),

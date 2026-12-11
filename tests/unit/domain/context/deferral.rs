@@ -92,3 +92,87 @@ fn a_reason_cannot_forge_a_policy_marker() {
     assert!(!text.contains("<!--"));
     assert_eq!(text.lines().count(), 1);
 }
+
+#[test]
+fn the_view_drops_policy_by_bytes_and_keeps_the_rest() {
+    let admit_all = |_: &str, _: SourceClass| true;
+    let applied = view("HALL.md", HALL, &[], &admit_all);
+    assert!(applied.text.contains("Style notes."), "{}", applied.text);
+    assert!(!applied.text.contains("Never force-push."));
+    assert!(!applied.text.contains("ivar:policy"));
+}
+
+#[test]
+fn the_view_drops_an_instruction_the_profile_does_not_admit() {
+    let refuse_instructions = |_: &str, class: SourceClass| class != SourceClass::Instruction;
+    let applied = view("HALL.md", HALL, &[], &refuse_instructions);
+    assert!(!applied.text.contains("Style notes."), "{}", applied.text);
+    assert!(!applied.text.contains("Never force-push."));
+}
+
+#[test]
+fn a_marker_sharing_its_line_takes_only_its_own_bytes() {
+    let text = "Before <!-- ivar:policy:start -->\nsecret\n<!-- ivar:policy:end --> after\n";
+    let applied = view("HALL.md", text, &[], &|_, _| true);
+    assert!(applied.text.contains("Before"), "{}", applied.text);
+    assert!(applied.text.contains("after"), "{}", applied.text);
+    assert!(!applied.text.contains("secret"));
+}
+
+#[test]
+fn a_region_sharing_every_line_with_another_is_not_filtered_or_deferred() {
+    let text = "<!-- ivar:policy:start -->\nrule\n<!-- ivar:policy:end -->\n";
+    let regions = classify_hall(text);
+    for region in &regions {
+        let others: Vec<_> = regions
+            .iter()
+            .filter(|o| !std::ptr::eq(*o, region))
+            .collect();
+        if let Some(owned) = owned_lines(&regions, region) {
+            for n in owned.start..=owned.end {
+                assert!(
+                    others
+                        .iter()
+                        .all(|o| !(o.lines.start <= n && n <= o.lines.end)),
+                    "line {n} is owned but shared"
+                );
+            }
+        }
+    }
+    // Overlapping regions: the shared line is never owned by either.
+    let overlap = vec![
+        HallRegion {
+            class: SourceClass::Instruction,
+            lines: LineRange { start: 1, end: 3 },
+            ..regions[0].clone()
+        },
+        HallRegion {
+            class: SourceClass::Instruction,
+            lines: LineRange { start: 1, end: 3 },
+            ..regions[0].clone()
+        },
+    ];
+    assert!(owned_lines(&overlap, &overlap[0]).is_none());
+}
+
+#[test]
+fn a_refused_region_sharing_all_its_lines_with_another_is_kept() {
+    let base = classify_hall("rule\n\nmore\n");
+    let region = |class| HallRegion {
+        class,
+        lines: LineRange { start: 1, end: 3 },
+        ..base[0].clone()
+    };
+    let overlap = vec![
+        region(SourceClass::Instruction),
+        region(SourceClass::Instruction),
+    ];
+    let refuse_all = |_: &str, _: SourceClass| false;
+    assert!(dropped_lines("HALL.md", &overlap, &refuse_all).is_empty());
+
+    // Control: the same region alone is dropped.
+    assert_eq!(
+        dropped_lines("HALL.md", &overlap[..1], &refuse_all).len(),
+        1
+    );
+}

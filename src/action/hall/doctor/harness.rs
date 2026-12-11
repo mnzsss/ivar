@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain::context::root_file::{self, RootFile};
 
 // Shipped workflow commands: a missing or modified official command is a
 // problem worth naming, but a *convenience* one — it never changes hall
@@ -74,6 +75,23 @@ pub(super) fn diagnose_instructions(
             .map(|repo| repo.name().clone())
             .collect::<Vec<_>>(),
     );
+    // Only a hall that declares profiles expects instruction filtering, so only
+    // there is its absence worth a line.
+    let has_profiles = !manifest.context_profiles().profiles.is_empty()
+        || crate::store::local_overlay::read(layout).is_ok_and(|local| !local.profiles.is_empty());
+    if has_profiles
+        && let Ok(Some(hall)) = crate::infra::fs::read_text(&layout.hall_instructions())
+        && root_file::root_file(&hall) == RootFile::Full
+    {
+        findings.push(Finding::new(
+            "instructions.filtering_unavailable",
+            "HALL.md",
+            "`HALL.md` has no `ivar:policy` block, so all of it is policy and a profile cannot \
+             filter the hall instructions (unavailable, not zero)",
+            "Wrap the standing rules in an `ivar:policy` block; the rest of `HALL.md` can then \
+             be filtered by a profile.",
+        ));
+    }
     match instructions::inspect(&layout.hall_instructions(), &block, &aliases) {
         Ok(inspections) => {
             for inspection in inspections {
@@ -265,6 +283,12 @@ fn instruction_diagnosis(
             name,
             format!("`{name}` points somewhere other than `HALL.md`"),
             "Run `ivar sync` to point it at `HALL.md`.".to_owned(),
+        )),
+        instructions::Integrity::AliasGeneratedStale => Some(Finding::new(
+            "instructions.alias_generated_stale",
+            name,
+            format!("`{name}` does not match the policy blocks of `HALL.md`"),
+            "Run `ivar sync` to regenerate it.".to_owned(),
         )),
         instructions::Integrity::DisabledAliasPresent => Some(Finding::new(
             "instructions.disabled_alias_present",
