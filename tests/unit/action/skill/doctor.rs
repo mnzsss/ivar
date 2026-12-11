@@ -8,9 +8,10 @@
 use super::*;
 use crate::action::skill::sync as skill_sync;
 use crate::domain::provider::Provider;
+use crate::domain::skill_sync::TargetId;
 use crate::store::layout::Layout;
 use crate::store::manifest::{Manifest, Providers};
-use crate::test_support::seeded_hall;
+use crate::test_support::{legacy_root_link, seeded_hall};
 
 fn write_skill(root: &camino::Utf8Path, id: &str) {
     let dir = Layout::at(root.to_path_buf()).hall_skills().join(id);
@@ -67,80 +68,44 @@ fn doctor_never_reports_targets_of_providers_the_hall_does_not_list() {
 }
 
 #[test]
-fn doctor_reports_a_recorded_target_of_a_removed_provider() {
+fn doctor_reports_a_root_link_an_earlier_ivar_left_for_a_hall_skill() {
     let (_guard, root) = seeded_hall();
     write_skill(&root, "kept");
     set_providers(&root, vec![Provider::ClaudeCode, Provider::OpenCode]);
-    let ctx = Ctx::new(root.clone());
-    let _ = skill_sync::sync(&ctx).unwrap();
+    legacy_root_link(&root, "kept", TargetId::Claude);
+    legacy_root_link(&root, "kept", TargetId::OpenCode);
     set_providers(&root, vec![Provider::ClaudeCode]);
+    let ctx = Ctx::new(root.clone());
 
     let outcome = doctor(&ctx).unwrap();
 
-    let orphan = outcome
+    let subjects: Vec<_> = outcome
         .value
         .problems
         .iter()
-        .find(|p| p.code == "skill.target_orphaned")
-        .expect("orphaned opencode target must be reported");
-    assert_eq!(orphan.subject, "kept@opencode");
-    assert_eq!(orphan.fix.command.as_deref(), Some("ivar skill sync"));
-    assert!(
-        !outcome
-            .value
-            .problems
-            .iter()
-            .any(|p| p.code == "skill.target_missing")
+        .filter(|p| p.code == "skill.root_link_stale")
+        .map(|p| p.subject.as_str())
+        .collect();
+    assert_eq!(subjects, vec!["kept@claude", "kept@opencode"]);
+    assert_eq!(
+        outcome.value.problems[0].fix.command.as_deref(),
+        Some("ivar skill sync")
     );
+
+    skill_sync::sync(&ctx).unwrap();
+    assert_eq!(doctor(&ctx).unwrap().value.count, 0);
 }
 
 #[test]
-fn doctor_detects_a_missing_target() {
+fn doctor_expects_no_hall_skill_at_the_hall_root() {
     let (_guard, root) = seeded_hall();
     write_skill(&root, "broken");
     let ctx = Ctx::new(root.clone());
-
-    // Sync once to create targets.
     let _ = skill_sync::sync(&ctx).unwrap();
 
-    // Remove the Claude target.
-    let claude_target = root.join(".claude").join("skills").join("broken");
-    fs::remove_path(&claude_target).unwrap();
-
     let outcome = doctor(&ctx).unwrap();
-    assert!(outcome.value.count > 0);
-    assert!(
-        outcome
-            .value
-            .problems
-            .iter()
-            .any(|p| p.code == "skill.target_missing")
-    );
-}
 
-#[test]
-fn doctor_detects_a_missing_omp_target() {
-    let (_guard, root) = seeded_hall();
-    write_skill(&root, "broken_omp");
-    set_providers(&root, vec![Provider::ClaudeCode, Provider::Omp]);
-    let ctx = Ctx::new(root.clone());
-
-    // Sync once to create targets.
-    let _ = skill_sync::sync(&ctx).unwrap();
-
-    // Remove the OMP target.
-    let omp_target = root.join(".omp").join("skills").join("broken_omp");
-    fs::remove_path(&omp_target).unwrap();
-
-    let outcome = doctor(&ctx).unwrap();
-    assert!(outcome.value.count > 0);
-    assert!(
-        outcome
-            .value
-            .problems
-            .iter()
-            .any(|p| p.code == "skill.target_missing" && p.subject.contains("omp"))
-    );
+    assert_eq!(outcome.value.count, 0, "{:?}", outcome.value.problems);
 }
 
 #[test]
@@ -230,8 +195,6 @@ fn repo_skill_problems_reports_a_repo_skill_shadowed_by_a_hall_skill() {
     let (_guard, root) = hall_with_repo_skill("commit");
     write_skill(&root, "commit");
     let layout = Layout::at(root.clone());
-    // The hall skill must be visible where harnesses look for it.
-    let _ = skill_sync::sync(&Ctx::new(root.clone())).unwrap();
 
     let problems = repo_skill_problems(&layout, None);
 
@@ -253,7 +216,7 @@ fn repo_skill_problems_is_empty_when_names_are_unique() {
 }
 
 #[test]
-fn doctor_reports_no_not_a_symlink_for_synced_external_skill() {
+fn doctor_reports_no_problem_for_a_synced_external_skill() {
     let (_guard, root) = seeded_hall();
     let dir = Layout::at(root.to_path_buf()).hall_skills().join("ext");
     fs::ensure_dir(&dir).unwrap();
@@ -263,7 +226,7 @@ fn doctor_reports_no_not_a_symlink_for_synced_external_skill() {
 
     let r1 = skill_sync::sync(&ctx).unwrap();
     assert!(r1.is_clean());
-    assert_eq!(r1.value.steps, 1);
+    assert_eq!(r1.value.steps, 0);
 
     let outcome = doctor(&ctx).unwrap();
     assert!(

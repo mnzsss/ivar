@@ -11,12 +11,10 @@ use serde::Serialize;
 use crate::action::Ctx;
 use crate::action::session::repo_skills;
 use crate::domain::finding::Finding;
-use crate::domain::skill_sync::{MaterialStatus, Target, TargetId};
 use crate::error::{Outcome, Report, WriteHuman};
 use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
-use crate::store::render;
 use crate::store::skill;
 
 use super::super::discover_hall;
@@ -59,7 +57,6 @@ impl WriteHuman for DoctorOutcome {
 pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = super::super::read_manifest(&layout)?;
-    let available = super::available_targets(&manifest);
 
     // Both roots. A collision is a health problem by definition — the id is
     // declared twice and materialises nowhere — so it is reported rather than
@@ -69,7 +66,6 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
     let disabled = crate::store::skill::read_disabled(layout.root())?;
     let skills = super::enumerate::enabled(skills, &disabled);
     let unknown_repos = super::enumerate::unknown_repo_warnings(&skills, &manifest);
-    let skills = super::enumerate::hall_wide(skills);
 
     // Read each root's state and merge; the diagnostics below reconcile one
     // view of what is declared against one view of what is recorded.
@@ -78,17 +74,11 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
         .installations
         .extend(read_state(&layout, crate::domain::skill::SkillRoot::Local).installations);
 
-    let targets = build_doctor_targets(&skills, &layout, &available);
-
     let mut problems = collision_problems(collisions);
     problems.extend(unknown_repo_problems(unknown_repos));
     let home = crate::providers::user_home().ok();
     problems.extend(repo_skill_problems(&layout, home.as_deref()));
-    problems.extend(target_status_problems(&skills, &targets, &available));
-    problems.extend(orphaned_target_problems(
-        &layout, &skills, &state, &available,
-    ));
-    problems.extend(orphaned_state_problems(&skills, &state));
+    problems.extend(root_link_problems(&layout, &state));
     let count = problems.len() as u64;
 
     Ok(Report::new(DoctorOutcome {
@@ -96,33 +86,6 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
         count,
         problems,
     }))
-}
-
-fn build_doctor_targets(
-    skills: &[crate::domain::skill::Skill],
-    layout: &crate::store::layout::Layout,
-    available: &[TargetId],
-) -> Vec<Target> {
-    let mut targets = Vec::new();
-    for skill in skills {
-        for &target_id in available {
-            // `target_path` is hall-relative; join onto the hall root and
-            // verify the whole-directory link the renderer actually creates.
-            let path = layout
-                .root()
-                .join(skill::target_path(target_id, skill.id.as_str()));
-            let status = render::verify_status(&path, &skill.dir, skill.render_mode());
-            targets.push(Target {
-                id: target_id,
-                skill: skill.id.clone(),
-                path,
-                source_path: skill.dir.clone(),
-                source_hash: String::new(), // Not needed for diagnosis.
-                status,
-            });
-        }
-    }
-    targets
 }
 
 // An id declared in both roots materialises nowhere. Report it first: it
@@ -163,7 +126,20 @@ fn repo_skill_problems(layout: &Layout, home: Option<&Utf8Path>) -> Vec<Finding>
         let worktree = layout.repo_worktree(repo.name(), repo.default_branch());
         skills.extend(repo_skills::scan_repo(repo.name().as_str(), &worktree).skills);
     }
-    let reserved = repo_skills::reserved_names(&repo_skills::reserved_dirs(layout.root(), home));
+    let mut reserved =
+        repo_skills::reserved_names(&repo_skills::reserved_dirs(layout.root(), home));
+    // A session carries the hall's own skills beside the repo's, so a repo
+    // skill of the same name is renamed there, whatever the hall root holds.
+    if let Ok((hall_skills, _)) =
+        super::enumerate::enumerate_both(&layout.hall_skills(), &layout.hall_skills_local())
+        && let Ok(disabled) = crate::store::skill::read_disabled(layout.root())
+    {
+        reserved.extend(
+            super::enumerate::enabled(hall_skills, &disabled)
+                .into_iter()
+                .map(|skill| skill.id.as_str().to_owned()),
+        );
+    }
     repo_skills::plan(skills, &reserved)
         .warnings
         .into_iter()
@@ -178,103 +154,28 @@ fn repo_skill_problems(layout: &Layout, home: Option<&Utf8Path>) -> Vec<Finding>
         .collect()
 }
 
-fn target_status_problems(
-    skills: &[crate::domain::skill::Skill],
-    targets: &[Target],
-    available: &[TargetId],
-) -> Vec<Finding> {
+/// A link ivar recorded at the hall root for a hall skill, still on disk. A
+/// harness reads the root's skill dirs whatever a session's profile says, so
+/// hall skills are delivered in the session's view dir instead and `ivar skill
+/// sync` removes what an earlier ivar left at the root. A path that is no
+/// longer the link ivar made is not reported: sync leaves it alone.
+fn root_link_problems(layout: &Layout, state: &crate::domain::skill_sync::State) -> Vec<Finding> {
     let mut problems = Vec::new();
-    for skill in skills {
-        // Check each target.
-        for &target_id in available {
-            let target = targets
-                .iter()
-                .find(|t| t.skill == skill.id && t.id == target_id);
-            if let Some(t) = target {
-                match &t.status {
-                    MaterialStatus::Missing => {
-                        problems.push(
-                            Finding::new(
-                                "skill.target_missing",
-                                format!("{}@{}", skill.id, target_id.as_str()),
-                                format!(
-                                    "materialised target for `{}` at `{}` is missing",
-                                    skill.id, t.path
-                                ),
-                                "Run `ivar skill sync` to repair.",
-                            )
-                            .with_command("ivar skill sync"),
-                        );
-                    }
-                    MaterialStatus::WrongLink => {
-                        problems.push(
-                            Finding::new(
-                                "skill.wrong_link",
-                                format!("{}@{}", skill.id, target_id.as_str()),
-                                format!("symlink for `{}` points to the wrong target", skill.id),
-                                "Run `ivar skill sync` to update the link.",
-                            )
-                            .with_command("ivar skill sync"),
-                        );
-                    }
-                    MaterialStatus::NotLink => {
-                        problems.push(
-                            Finding::new(
-                                "skill.not_a_symlink",
-                                format!("{}@{}", skill.id, target_id.as_str()),
-                                format!("target for `{}` exists but is not a symlink", skill.id),
-                                "Run `ivar skill sync` to replace with a symlink.",
-                            )
-                            .with_command("ivar skill sync"),
-                        );
-                    }
-                    MaterialStatus::BrokenSymlink => {
-                        problems.push(
-                            Finding::new(
-                                "skill.broken_symlink",
-                                format!("{}@{}", skill.id, target_id.as_str()),
-                                format!(
-                                    "symlink for `{}` points to a non-existent target",
-                                    skill.id
-                                ),
-                                "Run `ivar skill sync` to repair the broken link.",
-                            )
-                            .with_command("ivar skill sync"),
-                        );
-                    }
-                    MaterialStatus::Ok => {}
-                }
-            }
-        }
-    }
-    problems
-}
-
-/// A declared skill's recorded target for a provider the hall no longer
-/// lists, still on disk. Undeclared skills are `skill.orphaned_state`.
-fn orphaned_target_problems(
-    layout: &Layout,
-    skills: &[crate::domain::skill::Skill],
-    state: &crate::domain::skill_sync::State,
-    available: &[TargetId],
-) -> Vec<Finding> {
-    let mut problems = Vec::new();
-    for skill in skills {
-        let Some(entry) = state.installations.get(skill.id.as_str()) else {
-            continue;
-        };
+    for (id, entry) in &state.installations {
         for (target_id, provider) in &entry.providers {
             let path = layout.root().join(&provider.target_path);
-            if available.contains(target_id) || !fs::exists(&path).unwrap_or(false) {
+            if matches!(
+                fs::read_symlink(&path),
+                Ok(fs::SymlinkTarget::Absent) | Err(_)
+            ) {
                 continue;
             }
             problems.push(
                 Finding::new(
-                    "skill.target_orphaned",
-                    format!("{}@{}", skill.id, target_id.as_str()),
+                    "skill.root_link_stale",
+                    format!("{id}@{}", target_id.as_str()),
                     format!(
-                        "`{}` is materialised at `{path}` for a provider the hall no longer lists",
-                        skill.id
+                        "`{id}` is still linked at `{path}`; hall skills are delivered in a session's view dir, so the hall root exposes them whatever the profile"
                     ),
                     "Run `ivar skill sync` to remove it.",
                 )
@@ -283,32 +184,6 @@ fn orphaned_target_problems(
         }
     }
     problems.sort_by(|a, b| a.subject.cmp(&b.subject));
-    problems
-}
-
-fn orphaned_state_problems(
-    skills: &[crate::domain::skill::Skill],
-    state: &crate::domain::skill_sync::State,
-) -> Vec<Finding> {
-    let mut problems = Vec::new();
-    let declared: std::collections::HashSet<&str> = skills.iter().map(|s| s.id.as_str()).collect();
-    for (id, entry) in &state.installations {
-        if !declared.contains(id.as_str()) {
-            for _provider in entry.providers.values() {
-                problems.push(
-                    Finding::new(
-                        "skill.orphaned_state",
-                        id.clone(),
-                        format!(
-                            "installation state references skill `{id}` which no longer exists",
-                        ),
-                        "Run `ivar skill sync` to clean up orphaned state.",
-                    )
-                    .with_command("ivar skill sync"),
-                );
-            }
-        }
-    }
     problems
 }
 

@@ -40,6 +40,17 @@ A session runs in its view dir under the hall root. Codex loads instruction file
 - **Outside a session** an agent opened at the hall root gets the policy and the pointer line, not the rest of the hall instructions.
 - The hall's guard wiring (`.claude/settings*.json`, `.codex/config.toml`, the Codex trust entry, hooks and MCP config) is not touched. Not loading an instruction is visibility, not permission: the guard stays the enforcement point.
 
+### D5 — Skill delivery
+
+A harness reads project skills from the hall root's skill dirs (Codex: `.agents/skills` from the trusted project root down to the working directory; Claude Code: `.claude/skills`, and possibly a parent's), and a session runs below the root. A root link therefore exposes a hall skill to every session whatever its profile, and filtering only the view dir filters nothing.
+
+- **The root exposes no hall skill.** ivar links hall skills (both roots, `.ivar/skills/` and `.ivar/skills-local/`) into the session's view dir (`.claude/skills` for Claude Code and T3, `.agents/skills` for Codex), filtered by the resolved profile's `skills` selection. A disabled skill is not linked. Repo skills keep their per-feature scoping and are not filtered. The shipped `ivar-*` skills are ivar's workflow, not hall skills, and stay where they are.
+- **Written before the harness launches.** The links are made when the view dir is materialised, from the committed sources, so the first session after a clone has its skills without `ivar sync` ([MNZS-650](https://linear.app/mnzs/issue/MNZS-650/make-hall-skills-available-to-the-first-codex-session-after-a-clone)). An unresolvable profile fails open and warns (`context.skill_filter_unavailable`): hiding on a guess is worse than loading.
+- **Outside a session** an agent opened at the hall root gets no hall skills.
+- **Migration.** `ivar skill sync` and `ivar sync` remove the root links ivar recorded in `.ivar/skills*/state.json`, for every provider, and drop their records. A path that is no longer the link ivar made, and anything ivar never recorded, stays. A second run changes nothing. `ivar skill doctor` reports a leftover link as `skill.root_link_stale`.
+- **Fallback.** Where a harness reads skills only from a place ivar does not own, its skill filtering is `partial` with the reason. User-level (`~/.claude/skills`, `~/.agents/skills`) and plugin skills are `external` and never filtered.
+- The hall's guard wiring (`.claude/settings*.json`, `.codex/config.toml`, the Codex trust entry, hooks and MCP config) is not touched. Not loading a skill is visibility, not permission: the guard stays the enforcement point.
+
 ## Compatibility
 
 The CLI versions below came from local `--version` output. Both CLIs reported unauthenticated, and no local T3 installation or usable request capture was available. Each cell records the status of runtime verification. Documentation and version-matched source describe expected behavior below.
@@ -47,6 +58,7 @@ The CLI versions below came from local `--version` output. Both CLIs reported un
 | Capability | Claude Code | Codex | T3 + Claude Code | T3 + Codex | OpenCode / OMP |
 | --- | --- | --- | --- | --- | --- |
 | Tool search / deferred schemas | unknown (2.1.337, documented) | unknown (0.172.0, source inspected) | unknown (T3 and hosted harness versions unavailable) | unknown (T3 and hosted harness versions unavailable) | unknown (versions unmeasured, out of scope) |
+| Skill filtering ([D5](#d5--skill-delivery)) | partial (view dir `.claude/skills` is ivar's and the root has none; user-level and plugin skills are external; not runtime-verified) | partial (view dir `.agents/skills` is ivar's and the root has none; user-level `~/.agents/skills` and plugin skills are external; not runtime-verified) | partial (as Claude Code; the hosted harness may read other skill dirs) | partial (as Codex; the hosted harness may read other skill dirs) | unsupported (versions unmeasured, out of scope: no filtering is claimed) |
 
 ### Claude Code standalone
 

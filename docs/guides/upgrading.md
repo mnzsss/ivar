@@ -118,6 +118,26 @@ nothing once current, and is reversible: remove the policy block and `ivar sync`
 symlinks. A root file you wrote yourself (no `ivar:generated` line) is never replaced. The hall's
 guard wiring is untouched.
 
+### Hall skills reach a session, not the hall root
+
+A harness reads the skill dirs of the hall root, and a session runs below it, so a profile could not
+remove a skill linked there. `ivar sync` and `ivar skill sync` now **remove** the root links ivar
+created for hall skills (`.claude/skills/<id>`, `.agents/skills/<id>`, ...) and drop their records in
+`.ivar/skills/state.json` and `.ivar/skills-local/state.json`; a session links the hall skills its
+profile allows (`skills` in the profile) into its own view dir, before the harness launches. Anything
+ivar did not create stays, and a second run changes nothing. The shipped `ivar-*` skills stay at the
+root.
+
+- The first session after a clone has its skills with no sync.
+- An agent opened at the hall root, outside a session, gets no hall skills.
+- `ivar skill status` lists no root target, and `ivar skill doctor` reports a link left at the root as
+  `skill.root_link_stale` (fix: `ivar skill sync`). `skill.target_missing`, `skill.wrong_link`,
+  `skill.not_a_symlink`, `skill.broken_symlink`, `skill.target_orphaned` and `skill.orphaned_state`
+  are no longer emitted. `ivar context inspect` reports skill filtering per provider as `partial`:
+  user-level and plugin skills are external and never filtered.
+- Hiding a skill is visibility, not permission; the guard stays the enforcement point, and its wiring
+  is untouched.
+
 ## `ivar doctor` exits 1 on an error
 
 `ivar doctor` used to exit 0 whatever it found. It now gives every finding a severity and exits:

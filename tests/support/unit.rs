@@ -398,3 +398,44 @@ pub(crate) fn until_free<T>(mut attempt: impl FnMut() -> T, busy: impl Fn(&T) ->
     }
     result
 }
+
+/// What an ivar from before hall skills left the session view dir: a symlink
+/// at the hall root for `id` (a hall skill that exists) and the state entry
+/// that records it as created by ivar. Lets a test start from a hall that
+/// still has root links, which sync now only removes and never creates.
+pub(crate) fn legacy_root_link(
+    root: &camino::Utf8Path,
+    id: &str,
+    target: crate::domain::skill_sync::TargetId,
+) {
+    use crate::domain::skill::SkillRoot;
+    use crate::domain::skill_sync::{InstallationEntry, ProviderEntry, State};
+    let source = root.join(".ivar/skills").join(id);
+    let relative = crate::store::skill::target_path(target, id);
+    let link = root.join(&relative);
+    crate::infra::fs::ensure_dir(link.parent().unwrap()).unwrap();
+    crate::infra::fs::replace_symlink_if_changed(&source, &link).unwrap();
+    let mut state: State = crate::store::skill::read(root, SkillRoot::Hall)
+        .unwrap()
+        .unwrap_or_default();
+    let entry = state
+        .installations
+        .entry(id.to_owned())
+        .or_insert_with(|| InstallationEntry {
+            source_path: source.clone(),
+            source_hash: "mtime:1".to_owned(),
+            installed_at: "1Z".to_owned(),
+            commit_sha: None,
+            providers: std::collections::HashMap::new(),
+        });
+    entry.providers.insert(
+        target,
+        ProviderEntry {
+            target_path: relative,
+            rendered_hash: "mtime:1".to_owned(),
+            linked_at: "1Z".to_owned(),
+            mode: Some(crate::domain::skill::RenderMode::Symlink),
+        },
+    );
+    crate::store::skill::write(root, SkillRoot::Hall, &state).unwrap();
+}

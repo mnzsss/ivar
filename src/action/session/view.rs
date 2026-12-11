@@ -256,6 +256,7 @@ pub(crate) fn materialise_under(
         provider,
         view_dir,
         focus.as_ref(),
+        profile,
         &mut report,
     );
     materialise_session_instructions(
@@ -322,16 +323,34 @@ fn materialise_session_settings(
     }
 }
 
-/// Project the skills each linked repo ships into the session's skills dir
-/// (see `repo_skills`). Never fails the session: any error becomes a warning.
+/// Project the skills each linked repo ships, and the hall's own skills
+/// filtered by the session's profile, into the session's skills dir (see
+/// `repo_skills`). Never fails the session: any error becomes a warning.
+///
+/// A profile that does not resolve fails open, as for instructions: hiding
+/// skills on a guess is worse than showing them.
 fn materialise_repo_skills(
     layout: &Layout,
     manifest: &Manifest,
     provider: Provider,
     view_dir: &Utf8Path,
     focus: Option<&BTreeSet<String>>,
+    profile: Option<&str>,
     report: &mut MaterialiseReport,
 ) {
+    let resolved =
+        match crate::action::context::profile::resolved_for_view(layout, manifest, profile) {
+            Ok(resolved) => resolved,
+            Err(failure) => {
+                report.warnings.push(Warning::new(
+                    "context.skill_filter_unavailable",
+                    profile.unwrap_or_default(),
+                    format!("no skill was filtered: {}", failure.what),
+                ));
+                Resolved::implicit(profile::Choice::Implicit)
+            }
+        };
+    let admit = |id: &str| resolved.skills.as_ref().is_none_or(|t| t.value.admits(id));
     let home = match crate::providers::user_home() {
         Ok(home) => Some(home),
         Err(failure) => {
@@ -343,7 +362,15 @@ fn materialise_repo_skills(
             None
         }
     };
-    match repo_skills::materialise(layout, manifest, provider, view_dir, home.as_deref(), focus) {
+    match repo_skills::materialise(
+        layout,
+        manifest,
+        provider,
+        view_dir,
+        home.as_deref(),
+        focus,
+        &admit,
+    ) {
         Ok(warnings) => report.warnings.extend(warnings),
         Err(failure) => report.warnings.push(Warning::new(
             "skill.repo_unreadable",

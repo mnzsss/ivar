@@ -528,3 +528,178 @@ fn session_instructions_opt(root: &Utf8PathBuf, session: &str) -> Option<String>
     let provider = crate::domain::provider::Provider::ClaudeCode;
     std::fs::read_to_string(dir.join(provider.instruction_file())).ok()
 }
+
+// -- hall skills are delivered in the session's view dir, filtered ------------
+
+const SKILL_PROVIDERS: [crate::domain::provider::Provider; 2] = [
+    crate::domain::provider::Provider::ClaudeCode,
+    crate::domain::provider::Provider::Codex,
+];
+
+/// A hall with two skills and a profile `lean` that allows only `keep`.
+fn skills_hall() -> (tempfile::TempDir, Utf8PathBuf) {
+    let context = serde_json::json!({"profiles": {"lean": {"skills": {"allow": ["keep"]}}}});
+    let (guard, root) = hall(&context, None);
+    skill(&root, "keep");
+    skill(&root, "drop");
+    (guard, root)
+}
+
+fn view_skill_dirs(
+    root: &Utf8PathBuf,
+    provider: crate::domain::provider::Provider,
+    session: &str,
+    profile: Option<&str>,
+) -> Vec<String> {
+    let layout = Layout::at(root.clone());
+    let manifest = crate::store::manifest::Manifest::read(&layout)
+        .unwrap()
+        .unwrap();
+    let view = layout.discovery_session(&crate::domain::name::SessionId::new(session).unwrap());
+    crate::action::session::view::materialise_under(
+        &layout, &manifest, None, provider, &view, profile,
+    )
+    .unwrap();
+    let dir = view.join(provider.skills_dir());
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .map(|entries| {
+            entries
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .filter(|name| !name.starts_with('.'))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// Every hall-root dir a harness reads project skills from.
+fn root_skill_dirs(root: &Utf8PathBuf) -> Vec<String> {
+    crate::domain::provider::Provider::ALL
+        .iter()
+        .map(|p| p.skills_dir())
+        .flat_map(|dir| {
+            std::fs::read_dir(root.join(dir))
+                .map(|entries| {
+                    entries
+                        .map(|e| e.unwrap().file_name().into_string().unwrap())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+#[test]
+fn a_restrictive_profile_leaves_an_excluded_hall_skill_nowhere_a_harness_reads() {
+    let (_g, root) = skills_hall();
+    // A hall an earlier ivar synced: both skills linked at the root.
+    for id in ["keep", "drop"] {
+        crate::test_support::legacy_root_link(
+            &root,
+            id,
+            crate::domain::skill_sync::TargetId::Claude,
+        );
+    }
+    crate::action::skill::sync::sync(&Ctx::new(root.clone())).unwrap();
+
+    for (n, provider) in SKILL_PROVIDERS.into_iter().enumerate() {
+        let names = view_skill_dirs(
+            &root,
+            provider,
+            &format!("00000000-0000-4000-8000-00000000000{n}"),
+            Some("lean"),
+        );
+        assert_eq!(names, vec!["keep"], "{provider}");
+    }
+    let at_root = root_skill_dirs(&root);
+    assert!(
+        !at_root.iter().any(|name| name == "keep" || name == "drop"),
+        "no hall skill dir at the hall root exposes a hall skill: {at_root:?}"
+    );
+}
+
+#[test]
+fn a_session_without_a_profile_gets_every_hall_skill_in_its_view_dir() {
+    let (_g, root) = skills_hall();
+    for (n, provider) in SKILL_PROVIDERS.into_iter().enumerate() {
+        let names = view_skill_dirs(
+            &root,
+            provider,
+            &format!("00000000-0000-4000-8000-00000000001{n}"),
+            None,
+        );
+        assert_eq!(names, vec!["drop", "keep"], "{provider}");
+    }
+}
+
+#[test]
+fn the_first_session_after_a_clone_has_its_skills_before_any_sync() {
+    let (_g, root) = skills_hall();
+    // A fresh clone: sources are committed, nothing is linked and no state exists.
+    assert!(
+        !root_skill_dirs(&root)
+            .iter()
+            .any(|n| n == "keep" || n == "drop")
+    );
+    assert!(
+        crate::store::skill::read(&root, crate::domain::skill::SkillRoot::Hall)
+            .unwrap()
+            .is_none()
+    );
+
+    let ctx = Ctx::new(root.clone());
+    let session = start_detached(&ctx, Some("lean")).unwrap();
+
+    let dir = Layout::at(root.clone())
+        .discovery_session(&crate::domain::name::SessionId::new(&session).unwrap())
+        .join(crate::domain::provider::Provider::ClaudeCode.skills_dir());
+    assert!(dir.join("keep/SKILL.md").exists());
+    assert!(!dir.join("drop").exists());
+    let plain = start_detached(&ctx, None).unwrap();
+    let dir = Layout::at(root.clone())
+        .discovery_session(&crate::domain::name::SessionId::new(&plain).unwrap())
+        .join(crate::domain::provider::Provider::ClaudeCode.skills_dir());
+    assert!(dir.join("keep/SKILL.md").exists() && dir.join("drop/SKILL.md").exists());
+}
+
+#[test]
+fn a_disabled_hall_skill_is_not_delivered_to_a_session() {
+    let (_g, root) = skills_hall();
+    let mut disabled = crate::store::skill::DisabledSkills::default();
+    disabled.disabled.insert("drop".to_owned());
+    crate::store::skill::write_disabled(&root, &disabled).unwrap();
+    let names = view_skill_dirs(
+        &root,
+        crate::domain::provider::Provider::Codex,
+        "00000000-0000-4000-8000-000000000020",
+        None,
+    );
+    assert_eq!(names, vec!["keep"]);
+}
+
+#[test]
+fn skill_filtering_never_touches_the_guard_wiring() {
+    let (_g, root) = skills_hall();
+    let ctx = Ctx::new(root.clone());
+    crate::action::sync::sync(&ctx, &crate::action::sync::SyncInput::default()).unwrap();
+    crate::test_support::legacy_root_link(
+        &root,
+        "keep",
+        crate::domain::skill_sync::TargetId::Claude,
+    );
+    let layout = Layout::at(root.clone());
+    let mut wiring = layout.guard_protected_paths();
+    wiring.push(root.join(".codex/config.toml"));
+    wiring.push(root.join(crate::domain::provider::Provider::CLAUDE_SETTINGS));
+    let read =
+        || -> Vec<Option<Vec<u8>>> { wiring.iter().map(|p| std::fs::read(p).ok()).collect() };
+    let before = read();
+    assert!(before.iter().any(Option::is_some), "the hall has wiring");
+
+    crate::action::skill::sync::sync(&ctx).unwrap();
+    crate::action::sync::sync(&ctx, &crate::action::sync::SyncInput::default()).unwrap();
+    start_detached(&ctx, Some("lean")).unwrap();
+
+    assert_eq!(read(), before);
+}

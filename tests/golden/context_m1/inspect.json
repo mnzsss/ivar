@@ -176,6 +176,10 @@
           "detail": ".codex/agents (planned for M2)",
           "state": "verified"
         },
+        "skill_filters": {
+          "detail": "hall skills are linked into the session's `.agents/skills` and none at the hall root; user-level (`~/.agents/skills`) and plugin skills are external and never filtered",
+          "state": "partial"
+        },
         "static_inventory": {
           "detail": "Static inventory of visible context sources",
           "state": "verified"

@@ -54,25 +54,27 @@ fn write_hall_skill(root: &Utf8PathBuf, id: &str) {
 }
 
 #[test]
-fn removing_a_provider_removes_its_hall_skill_targets() {
+fn removing_a_provider_removes_its_legacy_hall_skill_root_links() {
     let (_guard, root) = seeded_hall();
     let ctx = Ctx::new(root.clone());
     write_hall_skill(&root, "audit");
     register(&ctx, "opencode");
-    assert!(root.join(".opencode/skills/audit").exists());
+    assert!(!root.join(".opencode/skills/audit").exists());
+    crate::test_support::legacy_root_link(
+        &root,
+        "audit",
+        crate::domain::skill_sync::TargetId::OpenCode,
+    );
 
     let report = remove(&ctx, &input("opencode", None)).unwrap();
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     assert_eq!(report.value.skill_targets, 1);
     assert!(!root.join(".opencode/skills/audit").exists());
-    assert!(root.join(".claude/skills/audit").exists());
-    let state = crate::store::skill::read(&root, crate::domain::skill::SkillRoot::Hall)
-        .unwrap()
-        .unwrap();
+    assert!(!root.join(".claude/skills/audit").exists());
     assert!(
-        !state.installations["audit"]
-            .providers
-            .contains_key(&crate::domain::skill_sync::TargetId::OpenCode)
+        crate::store::skill::read(&root, crate::domain::skill::SkillRoot::Hall)
+            .unwrap()
+            .is_none()
     );
 }
 
@@ -271,19 +273,22 @@ fn the_human_surface_appends_skill_targets_when_positive() {
 }
 
 #[test]
-fn remove_reports_reconciled_skill_targets_when_hall_skill_exists() {
+fn remove_reports_the_root_links_it_removes_when_a_hall_skill_was_linked_there() {
     let (_guard, root) = seeded_hall();
     let ctx = Ctx::new(root.clone());
     write_hall_skill(&root, "audit");
-    crate::action::skill::sync::sync(&ctx).unwrap();
-    let add_report = add(
+    add(
         &ctx,
         &AddInput {
             name: "opencode".to_owned(),
         },
     )
     .unwrap();
-    assert_eq!(add_report.value.skill_targets, 1);
+    crate::test_support::legacy_root_link(
+        &root,
+        "audit",
+        crate::domain::skill_sync::TargetId::OpenCode,
+    );
 
     let report = remove(&ctx, &input("opencode", None)).unwrap();
 

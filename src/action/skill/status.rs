@@ -10,11 +10,9 @@ use serde::Serialize;
 
 use crate::action::Ctx;
 use crate::domain::name::RepoName;
-use crate::domain::skill_sync::MaterialStatus;
 use crate::error::{Outcome, Report, WriteHuman};
 #[cfg(test)]
 use crate::infra::fs;
-use crate::store::render;
 use crate::store::skill;
 
 use super::super::discover_hall;
@@ -86,8 +84,6 @@ impl WriteHuman for StatusOutcome {
 /// Show skill installation state.
 pub fn status(ctx: &Ctx) -> Outcome<StatusOutcome> {
     let layout = discover_hall(ctx)?;
-    let manifest = super::super::read_manifest(&layout)?;
-    let available = super::available_targets(&manifest);
 
     // Both roots. A colliding id is dropped here for the same reason `sync`
     // drops it: neither copy can be materialised, so neither has a status.
@@ -109,22 +105,9 @@ pub fn status(ctx: &Ctx) -> Outcome<StatusOutcome> {
         };
 
         let enabled = !disabled.disabled.contains(skill.id.as_str());
-        let mut targets = Vec::new();
-        if enabled {
-            for &target_id in &available {
-                // `target_path` is hall-relative; join it onto the hall root, and
-                // verify against the skill directory the renderer actually links —
-                // not its `SKILL.md`, which is a file inside that directory.
-                let target_path = layout
-                    .root()
-                    .join(skill::target_path(target_id, skill.id.as_str()));
-                let current = render::verify_status(&target_path, &skill.dir, skill.render_mode());
-                targets.push(TargetStatus {
-                    target: target_id.as_str().to_owned(),
-                    status: material_status_label(&current),
-                });
-            }
-        }
+        // A hall skill has no target at the hall root: a session links it into
+        // its own view dir, filtered by its profile.
+        let targets = Vec::new();
 
         skill_statuses.push(SkillStatus {
             id: skill.id.clone(),
@@ -141,17 +124,6 @@ pub fn status(ctx: &Ctx) -> Outcome<StatusOutcome> {
         root: layout.root().to_path_buf(),
         skills: skill_statuses,
     }))
-}
-
-/// Convert a [`MaterialStatus`] enum to a human-readable label.
-fn material_status_label(status: &MaterialStatus) -> String {
-    match status {
-        MaterialStatus::Missing => "missing".to_owned(),
-        MaterialStatus::Ok => "ok".to_owned(),
-        MaterialStatus::WrongLink => "wrong link".to_owned(),
-        MaterialStatus::NotLink => "not a symlink".to_owned(),
-        MaterialStatus::BrokenSymlink => "broken symlink".to_owned(),
-    }
 }
 
 #[cfg(test)]
