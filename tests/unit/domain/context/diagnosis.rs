@@ -75,6 +75,41 @@ fn a_suppression_needs_a_code_a_scope_and_a_reason() {
 }
 
 #[test]
+fn a_trailing_star_matches_every_subject_below_and_a_double_star_means_the_same() {
+    for scope in ["external:cache/*", "external:cache/**"] {
+        let s = Suppression::parse(&json!({
+            "code": "context.duplicate", "scope": scope, "reason": "r"
+        }))
+        .unwrap();
+        assert!(
+            s.silences(&finding(
+                "context.duplicate",
+                "external:cache/a/1.0/SKILL.md"
+            )),
+            "{scope}"
+        );
+        assert!(
+            !s.silences(&finding("context.duplicate", "external:other/a")),
+            "{scope}"
+        );
+    }
+    let exact = Suppression::parse(&json!({
+        "code": "context.duplicate", "scope": "external:cache/", "reason": "r"
+    }))
+    .unwrap();
+    assert!(!exact.silences(&finding("context.duplicate", "external:cache/a")));
+}
+
+#[test]
+fn a_star_anywhere_but_the_end_is_refused() {
+    let error = Suppression::parse(&json!({
+        "code": "context.duplicate", "scope": "external:*/SKILL.md", "reason": "r"
+    }))
+    .unwrap_err();
+    assert!(error.contains("only at the end"), "{error}");
+}
+
+#[test]
 fn policy_and_security_findings_cannot_be_suppressed() {
     let security = Suppression::parse(&json!({
         "code": "context.symlink_outside", "scope": "x", "reason": "r"

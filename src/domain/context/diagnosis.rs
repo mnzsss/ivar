@@ -107,7 +107,9 @@ impl Budget {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Suppression {
     pub code: String,
-    /// A subject, or a subject prefix ending in `*`.
+    /// A subject, or a subject prefix ending in `*`. The `*` matches any
+    /// text, `/` included, so `dir/*` covers every subject below `dir/`;
+    /// `dir/**` means the same.
     pub scope: String,
     pub reason: String,
 }
@@ -148,6 +150,11 @@ impl Suppression {
         if !SUPPRESSIBLE_CODES.contains(&code.as_str()) {
             return Err(format!("`{code}` is not a finding a hall may suppress"));
         }
+        if scope.trim_end_matches('*').contains('*') {
+            return Err(format!(
+                "`{scope}` has a `*` that is not at the end: `*` is allowed only at the end of a scope, as a prefix match"
+            ));
+        }
         if scope == "policy" || scope.starts_with("policy:") {
             return Err("a `policy` source cannot be suppressed".to_owned());
         }
@@ -163,9 +170,9 @@ impl Suppression {
     pub fn silences(&self, finding: &Finding) -> bool {
         finding.suppressible
             && finding.code == self.code
-            && match self.scope.strip_suffix('*') {
-                Some(prefix) => finding.subject.starts_with(prefix),
-                None => finding.subject == self.scope,
+            && match self.scope.trim_end_matches('*') {
+                prefix if prefix.len() < self.scope.len() => finding.subject.starts_with(prefix),
+                _ => finding.subject == self.scope,
             }
     }
 }
