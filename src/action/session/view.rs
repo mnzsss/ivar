@@ -335,7 +335,9 @@ fn materialise_session_settings(
 /// by guesswork.
 ///
 /// A filter is visibility, not permission: the guard still decides what runs.
-/// A profile that does not resolve fails open and warns.
+/// A profile that does not resolve fails open and warns. Codex's entries are
+/// cleared when the hall is untrusted; T3, OpenCode and Omp have no file ivar
+/// writes, so there is nothing to clear.
 fn materialise_tool_filters(
     layout: &Layout,
     manifest: &Manifest,
@@ -393,17 +395,29 @@ fn materialise_tool_filters_trusting(
                     "context.tool_filter_unsupported",
                     &server,
                     format!(
-                        "Claude Code has no allow-only mechanism that excludes tools added later, so `{server}`'s `allow` list is not applied and its tools stay visible"
+                        "Claude Code has no allow-only mechanism that excludes tools added later, so `{server}`'s `allow` list is not applied and its tools stay visible (the `allow` may come from combining the server's own `tools` with the profile's selection: a profile `allow` over a `deny` base becomes an allow list)"
                     ),
                 );
             }
-            config::materialise_claude_tool_filters(
-                &view_dir.join(Provider::CLAUDE_LOCAL_SETTINGS),
-                hall,
-                &rules,
-            )
+            let local_settings = view_dir.join(Provider::CLAUDE_LOCAL_SETTINGS);
+            // The write must not fail open on a read-only `.claude` dir.
+            let lifted = match local_settings.parent() {
+                Some(dir) => {
+                    fs::restore_write_bits(dir).map_err(|source| config::Error::Artifact {
+                        path: dir.to_path_buf(),
+                        source,
+                    })
+                }
+                None => Ok(()),
+            };
+            lifted.and_then(|()| {
+                config::materialise_claude_tool_filters(&local_settings, hall, &rules)
+            })
         }
         Provider::Codex => {
+            // An untrusted hall gets no filter, and what an earlier
+            // materialisation wrote is cleared, so it cannot go stale.
+            let mut applied: &[tool_filter::ServerFilter] = &filters;
             if !filters.is_empty()
                 && let Err(failure) = codex_trust(layout)
             {
@@ -417,24 +431,9 @@ fn materialise_tool_filters_trusting(
                         ),
                     );
                 }
-                return;
+                applied = &[];
             }
-            let config_dir = view_dir.join(provider.config_dir());
-            let lifted = fs::restore_write_bits(&config_dir);
-            let result = lifted
-                .map_err(|source| config::Error::Artifact {
-                    path: config_dir.clone(),
-                    source,
-                })
-                .and_then(|()| {
-                    config::materialise_codex_tool_filters(
-                        &config_dir.join("config.toml"),
-                        hall,
-                        &filters,
-                    )
-                });
-            let _ = fs::clear_write_bits(&config_dir);
-            result
+            write_codex_tool_filters(provider, view_dir, hall, applied, report)
         }
         Provider::T3 | Provider::OpenCode | Provider::Omp => {
             for filter in &filters {
@@ -458,6 +457,36 @@ fn materialise_tool_filters_trusting(
             format!("the tool filters were not written: {error}"),
         ));
     }
+}
+
+/// Write `applied` into the view's read-only Codex config dir: lift the
+/// guard, write, put it back. A failure to put it back is a warning, since
+/// that dir is what keeps the agent from lifting the filter.
+fn write_codex_tool_filters(
+    provider: Provider,
+    view_dir: &Utf8Path,
+    hall: &crate::domain::name::HallName,
+    applied: &[tool_filter::ServerFilter],
+    report: &mut MaterialiseReport,
+) -> Result<config::Change, config::Error> {
+    let config_dir = view_dir.join(provider.config_dir());
+    // Still read-only on failure: nothing was written, so nothing to re-guard.
+    fs::restore_write_bits(&config_dir).map_err(|source| config::Error::Artifact {
+        path: config_dir.clone(),
+        source,
+    })?;
+    let result =
+        config::materialise_codex_tool_filters(&config_dir.join("config.toml"), hall, applied);
+    if let Err(error) = fs::clear_write_bits(&config_dir) {
+        report.warnings.push(Warning::new(
+            "context.tool_filter_unguarded",
+            config_dir.as_str(),
+            format!(
+                "the view's Codex config dir could not be made read-only again, so the agent could lift the tool filter: {error}"
+            ),
+        ));
+    }
+    result
 }
 
 /// Project the skills each linked repo ships, and the hall's own skills

@@ -113,7 +113,7 @@ mod codex {
     fn deny_and_allow_lists_land_on_their_own_servers_and_read_back() {
         let (_d, root) = dir();
         let path = root.join("config.toml");
-        let user = "# mine\nmodel = \"o3\"\n\n[mcp_servers.other]\ncommand = \"x\"\n";
+        let user = "# mine\nmodel = \"o3\"\n\n[mcp_servers.other]\ncommand = \"x\"\n\n[mcp_servers.acme-docs]\nurl = \"u\"\n\n[mcp_servers.acme-db]\nurl = \"v\"\n";
         std::fs::write(&path, user).unwrap();
 
         materialise_codex_tool_filters(
@@ -155,7 +155,7 @@ mod codex {
     fn clearing_the_filters_restores_the_users_file_byte_for_byte() {
         let (_d, root) = dir();
         let path = root.join("config.toml");
-        let user = "# mine\nmodel = \"o3\"\n\n[mcp_servers.other]\ncommand = \"x\"\n";
+        let user = "# mine\nmodel = \"o3\"\n\n[mcp_servers.other]\ncommand = \"x\"\n\n[mcp_servers.acme-docs]\nurl = \"u\"\n";
         std::fs::write(&path, user).unwrap();
 
         materialise_codex_tool_filters(
@@ -170,21 +170,13 @@ mod codex {
     }
 
     #[test]
-    fn a_file_only_ivar_wrote_is_removed_with_its_last_filter() {
+    fn a_server_the_config_does_not_define_gets_no_bare_table() {
         let (_d, root) = dir();
         let path = root.join("config.toml");
         let f = [filter("acme-docs", Selection::Deny(vec!["drop".into()]))];
         assert_eq!(
             materialise_codex_tool_filters(&path, &hall(), &f).unwrap(),
-            Change::Created
-        );
-        assert_eq!(
-            materialise_codex_tool_filters(&path, &hall(), &f).unwrap(),
             Change::Unchanged
-        );
-        assert_eq!(
-            materialise_codex_tool_filters(&path, &hall(), &[]).unwrap(),
-            Change::Removed
         );
         assert!(!path.exists());
     }

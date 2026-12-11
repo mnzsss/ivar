@@ -94,6 +94,11 @@ pub fn claude_rule(server: &str, tool: &str) -> String {
 }
 
 /// The prefix of every Claude Code rule ivar writes for `hall`.
+///
+/// Ownership is by prefix, and `claude_name` is lossy: a hall whose name has
+/// characters outside `[A-Za-z0-9_-]` (`a.b`) shares a prefix with its
+/// sanitised twin (`a_b`), so a user's own `mcp__a_b-…` rule would be claimed.
+/// Hall names with only those characters are unambiguous.
 #[must_use]
 pub fn claude_owned_prefix(hall: &HallName) -> String {
     format!("mcp__{}-", claude_name(hall.as_str()))

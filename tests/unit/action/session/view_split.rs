@@ -178,6 +178,14 @@ fn codex_gets_enabled_and_disabled_tools_in_a_view_config_that_stays_read_only()
     let view_dir = layout.ivar_dir().join("sessions/filters");
     let config_dir = view_dir.join(".codex");
     crate::infra::fs::ensure_dir(&config_dir).unwrap();
+    std::fs::write(
+        config_dir.join("config.toml"),
+        format!(
+            "[mcp_servers.{}-docs]\nurl = \"https://example.com/mcp\"\n",
+            manifest.name()
+        ),
+    )
+    .unwrap();
     crate::infra::fs::clear_write_bits(&config_dir).unwrap();
 
     let report = filters(&layout, &manifest, Provider::Codex, &view_dir, Ok(()));

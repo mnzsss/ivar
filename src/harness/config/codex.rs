@@ -442,13 +442,14 @@ pub(super) fn materialise_tool_filters(
     }
     for filter in filters {
         let servers = servers_table(path, &mut document)?;
-        let table = servers
-            .entry(&filter.server)
-            .or_insert_with(|| Item::Table(Table::new()))
-            .as_table_mut()
-            .ok_or_else(|| {
-                codex_error(path, format!("`{key}.{}` is not a table", filter.server))
-            })?;
+        // Only a server ivar's MCP materialisation already defined: a bare
+        // table with no `command` / `url` could make the config invalid.
+        let Some(item) = servers.get_mut(&filter.server) else {
+            continue;
+        };
+        let table = item.as_table_mut().ok_or_else(|| {
+            codex_error(path, format!("`{key}.{}` is not a table", filter.server))
+        })?;
         let (tool_key, names) = match &filter.selection {
             Selection::Allow(names) => (TOOL_KEYS[0], names),
             Selection::Deny(names) => (TOOL_KEYS[1], names),
