@@ -302,7 +302,7 @@ pub fn doctor_with(
         crate::action::memory::drain::epoch_secs_now(),
     );
     findings.extend(evaluation.findings);
-    let silenced = context::suppress(&manifest, &mut findings);
+    let silenced = context::suppress(&manifest, &mut findings, evaluation.inventory_ran);
 
     let graph_watch_leader = crate::action::graph::watch::lease::leader_pid(&layout);
     let mut outcome = DoctorOutcome::new(

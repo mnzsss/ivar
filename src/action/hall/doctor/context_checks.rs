@@ -74,22 +74,25 @@ const NOT_SUPPRESSIBLE: &[&str] = &[
     "context.symlink_outside",
     "context.budget_invalid",
     "context.suppression_invalid",
+    "context.suppression_unused",
 ];
 
 fn is_policy(finding: &Finding) -> bool {
     finding.subject.starts_with("policy:")
 }
 
-/// Silence what `suppressions` name. Returns the entries refused as findings,
-/// and the findings that were silenced.
+/// Silence what `suppressions` name. Pushes a finding for each entry refused
+/// and, when `inventory_ran`, for each valid one that silenced nothing. Returns
+/// the findings that were silenced.
 pub(super) fn suppress(
     manifest: &Manifest,
     findings: &mut Vec<Finding>,
+    inventory_ran: bool,
 ) -> Vec<(Suppression, Finding)> {
     let mut valid = Vec::new();
     for (index, entry) in manifest.context_suppressions().iter().enumerate() {
         match Suppression::parse(entry) {
-            Ok(suppression) => valid.push(suppression),
+            Ok(suppression) => valid.push((index, suppression)),
             Err(reason) => findings.push(Finding::new(
                 "context.suppression_invalid",
                 format!("ivar.json context.suppressions[{index}]"),
@@ -99,11 +102,28 @@ pub(super) fn suppress(
         }
     }
     let mut silenced = Vec::new();
+    let mut used = BTreeSet::new();
     let all = std::mem::take(findings);
     for finding in all {
-        match valid.iter().find(|s| s.silences(&finding)) {
-            Some(suppression) => silenced.push((suppression.clone(), finding)),
+        match valid.iter().find(|(_, s)| s.silences(&finding)) {
+            Some((index, suppression)) => {
+                used.insert(*index);
+                silenced.push((suppression.clone(), finding));
+            }
             None => findings.push(finding),
+        }
+    }
+    if inventory_ran {
+        for (index, suppression) in valid.iter().filter(|(i, _)| !used.contains(i)) {
+            findings.push(Finding::new(
+                "context.suppression_unused",
+                format!("ivar.json context.suppressions[{index}]"),
+                format!(
+                    "the suppression of `{}` with scope `{}` matches no finding, so it silences nothing",
+                    suppression.code, suppression.scope
+                ),
+                "Copy the finding's `subject` from `ivar doctor --json` into `scope` (end it with `*` to match a prefix), or remove the entry from `ivar.json`.",
+            ));
         }
     }
     silenced

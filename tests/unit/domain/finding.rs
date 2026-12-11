@@ -123,6 +123,7 @@ const TABLE: &[(&str, Severity)] = &[
     ("context.scope_overlap", Severity::Info),
     ("context.size", Severity::Error),
     ("context.suppression_invalid", Severity::Error),
+    ("context.suppression_unused", Severity::Warning),
     ("context.symlink_outside", Severity::Error),
     ("t3.binary_missing", Severity::Error),
     ("t3.server_unreachable", Severity::Error),

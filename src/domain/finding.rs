@@ -274,6 +274,7 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("context.measurement_gap", Severity::Info),
     ("context.pricing_stale", Severity::Info),
     ("context.generated_drift", Severity::Warning),
+    ("context.suppression_unused", Severity::Warning),
 ];
 
 /// The severity of `code`: [`NON_ERROR_CODES`] says, and anything else is an
