@@ -251,6 +251,15 @@ pub(crate) fn materialise_under(
     let mut report = MaterialiseReport::default();
     materialise_session_settings(layout, provider, view_dir, &mut report);
     materialise_tool_filters(layout, manifest, provider, view_dir, profile, &mut report);
+    super::agents::materialise(
+        layout,
+        manifest,
+        provider,
+        view_dir,
+        profile,
+        &mut report,
+        |layout| crate::providers::require_project_trusted(layout.root()),
+    );
     materialise_repo_skills(
         layout,
         manifest,

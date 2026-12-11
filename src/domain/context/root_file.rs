@@ -33,21 +33,35 @@ pub enum RootFile {
     Invalid,
 }
 
+/// The `ivar:policy` blocks of `hall`, each followed by a blank line. `None`
+/// when `hall` has no valid policy block.
+#[must_use]
+pub fn policy_blocks(hall: &str) -> Option<String> {
+    if policy::validate(hall).is_err() {
+        return None;
+    }
+    let blocks = policy::scan(hall).policy;
+    if blocks.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    for block in blocks {
+        out.push_str(hall.get(block.bytes).unwrap_or_default());
+        out.push_str("\n\n");
+    }
+    Some(out)
+}
+
 /// The root file `hall` calls for.
 #[must_use]
 pub fn root_file(hall: &str) -> RootFile {
     if policy::validate(hall).is_err() {
         return RootFile::Invalid;
     }
-    let blocks = policy::scan(hall).policy;
-    if blocks.is_empty() {
+    let Some(blocks) = policy_blocks(hall) else {
         return RootFile::Full;
-    }
-    let mut out = format!("{GENERATED_MARKER}\n\n");
-    for block in blocks {
-        out.push_str(hall.get(block.bytes).unwrap_or_default());
-        out.push_str("\n\n");
-    }
+    };
+    let mut out = format!("{GENERATED_MARKER}\n\n{blocks}");
     out.push_str(POINTER);
     out.push('\n');
     RootFile::Generated(out)

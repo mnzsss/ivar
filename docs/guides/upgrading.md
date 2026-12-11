@@ -117,6 +117,30 @@ Hiding a tool is not blocking it. A hidden tool is one the model is not shown; t
 decides what a session may run. These settings are not runtime-verified against the harnesses
 (`ivar doctor` reports them `partial`).
 
+### Profiles become native agents
+
+Every profile of the hall (`ivar.json` and `.ivar/local.json`) except the implicit `all` is written
+into a session's view dir as the agent `ivar-<profile>` before the harness launches, so a subagent
+can run with a narrower context than the session:
+
+- **Claude Code**: `.claude/agents/ivar-<profile>.md`, with the profile's denied MCP tools as
+  `disallowedTools`. **Codex**: `.codex/agents/ivar-<profile>.toml`, with `enabled_tools` /
+  `disabled_tools` per server and the hidden hall skills disabled. Codex needs a trusted project:
+  in an untrusted hall no agent is written (`context.agent_not_applied`).
+- An agent has the **intersection** of its profile and the session's: it only narrows, never widens.
+  The hall's `ivar:policy` blocks are in every agent.
+- What a format cannot express is reported per agent as `context.agent_partial`, and `ivar doctor`
+  shows the capability as `partial`: a server `allow` list and skills under Claude Code, and
+  instruction sources and ivar's tool groups under both.
+- ivar writes only `ivar-*` files that carry its `ivar:generated` marker, and removes them when the
+  profile is gone. Your own agents are never touched; one of yours named `ivar-*` is kept and
+  reported `context.agent_conflict`.
+- OpenCode, OMP and T3 are `unsupported`: no agent is written (`context.agent_unsupported`), and
+  nothing is isolated.
+
+Hidden is not blocked: the guard still decides what an agent may run. These definitions are not
+runtime-verified against the harnesses. Choosing which agent a task uses is not part of this release.
+
 ### Hall root instruction files carry policy only
 
 A session runs under the hall root, and Claude Code and Codex load the root `CLAUDE.md` / `AGENTS.md`

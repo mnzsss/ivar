@@ -337,7 +337,11 @@ impl Provider {
                 "opencode.json",
                 "opencode.jsonc",
             ],
-            Self::ClaudeCode | Self::T3 | Self::OpenCode | Self::Codex => &[],
+            // The session's profile agents: an agent that could rewrite its own
+            // definition could lift its own filter.
+            Self::ClaudeCode | Self::T3 => &[".claude/agents/**"],
+            Self::Codex => &[".codex/agents/**"],
+            Self::OpenCode => &[],
         }
     }
 
