@@ -25,6 +25,8 @@
 use camino::Utf8Path;
 use toml_edit::{DocumentMut, Item, Table, value};
 
+use crate::domain::context::profile::Selection;
+use crate::domain::context::tool_filter::ServerFilter;
 use crate::domain::mcp::McpServerDef;
 use crate::domain::name::HallName;
 use crate::infra::fs;
@@ -394,6 +396,94 @@ pub(super) fn remove_hall_servers(path: &Utf8Path, hall: &HallName) -> Result<Ch
 fn drop_empty_servers(document: &mut DocumentMut) {
     let key = providers::mcp_root_key(crate::domain::provider::Provider::Codex);
     document.as_table_mut().remove(key);
+}
+
+/// The per-server tool keys ivar owns inside a `[mcp_servers.<hall>-<name>]`
+/// table: Codex's allow and deny lists for that server's tools.
+const TOOL_KEYS: [&str; 2] = ["enabled_tools", "disabled_tools"];
+
+/// Make the `enabled_tools` / `disabled_tools` keys of this hall's server
+/// tables in the config at `path` exactly `filters`, leaving every other key,
+/// table and comment alone. A table that held nothing else is dropped with
+/// its filter, and the file with it when nothing is left.
+///
+/// Codex loads project config only from a trusted project; the caller decides
+/// whether this one is, and reports the filter as not applied when it is not.
+///
+/// # Errors
+///
+/// Returns [`Error`] if the config is not valid TOML, `mcp_servers` is not a
+/// table, or the result cannot be written.
+pub(super) fn materialise_tool_filters(
+    path: &Utf8Path,
+    hall: &HallName,
+    filters: &[ServerFilter],
+) -> Result<Change, Error> {
+    let (mut document, raw) = read_config(path)?;
+    let prefix = format!("{hall}-");
+    let key = providers::mcp_root_key(crate::domain::provider::Provider::Codex);
+    if let Some(servers) = document
+        .as_table_mut()
+        .get_mut(key)
+        .and_then(Item::as_table_mut)
+    {
+        let owned: Vec<String> = servers
+            .iter()
+            .map(|(name, _)| name.to_owned())
+            .filter(|name| name.starts_with(&prefix))
+            .collect();
+        for name in owned {
+            if let Some(table) = servers.get_mut(&name).and_then(Item::as_table_mut) {
+                for tool_key in TOOL_KEYS {
+                    table.remove(tool_key);
+                }
+            }
+        }
+    }
+    for filter in filters {
+        let servers = servers_table(path, &mut document)?;
+        // Only a server ivar's MCP materialisation already defined: a bare
+        // table with no `command` / `url` could make the config invalid.
+        let Some(item) = servers.get_mut(&filter.server) else {
+            continue;
+        };
+        let table = item.as_table_mut().ok_or_else(|| {
+            codex_error(path, format!("`{key}.{}` is not a table", filter.server))
+        })?;
+        let (tool_key, names) = match &filter.selection {
+            Selection::Allow(names) => (TOOL_KEYS[0], names),
+            Selection::Deny(names) => (TOOL_KEYS[1], names),
+        };
+        let mut array = toml_edit::Array::new();
+        for name in names {
+            array.push(name.as_str());
+        }
+        table.insert(tool_key, value(array));
+    }
+    if let Some(servers) = document
+        .as_table_mut()
+        .get_mut(key)
+        .and_then(Item::as_table_mut)
+    {
+        servers.retain(|name, item| {
+            !(name.starts_with(&prefix) && item.as_table().is_some_and(Table::is_empty))
+        });
+    }
+    if document
+        .get(key)
+        .and_then(Item::as_table)
+        .is_some_and(Table::is_empty)
+    {
+        drop_empty_servers(&mut document);
+    }
+    if document.as_table().is_empty() && raw.is_some() {
+        fs::remove_file(path).map_err(|source| artifact_error(path, source))?;
+        return Ok(Change::Removed);
+    }
+    if document.as_table().is_empty() {
+        return Ok(Change::Unchanged);
+    }
+    commit_config(path, &document, raw.as_deref())
 }
 
 /// A JSON value as a TOML item: objects become tables, strings, booleans and

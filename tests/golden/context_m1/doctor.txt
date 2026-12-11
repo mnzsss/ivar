@@ -4,7 +4,7 @@ Context capabilities for codex (harness codex)
   Telemetry import: verified (harness 0.174.0) — Rollout token_count
   Gateway importer: partial — opt-in, unattributed totals
   Skill filters: partial — hall skills are linked into the session's `.agents/skills` and none at the hall root; user-level (`~/.agents/skills`) and plugin skills are external and never filtered
-  MCP tool filters: verified — enabled_tools / disabled_tools require a trusted project (planned for M2)
+  MCP tool filters: partial — per-server `tools.allow` / `tools.deny` become `enabled_tools` / `disabled_tools` in the session's `.codex/config.toml`; they need a trusted project, otherwise the filter is reported as not applied; hidden is not blocked, the guard still decides; not runtime-verified
   Per-profile native agents: verified — .codex/agents (planned for M2)
   Tool search / deferred schemas: unknown — Tool search and deferred schema loading are unverified
   Instruction limit: 32768 bytes

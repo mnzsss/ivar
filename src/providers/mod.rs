@@ -23,6 +23,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub use capture::capture_artifacts;
 pub use codex::trust::codex_home as codex_config_home;
 
+/// Refuse unless the harness that loads project config only from a trusted
+/// project (Codex) trusts the hall at `hall_root`.
+///
+/// # Errors
+///
+/// A blocked [`crate::error::Failure`] naming the fix.
+pub fn require_project_trusted(hall_root: &camino::Utf8Path) -> Result<(), crate::error::Failure> {
+    codex::trust::require_project_trusted(hall_root, codex::trust::Then::StartSession)
+}
+
 /// A managed standalone file artifact owned by a provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedArtifact {

@@ -51,6 +51,18 @@ A harness reads project skills from the hall root's skill dirs (Codex: `.agents/
 - **Fallback.** Where a harness reads skills only from a place ivar does not own, its skill filtering is `partial` with the reason. User-level (`~/.claude/skills`, `~/.agents/skills`) and plugin skills are `external` and never filtered.
 - The hall's guard wiring (`.claude/settings*.json`, `.codex/config.toml`, the Codex trust entry, hooks and MCP config) is not touched. Not loading a skill is visibility, not permission: the guard stays the enforcement point.
 
+### D6 — MCP tool filter delivery
+
+The effective filter of a hall server is its `tools` in `ivar.json`, narrowed by the resolved profile's selection for it. A layer never widens: a tool the server's own list excludes stays excluded.
+
+- **Written before the harness launches,** into the session's view dir when it is materialised, never the hall root: Claude Code gets `disallowedTools` in `.claude/settings.local.json`, Codex `enabled_tools` / `disabled_tools` on the server's table in `.codex/config.toml`. Ivar owns only those entries (Claude Code: the `mcp__<hall>-…` ones; Codex: the two keys on this hall's tables). The user's other entries, keys and comments survive byte for byte, and an empty filter removes what ivar wrote.
+- **No allow list for Claude Code.** A profile `allow` for a server stops `session start` and `session reconnect` (`profile.mcp_allow_unsupported`) naming the server. A server's own `allow` is reported `context.tool_filter_unsupported` and not applied.
+- **Untrusted Codex hall.** Codex loads project config only from a trusted project. The doctor error `codex.hall_untrusted` stands and the filter is reported `context.tool_filter_not_applied`; ivar writes nothing.
+- **Deferral is unknown, so no `alwaysLoad`.** The compatibility table records tool search as `unknown`, so ivar emits the deny and allow lists and no `alwaysLoad`.
+- **Suggestions, not defaults.** `ivar context inspect --live-mcp` names the heaviest tools per server with their schema bytes. The user accepts one by editing `ivar.json`.
+- T3, OpenCode and OMP are reported `context.tool_filter_unsupported`.
+- Hiding a tool is visibility, not permission: a hidden tool's call is still evaluated by the guard, and the agent cannot lift a filter, because the guard denies writes to the view's provider config layers.
+
 ## Compatibility
 
 The CLI versions below came from local `--version` output. Both CLIs reported unauthenticated, and no local T3 installation or usable request capture was available. Each cell records the status of runtime verification. Documentation and version-matched source describe expected behavior below.

@@ -37,7 +37,7 @@ fn every_selectable_provider_declares_its_capabilities() {
         );
         assert_eq!(
             context.mcp_tool_filters.state,
-            context.static_inventory.state
+            if supported { Partial } else { Unsupported }
         );
         assert_eq!(context.native_agents.state, context.static_inventory.state);
         assert_eq!(

@@ -16,6 +16,7 @@ pub mod profile;
 pub mod root_file;
 pub mod snapshot;
 pub mod source;
+pub mod tool_filter;
 pub mod usage;
 
 pub use inventory::{ClassTotal, Entry, by_class, counted_entries};
