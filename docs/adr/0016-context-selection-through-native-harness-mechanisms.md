@@ -1,7 +1,8 @@
 # ADR-0016 — Context selection through native harness mechanisms
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-09
+- **Accepted:** 2026-12-11
 
 ## Context
 
@@ -61,7 +62,7 @@ The effective filter of a hall server is its `tools` in `ivar.json`, narrowed by
 - **Deferral is unknown, so no `alwaysLoad`.** The compatibility table records tool search as `unknown`, so ivar emits the deny and allow lists and no `alwaysLoad`.
 - **Suggestions, not defaults.** `ivar context inspect --live-mcp` names the heaviest tools per server with their schema bytes. The user accepts one by editing `ivar.json`.
 - T3, OpenCode and OMP are reported `context.tool_filter_unsupported`.
-- Hiding a tool is visibility, not permission: a hidden tool's call is still evaluated by the guard, and the agent cannot lift a filter, because the guard denies writes to the view's provider config layers.
+- Hiding a tool is visibility, not permission: the guard decides the same requests the same way under every profile, and the agent cannot lift a filter, because the guard denies writes to the view's provider config layers.
 
 ### D7 — Native agents
 
@@ -75,15 +76,34 @@ A subagent can run with a narrower context than its session through each harness
 - **Unsupported.** OpenCode and OMP show `unsupported`, as does T3, whose hosted harness's agent dir is unverified. Nothing is written for them and `context.agent_unsupported` says so: isolation is never faked.
 - Choosing which agent a task uses is out of scope here. A hidden tool is visibility, not permission: the guard stays the enforcement point.
 
+### D8 — Selection never weakens the guard
+
+Profiles, filters and native agents choose what a session sees. They add no permission and remove none, and the guard regression gate pins that with five tests (CTX-R054, CTX-N03). The gate is [`tests/unit/action/session/guard/context_selection.rs`](../../tests/unit/action/session/guard/context_selection.rs) and runs in `cargo test --all-features`:
+
+- **A hidden tool does not change the guard.** The guard decides structured writes and holds no tool list. Under no profile, `lean` and `strict`, a call to a hidden MCP tool is allowed and recorded, and writes to the files ivar materialised (`.claude/settings.local.json`, `.claude/agents/**`) and outside the writable set are denied, identically each time.
+- **`policy` is always delivered.** The hall root carries it under every profile, every native agent carries it, and the session's instruction file never repeats it. A separate test shows a profile that names the `policy` class does not resolve.
+- **A layer never widens.** The server's own deny survives a profile that adds its own, a Claude Code profile `allow` is reported and nothing is written, and a Codex agent gets the overlap of its profile and the server's own `allow`, never more.
+- **ivar changes only what it owns.** Materialising under every profile and both harnesses leaves every file of the hall root outside `.ivar/` byte for byte unchanged (user settings, MCP config, the guard wiring), and leaves a user-written agent in the view untouched.
+
 ## Compatibility
 
-The CLI versions below came from local `--version` output. Both CLIs reported unauthenticated, and no local T3 installation or usable request capture was available. Each cell records the status of runtime verification. Documentation and version-matched source describe expected behavior below.
+The CLI versions below came from local `--version` output. Both CLIs reported unauthenticated, and no local T3 installation or usable request capture was available. Each cell has one status:
+
+- `verified`: the harness behaviour was confirmed at runtime at the version named.
+- `partial`: ivar writes the native mechanism and tests cover its output, but the harness behaviour is documented or source-inspected only, or the mechanism covers only part of the capability. The reason is in the cell.
+- `unsupported`: ivar writes nothing and reports it.
+- `unknown`: not measured.
+
+Only the guard row is `verified`, and only for ivar's own guard. No runtime trace of a harness has been captured, so every harness-side claim below rests on documentation and version-matched source. What ivar writes is covered by unit tests, and the guard's behaviour by the gate in [D8](#d8--selection-never-weakens-the-guard).
 
 | Capability | Claude Code | Codex | T3 + Claude Code | T3 + Codex | OpenCode / OMP |
 | --- | --- | --- | --- | --- | --- |
 | Tool search / deferred schemas | unknown (2.1.337, documented) | unknown (0.172.0, source inspected) | unknown (T3 and hosted harness versions unavailable) | unknown (T3 and hosted harness versions unavailable) | unknown (versions unmeasured, out of scope) |
-| Skill filtering ([D5](#d5--skill-delivery)) | partial (view dir `.claude/skills` is ivar's and the root has none; user-level and plugin skills are external; not runtime-verified) | partial (view dir `.agents/skills` is ivar's and the root has none; user-level `~/.agents/skills` and plugin skills are external; not runtime-verified) | partial (as Claude Code; the hosted harness may read other skill dirs) | partial (as Codex; the hosted harness may read other skill dirs) | unsupported (versions unmeasured, out of scope: no filtering is claimed) |
-| Native agents ([D7](#d7--native-agents)) | partial (`.claude/agents/ivar-*.md`; allow lists and skills not expressible; not runtime-verified) | partial (`.codex/agents/ivar-*.toml`; needs a trusted project; not runtime-verified) | unsupported (hosted harness agent dir unverified) | unsupported (hosted harness agent dir unverified) | unsupported (versions unmeasured, out of scope: no agent is written) |
+| Instruction delivery ([D4](#d4--instruction-delivery)) | partial (2.1.337: root `CLAUDE.md` carries policy, the view dir the rest; parent-dir loading is documented, not runtime-verified) | partial (0.172.0: root `AGENTS.md` carries policy, the view dir the rest; root-to-cwd loading is source-described, not runtime-verified) | partial (as Claude Code; the hosted harness may load other files) | partial (as Codex; the hosted harness may load other files) | unsupported (versions unmeasured, out of scope: no filtering is claimed) |
+| Skill filtering ([D5](#d5--skill-delivery)) | partial (2.1.337: view dir `.claude/skills` is ivar's and the root has none; user-level and plugin skills are external; not runtime-verified) | partial (0.172.0: view dir `.agents/skills` is ivar's and the root has none; user-level `~/.agents/skills` and plugin skills are external; not runtime-verified) | partial (as Claude Code; the hosted harness may read other skill dirs) | partial (as Codex; the hosted harness may read other skill dirs) | unsupported (versions unmeasured, out of scope: no filtering is claimed) |
+| MCP tool filters ([D6](#d6--mcp-tool-filter-delivery)) | partial (2.1.337: `disallowedTools` only; no allow-only mechanism, so a profile `allow` is refused; not runtime-verified) | partial (0.172.0: `enabled_tools` / `disabled_tools`; needs a trusted project; not runtime-verified) | unsupported (hosted harness config unverified) | unsupported (hosted harness config unverified) | unsupported (versions unmeasured, out of scope: `context.tool_filter_unsupported`) |
+| Native agents ([D7](#d7--native-agents)) | partial (2.1.337: `.claude/agents/ivar-*.md`; allow lists, skills and instruction sources not expressible; not runtime-verified) | partial (0.172.0: `.codex/agents/ivar-*.toml`; instruction sources and tool groups not expressible; needs a trusted project; not runtime-verified) | unsupported (hosted harness agent dir unverified) | unsupported (hosted harness agent dir unverified) | unsupported (versions unmeasured, out of scope: no agent is written) |
+| Guard unaffected by selection ([D8](#d8--selection-never-weakens-the-guard)) | verified (gate, ivar's own guard; the harness's behaviour is not involved) | verified (gate, as Claude Code) | unsupported (nothing is written, so nothing can weaken the guard; not exercised) | unsupported (as T3 + Claude Code) | unsupported (as T3 + Claude Code) |
 
 ### Claude Code standalone
 
@@ -107,3 +127,5 @@ For each run, inspect a local request trace that exposes the payload structure a
 
 - A deferred tool can remain discoverable and callable under the same guard checks while costing fewer initial model-context tokens. Discovery and later schema loads can add round trips and input tokens.
 - Use the compatibility row to scope profile advice to the tested harness and route. The quality eval gates savings claims.
+- Selection is visibility. Every layer only narrows, `policy` is always delivered, and the guard stays the enforcement point under every profile and agent ([D8](#d8--selection-never-weakens-the-guard)).
+- The quality eval on the Gaio case is pending: it uses a private hall and a maintainer runs it locally ([evaluating context quality](../guides/context-eval.md)). Until it reports non-inferiority with a cost gain, no token saving is claimed.
