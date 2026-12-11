@@ -46,7 +46,7 @@ refuses.
 
    > **IMPORTANT FOR AI AGENTS:** your bash tool does NOT persist `cd` across
    > turns. Use absolute paths under `$IVAR_SESSION_PATH` in every bash call.
-   > OpenCode and omp also accept a `workdir` parameter; Claude Code's Bash
+   > OpenCode, omp and Codex also accept a `workdir` parameter; Claude Code's Bash
    > tool has none.
 
 4. Discover promoted repos with `ivar feature status "$IVAR_FEATURE"`.

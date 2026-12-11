@@ -131,7 +131,7 @@ That writes three things: `ivar.json` (committed — the hall's identity), `.iva
 (local, gitignored — clones, worktrees, state), and the `.gitignore` lines that
 keep the second out of the first. It also creates the hall's canonical
 instructions (`HALL.md`, committed) and the selected provider's root alias — a
-relative symlink (`CLAUDE.md` for Claude Code, `AGENTS.md` for OpenCode) — and
+relative symlink (`CLAUDE.md` for Claude Code, `AGENTS.md` for OpenCode, OMP and Codex) — and
 installs the selected provider's `/ivar-*` workflow commands into its native
 command directory. Adding a provider later with `ivar provider add` creates
 that provider's alias and installs its commands in the same run; `ivar sync`

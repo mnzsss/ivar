@@ -76,9 +76,12 @@ hook protocol:
 - **Claude Code:** The guard exits 0 with `permissionDecision: deny` in the JSON body.
 - **OpenCode:** The guard exits non-zero to signal tool rejection.
 - **OMP:** The guard exits non-zero with the denial reason on stdout.
+- **Codex:** The guard always exits 0. A deny is `permissionDecision: "deny"` with the reason in
+  the JSON body; Codex rejects `permissionDecision: "allow"`, so an allow carries no decision,
+  only `additionalContext` or `{}`. Measured against codex-cli 0.172.0.
 
 On an allow, the guard's output also carries the repository instructions for the
-touched paths: `additionalContext` in the JSON body for Claude Code, stdout for
+touched paths: `additionalContext` in the JSON body for Claude Code and Codex, stdout for
 OMP and OpenCode. A deny never carries them.
 
 ## Repo view captures the mouse
@@ -149,8 +152,8 @@ tool call (see [Concepts](../concepts.md)). What it can and cannot see:
 ## Provider-specific capabilities and limitations
 
 - **Session resume:** Claude Code supports resuming prior sessions (`--resume`).
-  OpenCode and OMP do not support session resume; `ivar session start --resume`
-  will reject attempts to resume with these providers.
+  Codex resumes with `codex resume --last`. OpenCode and OMP do not support session
+  resume; `ivar session start --resume` will reject attempts to resume with these providers.
 - **MCP authentication scope:** OMP credentials installed via `ivar mcp auth` are
   scoped to the active omp profile (`OMP_PROFILE` or `PI_PROFILE`, defaulting to
   `default`). Switching profiles requires re-authenticating for that profile.
@@ -161,8 +164,9 @@ tool call (see [Concepts](../concepts.md)). What it can and cannot see:
 - **MCP authentication inspection and multi-provider auth:**
   - **Claude Code:** `ivar mcp status` reads `~/.claude/.credentials.json` directly. On macOS without `CLAUDE_CONFIG_DIR`, when the file does not exist, it reads the `Claude Code-credentials` Keychain item via `security`. When the Keychain cannot be read (denied, absent, unparseable), or `CLAUDE_CONFIG_DIR` is set and the file is missing, local state is reported as `unknown`, and the warning suggests `--live` instead of re-authenticating. Use `ivar mcp status --live` to inspect runtime connectivity via `claude mcp list`.
   - **Harness live inspection (`--live`):** `--live` parses plain-text output from `claude mcp list` and `opencode mcp list`. If the underlying harness changes its human-readable status formatting, unrecognized lines fail closed to `unknown` rather than guessing. Note that `--live` invokes `claude mcp list`, which connects to every declared server and can take several seconds.
+  - **Codex:** Codex keeps its OAuth tokens in its own store (the OS keyring or `$CODEX_HOME/.credentials.json`), in a layout ivar does not write, so the local state is always `unknown` and `ivar mcp status` takes the state from `codex mcp list --json` (`auth_status`). `ivar mcp auth` runs `codex mcp login`, and only in a hall Codex trusts.
   - **OMP:** OMP provides no live status command; `ivar mcp status` (with or without `--live`) determines credentials by running `omp token` and marks the source as `local`.
-  - **Doctor diagnostic:** `ivar doctor` diagnoses missing MCP credentials using offline local store checks only (it never runs `claude mcp list` or `opencode mcp list`); for OMP, that local check runs `omp token`.
+  - **Doctor diagnostic:** `ivar doctor` diagnoses missing MCP credentials using offline local store checks only (it never runs `claude mcp list`, `opencode mcp list` or `codex mcp list`); for OMP, that local check runs `omp token`. For Codex the local state is `unknown`, so doctor reports no missing MCP credential; it reports the hall's trust state instead (`codex.hall_untrusted`, `codex.guard_untrusted`).
   - **Multi-provider authorization (`--all-providers`):** `ivar mcp auth --all-providers` runs authentication for each available provider independently, including providers that are already authenticated; it never copies or shares tokens between providers (one grant each). After completing all legs, ivar performs a post-run dropped-grant check (`mcp.grant_dropped`) when two or more providers ran, warning if a previously granted leg lost its authorization due to subsequent provider logins.
   - **Credential replacement:** `ivar mcp auth` always replaces an existing credential.
   - **OMP upgrade:** after upgrading ivar, omp users run `ivar mcp auth <server> --provider omp` once in each hall; until then omp reports the server as missing.

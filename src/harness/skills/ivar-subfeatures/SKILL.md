@@ -47,6 +47,7 @@ other terminal or session is launched by hand.
 | t3 (Claude Code in T3 Code) | the Task tool with a general-purpose subagent | several Task calls in one message |
 | OpenCode | the `general` subagent (full tool access); never `explore` for edits | several subagent calls at once |
 | omp | the task tool, one task per subagent; do not rely on its nesting or agent messaging | a `tasks` batch |
+| Codex | not yet validated against codex-cli: its native subagents (`multi_agent`) are a deprecated flag in 0.172.0 and their edit rights and concurrency were not measured, so confirm what the harness offers and ask the human before relying on one | unknown; run one subagent at a time |
 
 Run at most three subagents at once unless the human raises the limit.
 Plan reviewers run on the smallest model the harness offers, as `ivar-plan`
