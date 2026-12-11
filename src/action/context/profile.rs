@@ -248,7 +248,7 @@ fn world(
                         ),
                     )
                 })?;
-            regions.insert(record.id.clone(), class);
+            regions.insert(record.id, class);
             classes
                 .entry(id)
                 .and_modify(|seen| {
