@@ -73,7 +73,11 @@ fn inspect_alias(alias: &Alias, desired: &RootFile) -> Result<Inspection, Error>
                     Integrity::AliasGeneratedStale
                 })
             }
-            (RootFile::Generated(_), EntryKind::Symlink(_), _) => {
+            // Only a symlink to `HALL.md` is converted; a foreign one falls
+            // through to the wrong-target / broken findings below.
+            (RootFile::Generated(_), EntryKind::Symlink(current), _)
+                if current.as_str() == CANONICAL_FILE =>
+            {
                 Some(Integrity::AliasGeneratedStale)
             }
             (RootFile::Full, EntryKind::Regular, Some(_)) => Some(Integrity::AliasGeneratedStale),

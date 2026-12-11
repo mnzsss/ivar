@@ -154,3 +154,25 @@ fn a_region_sharing_every_line_with_another_is_not_filtered_or_deferred() {
     ];
     assert!(owned_lines(&overlap, &overlap[0]).is_none());
 }
+
+#[test]
+fn a_refused_region_sharing_all_its_lines_with_another_is_kept() {
+    let base = classify_hall("rule\n\nmore\n");
+    let region = |class| HallRegion {
+        class,
+        lines: LineRange { start: 1, end: 3 },
+        ..base[0].clone()
+    };
+    let overlap = vec![
+        region(SourceClass::Instruction),
+        region(SourceClass::Instruction),
+    ];
+    let refuse_all = |_: &str, _: SourceClass| false;
+    assert!(dropped_lines("HALL.md", &overlap, &refuse_all).is_empty());
+
+    // Control: the same region alone is dropped.
+    assert_eq!(
+        dropped_lines("HALL.md", &overlap[..1], &refuse_all).len(),
+        1
+    );
+}

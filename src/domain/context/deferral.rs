@@ -81,18 +81,7 @@ type Admits<'a> = &'a dyn Fn(&str, SourceClass) -> bool;
 fn render(path: &str, text: &str, deferrals: &[&Deferral], admits: Option<Admits<'_>>) -> Applied {
     let regions = classify_hall(text);
     // Lines of instruction regions the profile does not admit.
-    let mut dropped: Vec<LineRange> = Vec::new();
-    if let Some(admits) = admits {
-        for region in &regions {
-            let id = region_id(path, region);
-            if region.class == SourceClass::Instruction
-                && !admits(id.as_str(), region.class)
-                && let Some(owned) = owned_lines(&regions, region)
-            {
-                dropped.push(owned);
-            }
-        }
-    }
+    let dropped = admits.map_or_else(Vec::new, |admits| dropped_lines(path, &regions, admits));
     let is_dropped = |n: usize| dropped.iter().any(|r| r.start <= n && n <= r.end);
     let mut stubs = Vec::new();
     let mut skipped = Vec::new();
@@ -200,6 +189,22 @@ fn region_id(path: &str, region: &HallRegion) -> SourceId {
         region.class,
         &format!("{path}#L{}-{}", region.lines.start, region.lines.end),
     )
+}
+
+/// The lines of the instruction regions `admits` refuses. A refused region
+/// that shares every line with another is kept, never guessed at.
+///
+/// Each region costs a scan of all regions per line (`owned_lines`), so this is
+/// quadratic in the size of `HALL.md`; fine for hand-written instruction files.
+fn dropped_lines(path: &str, regions: &[HallRegion], admits: Admits<'_>) -> Vec<LineRange> {
+    regions
+        .iter()
+        .filter(|region| {
+            region.class == SourceClass::Instruction
+                && !admits(region_id(path, region).as_str(), region.class)
+        })
+        .filter_map(|region| owned_lines(regions, region))
+        .collect()
 }
 
 /// The lines of `region` no other region touches, or `None` when none is left.

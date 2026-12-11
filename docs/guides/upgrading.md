@@ -107,6 +107,11 @@ now handles this by what `HALL.md` contains:
   unavailable for the hall (`instructions.filtering_unavailable`); add an `ivar:policy` block to
   turn it on.
 
+The session warning `context.deferral_unavailable` is now `context.profile_unavailable` (a profile
+that does not resolve, so nothing was filtered or deferred). A hall without a policy block now
+raises `context.profile_inactive` at session start when the profile defers or excludes anything,
+because the root file loads the whole hall. Update anything that matches on the old code.
+
 An agent opened at the hall root, outside a session, therefore gets the policy and the pointer line
 but not the rest of the hall instructions. The change migrates on the next `ivar sync`, rewrites
 nothing once current, and is reversible: remove the policy block and `ivar sync` restores the
