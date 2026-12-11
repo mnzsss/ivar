@@ -23,7 +23,7 @@ use crate::domain::context::profile::{self, Layers};
 use crate::domain::provider::Provider;
 use crate::domain::skill::SkillRoot;
 use crate::error::{Failure, Warning};
-use crate::harness::config::{self, agent as files};
+use crate::harness::config::agent as files;
 use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::local_overlay;
@@ -140,7 +140,9 @@ fn write_files(
     codex_trust: impl FnOnce(&Layout) -> Result<(), Failure>,
 ) {
     let outcome = match provider {
-        Provider::ClaudeCode => files::sync(&view_dir.join(CLAUDE_AGENTS), "md", &desired),
+        Provider::ClaudeCode => {
+            files::sync(&view_dir.join(CLAUDE_AGENTS), "md", &desired).map_err(|e| e.to_string())
+        }
         _ => {
             if !desired.is_empty()
                 && let Err(failure) = codex_trust(layout)
@@ -291,33 +293,30 @@ fn hidden_skills(
 }
 
 /// Sync the Codex agents into the view's read-only `.codex` dir: lift the
-/// guard, write, put it back. The agents dir is guarded the same way.
+/// guard, write, put it back. The agents dir is guarded the same way. The lift
+/// is a [`fs::LiftedGuard`], so the guard returns on every path out.
 fn sync_codex(
     provider: Provider,
     view_dir: &Utf8Path,
     desired: &[(String, String)],
     report: &mut MaterialiseReport,
-) -> Result<files::Synced, config::Error> {
+) -> Result<files::Synced, String> {
     let config_dir = view_dir.join(provider.config_dir());
     let agents_dir = view_dir.join(CODEX_AGENTS);
-    let lift = |path: &Utf8Path| {
-        fs::restore_write_bits(path).map_err(|source| config::Error::Artifact {
-            path: path.to_path_buf(),
-            source,
-        })
-    };
-    lift(&config_dir)?;
-    lift(&agents_dir)?;
-    let result = files::sync(&agents_dir, "toml", desired);
-    for dir in [&agents_dir, &config_dir] {
-        if let Err(error) = fs::clear_write_bits(dir) {
-            warn(
-                report,
-                "context.agent_unguarded",
-                dir.as_str(),
-                format!("the view's Codex dir could not be made read-only again: {error}"),
-            );
-        }
+    let agents_exist = fs::is_dir(&agents_dir).unwrap_or(true);
+    if desired.is_empty() && !agents_exist {
+        return Ok(files::Synced::default());
+    }
+    let _guard = fs::LiftedGuard::lift(&[&config_dir, &agents_dir]).map_err(|f| f.what)?;
+    let result = files::sync(&agents_dir, "toml", desired).map_err(|e| e.to_string());
+    // A dir the sync just created was never guarded; guard it like the rest.
+    if let Err(error) = fs::clear_write_bits(&agents_dir) {
+        warn(
+            report,
+            "context.agent_unguarded",
+            agents_dir.as_str(),
+            format!("the view's Codex dir could not be made read-only again: {error}"),
+        );
     }
     result
 }

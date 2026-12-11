@@ -84,13 +84,6 @@ pub fn build(
     }
 }
 
-/// Something about an agent one provider's format cannot express.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Gap {
-    pub agent: String,
-    pub reason: String,
-}
-
 #[cfg(test)]
 #[path = "../../../tests/unit/domain/context/agent.rs"]
 mod tests;

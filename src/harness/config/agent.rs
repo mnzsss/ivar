@@ -83,7 +83,6 @@ pub(crate) fn claude(agent: &Agent) -> (String, Vec<String>) {
 
 /// The Codex agent file for `agent`. `disabled_skills` are the `SKILL.md`
 /// paths of the skills it does not see.
-///
 #[must_use]
 pub(crate) fn codex(agent: &Agent, disabled_skills: &[Utf8PathBuf]) -> String {
     let mut doc = DocumentMut::new();
