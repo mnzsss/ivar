@@ -2,6 +2,8 @@
 
 use serde_json::{Value, json};
 
+use crate::action::mcp::groups::ToolGroup;
+
 /// Which tools `tools/list` advertises.
 ///
 /// Hosts such as omp list every MCP tool as a line of the system prompt. With
@@ -16,7 +18,22 @@ pub enum ToolSurface {
     All,
 }
 
+/// The tools a server advertises and serves: a [`ToolSurface`], narrowed to `groups`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Surface<'a> {
+    pub tools: ToolSurface,
+    pub groups: Option<&'a [ToolGroup]>,
+}
+
 pub fn list_tools(surface: ToolSurface) -> Value {
+    list_tools_in(surface, None)
+}
+
+/// The tools `surface` lists, narrowed to `groups` when a profile names them.
+///
+/// Every read-only tool declares the `max_bytes`, `cursor` and `fields` arguments of the
+/// output contract in [`crate::action::mcp::output`].
+pub fn list_tools_in(surface: ToolSurface, groups: Option<&[ToolGroup]>) -> Value {
     let tools = all_tools();
     let graph_tools = match surface {
         ToolSurface::All => tools,
@@ -33,6 +50,17 @@ pub fn list_tools(surface: ToolSurface) -> Value {
     let mut listed = graph_tools.as_array().cloned().unwrap_or_default();
     listed.extend(crate::action::memory::mcp::tool_definitions());
     listed.push(crate::action::mcp::context_inspect::definition());
+    listed.retain(|tool| {
+        groups.is_none_or(|groups| {
+            tool["name"]
+                .as_str()
+                .and_then(ToolGroup::of)
+                .is_some_and(|group| groups.contains(&group))
+        })
+    });
+    listed
+        .iter_mut()
+        .for_each(crate::action::mcp::output::declare);
     Value::Array(listed)
 }
 

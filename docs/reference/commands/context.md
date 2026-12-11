@@ -20,6 +20,15 @@ Show what context a session here will receive, what it costs and what ivar canno
 | `--full` |  |  | Add absolute paths and full hashes to the export. Check it before sharing |
 
 
+## `ivar context profile`
+
+Show the context profile a session here would use, and where each setting comes from. Layers apply hall, then `.ivar/local.json`; `--profile` chooses which profile resolves. Names the profile cites that the hall does not have are errors, as they are for `session start`.
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--profile` | `<name>` |  | Resolve this profile instead of the default |
+
+
 ## `ivar context diff`
 
 Compare two context snapshots: sources added, removed and changed. Name a snapshot saved with `inspect --save`, or a session id for the snapshot taken when that session started. Bytes always compare; tokens counted with different methods or factors are `incomparable`.

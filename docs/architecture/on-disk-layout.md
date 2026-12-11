@@ -40,8 +40,8 @@ One dotdir, one manifest, one name everywhere.
   .claude/ .opencode/     harness-dictated, and the TARGET of symlinks, not the source
   .claude/commands/ivar-*.md   derived workflow commands (gitignored)
   .opencode/commands/ivar-*.md derived workflow commands (gitignored)
-  .claude/skills/              derived materialised skills (gitignored)
-  .opencode/skills/            derived materialised skills (gitignored)
+  .claude/skills/              derived shipped skills (gitignored); hall skills only in session view dirs
+  .opencode/skills/            derived shipped skills (gitignored)
 ```
 
 A feature-session view dir is a real directory at

@@ -702,7 +702,8 @@ fn a_session_start_snapshot_is_kept_under_the_session_id() {
         super::snapshot::on_session_start(
             &root,
             "session-1",
-            crate::domain::provider::Provider::ClaudeCode
+            crate::domain::provider::Provider::ClaudeCode,
+            "x"
         )
         .is_none()
     );
@@ -710,7 +711,8 @@ fn a_session_start_snapshot_is_kept_under_the_session_id() {
         super::snapshot::on_session_start(
             &root,
             "session-2",
-            crate::domain::provider::Provider::ClaudeCode
+            crate::domain::provider::Provider::ClaudeCode,
+            "x"
         )
         .is_none()
     );
@@ -940,4 +942,64 @@ fn invalid_mcp_config_omits_the_rejected_url() {
             .unwrap()
             .contains(CATALOG_SECRET)
     );
+}
+
+fn many_tools(
+    _: &Layout,
+    _: &crate::domain::mcp::McpServerDef,
+    _: &[(String, String)],
+    _: std::time::Duration,
+) -> Result<Vec<serde_json::Value>, crate::infra::mcp_catalog::Error> {
+    let tool = |name: &str, pad: usize| {
+        serde_json::json!({
+            "name": name,
+            "description": "x".repeat(pad),
+            "inputSchema": { "type": "object" }
+        })
+    };
+    Ok(vec![
+        tool("a", 1),
+        tool("big", 900),
+        tool("c", 5),
+        tool("mid", 300),
+        tool("huge", 2000),
+    ])
+}
+
+#[test]
+fn a_live_catalog_yields_a_filter_suggestion_with_measured_bytes_and_applies_nothing() {
+    use crate::domain::mcp::McpServerDef;
+    use crate::store::manifest::Manifest;
+
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let manifest = Manifest::read(&layout)
+        .unwrap()
+        .unwrap()
+        .with_mcp_servers(vec![McpServerDef::new("docs", "local").command("unused")])
+        .unwrap();
+    Manifest::write(&layout, &manifest).unwrap();
+    let ctx = Ctx::new(root);
+    let input = InspectInput {
+        class: Some("tool_schema".to_owned()),
+        hall_only: true,
+        live_mcp: true,
+        ..InspectInput::default()
+    };
+    let report = super::inspect::inspect_with(&ctx, &input, many_tools)
+        .unwrap()
+        .value;
+
+    let suggestion = &report.suggestions[0];
+    let named: Vec<&str> = suggestion.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(named, ["huge", "big", "mid"]);
+    assert!(suggestion.tools[0].schema_bytes > 2000);
+    let mut human = Vec::new();
+    report.write_human(&mut human).unwrap();
+    let human = String::from_utf8(human).unwrap();
+    assert!(human.contains("none applied"), "{human}");
+    assert!(human.contains("not a permission"), "{human}");
+    // The manifest is untouched: nothing is hidden until the user accepts.
+    let after = Manifest::read(&layout).unwrap().unwrap();
+    assert!(after.mcp_servers().iter().all(|s| s.tools.is_none()));
 }

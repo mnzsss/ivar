@@ -37,15 +37,28 @@ fn every_selectable_provider_declares_its_capabilities() {
         );
         assert_eq!(
             context.mcp_tool_filters.state,
-            context.static_inventory.state
+            if supported { Partial } else { Unsupported }
         );
-        assert_eq!(context.native_agents.state, context.static_inventory.state);
+        assert_eq!(
+            context.native_agents.state,
+            match provider {
+                Provider::T3 | Provider::OpenCode | Provider::Omp => Unsupported,
+                Provider::ClaudeCode | Provider::Codex => Partial,
+            }
+        );
         assert_eq!(
             context.deferred_schemas.state,
             if supported { Unknown } else { Unsupported }
         );
         assert_eq!(
-            context_codex,
+            // T3 writes no agent file, whichever harness it hosts.
+            context_codex.map(|c| {
+                assert_eq!(c.native_agents.state, Unsupported);
+                ContextSupport {
+                    native_agents: CODEX_CONTEXT.native_agents,
+                    ..c
+                }
+            }),
             (provider == Provider::T3).then_some(CODEX_CONTEXT)
         );
         assert!(!mcp_client_name.is_empty(), "{provider}");

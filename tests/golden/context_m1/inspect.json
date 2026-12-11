@@ -169,12 +169,16 @@
         },
         "instruction_limit_bytes": 32768,
         "mcp_tool_filters": {
-          "detail": "enabled_tools / disabled_tools require a trusted project (planned for M2)",
-          "state": "verified"
+          "detail": "per-server `tools.allow` / `tools.deny` become `enabled_tools` / `disabled_tools` in the session's `.codex/config.toml`; they need a trusted project, otherwise the filter is reported as not applied; hidden is not blocked, the guard still decides; not runtime-verified",
+          "state": "partial"
         },
         "native_agents": {
-          "detail": ".codex/agents (planned for M2)",
-          "state": "verified"
+          "detail": "each profile becomes `.codex/agents/ivar-<profile>.toml` in the session's view dir, narrowing the session by `enabled_tools` / `disabled_tools` and disabled skills; needs a trusted project, otherwise no agent is written; instruction sources and ivar's tool groups cannot be expressed and are reported per agent; hidden is not blocked, the guard still decides; not runtime-verified",
+          "state": "partial"
+        },
+        "skill_filters": {
+          "detail": "hall skills are linked into the session's `.agents/skills` and none at the hall root; user-level (`~/.agents/skills`) and plugin skills are external and never filtered",
+          "state": "partial"
         },
         "static_inventory": {
           "detail": "Static inventory of visible context sources",

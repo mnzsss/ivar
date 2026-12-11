@@ -22,6 +22,7 @@ use crate::test_support::{hall_root, seed_protected_hall_paths, seeded_repo};
 use camino::{Utf8Path, Utf8PathBuf};
 
 mod adapter;
+mod context_selection;
 mod decide;
 mod denial_observation;
 mod instructions;

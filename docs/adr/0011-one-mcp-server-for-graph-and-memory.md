@@ -60,6 +60,14 @@ refusal, and changes only `pinned` and `expires_at` there. The consolidation own
 body of a `session` page; the two fields are how a person keeps one past its 30 days or
 expires it early. `memory_write_page` and `memory_delete_page` are unchanged.
 
+#### Amendment (2026-12-08): bounded answers and groups
+
+Every tool answers under one output contract (cap, truncation notice, `fields`, `cursor`,
+measured size) and belongs to a named group (`graph`, `memory.read`, `memory.write`,
+`handoff`, `context`). The contract is applied once, after the tool ran, so no tool
+implements it. `ivar graph mcp --groups graph` narrows the surface by group. The default surface
+is still 21 tools; see [the contract](../reference/mcp-output-contract.md).
+
 ## Consequences
 
 - A user rule `mcp__<hall>-graph__*` must change to `mcp__<hall>-ivar__*`; see

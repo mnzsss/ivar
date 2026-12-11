@@ -2,8 +2,11 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
 use super::{Error, Manifest};
 use crate::domain::agent::spec::{NotifyTarget, parse_notify_target};
+use crate::domain::context::profile::{Layer, ProfileDef};
 use crate::domain::coordination::DEFAULT_TTL_DAYS;
 
 /// Which hall-root directories `ivar graph index` keeps in the graph.
@@ -85,6 +88,12 @@ pub(super) struct ContextSettings {
     /// Where the gateway keeps its database; the gateway's default when absent. Only read with `gateway`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     path: Option<String>,
+    /// Named context profiles, by name. `all` is implicit and cannot be defined. A user narrows or extends them in the gitignored `.ivar/local.json`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    profiles: BTreeMap<String, ProfileDef>,
+    /// The profile a session uses when nobody names one. `all` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_profile: Option<String>,
 }
 
 /// The gateways whose usage ivar can import.
@@ -182,6 +191,18 @@ impl Manifest {
             kind: settings.gateway?,
             path: settings.path.clone().filter(|p| !p.trim().is_empty()),
         })
+    }
+
+    /// The hall layer of context profiles: what `ivar.json` declares and which
+    /// profile it makes the default.
+    #[must_use]
+    pub fn context_profiles(&self) -> Layer {
+        self.context
+            .as_ref()
+            .map_or_else(Layer::default, |settings| Layer {
+                profiles: settings.profiles.clone(),
+                default: settings.default_profile.clone(),
+            })
     }
 
     /// Whether session hooks record Observations; on unless the hall opted out.

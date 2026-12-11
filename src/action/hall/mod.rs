@@ -35,8 +35,7 @@ pub use doctor::{
 pub use init::InitInput;
 pub use init::InitOutcome;
 pub use init::init;
-pub use migrate::MigrateOutcome;
-pub use migrate::migrate;
+pub use migrate::{MigrateOutcome, RollbackOutcome, migrate, rollback};
 pub use status::RepoStatusEntry;
 pub use status::StatusOutcome;
 pub use status::status;

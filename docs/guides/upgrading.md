@@ -60,6 +60,134 @@ implicit policy. To check what a session receives, run
 default, and saving a named snapshot is explicit. Session usage import is
 enabled by default for supported harnesses, while OmniRouter import is opt-in.
 
+## `ivar.json` v5 → v6: context profiles
+
+v6 lets a hall declare [context profiles](../adr/0017-profile-precedence-and-the-local-overlay.md):
+`context.profiles`, `context.default_profile`, and a `tools` filter on each `mcp` server. Nothing
+else changes. A v5 hall that migrates declares none of them, so every session still gets the implicit
+`all` profile and behaves exactly as before.
+
+```sh
+ivar migrate              # v5 → v6, after asking; commit the result
+ivar migrate --rollback   # v6 → v5, after asking
+```
+
+Migrating only rewrites `version` and `$schema`. The rollback is the same edit in reverse and gives
+back the v5 file byte for byte, as long as the file uses no v6 setting. If it does, the rollback
+names them and changes nothing, because dropping a profile would change what a session sees.
+Teammates on a v5 `ivar` cannot open a v6 hall; run `ivar upgrade` first, as for any migration.
+
+New in v6, none of it required:
+
+- `.ivar/local.json` is your own, gitignored layer. It may add profiles and narrow the hall's,
+  never widen them.
+- `ivar session start --profile <name>` picks a profile; `ivar session reconnect --profile <name>`
+  switches a running session, and is the only way to. Without either, the local default, then the
+  hall default, then `all` applies.
+- `ivar context profile` shows the resolved profile and which layer each setting came from. An
+  unknown profile, skill, source or MCP server stops `session start` with the problems listed.
+- Session snapshots record the hash of the resolved profile, so `ivar context diff` can tell
+  whether two inventories used the same configuration.
+
+MCP tool filters reach the harness in a session (see [MCP tool filters](#mcp-tool-filters-reach-the-harness)
+below); the other profile settings are materialised as their own sections describe.
+
+### MCP tool filters reach the harness
+
+A server's own `tools` in `ivar.json`, narrowed by the session's profile (a layer only narrows),
+is written into the session's view dir, in the harness's own config, before it launches:
+
+- **Claude Code**: `tools.deny` becomes `disallowedTools` entries (`mcp__<hall>-<server>__<tool>`) in
+  the view's `.claude/settings.local.json`. Only the entries naming this hall's servers are ivar's;
+  every other entry and key stays byte for byte. Claude Code has no allow-only mechanism that also
+  excludes tools a server adds later, so a **profile** `allow` list for a server stops `session
+  start` and `session reconnect` with an error naming the server, and a server's own `allow` list
+  is reported `context.tool_filter_unsupported` and not applied. Native deferral (`alwaysLoad`) is
+  not emitted: [ADR 0016](../adr/0016-context-selection-through-native-harness-mechanisms.md) records its support as unknown.
+- **Codex**: `tools.allow` and `tools.deny` become `enabled_tools` and `disabled_tools` on the
+  server's table in the view's `.codex/config.toml`. Codex loads project config only from a trusted
+  project: in an untrusted hall the existing `codex.hall_untrusted` doctor error stands and the
+  filter is reported `context.tool_filter_not_applied`.
+- **Other harnesses** (T3, OpenCode, OMP) are reported `context.tool_filter_unsupported`.
+- `ivar context inspect --live-mcp` lists, per server, the tools with the heaviest schemas and
+  their bytes, as a suggestion. Nothing is hidden by default: you accept by adding the tools to
+  `tools.deny` in `ivar.json`.
+
+Hiding a tool is not blocking it. A hidden tool is one the model is not shown; the guard still
+decides what a session may run. These settings are not runtime-verified against the harnesses
+(`ivar doctor` reports them `partial`).
+
+### Profiles become native agents
+
+Every profile of the hall (`ivar.json` and `.ivar/local.json`) except the implicit `all` is written
+into a session's view dir as the agent `ivar-<profile>` before the harness launches, so a subagent
+can run with a narrower context than the session:
+
+- **Claude Code**: `.claude/agents/ivar-<profile>.md`, with the profile's denied MCP tools as
+  `disallowedTools`. **Codex**: `.codex/agents/ivar-<profile>.toml`, with `enabled_tools` /
+  `disabled_tools` per server and the hidden hall skills disabled. Codex needs a trusted project:
+  in an untrusted hall no agent is written (`context.agent_not_applied`).
+- An agent has the **intersection** of its profile and the session's: it only narrows, never widens.
+  The hall's `ivar:policy` blocks are in every agent.
+- What a format cannot express is reported per agent as `context.agent_partial`, and `ivar doctor`
+  shows the capability as `partial`: a server `allow` list and skills under Claude Code, and
+  instruction sources and ivar's tool groups under both.
+- ivar writes only `ivar-*` files that carry its `ivar:generated` marker, and removes them when the
+  profile is gone. Your own agents are never touched; one of yours named `ivar-*` is kept and
+  reported `context.agent_conflict`.
+- OpenCode, OMP and T3 are `unsupported`: no agent is written (`context.agent_unsupported`), and
+  nothing is isolated.
+
+Hidden is not blocked: the guard still decides what an agent may run. These definitions are not
+runtime-verified against the harnesses. Choosing which agent a task uses is not part of this release.
+
+### Hall root instruction files carry policy only
+
+A session runs under the hall root, and Claude Code and Codex load the root `CLAUDE.md` / `AGENTS.md`
+of every parent directory, so a profile could not filter anything those files held. `ivar sync`
+now handles this by what `HALL.md` contains:
+
+- **With an `ivar:policy` block**, the root `CLAUDE.md` and `AGENTS.md` become generated files
+  instead of symlinks to `HALL.md`. They are marked `ivar:generated`, derive from `HALL.md`, and
+  hold only the policy blocks plus one line saying the rest of the hall instructions is delivered
+  inside an ivar session and lives in `HALL.md`. The session's own `CLAUDE.md` / `AGENTS.md` carries
+  the rest, filtered by the profile, with the `on_demand` stubs, and never repeats the policy.
+- **Without one**, nothing changes: all of `HALL.md` is policy, the root files stay symlinks, and
+  the session adds nothing of `HALL.md`. `ivar doctor` notes that instruction filtering is
+  unavailable for the hall (`instructions.filtering_unavailable`); add an `ivar:policy` block to
+  turn it on.
+
+The session warning `context.deferral_unavailable` is now `context.profile_unavailable` (a profile
+that does not resolve, so nothing was filtered or deferred). A hall without a policy block now
+raises `context.profile_inactive` at session start when the profile defers or excludes anything,
+because the root file loads the whole hall. Update anything that matches on the old code.
+
+An agent opened at the hall root, outside a session, therefore gets the policy and the pointer line
+but not the rest of the hall instructions. The change migrates on the next `ivar sync`, rewrites
+nothing once current, and is reversible: remove the policy block and `ivar sync` restores the
+symlinks. A root file you wrote yourself (no `ivar:generated` line) is never replaced. The hall's
+guard wiring is untouched.
+
+### Hall skills reach a session, not the hall root
+
+A harness reads the skill dirs of the hall root, and a session runs below it, so a profile could not
+remove a skill linked there. `ivar sync` and `ivar skill sync` now **remove** the root links ivar
+created for hall skills (`.claude/skills/<id>`, `.agents/skills/<id>`, ...) and drop their records in
+`.ivar/skills/state.json` and `.ivar/skills-local/state.json`; a session links the hall skills its
+profile allows (`skills` in the profile) into its own view dir, before the harness launches. Anything
+ivar did not create stays, and a second run changes nothing. The shipped `ivar-*` skills stay at the
+root.
+
+- The first session after a clone has its skills with no sync.
+- An agent opened at the hall root, outside a session, gets no hall skills.
+- `ivar skill status` lists no root target, and `ivar skill doctor` reports a link left at the root as
+  `skill.root_link_stale` (fix: `ivar skill sync`). `skill.target_missing`, `skill.wrong_link`,
+  `skill.not_a_symlink`, `skill.broken_symlink`, `skill.target_orphaned` and `skill.orphaned_state`
+  are no longer emitted. `ivar context inspect` reports skill filtering per provider as `partial`:
+  user-level and plugin skills are external and never filtered.
+- Hiding a skill is visibility, not permission; the guard stays the enforcement point, and its wiring
+  is untouched.
+
 ## `ivar doctor` exits 1 on an error
 
 `ivar doctor` used to exit 0 whatever it found. It now gives every finding a severity and exits:

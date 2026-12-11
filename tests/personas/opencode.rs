@@ -40,7 +40,7 @@ fn a_stray_opencode_config_layer_refuses_the_launch_until_it_is_removed() {
         )
         .replace(
             r#""version":1"#,
-            r#""integration":{"strategy":"squash","via":"local"},"version":5"#,
+            r#""integration":{"strategy":"squash","via":"local"},"version":6"#,
         );
     std::fs::write(root.join("ivar.json"), manifest).unwrap();
     run_ok(&root, &["sync"]);

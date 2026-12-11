@@ -26,6 +26,16 @@ pub use codex::trust::codex_home as codex_config_home;
 pub use codex::trust::guard_trust_at as codex_guard_trust_at;
 pub use home::{user_home, user_home_from};
 
+/// Refuse unless the harness that loads project config only from a trusted
+/// project (Codex) trusts the hall at `hall_root`.
+///
+/// # Errors
+///
+/// A blocked [`crate::error::Failure`] naming the fix.
+pub fn require_project_trusted(hall_root: &camino::Utf8Path) -> Result<(), crate::error::Failure> {
+    codex::trust::require_project_trusted(hall_root, codex::trust::Then::StartSession)
+}
+
 /// A managed standalone file artifact owned by a provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedArtifact {

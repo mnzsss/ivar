@@ -24,6 +24,7 @@ fn local(name: &str) -> McpServerDef {
         env: Some([("TOKEN".to_owned(), "$TOKEN".to_owned())].into()),
         oauth: None,
         auth: None,
+        tools: None,
     }
 }
 
@@ -37,6 +38,7 @@ fn remote(name: &str, url: &str) -> McpServerDef {
         env: None,
         oauth: None,
         auth: None,
+        tools: None,
     }
 }
 

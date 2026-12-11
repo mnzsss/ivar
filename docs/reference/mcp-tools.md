@@ -12,6 +12,8 @@ The default surface lists 21 tools, including `graph_explore`, `graph_feedback`,
 `context_inspect` and the eighteen `memory_*` tools below.
 `ivar graph mcp --tools all` lists 31 tools.
 `graph_explore` and `memory_query` carry `anthropic/alwaysLoad`.
+Every answer is bounded and paginated, and tools are enabled by group: see
+[MCP output contract and tool groups](mcp-output-contract.md).
 
 ## Migration from `<hall>-graph`
 
@@ -46,6 +48,14 @@ and classes. The default page has 20 stubs. Set `limit` from 1 to 50 and pass
 `scope` on either call, plus `cost` and `evidence` when opening a stub. Opening
 a stub defaults to all four fields. This tool uses the static inventory, where
 MCP catalog costs are unknown.
+
+A source the user deferred on demand (see
+[Deferring an instruction on demand](../guides/context-inspect.md#deferring-an-instruction-on-demand))
+is listed with `deferred: true` and its `reason`. Opening it also returns its
+`content`, marked `trust: data`, in pages of up to 16,000 bytes; pass
+`next_cursor` as `cursor` with the same `source_id` to continue. No other
+source returns content, and the call takes no path, so it never widens what the
+agent may read or do.
 
 ## Memory tools
 

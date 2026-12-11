@@ -11,7 +11,7 @@ use super::support::{home, isolated_ivar, one_repo_hall, run_ok};
 use crate::common::hall_root;
 
 #[test]
-fn cloned_hall_skills_are_ready_for_both_providers_after_sync() {
+fn cloned_hall_skills_reach_the_first_session_of_both_providers() {
     let (_guard, root) = hall_root();
     run_ok(&root, &["init"]);
     let mut manifest: serde_json::Value =
@@ -40,23 +40,43 @@ fn cloned_hall_skills_are_ready_for_both_providers_after_sync() {
         &["clone", root.as_str(), clone.as_str()],
     );
 
+    // The hall root exposes no hall skill, before or after a sync.
     let before = run_ok(&clone, &["doctor"]);
-    let text = before.to_string();
-    assert!(
-        text.contains("skill.target_missing") && text.contains("ivar skill sync"),
-        "{text}"
-    );
+    assert!(!before.to_string().contains("skill."), "{before}");
     run_ok(&clone, &["sync"]);
     for provider in [".agents/skills", ".claude/skills"] {
         for name in ["alpha", "beta"] {
-            assert!(clone.join(provider).join(name).join("SKILL.md").is_file());
+            assert!(
+                !clone.join(provider).join(name).exists(),
+                "{provider}/{name}"
+            );
         }
     }
     let after = run_ok(&clone, &["doctor"]);
-    assert!(
-        !after.to_string().contains("skill.target_missing"),
-        "{after}"
-    );
+    assert!(!after.to_string().contains("skill."), "{after}");
+
+    // The first session after the clone carries them, in its own view dir.
+    for (provider, dir) in [
+        ("claude-code", ".claude/skills"),
+        ("codex", ".agents/skills"),
+    ] {
+        let started = run_ok(
+            &clone,
+            &["session", "start", "--detached", "--provider", provider],
+        );
+        let view = Utf8PathBuf::from(
+            started["data"]["view_dir"]
+                .as_str()
+                .or_else(|| started["view_dir"].as_str())
+                .unwrap(),
+        );
+        for name in ["alpha", "beta"] {
+            assert!(
+                view.join(dir).join(name).join("SKILL.md").is_file(),
+                "{started}"
+            );
+        }
+    }
 }
 
 fn read(path: &Utf8Path) -> String {
@@ -99,7 +119,7 @@ fn a_codex_session_has_its_config_its_guard_and_its_launch() {
         )
         .replace(
             r#""version":1"#,
-            r#""integration":{"strategy":"squash","via":"local"},"version":5"#,
+            r#""integration":{"strategy":"squash","via":"local"},"version":6"#,
         );
     std::fs::write(root.join("ivar.json"), manifest).unwrap();
     run_ok(&root, &["sync"]);
@@ -234,7 +254,7 @@ fn codex_hall(root: &Utf8Path) {
         )
         .replace(
             r#""version":1"#,
-            r#""integration":{"strategy":"squash","via":"local"},"version":5"#,
+            r#""integration":{"strategy":"squash","via":"local"},"version":6"#,
         );
     std::fs::write(root.join("ivar.json"), manifest).unwrap();
     run_ok(root, &["sync"]);

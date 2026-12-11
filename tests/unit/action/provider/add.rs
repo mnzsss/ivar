@@ -90,7 +90,7 @@ fn provider_add_creates_the_new_aliases_through_the_shared_reconciler() {
 }
 
 #[test]
-fn adding_a_provider_materialises_existing_hall_skills_for_it() {
+fn adding_a_provider_links_no_hall_skill_at_the_root() {
     let (_guard, root) = seeded_hall();
     let dir = Layout::at(root.clone()).hall_skills().join("audit");
     fs::ensure_dir(&dir).unwrap();
@@ -102,9 +102,9 @@ fn adding_a_provider_materialises_existing_hall_skills_for_it() {
 
     let report = add(&Ctx::new(root.clone()), &add_input("omp")).unwrap();
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
-    assert_eq!(report.value.skill_targets, 2);
-    assert!(root.join(".omp/skills/audit").exists());
-    assert!(root.join(".claude/skills/audit").exists());
+    assert_eq!(report.value.skill_targets, 0);
+    assert!(!root.join(".omp/skills/audit").exists());
+    assert!(!root.join(".claude/skills/audit").exists());
 }
 
 #[test]
@@ -252,7 +252,7 @@ fn the_human_surface_appends_skill_targets_when_positive() {
 }
 
 #[test]
-fn add_reports_reconciled_skill_targets_when_hall_skill_exists() {
+fn add_reports_the_root_links_it_removes_when_a_hall_skill_was_linked_there() {
     let (_guard, root) = seeded_hall();
     let ctx = Ctx::new(root.clone());
     let dir = Layout::at(root.clone()).hall_skills().join("audit");
@@ -262,11 +262,16 @@ fn add_reports_reconciled_skill_targets_when_hall_skill_exists() {
         "---\nname: audit\ndescription: audit skill\n---\n\nBody.\n",
     )
     .unwrap();
-    crate::action::skill::sync::sync(&ctx).unwrap();
+    crate::test_support::legacy_root_link(
+        &root,
+        "audit",
+        crate::domain::skill_sync::TargetId::Claude,
+    );
 
     let report = add(&ctx, &add_input("opencode")).unwrap();
 
     assert_eq!(report.value.skill_targets, 1);
+    assert!(!root.join(".claude/skills/audit").exists());
 }
 
 #[test]

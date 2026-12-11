@@ -50,6 +50,10 @@ pub struct ContextSupport {
     /// when it declares a limit (Codex `project_doc_max_bytes`).
     pub instruction_limit_bytes: Option<u64>,
     pub gateway_importer: ContextCapability,
+    /// Whether a profile removes excluded hall skills from what the harness
+    /// discovers. ivar owns the session's view dir, never the user's or a
+    /// plugin's skills.
+    pub skill_filters: ContextCapability,
     pub mcp_tool_filters: ContextCapability,
     pub native_agents: ContextCapability,
     pub deferred_schemas: ContextCapability,
@@ -71,6 +75,7 @@ const UNSUPPORTED_CONTEXT: ContextSupport = ContextSupport {
     verified_telemetry_version: None,
     instruction_limit_bytes: None,
     gateway_importer: NO_CONTEXT,
+    skill_filters: NO_CONTEXT,
     mcp_tool_filters: NO_CONTEXT,
     native_agents: NO_CONTEXT,
     deferred_schemas: NO_CONTEXT,
@@ -85,8 +90,18 @@ const CLAUDE_CONTEXT: ContextSupport = ContextSupport {
     verified_telemetry_version: Some(Harness::ClaudeCode.verified_telemetry_version()),
     instruction_limit_bytes: None,
     gateway_importer: GATEWAY_IMPORTER,
-    mcp_tool_filters: capability(Verified, "disallowedTools / alwaysLoad (planned for M2)"),
-    native_agents: capability(Verified, ".claude/agents (planned for M2)"),
+    skill_filters: capability(
+        Partial,
+        "hall skills are linked into the session's `.claude/skills` and none at the hall root; user-level and plugin skills are external and never filtered",
+    ),
+    mcp_tool_filters: capability(
+        Partial,
+        "per-server `tools.deny` becomes `disallowedTools` in the session's `.claude/settings.local.json`; a server `allow` list is unsupported and refused for a profile; `alwaysLoad` is not emitted while native deferral is unknown; hidden is not blocked, the guard still decides; not runtime-verified",
+    ),
+    native_agents: capability(
+        Partial,
+        "each profile becomes `.claude/agents/ivar-<profile>.md` in the session's view dir, narrowing the session by `disallowedTools`; a server `allow` list, skills, instruction sources and ivar's tool groups cannot be expressed and are reported per agent; hidden is not blocked, the guard still decides; not runtime-verified",
+    ),
     deferred_schemas: capability(
         Unknown,
         "Tool search and deferred schema loading are unverified",
@@ -98,13 +113,27 @@ const CODEX_CONTEXT: ContextSupport = ContextSupport {
     verified_telemetry_version: Some(Harness::Codex.verified_telemetry_version()),
     // `project_doc_max_bytes`: 32 KiB unless the user's Codex config changes it.
     instruction_limit_bytes: Some(32 * 1024),
-    mcp_tool_filters: capability(
-        Verified,
-        "enabled_tools / disabled_tools require a trusted project (planned for M2)",
+    skill_filters: capability(
+        Partial,
+        "hall skills are linked into the session's `.agents/skills` and none at the hall root; user-level (`~/.agents/skills`) and plugin skills are external and never filtered",
     ),
-    native_agents: capability(Verified, ".codex/agents (planned for M2)"),
+    mcp_tool_filters: capability(
+        Partial,
+        "per-server `tools.allow` / `tools.deny` become `enabled_tools` / `disabled_tools` in the session's `.codex/config.toml`; they need a trusted project, otherwise the filter is reported as not applied; hidden is not blocked, the guard still decides; not runtime-verified",
+    ),
+    native_agents: capability(
+        Partial,
+        "each profile becomes `.codex/agents/ivar-<profile>.toml` in the session's view dir, narrowing the session by `enabled_tools` / `disabled_tools` and disabled skills; needs a trusted project, otherwise no agent is written; instruction sources and ivar's tool groups cannot be expressed and are reported per agent; hidden is not blocked, the guard still decides; not runtime-verified",
+    ),
     ..CLAUDE_CONTEXT
 };
+
+/// T3 hosts a harness it may configure differently, so ivar writes no agent
+/// file for it and fakes no isolation.
+const T3_AGENTS: ContextCapability = capability(
+    Unsupported,
+    "the hosted harness's agent dir is unverified, so no profile agent is written and nothing is isolated",
+);
 
 /// One `Support` field per provider-dependent feature. A new field breaks
 /// every literal in [`provider_support`] until each provider declares it.
@@ -150,7 +179,14 @@ pub const fn provider_support(provider: Provider) -> ProviderSupport {
     match provider {
         Provider::ClaudeCode => FULL,
         Provider::T3 => ProviderSupport {
-            context_codex: Some(CODEX_CONTEXT),
+            context: ContextSupport {
+                native_agents: T3_AGENTS,
+                ..CLAUDE_CONTEXT
+            },
+            context_codex: Some(ContextSupport {
+                native_agents: T3_AGENTS,
+                ..CODEX_CONTEXT
+            }),
             ..FULL
         },
         Provider::Omp => ProviderSupport {

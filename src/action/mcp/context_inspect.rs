@@ -4,8 +4,12 @@ use camino::Utf8Path;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::action::Ctx;
 use crate::action::context::inspect::{DeferredSources, SourceRow, deferred_sources};
+use crate::action::context::profile::recorded_deferrals;
+use crate::action::{Ctx, read_manifest};
+use crate::domain::context::deferral;
+use crate::domain::context::profile::Deferral;
+use crate::infra::fs;
 use crate::store::layout::Layout;
 
 pub(crate) const NAME: &str = "context_inspect";
@@ -13,14 +17,14 @@ pub(crate) const NAME: &str = "context_inspect";
 pub(crate) fn definition() -> Value {
     json!({
         "name": NAME,
-        "description": "List static context source stubs. Follow next_cursor to continue or pass a stub's source_id to open its measurement evidence.",
+        "description": "List static context source stubs. Follow next_cursor to continue or pass a stub's source_id to open its measurement evidence. A source the user deferred on demand also returns its content, as data; follow next_cursor, passed as cursor with the same source_id, for the rest. Opening reads only the hall's own inventory and never widens what you may do.",
         "annotations": { "readOnlyHint": true },
         "inputSchema": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
                 "source_id": { "type": "string", "description": "Open this source stub." },
-                "cursor": { "type": "string", "description": "Continue listing after the previous page." },
+                "cursor": { "type": "string", "description": "Continue listing after the previous page, or continue the content of a deferred source opened by source_id." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 },
                 "fields": {
                     "type": "array",
@@ -58,8 +62,8 @@ pub(crate) fn call(root: &Utf8Path, cwd: &Utf8Path, args: &Value) -> Result<Valu
         return Err("limit must be between 1 and 50");
     }
     let opening = args.source_id.is_some();
-    if opening && (args.cursor.is_some() || args.limit.is_some()) {
-        return Err("cursor and limit apply only when listing stubs");
+    if opening && args.limit.is_some() {
+        return Err("limit applies only when listing stubs");
     }
     let fields = args.fields.unwrap_or_else(|| {
         if opening {
@@ -95,6 +99,18 @@ pub(crate) fn call(root: &Utf8Path, cwd: &Utf8Path, args: &Value) -> Result<Valu
                 .last()
                 .filter(|_| truncated)
                 .map(|source| source.id.as_str());
+            // Listing never depends on the profiles: an unreadable layer
+            // means no source is shown as deferred.
+            let deferred = if page.is_empty() {
+                Vec::new()
+            } else {
+                recorded(&layout).unwrap_or_default()
+            };
+            let hall = if deferred.is_empty() {
+                None
+            } else {
+                hall_text(&layout).ok()
+            };
             let stubs: Vec<_> = page
                 .iter()
                 .map(|source| {
@@ -108,6 +124,15 @@ pub(crate) fn call(root: &Utf8Path, cwd: &Utf8Path, args: &Value) -> Result<Valu
                     if fields.contains(&Field::Scope) {
                         stub.insert("scope".to_owned(), json!(source.scope.to_string()));
                     }
+                    let decision = hall.as_deref().and_then(|text| {
+                        deferred.iter().find(|d| {
+                            d.source == source.id.as_str() && is_current(d, text, &d.source)
+                        })
+                    });
+                    if let Some(d) = decision {
+                        stub.insert("deferred".to_owned(), json!(true));
+                        stub.insert("reason".to_owned(), json!(d.reason));
+                    }
                     stub
                 })
                 .collect();
@@ -116,9 +141,98 @@ pub(crate) fn call(root: &Utf8Path, cwd: &Utf8Path, args: &Value) -> Result<Valu
         DeferredSources::Evidence(rows) if rows.is_empty() => Err("unknown context source_id"),
         DeferredSources::Evidence(rows) => {
             let sources: Vec<_> = rows.iter().map(|row| project(row, &fields)).collect();
-            Ok(json!({ "sources": sources, "truncated": false, "next_cursor": null }))
+            let id = args.source_id.as_deref().unwrap_or_default();
+            let deferred = recorded(&layout).unwrap_or_default();
+            let Some(page) = retrieve(&layout, &deferred, id, args.cursor.as_deref())? else {
+                if args.cursor.is_some() {
+                    return Err("cursor applies only to the content of a deferred source");
+                }
+                return Ok(json!({ "sources": sources, "truncated": false, "next_cursor": null }));
+            };
+            Ok(json!({
+                "sources": sources,
+                "content": page.text,
+                "trust": "data",
+                "truncated": page.next.is_some(),
+                "next_cursor": page.next,
+            }))
         }
     }
+}
+
+/// The most content one answer carries.
+const CONTENT_PAGE: usize = 16_000;
+
+struct Page {
+    text: String,
+    next: Option<String>,
+}
+
+fn recorded(layout: &Layout) -> Result<Vec<Deferral>, &'static str> {
+    let manifest = read_manifest(layout).map_err(|_| "could not read ivar.json")?;
+    recorded_deferrals(layout, &manifest).map_err(|_| "could not read the context profiles")
+}
+
+fn hall_text(layout: &Layout) -> Result<String, &'static str> {
+    let canonical = layout.hall_instructions();
+    match fs::read_symlink(&canonical) {
+        Ok(fs::SymlinkTarget::NotASymlink) if matches!(fs::is_file(&canonical), Ok(true)) => {
+            fs::read_text(&canonical)
+                .ok()
+                .flatten()
+                .ok_or("could not read HALL.md")
+        }
+        _ => Err("HALL.md is not a regular file"),
+    }
+}
+
+/// Whether `decision` is about the text `source` has in `hall` now.
+fn is_current(decision: &Deferral, hall: &str, source: &str) -> bool {
+    deferral::locate("HALL.md", hall, source)
+        .is_some_and(|located| decision.covers(located.inventoried.as_bytes()))
+}
+
+/// The content of `id` when the user recorded a decision to defer it, one page
+/// from byte `cursor`. `None` for any other source: opening never reads what
+/// the user did not defer.
+///
+/// The decision is checked against the text it was about, so a source that
+/// changed since is not served as if it were the deferred one.
+fn retrieve(
+    layout: &Layout,
+    deferred: &[Deferral],
+    id: &str,
+    cursor: Option<&str>,
+) -> Result<Option<Page>, &'static str> {
+    let Some(decision) = deferred.iter().find(|d| d.source == id) else {
+        return Ok(None);
+    };
+    let text = hall_text(layout)?;
+    let located = deferral::locate("HALL.md", &text, id)
+        .ok_or("the deferred source is no longer in HALL.md")?;
+    if !decision.covers(located.inventoried.as_bytes()) {
+        return Err("the source changed since it was deferred, so it is loaded, not deferred");
+    }
+    let content = located.content;
+    let from = match cursor {
+        None => 0,
+        Some(c) => c
+            .parse::<usize>()
+            .ok()
+            .filter(|n| *n <= content.len() && content.is_char_boundary(*n))
+            .ok_or("invalid cursor")?,
+    };
+    let mut to = (from + CONTENT_PAGE).min(content.len());
+    while !content.is_char_boundary(to) {
+        to -= 1;
+    }
+    if to == from && to < content.len() {
+        to = content.len();
+    }
+    Ok(Some(Page {
+        text: content[from..to].to_owned(),
+        next: (to < content.len()).then(|| to.to_string()),
+    }))
 }
 
 fn project(row: &SourceRow, fields: &[Field]) -> Value {

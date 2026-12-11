@@ -6,6 +6,8 @@ pub mod add;
 pub mod auth;
 pub(crate) mod context_inspect;
 pub mod edit;
+pub mod groups;
+pub(crate) mod output;
 pub mod remove;
 pub mod status;
 

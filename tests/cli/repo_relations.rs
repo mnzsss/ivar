@@ -275,17 +275,24 @@ fn discovery_and_feature_sessions_use_hall_bytes_not_alias_bytes() {
         .args(["feature", "create", "checkout"])
         .assert()
         .success();
+    // A policy block, so the rest of HALL.md is delivered by the view dir.
     let hall = std::fs::read_to_string(root.join("HALL.md")).unwrap();
+    std::fs::write(
+        root.join("HALL.md"),
+        format!(
+            "<!-- ivar:policy:start -->\nNever force-push.\n<!-- ivar:policy:end -->\n\n{hall}"
+        ),
+    )
+    .unwrap();
     std::fs::remove_file(root.join("CLAUDE.md")).unwrap();
     std::fs::write(root.join("CLAUDE.md"), "alias bytes that must not leak\n").unwrap();
 
-    // Discovery session: its CLAUDE.md equals HALL.md.
+    // Discovery session: its CLAUDE.md is HALL.md without the policy, which
+    // the hall root delivers.
     let (_value, view_dir) = detached_session_view_dir(&root, &[]);
-    assert_eq!(
-        std::fs::read_to_string(view_dir.join("CLAUDE.md")).unwrap(),
-        hall,
-        "a discovery session's file must be the canonical content"
-    );
+    let discovery = std::fs::read_to_string(view_dir.join("CLAUDE.md")).unwrap();
+    assert!(discovery.contains(hall.trim()), "{discovery}");
+    assert!(!discovery.contains("Never force-push."), "{discovery}");
 
     // Feature session: bootstrap + HALL.md, still no alias bytes.
     let (_value, view_dir) = detached_session_view_dir(&root, &["checkout"]);

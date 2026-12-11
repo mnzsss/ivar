@@ -445,6 +445,7 @@ fn materialise_suppresses_skill_repo_prefixed_while_keeping_other_warnings() {
         &view_dir,
         None,
         None,
+        &|_| true,
     )
     .unwrap();
 

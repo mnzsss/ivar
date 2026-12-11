@@ -159,6 +159,7 @@ fn rename_updates_and_rematerialises_session() {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();

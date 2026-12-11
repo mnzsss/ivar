@@ -14,6 +14,7 @@ use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use crate::action::feature::promote::{self, PromoteInput};
+use crate::domain::context::profile::Resolved;
 use crate::domain::feature::{Feature, GateState};
 use crate::domain::name::{FeatureName, RepoName};
 use crate::domain::provider::Provider;
@@ -46,6 +47,9 @@ pub struct ConnectInput {
     /// dead end — without it, `connect` never creates and a missing session is
     /// a `Blocked` failure.
     pub create: bool,
+    /// Switch the session to this context profile. Without it the session
+    /// keeps the profile it has.
+    pub profile: Option<String>,
 }
 
 /// The session binding `connect` emits — the env-var contract of
@@ -88,6 +92,18 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
 
+    // A switch is resolved and checked before anything is touched, so a bad
+    // name leaves the session as it was.
+    let switch = match input.profile.as_deref() {
+        Some(name) => Some(crate::action::context::profile::resolve(
+            ctx,
+            &layout,
+            &manifest,
+            Some(name),
+        )?),
+        None => None,
+    };
+
     let (session, mut warnings) = match attach_or_create(ctx, &layout, input)? {
         Some(report) => (report.value, report.warnings),
         None => (
@@ -99,6 +115,12 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
             Vec::new(),
         ),
     };
+
+    // Recording a profile needs the session's record; refuse before the view
+    // is touched rather than after.
+    if switch.is_some() && session.state.is_none() {
+        return Err(no_record(&session));
+    }
 
     // The feature to materialise against, if the session is feature-bound.
     // A feature session whose feature record is gone cannot be re-materialised
@@ -164,12 +186,13 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
         .as_ref()
         .map(SessionState::provider)
         .unwrap_or_else(|| manifest.providers().default_provider());
-    let materialise_report = view::materialise(
+    let materialise_report = rematerialise(
         &layout,
         &manifest,
         feature.as_ref(),
         provider,
         &session.view_dir,
+        switch.as_ref(),
     )?;
 
     warnings.extend(materialise_report.warnings);
@@ -183,6 +206,9 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
             format!("{reason}; the binding is intact, open the project from T3 Code"),
         ));
     }
+    if let Some(profile) = &switch {
+        warnings.extend(switch_profile(&session, provider, profile)?);
+    }
     Ok(Report::with_warnings(
         ConnectOutcome {
             session_id: session.id.to_string(),
@@ -191,6 +217,77 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
             promoted,
         },
         warnings,
+    ))
+}
+
+/// Re-materialise the view. A switch goes under the new profile, before its
+/// record is written; without one the view keeps the profile its record holds.
+fn rematerialise(
+    layout: &Layout,
+    manifest: &crate::store::manifest::Manifest,
+    feature: Option<&Feature>,
+    provider: Provider,
+    view_dir: &camino::Utf8Path,
+    switch: Option<&Resolved>,
+) -> Result<view::MaterialiseReport, Failure> {
+    // Refused before anything is rewritten, so a refused switch leaves the
+    // session as it was.
+    if let Some(profile) = switch {
+        crate::action::context::profile::ensure_filters_supported(profile, provider)?;
+    }
+    match switch {
+        Some(profile) => view::materialise_under(
+            layout,
+            manifest,
+            feature,
+            provider,
+            view_dir,
+            profile.recorded_name().as_deref(),
+        ),
+        None => view::materialise(layout, manifest, feature, provider, view_dir),
+    }
+}
+
+/// Record `profile` as the session's own and take a new snapshot under its
+/// hash, so the session's history says which configuration each inventory
+/// used. Nothing is written when the session already holds that profile, which
+/// is the case for a session `--create` just started under it.
+fn switch_profile(
+    session: &SessionRef,
+    provider: Provider,
+    profile: &Resolved,
+) -> Result<Option<Warning>, Failure> {
+    let Some(mut state) = session.state.clone() else {
+        return Err(no_record(session));
+    };
+    let recorded = profile.recorded_name();
+    if state.profile == recorded {
+        return Ok(None);
+    }
+    state.profile = recorded;
+    state.write(&session.view_dir)?;
+    Ok(crate::action::context::snapshot::on_session_start(
+        &session.view_dir,
+        session.id.as_str(),
+        provider,
+        &profile.hash,
+    ))
+}
+
+/// A session with no record (it predates them) cannot hold a profile.
+fn no_record(session: &SessionRef) -> Failure {
+    Failure::blocked(
+        "context.session_has_no_record",
+        format!(
+            "session `{}` has no state.json to record a profile in",
+            session.id
+        ),
+    )
+    .expected("a session started by this ivar")
+    .actual("a view dir without a readable record")
+    .fix(FixAction::safe(
+        "context.start_again",
+        "Start a new session with `ivar session start --profile <name>`.",
     ))
 }
 
@@ -241,6 +338,7 @@ fn attach_or_create(
             detached: true,
             relay: false,
             prompt: None,
+            profile: input.profile.clone(),
         },
     )?;
     let warnings = started.warnings;

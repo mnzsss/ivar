@@ -139,6 +139,40 @@ leave the roots, data written as commands, an advisory budget and drift of gener
 Budgets and suppressions are set in `ivar.json`, and `--since` shows what changed between runs;
 see [doctor findings](../reference/doctor-findings.md#context-findings-suppressions-and-history).
 
+## Deferring an instruction on demand
+
+A non-policy instruction leaves the initial context only by your recorded
+decision. ivar never defers on its own. Add the decision to a profile in
+`ivar.json` or `.ivar/local.json`, under `on_demand`:
+
+```json
+{ "context": { "profiles": { "lean": { "on_demand": [{
+  "source": "instruction:HALL.md#L12-30",
+  "version": "9f2c1d0ab4e7",
+  "decided_by": "ana",
+  "decided_at": "2026-12-09",
+  "reason": "style rules are rarely needed"
+}] } } } }
+```
+
+- `source` is the id `ivar context inspect --detail` prints. Only
+  `instruction:` ids of `HALL.md` regions are deferred; the rest of the hall is
+  loaded as before.
+- `version` is the sha256 of that region, or its first 12 to 64 hex digits. A
+  region that changed since is loaded in full and `context.deferral_skipped`
+  says so, because the decision was about other text.
+- `decided_by`, `decided_at` and `reason` are required. Layers only add
+  deferrals; the local layer cannot remove the hall's.
+- `policy` is never deferred: a `policy:` id, or a region that holds policy, is
+  refused with `profile.defers_policy` before a session starts.
+
+A session started under the profile (`ivar session start --profile lean`) gets
+a stub where the region was: its id, path, size and reason. The agent opens it
+with `context_inspect`, passing the stub id as `source_id`. The answer carries
+the content with `trust: data`, in pages of up to 16,000 bytes; pass
+`next_cursor` as `cursor` for the next one. Opening reads only the hall's own
+inventory, takes no path and changes no permission.
+
 ## Sharing an export
 
 `--json` holds ids relative to the hall, repo or home, 12-character hashes and

@@ -218,7 +218,8 @@ impl Provider {
         }
     }
 
-    /// Where hall-scoped skills materialise for this harness.
+    /// Where this harness reads project skills: the hall root's shipped skills,
+    /// and a session's view dir for hall and repo skills.
     #[must_use]
     pub const fn skills_dir(&self) -> &'static str {
         match self {
@@ -336,7 +337,11 @@ impl Provider {
                 "opencode.json",
                 "opencode.jsonc",
             ],
-            Self::ClaudeCode | Self::T3 | Self::OpenCode | Self::Codex => &[],
+            // The session's profile agents: an agent that could rewrite its own
+            // definition could lift its own filter.
+            Self::ClaudeCode | Self::T3 => &[".claude/agents/**"],
+            Self::Codex => &[".codex/agents/**"],
+            Self::OpenCode => &[],
         }
     }
 

@@ -108,8 +108,9 @@ pub enum Command {
     /// Only ever needed after upgrading `ivar` to a build whose format is
     /// newer than the one your hall was written with. Local state migrates
     /// itself; `ivar.json` is committed, so advancing it is a decision you
-    /// make and then commit.
-    Migrate,
+    /// make and then commit. `--rollback` undoes the last migration while
+    /// nothing in the file needs it.
+    Migrate(MigrateArgs),
     /// Commit and push what is pending.
     #[command(subcommand)]
     Hall(HallCommand),
@@ -337,6 +338,15 @@ pub struct SyncArgs {
     /// `ivar` — a deleted `node_modules`, a dropped database.
     #[arg(long)]
     pub force_setup: bool,
+}
+
+/// Options of `ivar migrate`.
+#[derive(Debug, Args)]
+pub struct MigrateArgs {
+    /// Take `ivar.json` back one schema version instead of forward. Refused,
+    /// naming them, while the file uses settings the older version lacks.
+    #[arg(long)]
+    pub rollback: bool,
 }
 
 /// Options of `ivar doctor`. With none, it reads the hall and reaches no

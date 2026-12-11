@@ -1,0 +1,680 @@
+{
+  "$defs": {
+    "AgentSettings": {
+      "additionalProperties": false,
+      "description": "How `ivar` treats the hall's scheduled agents as a whole.",
+      "properties": {
+        "problem_notify": {
+          "description": "Where to announce a failed provider preflight or a blocked run: an `http(s)://` URL that receives a JSON summary, or `telegram:<chat_id>`; the same values an agent's `notify` takes. Absent means nobody is told beyond each agent's own `notify`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ContextSettings": {
+      "additionalProperties": false,
+      "description": "How `ivar` treats what it learns about the hall's agent context.",
+      "properties": {
+        "budget": {
+          "description": "An advisory budget for the initial context: `window_tokens`, `initial_percent` (15 when absent) and `classes`, tokens per class. Read by `ivar doctor`, which reports an invalid one as a finding."
+        },
+        "default_profile": {
+          "description": "The profile a session uses when nobody names one. `all` when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gateway": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GatewayKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A local gateway whose usage totals are imported as a separate, unattributed source. Off when absent."
+        },
+        "path": {
+          "description": "Where the gateway keeps its database; the gateway's default when absent. Only read with `gateway`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profiles": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ProfileDef"
+          },
+          "description": "Named context profiles, by name. `all` is implicit and cannot be defined. A user narrows or extends them in the gitignored `.ivar/local.json`.",
+          "type": "object"
+        },
+        "suppressions": {
+          "description": "Findings `ivar doctor` leaves out: each entry needs a `code`, a `scope` (a subject, or a prefix ending in `*`) and a `reason`. `policy` and security findings cannot be suppressed.",
+          "items": true,
+          "type": "array"
+        },
+        "telemetry": {
+          "description": "Whether token usage is imported from harness logs. On unless set to `false`.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Deferral": {
+      "additionalProperties": false,
+      "description": "The user's decision to move one `instruction` source out of the initial\ncontext. Its place gets a stub, and `context_inspect` opens it by id.\n\nOnly a person makes this decision, and it is recorded with who, when and\nwhy. `policy` can never be deferred, and nothing here defers on its own.",
+      "properties": {
+        "decided_at": {
+          "description": "When, as an RFC 3339 timestamp or a `YYYY-MM-DD` date.",
+          "type": "string"
+        },
+        "decided_by": {
+          "description": "Who decided.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why, in one line.",
+          "type": "string"
+        },
+        "source": {
+          "description": "The source id, `instruction:<logical-path>`, as `ivar context inspect`\nprints it.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The sha256 of the source content when it was decided, or a prefix of at\nleast [`MIN_VERSION`] hex digits. A source whose content changed since\nis loaded again: the decision was about other text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "version",
+        "decided_by",
+        "decided_at",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "GatewayKind": {
+      "description": "The gateways whose usage ivar can import.",
+      "oneOf": [
+        {
+          "const": "omnirouter",
+          "description": "OmniRouter, read from its local SQLite database.",
+          "type": "string"
+        }
+      ]
+    },
+    "Graph": {
+      "additionalProperties": false,
+      "description": "Which hall-root directories `ivar graph index` keeps in the graph.",
+      "properties": {
+        "paths": {
+          "description": "Hall-relative directories, normalised and sorted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "type": "object"
+    },
+    "IntegrationPolicy": {
+      "additionalProperties": false,
+      "description": "A fully-resolved integration policy: one via, one strategy.",
+      "properties": {
+        "strategy": {
+          "$ref": "#/$defs/IntegrationStrategy",
+          "description": "How the child's commits land on the parent."
+        },
+        "via": {
+          "$ref": "#/$defs/IntegrationVia",
+          "description": "How the child's changes travel into the parent."
+        }
+      },
+      "required": [
+        "via",
+        "strategy"
+      ],
+      "type": "object"
+    },
+    "IntegrationStrategy": {
+      "description": "How the child's commits land on the immediate parent's branch.",
+      "oneOf": [
+        {
+          "const": "merge",
+          "description": "One commit, the parent's, carrying the child's whole change.",
+          "type": "string"
+        },
+        {
+          "const": "squash",
+          "description": "A single squashed commit.",
+          "type": "string"
+        },
+        {
+          "const": "rebase",
+          "description": "The child replayed onto the parent, then the parent fast-forwarded.",
+          "type": "string"
+        }
+      ]
+    },
+    "IntegrationVia": {
+      "description": "How a child's changes travel into its immediate parent's branch.\n\nThe public vocabulary is exactly `pr` and `local`. `github` is not accepted\nas an enum variant or a CLI value — the PR implementation happens to use\nthe `gh` executable, but that is an implementation detail of `via=pr`.",
+      "oneOf": [
+        {
+          "const": "pr",
+          "description": "A pull request through the forge, merged and observed.",
+          "type": "string"
+        },
+        {
+          "const": "local",
+          "description": "A local merge into the parent's branch.",
+          "type": "string"
+        }
+      ]
+    },
+    "McpOauth": {
+      "additionalProperties": false,
+      "description": "The OAuth client ivar authenticates a server with: a registration it\nobtained, or ivar's Client ID Metadata Document URL as a public client.\n\n`client_id` is not a secret and lives in the manifest directly.\n`client_secret_env` is the *name* of the environment variable that holds\nthe client secret at runtime — never the secret's value — the same\nreference convention [`McpServerDef::env`] already follows. `redirect_uri`\nis deliberately not a field here: it is derived by the harness layer from\nthe host's requirement and the harness's own default callback port, not\nstored per-server.",
+      "properties": {
+        "client_id": {
+          "description": "The `client_id`: issued by a registration, or the metadata document URL. Not a secret.",
+          "type": "string"
+        },
+        "client_secret_env": {
+          "description": "The name of the environment variable that holds the client secret at\nruntime. Absent for a public client, which has no secret: a\nregistration answering `token_endpoint_auth_method: \"none\"` issues\nnone, and PKCE alone authenticates the exchange.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resource": {
+          "description": "The server's discovered OAuth resource identifier, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token_url": {
+          "description": "The server's discovered OAuth token endpoint URL, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "client_id"
+      ],
+      "type": "object"
+    },
+    "MemorySettings": {
+      "additionalProperties": false,
+      "description": "How `ivar` treats the hall's session memory.",
+      "properties": {
+        "capture": {
+          "description": "Whether session hooks record Observations. On unless set to `false`.",
+          "type": "boolean"
+        },
+        "handoff_ttl_days": {
+          "description": "Days an open handoff or a pending message stays visible. 7 when absent.",
+          "format": "uint32",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProfileDef": {
+      "additionalProperties": false,
+      "description": "One profile as a layer writes it. Every field is optional: an absent field\nrestricts nothing.",
+      "properties": {
+        "extends": {
+          "description": "Another profile of the hall to start from, one level deep.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ivar_tools": {
+          "description": "The groups of ivar's own MCP tools the session sees: `context`,\n`graph`, `memory`.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "mcp": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Selection"
+          },
+          "description": "Per hall MCP server, which of its tools the session sees.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "on_demand": {
+          "description": "Instruction sources the session loads on demand instead of up front,\neach by the user's recorded decision. Layers add to this list.",
+          "items": {
+            "$ref": "#/$defs/Deferral"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "skills": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which skills the session sees, by skill id."
+        },
+        "sources": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which sources the session loads: a source id, or `class:<class>`.\n`policy` is always kept, and a list that names it is refused."
+        }
+      },
+      "type": "object"
+    },
+    "Provider": {
+      "description": "Which harnesses ivar can open a session in.",
+      "enum": [
+        "claude-code",
+        "opencode",
+        "omp",
+        "codex",
+        "t3"
+      ],
+      "type": "string"
+    },
+    "Providers": {
+      "additionalProperties": false,
+      "description": "A hall's provider configuration: which harnesses it knows about, and which\none `ivar session start` picks when none is named explicitly.\n\nUnlike [`Manifest`], this type does not validate its own invariants at\nconstruction — `providers.default` being a member of `providers.available`\nis checked by [`Manifest::validate`], not here, because the check needs\nnothing from `Providers` that `Manifest` cannot already see, and keeping\nevery invariant check in one place (rather than splitting it between this\ntype and `Manifest`) is what keeps [`Error`]'s variants exhaustive and easy\nto audit against the module doc comment's list of three.",
+      "properties": {
+        "available": {
+          "description": "Every provider id this hall knows about.",
+          "items": {
+            "$ref": "#/$defs/Provider"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "default": {
+          "$ref": "#/$defs/Provider"
+        }
+      },
+      "required": [
+        "available",
+        "default"
+      ],
+      "type": "object"
+    },
+    "Repo": {
+      "additionalProperties": false,
+      "description": "One repo a hall knows about.",
+      "properties": {
+        "checks": {
+          "description": "The repo's ordered verification checks, run via `bash -lc` in the\nrelevant worktree when this repo is integrated or delivered. Empty\nmeans \"no checks\" — the v1 common case, and deliberately omitted from\nthe on-disk shape. `#[serde(default)]` so a v1 repo still deserialises.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "default_branch": {
+          "description": "The branch a fresh worktree defaults to (e.g. \"main\").",
+          "examples": [
+            "main"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "A unique, non-empty, single-segment identifier for this repo.",
+          "examples": [
+            "my-repo"
+          ],
+          "type": "string"
+        },
+        "ref_prefix": {
+          "description": "Optional explicit prefix that remaps the local git branches under `refs/heads/`.\nMust match `repos/<name>/` when provided.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The git remote URL to clone from. Must not be empty.",
+          "examples": [
+            "https://github.com/org/repo.git"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "default_branch"
+      ],
+      "type": "object"
+    },
+    "Selection": {
+      "description": "A list of names to keep or to remove. Exactly one side is ever written: a\ndefinition with both `allow` and `deny` does not parse.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Only these.",
+          "properties": {
+            "allow": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "allow"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Everything but these.",
+          "properties": {
+            "deny": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "deny"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$id": "https://ivar.run/schema/6.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The hall configuration file for ivar: identity, providers, repos, integration defaults, and MCP server definitions.",
+  "properties": {
+    "$schema": {
+      "const": "https://ivar.run/schema/6.json",
+      "description": "URL of the JSON Schema for this file.",
+      "type": "string"
+    },
+    "agents": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgentSettings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Hall-wide scheduled-agent settings."
+    },
+    "auto_commit": {
+      "description": "Whether operations that write to the hall commit what they wrote. On unless set to `false`, which also stops them pushing. `ivar hall sync` ignores it.",
+      "type": "boolean"
+    },
+    "auto_push": {
+      "description": "Whether those automatic commits are pushed to the hall's upstream. On unless set to `false`. `ivar hall sync` ignores it.",
+      "type": "boolean"
+    },
+    "auto_resolve": {
+      "description": "Whether the hall's sync may run the `hall-sync-resolver` agent on a rebase conflict the fixed rules do not cover. On unless set to `false`; the fixed rules still apply.",
+      "type": "boolean"
+    },
+    "context": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ContextSettings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Agent context settings; absent means usage telemetry is on."
+    },
+    "graph": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Graph"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Hall-root directories the graph indexes on request."
+    },
+    "integration": {
+      "$ref": "#/$defs/IntegrationPolicy",
+      "description": "The hall's integration defaults: the via/strategy a feature inherits\nwhen neither the CLI nor the feature itself overrides a field."
+    },
+    "mcp": {
+      "description": "Hall-scoped MCP server definitions materialised by ivar sync.",
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "A remote MCP server reached over HTTP.",
+            "properties": {
+              "auth": {
+                "description": "The authentication scheme the server is known to require, recorded once `ivar mcp auth` has left a credential behind. Unlike `oauth`, it carries no client registration.",
+                "enum": [
+                  "oauth"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "description": "The server's name, unique within the hall's manifest.",
+                "type": "string"
+              },
+              "oauth": {
+                "additionalProperties": false,
+                "description": "The OAuth client ivar authenticates a server with: a registration it\nobtained, or ivar's Client ID Metadata Document URL as a public client.\n\n`client_id` is not a secret and lives in the manifest directly.\n`client_secret_env` is the *name* of the environment variable that holds\nthe client secret at runtime — never the secret's value — the same\nreference convention [`McpServerDef::env`] already follows. `redirect_uri`\nis deliberately not a field here: it is derived by the harness layer from\nthe host's requirement and the harness's own default callback port, not\nstored per-server.",
+                "properties": {
+                  "client_id": {
+                    "description": "The `client_id`: issued by a registration, or the metadata document URL. Not a secret.",
+                    "type": "string"
+                  },
+                  "client_secret_env": {
+                    "description": "The name of the environment variable that holds the client secret at\nruntime. Absent for a public client, which has no secret: a\nregistration answering `token_endpoint_auth_method: \"none\"` issues\nnone, and PKCE alone authenticates the exchange.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "resource": {
+                    "description": "The server's discovered OAuth resource identifier, when known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "token_url": {
+                    "description": "The server's discovered OAuth token endpoint URL, when known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "client_id"
+                ],
+                "type": "object"
+              },
+              "tools": {
+                "$ref": "#/$defs/Selection"
+              },
+              "type": {
+                "const": "http",
+                "description": "Transport type: http for remote servers.",
+                "type": "string"
+              },
+              "url": {
+                "description": "The URL the server is reached at. Must start with http:// or https://.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "url"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A local MCP server spawned via stdio.",
+            "properties": {
+              "args": {
+                "description": "Arguments appended to the command.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "command": {
+                "description": "The executable to spawn. Must not be blank.",
+                "type": "string"
+              },
+              "env": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Environment variables. Values are references to env var names the harness resolves at runtime, not stored secrets.",
+                "type": "object"
+              },
+              "name": {
+                "description": "The server's name, unique within the hall's manifest.",
+                "type": "string"
+              },
+              "oauth": {
+                "additionalProperties": false,
+                "description": "The OAuth client ivar authenticates a server with: a registration it\nobtained, or ivar's Client ID Metadata Document URL as a public client.\n\n`client_id` is not a secret and lives in the manifest directly.\n`client_secret_env` is the *name* of the environment variable that holds\nthe client secret at runtime — never the secret's value — the same\nreference convention [`McpServerDef::env`] already follows. `redirect_uri`\nis deliberately not a field here: it is derived by the harness layer from\nthe host's requirement and the harness's own default callback port, not\nstored per-server.",
+                "properties": {
+                  "client_id": {
+                    "description": "The `client_id`: issued by a registration, or the metadata document URL. Not a secret.",
+                    "type": "string"
+                  },
+                  "client_secret_env": {
+                    "description": "The name of the environment variable that holds the client secret at\nruntime. Absent for a public client, which has no secret: a\nregistration answering `token_endpoint_auth_method: \"none\"` issues\nnone, and PKCE alone authenticates the exchange.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "resource": {
+                    "description": "The server's discovered OAuth resource identifier, when known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "token_url": {
+                    "description": "The server's discovered OAuth token endpoint URL, when known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "client_id"
+                ],
+                "type": "object"
+              },
+              "tools": {
+                "$ref": "#/$defs/Selection"
+              },
+              "type": {
+                "const": "local",
+                "description": "Transport type: local for servers spawned via stdio.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "command"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "type": "array"
+    },
+    "memory": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MemorySettings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Session memory settings; absent means capture is on."
+    },
+    "name": {
+      "description": "The hall's name: a single, non-empty, non-whitespace, non-traversal\npath segment.",
+      "examples": [
+        "valhalla"
+      ],
+      "type": "string"
+    },
+    "providers": {
+      "$ref": "#/$defs/Providers"
+    },
+    "repos": {
+      "description": "The repos this hall knows about.",
+      "items": {
+        "$ref": "#/$defs/Repo"
+      },
+      "type": "array"
+    },
+    "version": {
+      "const": 6,
+      "description": "The manifest schema version.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "name",
+    "providers",
+    "repos",
+    "integration"
+  ],
+  "title": "ivar.json",
+  "type": "object"
+}

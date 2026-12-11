@@ -4,6 +4,8 @@
 //! the one place that says so, and [`policy`] holds the explicit
 //! `ivar:policy` block rules the guard and `ivar sync` enforce.
 
+pub mod agent;
+pub mod deferral;
 pub mod diagnosis;
 pub mod gateway;
 pub mod inventory;
@@ -11,8 +13,11 @@ pub mod load;
 pub mod measurement;
 pub mod policy;
 pub mod pricing;
+pub mod profile;
+pub mod root_file;
 pub mod snapshot;
 pub mod source;
+pub mod tool_filter;
 pub mod usage;
 
 pub use inventory::{ClassTotal, Entry, by_class, counted_entries};

@@ -10,6 +10,7 @@ use std::io;
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
+use crate::domain::context::tool_filter;
 use crate::domain::context::{
     ClassTotal, Entry, Observability, ObservabilityState, Record, SourceClass, SourceId,
     TokenRange, by_class, content_hash, counted_entries,
@@ -75,6 +76,10 @@ pub struct InspectReport {
     pub partial: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<Finding>,
+    /// Tool filters the user may accept, from measured schema bytes. ivar
+    /// applies none of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub suggestions: Vec<tool_filter::Suggestion>,
     /// Whether the human view lists every source. `--json` always does.
     #[serde(skip)]
     pub detail: bool,

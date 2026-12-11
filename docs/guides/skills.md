@@ -2,7 +2,7 @@
 
 A **skill** is a reusable instruction bundle — a folder with a `SKILL.md` — that
 the harnesses in your hall can discover. `ivar` keeps the hall's skills in one
-place and materialises them into whatever native location each harness expects.
+place and delivers them to each session, in the native location its harness expects.
 
 The point is that the skills live in the hall's git history, so the team shares
 them by cloning, and nothing hosted is required.
@@ -16,38 +16,42 @@ Skills live in one of two roots:
 <hall>/.ivar/skills-local/    personal — gitignored
 ```
 
-`sync` merges both roots into the skill directory of each provider in
-`ivar.json` `providers.available`:
+A session carries both roots in the skill directory of its own view dir, for
+the provider it runs, filtered by its context profile
+(`skills` in the profile). The hall root carries none of them:
 
 ```
-<hall>/.claude/skills/…     claude-code
-<hall>/.opencode/skills/…   opencode
-<hall>/.omp/skills/…        omp
+<view>/.claude/skills/…     claude-code
+<view>/.agents/skills/…     codex
+<view>/.opencode/skills/…   opencode
+<view>/.omp/skills/…        omp
 ```
+
+A harness reads the skill directories of the hall root, a parent of the
+session, whatever profile the session has, so a root link would make a profile's
+exclusion filter nothing. The links are written when the session starts, before
+the harness launches, so the first session after a clone has its skills with no
+`ivar skill sync`. Outside a session, an agent opened at the hall root gets no
+hall skills (the shipped `ivar-*` skills stay). Hiding a skill is visibility,
+not permission: the guard stays the enforcement point. User-level and plugin
+skills are not ivar's: they are never filtered.
 
 `.ivar/skills/` is **committed**, along with `.ivar/setups/` — the hall's
 `.gitignore` ignores derived harness targets `.claude/skills/`,
 `.opencode/skills/`, and `.omp/skills/`, and includes `.ivar/*` plus `!.ivar/skills/`, `!.ivar/setups/` and `!.ivar/scripts/` for
 exactly this reason. Everything else under `.ivar/` is derived and ignored.
 
-## Providers decide the targets
+## Links an earlier ivar left at the hall root
 
-`ivar skill sync` writes only for the providers the hall lists. A provider
-that leaves `providers.available` — through `ivar provider remove` or a hand
-edit of `ivar.json` — loses its skill targets on the next `skill sync`:
-every target recorded in `.ivar/skills/state.json` or
-`.ivar/skills-local/state.json` for that provider is removed, symlink or
-copy, and its entry leaves the state file. A copied skill is removed even if
-you edited the copy; edit the source under `.ivar/skills*/` instead.
-
-Files ivar never recorded stay where they are. When cleanup leaves the
-provider's `skills/` directory empty, ivar removes that directory and
-nothing above it.
-
-`ivar provider add` materialises the hall's skills for the new provider and
-`ivar provider remove` cleans them up, so neither needs a follow-up
-`skill sync`. `ivar skill doctor` reports a leftover target of a removed
-provider as `skill.target_orphaned`, fixed by `ivar skill sync`.
+Earlier versions linked hall skills at the hall root. `ivar skill sync` (and
+`ivar sync`) now removes every link recorded in `.ivar/skills/state.json` or
+`.ivar/skills-local/state.json`, whatever the provider, and its entry leaves
+the state file. Only what ivar created goes: a path that is no longer the link
+ivar made, and any skill dir ivar never recorded, stays where it is. Running it
+again changes nothing. When cleanup leaves a dropped provider's `skills/`
+directory empty, ivar removes that directory and nothing above it. `ivar skill
+doctor` reports a leftover link as `skill.root_link_stale`, fixed by `ivar
+skill sync`.
 
 ## Authoring one
 
@@ -62,9 +66,8 @@ ivar skill create team-tool --description "..." --hall
 Personal is the default because writing to the committed root is a commit 
 visible in review and inherited by everyone who clones the hall. 
 
-`ivar skill sync` materialises all skills from both roots for the hall's
-available providers. Commit `.ivar/skills/` and your
-teammates get it on their next `git pull` + `ivar skill sync`.
+Commit `.ivar/skills/` and your teammates get it in their next session after a
+`git pull`; nothing needs syncing.
 
 ## Installing someone else's
 
@@ -193,11 +196,10 @@ repos: [api, web]
 ---
 ```
 
-A skill with `repos:` (in `.ivar/skills/` or `.ivar/skills-local/`) is not
-materialised at the hall root, and `ivar skill sync` removes a root target that
-already existed. It is projected into the skills dir of a feature session when
-any listed repo is promoted by the feature or by an ancestor, and into every
-discovery session. A repo name that is not in `ivar.json` is a `skill.unknown_repo`
+A skill with `repos:` (in `.ivar/skills/` or `.ivar/skills-local/`) is
+projected into the skills dir of a feature session only when any listed repo is
+promoted by the feature or by an ancestor, and into every discovery session.
+A skill without `repos:` is in every session. A repo name that is not in `ivar.json` is a `skill.unknown_repo`
 warning in `ivar skill sync` and a problem in `ivar skill doctor`. To have a
 skill in every session, leave `repos:` out. A repo skill with the same name as
 a scoped hall skill is prefixed `<repo>--<name>`, as for any hall skill.
@@ -229,7 +231,8 @@ skills and removes the entries ivar created that no longer apply.
 - Repo skills never shadow a hall or user skill. On a name clash the repo skill
   is copied in as `<repo>--<name>`, with its frontmatter `name` rewritten.
   Two repos shipping the same name both get the prefix.
-- Only sessions see repo skills; the hall root and `ivar skill sync` do not.
+- Only sessions see repo skills, and a profile does not filter them: they keep
+  their per-feature scoping.
 - `ivar skill doctor` lists repo skills that sessions rename
   (`skill.repo_prefixed`) or drop (`skill.repo_skipped`).
 - ivar records what it put there in `skills/.ivar-repo-skills.json` and removes
@@ -254,9 +257,11 @@ They are a separate surface with a separate lifecycle:
 
 ```
 .ivar/skills/<id>/SKILL.md                 committed hall-owned source
-.claude/skills/<id>/...                    derived hall skill / shipped skill target
-.opencode/skills/<id>/...                  derived hall skill / shipped skill target
-.omp/skills/<id>/...                       derived hall skill / shipped skill target
+<view>/.claude/skills/<id>/...             hall skill, in a session's view dir
+<view>/.agents/skills/<id>/...             hall skill, in a Codex session's view dir
+.claude/skills/ivar-<id>/...               shipped skill target
+.opencode/skills/ivar-<id>/...             shipped skill target
+.omp/skills/ivar-<id>/...                  shipped skill target
 .claude/commands/ivar-<id>.md              derived Ivar workflow command
 .opencode/commands/ivar-<id>.md            derived Ivar workflow command
 .omp/commands/ivar-<id>.md                 derived Ivar workflow command

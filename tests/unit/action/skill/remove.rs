@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::action::skill::sync;
+use crate::domain::skill_sync::TargetId;
 use crate::store::layout::Layout;
-use crate::test_support::seeded_hall;
+use crate::test_support::{legacy_root_link, seeded_hall};
 
 fn write_skill(root: &camino::Utf8Path, id: &str) {
     let dir = Layout::at(root.to_path_buf()).hall_skills().join(id);
@@ -20,7 +21,7 @@ fn remove_deletes_the_skill_directory_and_targets() {
     let (_guard, root) = seeded_hall();
     write_skill(&root, "to_remove");
     let ctx = Ctx::new(root.clone());
-    let _ = sync::sync(&ctx).unwrap();
+    legacy_root_link(&root, "to_remove", TargetId::Claude);
     assert!(fs::exists(&root.join(".claude/skills/to_remove")).unwrap());
 
     let report = remove(
@@ -56,7 +57,8 @@ fn remove_also_tears_down_a_recorded_target_of_a_removed_provider() {
         .unwrap();
     crate::store::manifest::Manifest::write(&layout, &both).unwrap();
     let ctx = Ctx::new(root.clone());
-    let _ = sync::sync(&ctx).unwrap();
+    legacy_root_link(&root, "gone", TargetId::Claude);
+    legacy_root_link(&root, "gone", TargetId::Omp);
     crate::store::manifest::Manifest::write(&layout, &manifest).unwrap();
 
     let report = remove(
@@ -78,8 +80,8 @@ fn remove_purges_the_lockfile_entry() {
     write_skill(&root, "locked");
     let ctx = Ctx::new(root.clone());
 
-    // Sync to create state.
-    let _ = sync::sync(&ctx).unwrap();
+    // State as an earlier ivar left it.
+    legacy_root_link(&root, "locked", TargetId::Claude);
 
     // Verify state exists.
     let state = skill::read(&root, crate::domain::skill::SkillRoot::Hall)

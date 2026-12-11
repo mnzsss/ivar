@@ -133,6 +133,7 @@ fn stop_all_warns_once_for_each_active_session_without_a_handoff() {
             detached: true,
             relay: false,
             prompt: None,
+            profile: None,
         },
     )
     .unwrap();

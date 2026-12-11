@@ -175,7 +175,6 @@ fn public_context_fixture() {
         .join("\n");
     for code in [
         "codex.hall_untrusted",
-        "skill.target_missing",
         "context.duplicate",
         "context.measurement_gap",
     ] {

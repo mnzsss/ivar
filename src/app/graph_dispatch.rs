@@ -425,9 +425,13 @@ pub(super) fn dispatch_graph(
         GraphCommand::Clean(args) => {
             respond_graph(clean_cmd(ctx, args.into()), json, compact, stdout, stderr)
         }
-        GraphCommand::Mcp(args) => {
-            respond_graph(mcp_cmd(ctx, args.tools), json, compact, stdout, stderr)
-        }
+        GraphCommand::Mcp(args) => respond_graph(
+            mcp_cmd(ctx, args.tools, args.groups.as_deref()),
+            json,
+            compact,
+            stdout,
+            stderr,
+        ),
     }
 }
 

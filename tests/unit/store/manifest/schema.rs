@@ -72,7 +72,7 @@ fn schema_has_id_and_title() {
     let s = schema();
     assert_eq!(
         s.get("$id").and_then(Value::as_str),
-        Some("https://ivar.run/schema/5.json"),
+        Some("https://ivar.run/schema/6.json"),
         "$id must match the canonical URL for the version this document pins"
     );
     assert_eq!(
@@ -91,7 +91,7 @@ fn schema_has_id_and_title() {
     assert_eq!(
         s.pointer("/properties/version/const")
             .and_then(Value::as_u64),
-        Some(5),
+        Some(6),
         "the URL's version segment and the pinned version must be the same version"
     );
 }
@@ -712,4 +712,33 @@ fn the_schema_declares_graph_paths_as_an_optional_array_of_strings() {
     assert_eq!(paths["items"]["type"], json!("string"), "{s}");
     let required = s["required"].as_array().cloned().unwrap_or_default();
     assert!(!required.iter().any(|r| r == "graph"), "{required:?}");
+}
+
+#[test]
+fn the_schema_describes_profiles_and_the_per_server_tool_filter() {
+    let s = schema();
+    let profile = &s["$defs"]["ProfileDef"]["properties"];
+    for key in ["extends", "skills", "sources", "mcp", "ivar_tools"] {
+        assert!(profile.get(key).is_some(), "ProfileDef lacks `{key}`");
+    }
+    let selection = &s["$defs"]["Selection"]["oneOf"];
+    assert_eq!(selection.as_array().map(Vec::len), Some(2));
+    for branch in [
+        "/properties/mcp/items/oneOf/0",
+        "/properties/mcp/items/oneOf/1",
+    ] {
+        assert_eq!(
+            s.pointer(&format!("{branch}/properties/tools/$ref")),
+            Some(&json!("#/$defs/Selection")),
+            "{branch}"
+        );
+    }
+    assert!(
+        s.pointer("/$defs/ContextSettings/properties/profiles")
+            .is_some()
+    );
+    assert!(
+        s.pointer("/$defs/ContextSettings/properties/default_profile")
+            .is_some()
+    );
 }

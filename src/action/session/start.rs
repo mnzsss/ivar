@@ -86,6 +86,9 @@ pub struct StartInput {
     pub relay: bool,
     /// The agent's first message. Never written to `state.json`.
     pub prompt: Option<String>,
+    /// The context profile to start under; `None` takes the local, then the
+    /// hall, default, then the implicit `all`.
+    pub profile: Option<String>,
 }
 
 /// What `ivar session start` did — a summary, since the interactive part
@@ -146,6 +149,21 @@ impl WriteHuman for StartOutcome {
     }
 }
 
+/// The record of a session that is starting.
+fn new_state(
+    provider: Provider,
+    started_at: &str,
+    feature: Option<&Feature>,
+    profile: &crate::domain::context::profile::Resolved,
+) -> SessionState {
+    let mut state = SessionState::new(provider, started_at);
+    if let Some(feature) = feature {
+        state.bind(feature.name.clone(), started_at);
+    }
+    state.profile = profile.recorded_name();
+    state
+}
+
 /// What a detached session prints for the human to run.
 fn detached_command(
     provider: Provider,
@@ -177,6 +195,10 @@ fn detached_command(
 /// requested or forced by a missing tty) skips the spawn entirely — the
 /// View Dir persists, discoverable by `session connect`, until an explicit
 /// stop.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one linear sequence of checks, then the launch"
+)]
 pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
@@ -196,7 +218,16 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         crate::action::feature::ensure_unrestricted_session_allowed(&layout, feature)?;
     }
 
+    // Resolved and checked against the hall before anything is created.
+    let profile = crate::action::context::profile::resolve(
+        ctx,
+        &layout,
+        &manifest,
+        input.profile.as_deref(),
+    )?;
+
     let provider = resolve_provider(&manifest, input.provider.as_deref())?;
+    crate::action::context::profile::ensure_filters_supported(&profile, provider)?;
     if input.resume {
         let contract = providers::launch_contract(provider);
         if !contract.capabilities.supports_resume {
@@ -247,19 +278,25 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         None => layout.discovery_session(&session_id),
     };
     warnings.extend(
-        view::materialise(&layout, &manifest, feature.as_ref(), provider, &view_dir)?.warnings,
+        view::materialise_under(
+            &layout,
+            &manifest,
+            feature.as_ref(),
+            provider,
+            &view_dir,
+            profile.recorded_name().as_deref(),
+        )?
+        .warnings,
     );
     let started_at = rfc3339_now();
-    let mut state = SessionState::new(provider, &started_at);
-    if let Some(feature) = &feature {
-        state.bind(feature.name.clone(), &started_at);
-    }
+    let state = new_state(provider, &started_at, feature.as_ref(), &profile);
     state.write(&view_dir)?;
 
     warnings.extend(crate::action::context::snapshot::on_session_start(
         &view_dir,
         session_id.as_str(),
         provider,
+        &profile.hash,
     ));
 
     // 3. Session hooks, after the view dir and the record exist (a hook reads

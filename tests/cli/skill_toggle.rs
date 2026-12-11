@@ -37,7 +37,8 @@ fn disable_then_enable_round_trips_through_json() {
 
     let on = json(&root, &["skill", "enable", "demo"], 0);
     assert_eq!(on["enabled"], true);
-    assert!(root.join(".claude/skills/demo").exists());
+    // Enabled again, it reaches sessions and never the hall root.
+    assert!(!root.join(".claude/skills/demo").exists());
 }
 
 #[test]

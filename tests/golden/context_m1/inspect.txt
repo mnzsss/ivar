@@ -4,8 +4,9 @@ Context capabilities for codex (harness codex)
   Static inventory: verified — Static inventory of visible context sources
   Telemetry import: verified (harness 0.174.0) — Rollout token_count
   Gateway importer: partial — opt-in, unattributed totals
-  MCP tool filters: verified — enabled_tools / disabled_tools require a trusted project (planned for M2)
-  Per-profile native agents: verified — .codex/agents (planned for M2)
+  Skill filters: partial — hall skills are linked into the session's `.agents/skills` and none at the hall root; user-level (`~/.agents/skills`) and plugin skills are external and never filtered
+  MCP tool filters: partial — per-server `tools.allow` / `tools.deny` become `enabled_tools` / `disabled_tools` in the session's `.codex/config.toml`; they need a trusted project, otherwise the filter is reported as not applied; hidden is not blocked, the guard still decides; not runtime-verified
+  Per-profile native agents: partial — each profile becomes `.codex/agents/ivar-<profile>.toml` in the session's view dir, narrowing the session by `enabled_tools` / `disabled_tools` and disabled skills; needs a trusted project, otherwise no agent is written; instruction sources and ivar's tool groups cannot be expressed and are reported per agent; hidden is not blocked, the guard still decides; not runtime-verified
   Tool search / deferred schemas: unknown — Tool search and deferred schema loading are unverified
   Instruction limit: 32768 bytes
 Model claude: 8 sources, 4477 bytes up front, 1062-1385 tokens (estimate; o200k_base). Factors v1.

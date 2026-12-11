@@ -305,7 +305,10 @@ fn a_sync_warning_is_reported_but_never_changes_the_cleanup_exit_code() {
 // -- skill sync ---------------------------------------------------------------
 
 /// A hall on a remote with one shared skill and one personal skill declared,
-/// not yet synced, and everything else committed and pushed.
+/// that an earlier ivar had linked at the hall root: the root links and the
+/// committed state recording them are in the baseline, which is what the next
+/// `skill sync` changes (it removes them). Everything else is committed and
+/// pushed.
 fn hall_with_skills(switch: Switch) -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
     let (guard, root, remote) = hall_with_remote();
     ivar()
@@ -319,17 +322,37 @@ fn hall_with_skills(switch: Switch) -> (tempfile::TempDir, Utf8PathBuf, Utf8Path
         .assert()
         .success();
     apply_switch(&root, switch);
-    // The state file the creates may have written is part of the baseline only
-    // when it is not a change the next `skill sync` is expected to make.
+    let _ = std::fs::remove_file(root.join(".ivar/skills/state.json"));
+    let _ = std::fs::remove_file(root.join(".ivar/skills-local/state.json"));
+    let _ = std::fs::remove_dir_all(root.join(".claude/skills"));
+    for (id, source, state) in [
+        ("shared", ".ivar/skills/shared", ".ivar/skills/state.json"),
+        (
+            "mine",
+            ".ivar/skills-local/mine",
+            ".ivar/skills-local/state.json",
+        ),
+    ] {
+        let link = root.join(".claude/skills").join(id);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(root.join(source), &link).unwrap();
+        let recorded = serde_json::json!({"installations": {id: {
+            "source_path": root.join(source),
+            "source_hash": "mtime:1",
+            "installed_at": "1Z",
+            "commit_sha": null,
+            "providers": {"claude": {
+                "target_path": format!(".claude/skills/{id}"),
+                "rendered_hash": "mtime:1",
+                "linked_at": "1Z",
+                "mode": "symlink",
+            }},
+        }}});
+        std::fs::write(root.join(state), recorded.to_string()).unwrap();
+    }
     git(&root, &["add", "-A"]);
-    git(
-        &root,
-        &["reset", "--quiet", "--", ".ivar/skills/state.json"],
-    );
     git(&root, &["commit", "--allow-empty", "-m", "baseline"]);
     git(&root, &["push", "origin", "main"]);
-    let _ = std::fs::remove_file(root.join(".ivar/skills/state.json"));
-    let _ = std::fs::remove_dir_all(root.join(".claude/skills"));
     (guard, root, remote)
 }
 
