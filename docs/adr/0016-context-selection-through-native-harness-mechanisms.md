@@ -29,6 +29,17 @@ The current importers store usage and aggregate call counts. Claude Code counts 
 
 The existing fake-catalog test verifies opt-in schema byte counts. CTX-R064 records the remaining limitation here. A fake harness would have to supply the schema observation that ivar currently lacks. Verifying deferral, discovery and invocation requires a runtime trace from the harness, alongside the catalog measurement. [Catalog measurement test](../../tests/unit/action/context/mod.rs#L841)
 
+### D4 — Instruction delivery
+
+A session runs in its view dir under the hall root. Codex loads instruction files from the trusted project root down to the working directory, and Claude Code loads `CLAUDE.md` from every parent directory, so both load whatever the root files hold, whatever profile the session has. Filtering the view dir alone filters nothing while the root files carry all of `HALL.md`.
+
+- **The root carries policy only.** When `HALL.md` has an `ivar:policy` block, `ivar sync` writes the root `CLAUDE.md` and `AGENTS.md` as generated files, not symlinks. Each starts with `<!-- ivar:generated derived_from="HALL.md" -->` and holds the `policy` regions of `HALL.md`, then one line saying the rest of the hall instructions is delivered inside an ivar session and lives in `HALL.md`. A root file without the marker is the user's and is preserved as a conflict, as before.
+- **The view dir carries the rest.** The session's generated `CLAUDE.md` / `AGENTS.md` is derived from `HALL.md` without its policy regions, filtered by the resolved profile (`sources`) and with the `on_demand` stubs. Policy is therefore delivered exactly once, from the root.
+- **No policy block, no filtering.** All of `HALL.md` is `policy` until it has a marked block, so the root alias stays the symlink to `HALL.md` and the view dir adds nothing. Instruction filtering is reported as unavailable for that hall (`ivar doctor` hint `instructions.filtering_unavailable`: add an `ivar:policy` block), never as zero.
+- **Reversible and idempotent.** Re-running `ivar sync` rewrites nothing that is current. Removing the policy block restores the symlink, and with it the full content at the root. Invalid policy markers leave the root files alone.
+- **Outside a session** an agent opened at the hall root gets the policy and the pointer line, not the rest of the hall instructions.
+- The hall's guard wiring (`.claude/settings*.json`, `.codex/config.toml`, the Codex trust entry, hooks and MCP config) is not touched. Not loading an instruction is visibility, not permission: the guard stays the enforcement point.
+
 ## Compatibility
 
 The CLI versions below came from local `--version` output. Both CLIs reported unauthenticated, and no local T3 installation or usable request capture was available. Each cell records the status of runtime verification. Documentation and version-matched source describe expected behavior below.

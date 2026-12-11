@@ -291,13 +291,14 @@ fn session_instructions(root: &Utf8PathBuf, session: &str) -> String {
 }
 
 #[test]
-fn a_session_under_a_deferring_profile_gets_a_stub_and_keeps_policy() {
+fn a_session_under_a_deferring_profile_gets_a_stub_and_policy_comes_from_the_root() {
     let (_g, root, id) = deferring_hall(None);
     let ctx = Ctx::new(root.clone());
     let session = start_detached(&ctx, Some("lean")).unwrap();
     let file = session_instructions(&root, &session);
-    assert!(file.contains("Never force-push."), "{file}");
-    assert!(file.contains("<!-- ivar:policy:end -->"), "{file}");
+    // Policy is delivered once, by the hall root's generated file.
+    assert!(!file.contains("Never force-push."), "{file}");
+    assert!(!file.contains("ivar:policy"), "{file}");
     assert!(!file.contains("Prefer small commits."), "{file}");
     assert!(
         file.contains(&id) && file.contains("HALL.md") && file.contains("bytes"),
@@ -376,4 +377,154 @@ fn a_source_changed_since_the_decision_is_not_served_as_deferred() {
         &serde_json::json!({"source_id": id}),
     );
     assert!(result.is_err());
+}
+
+// -- hall root delivery: policy only at the root, the rest through the view --
+
+const ROOT_HALL: &str = "<!-- ivar:policy:start -->\nNever force-push.\n<!-- ivar:policy:end -->\n\nPrefer small commits.\n";
+
+fn sync_hall(root: &Utf8PathBuf) {
+    crate::action::sync::sync(
+        &Ctx::new(root.clone()),
+        &crate::action::sync::SyncInput::default(),
+    )
+    .unwrap();
+}
+
+fn count(haystack: &str, needle: &str) -> usize {
+    haystack.matches(needle).count()
+}
+
+/// The hall's guard wiring, byte for byte: settings, Codex config, MCP config.
+fn wiring(root: &Utf8PathBuf) -> Vec<(String, Option<Vec<u8>>)> {
+    [
+        ".claude/settings.json",
+        ".claude/settings.local.json",
+        ".codex/config.toml",
+        ".codex/hooks.json",
+        ".mcp.json",
+    ]
+    .iter()
+    .map(|rel| ((*rel).to_owned(), std::fs::read(root.join(rel)).ok()))
+    .collect()
+}
+
+#[test]
+fn the_root_files_carry_policy_and_a_pointer_only_and_sync_is_a_no_op() {
+    let (_g, root) = hall(&serde_json::json!({}), None);
+    sync_hall(&root);
+    let before_wiring = wiring(&root);
+    std::fs::write(root.join("HALL.md"), ROOT_HALL).unwrap();
+    sync_hall(&root);
+
+    let provider = crate::domain::provider::Provider::ClaudeCode;
+    let path = root.join(provider.instruction_file());
+    let meta = std::fs::symlink_metadata(&path).unwrap();
+    assert!(meta.is_file(), "the root alias is a generated regular file");
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(file.starts_with(crate::domain::context::root_file::GENERATED_MARKER));
+    assert!(file.contains("Never force-push."), "{file}");
+    assert!(!file.contains("Prefer small commits."), "{file}");
+    assert!(!file.contains("ivar:managed"), "{file}");
+    assert!(
+        file.contains(crate::domain::context::root_file::POINTER),
+        "{file}"
+    );
+
+    // Re-running the sync changes nothing, and the guard wiring never moves.
+    let again = std::fs::read(&path).unwrap();
+    sync_hall(&root);
+    assert_eq!(std::fs::read(&path).unwrap(), again);
+    assert_eq!(wiring(&root), before_wiring);
+}
+
+#[test]
+fn removing_the_policy_block_restores_the_full_content_at_the_root() {
+    let (_g, root) = hall(&serde_json::json!({}), None);
+    std::fs::write(root.join("HALL.md"), ROOT_HALL).unwrap();
+    sync_hall(&root);
+    let path = root.join("CLAUDE.md");
+    assert!(std::fs::symlink_metadata(&path).unwrap().is_file());
+
+    let without = ROOT_HALL
+        .replace("<!-- ivar:policy:start -->\n", "")
+        .replace("<!-- ivar:policy:end -->\n", "");
+    std::fs::write(root.join("HALL.md"), without).unwrap();
+    sync_hall(&root);
+    assert!(
+        std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "without a policy block all of HALL.md is policy again"
+    );
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("Prefer small commits.")
+    );
+}
+
+#[test]
+fn a_restrictive_profile_excludes_an_instruction_from_the_root_and_the_view_and_policy_is_delivered_once()
+ {
+    let context = serde_json::json!({
+        "profiles": {"strict": {"sources": {"deny": ["class:instruction"]}}}
+    });
+    let (_g, root) = hall(&context, None);
+    std::fs::write(root.join("HALL.md"), ROOT_HALL).unwrap();
+    sync_hall(&root);
+
+    let ctx = Ctx::new(root.clone());
+    let strict = start_detached(&ctx, Some("strict")).unwrap();
+    let plain = start_detached(&ctx, None).unwrap();
+    let root_file = std::fs::read_to_string(root.join("CLAUDE.md")).unwrap();
+
+    let view = session_instructions_opt(&root, &strict).unwrap_or_default();
+    for text in [&root_file, &view] {
+        assert!(!text.contains("Prefer small commits."), "{text}");
+        assert!(!text.contains("ivar:managed"), "{text}");
+    }
+    assert_eq!(
+        count(&root_file, "Never force-push.") + count(&view, "Never force-push."),
+        1,
+        "policy exactly once across root and view"
+    );
+
+    // The implicit profile still gets the rest, through the view, never twice.
+    let loose = session_instructions_opt(&root, &plain).unwrap();
+    assert!(loose.contains("Prefer small commits."), "{loose}");
+    assert!(!loose.contains("Never force-push."), "{loose}");
+}
+
+#[test]
+fn a_hall_without_a_policy_block_keeps_the_full_hall_md_at_the_root() {
+    let (_g, root) = hall(&serde_json::json!({}), None);
+    std::fs::write(root.join("HALL.md"), "Prefer small commits.\n").unwrap();
+    sync_hall(&root);
+    let path = root.join("CLAUDE.md");
+    assert!(
+        std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("Prefer small commits.")
+    );
+    let session = start_detached(&Ctx::new(root.clone()), None).unwrap();
+    assert_eq!(
+        session_instructions_opt(&root, &session),
+        None,
+        "the view adds nothing of HALL.md"
+    );
+}
+
+fn session_instructions_opt(root: &Utf8PathBuf, session: &str) -> Option<String> {
+    let dir = Layout::at(root.clone())
+        .discovery_session(&crate::domain::name::SessionId::new(session).unwrap());
+    let provider = crate::domain::provider::Provider::ClaudeCode;
+    std::fs::read_to_string(dir.join(provider.instruction_file())).ok()
 }

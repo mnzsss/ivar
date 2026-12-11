@@ -91,6 +91,28 @@ New in v6, none of it required:
 
 Nothing materialises a profile into a provider yet: this release resolves and records it.
 
+### Hall root instruction files carry policy only
+
+A session runs under the hall root, and Claude Code and Codex load the root `CLAUDE.md` / `AGENTS.md`
+of every parent directory, so a profile could not filter anything those files held. `ivar sync`
+now handles this by what `HALL.md` contains:
+
+- **With an `ivar:policy` block**, the root `CLAUDE.md` and `AGENTS.md` become generated files
+  instead of symlinks to `HALL.md`. They are marked `ivar:generated`, derive from `HALL.md`, and
+  hold only the policy blocks plus one line saying the rest of the hall instructions is delivered
+  inside an ivar session and lives in `HALL.md`. The session's own `CLAUDE.md` / `AGENTS.md` carries
+  the rest, filtered by the profile, with the `on_demand` stubs, and never repeats the policy.
+- **Without one**, nothing changes: all of `HALL.md` is policy, the root files stay symlinks, and
+  the session adds nothing of `HALL.md`. `ivar doctor` notes that instruction filtering is
+  unavailable for the hall (`instructions.filtering_unavailable`); add an `ivar:policy` block to
+  turn it on.
+
+An agent opened at the hall root, outside a session, therefore gets the policy and the pointer line
+but not the rest of the hall instructions. The change migrates on the next `ivar sync`, rewrites
+nothing once current, and is reversible: remove the policy block and `ivar sync` restores the
+symlinks. A root file you wrote yourself (no `ivar:generated` line) is never replaced. The hall's
+guard wiring is untouched.
+
 ## `ivar doctor` exits 1 on an error
 
 `ivar doctor` used to exit 0 whatever it found. It now gives every finding a severity and exits:

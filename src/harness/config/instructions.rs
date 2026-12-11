@@ -24,6 +24,19 @@
 //! Aliases are never sources and never workflow edit targets; sessions read
 //! `HALL.md` directly.
 //!
+//! # Policy-only root files
+//!
+//! A session runs under the hall root, and both Claude Code and Codex load the
+//! root instruction file of every parent directory, so a profile cannot filter
+//! what the root file holds. When `HALL.md` has an `ivar:policy` block the root
+//! alias is therefore a **generated regular file** (first line
+//! [`GENERATED_MARKER`](crate::domain::context::root_file::GENERATED_MARKER),
+//! derived from `HALL.md`) holding the policy blocks and a pointer line; the
+//! rest is delivered by the session's view dir. Without a policy block, all of
+//! `HALL.md` is policy and the alias stays the symlink. Removing the block
+//! restores the symlink. A regular alias without the marker is the user's and
+//! is preserved as before.
+//!
 //! For an **enabled** provider, a regular alias file is never moved,
 //! overwritten, or deleted automatically — even when it is the sole legacy
 //! file. It is preserved byte for byte and reported as a conflict so the human
@@ -50,6 +63,7 @@
 
 use camino::{Utf8Path, Utf8PathBuf};
 
+use crate::domain::context::root_file::{self, RootFile};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
 use crate::infra::fs;
@@ -136,6 +150,10 @@ pub enum Integrity {
     AliasWrongTarget,
     /// A disabled provider's alias still has an entry at its path.
     DisabledAliasPresent,
+    /// An enabled provider's alias is not what `HALL.md`'s policy blocks call
+    /// for: a stale generated file, a symlink where a generated file belongs,
+    /// or a generated file where the symlink belongs.
+    AliasGeneratedStale,
 }
 
 /// One root instruction entry's state for `ivar doctor`.
@@ -242,7 +260,7 @@ pub fn reconcile(
     hall_is_git: bool,
 ) -> Result<Vec<Entry>, Error> {
     let mut entries = vec![reconcile_canonical(canonical, block)?];
-    entries.extend(reconcile_aliases(aliases, hall_is_git)?);
+    entries.extend(reconcile_aliases(canonical, aliases, hall_is_git)?);
     Ok(entries)
 }
 
@@ -252,11 +270,35 @@ pub fn reconcile(
 /// # Errors
 ///
 /// Returns [`Error`] if any alias cannot be read or written.
-pub fn reconcile_aliases(aliases: &[Alias], hall_is_git: bool) -> Result<Vec<Entry>, Error> {
+pub fn reconcile_aliases(
+    canonical: &Utf8Path,
+    aliases: &[Alias],
+    hall_is_git: bool,
+) -> Result<Vec<Entry>, Error> {
+    let desired = desired_root(canonical)?;
     aliases
         .iter()
-        .map(|alias| reconcile_alias(alias, hall_is_git))
+        .map(|alias| reconcile_alias(alias, &desired, hall_is_git))
         .collect()
+}
+
+/// What the root alias should be, read from the canonical file as it is now.
+/// A canonical file that is absent or not regular calls for the symlink.
+fn desired_root(canonical: &Utf8Path) -> Result<RootFile, Error> {
+    match entry_kind(canonical)? {
+        EntryKind::Regular => {
+            Ok(read(canonical)?.map_or(RootFile::Full, |text| root_file::root_file(&text)))
+        }
+        _ => Ok(RootFile::Full),
+    }
+}
+
+/// The text of `path` when it is a regular, readable ivar-generated root file.
+fn generated_text(path: &Utf8Path) -> Option<String> {
+    read(path)
+        .ok()
+        .flatten()
+        .filter(|text| root_file::is_generated(text))
 }
 
 /// Reconcile `HALL.md` itself. See [`reconcile`] for the placement rules.
@@ -288,12 +330,61 @@ fn reconcile_canonical(path: &Utf8Path, block: &str) -> Result<Entry, Error> {
 
 /// Reconcile one provider alias. See the module doc for the enabled/disabled
 /// rules; the destructive disabled-provider case never touches `HALL.md`.
-fn reconcile_alias(alias: &Alias, hall_is_git: bool) -> Result<Entry, Error> {
+fn reconcile_alias(alias: &Alias, desired: &RootFile, hall_is_git: bool) -> Result<Entry, Error> {
     let path = &alias.path;
     let name = path.file_name().unwrap_or("alias").to_owned();
     let target = Utf8Path::new(CANONICAL_FILE);
+    let kind = entry_kind(path)?;
 
-    match (entry_kind(path)?, alias.enabled) {
+    if alias.enabled {
+        match (desired, &kind) {
+            (RootFile::Generated(content), EntryKind::Absent | EntryKind::Symlink(_)) => {
+                let change = if matches!(kind, EntryKind::Absent) {
+                    Change::Created
+                } else {
+                    Change::Updated
+                };
+                write(path, content)?;
+                return Ok(Entry {
+                    path: path.clone(),
+                    change,
+                    detail: matches!(kind, EntryKind::Symlink(_))
+                        .then(|| format!("`{name}` now holds only the policy of `HALL.md`")),
+                });
+            }
+            (RootFile::Generated(content), EntryKind::Regular) => {
+                if let Some(existing) = generated_text(path) {
+                    if existing == *content {
+                        return Ok(unchanged(path));
+                    }
+                    write(path, content)?;
+                    return Ok(Entry {
+                        path: path.clone(),
+                        change: Change::Updated,
+                        detail: None,
+                    });
+                }
+            }
+            (RootFile::Full, EntryKind::Regular) if generated_text(path).is_some() => {
+                // The policy block is gone: all of `HALL.md` is policy again.
+                fs::replace_symlink(target, path).map_err(|source| io_error(path, source))?;
+                return Ok(Entry {
+                    path: path.clone(),
+                    change: Change::Updated,
+                    detail: Some(format!(
+                        "`{name}` is a relative symlink to `HALL.md` again: it has no policy block"
+                    )),
+                });
+            }
+            // Invalid markers: leave a generated file as it is.
+            (RootFile::Invalid, EntryKind::Regular) if generated_text(path).is_some() => {
+                return Ok(unchanged(path));
+            }
+            _ => {}
+        }
+    }
+
+    match (kind, alias.enabled) {
         (EntryKind::Absent, true) => {
             fs::create_symlink(target, path).map_err(|source| io_error(path, source))?;
             Ok(Entry {
@@ -342,6 +433,14 @@ fn reconcile_alias(alias: &Alias, hall_is_git: bool) -> Result<Entry, Error> {
             }
         }
         (EntryKind::Symlink(_), false) => remove_alias_entry(alias),
+    }
+}
+
+fn unchanged(path: &Utf8Path) -> Entry {
+    Entry {
+        path: path.to_path_buf(),
+        change: Change::Unchanged,
+        detail: None,
     }
 }
 

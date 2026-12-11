@@ -136,11 +136,15 @@ fn reconcile_instructions(
     if let Some(problem) = marker_problem(&canonical) {
         // Leave HALL.md as it is; the aliases are still reconciled.
         let mut entries = vec![instructions::Entry {
-            path: canonical,
+            path: canonical.clone(),
             change: instructions::Change::InvalidMarkers,
             detail: Some(problem),
         }];
-        entries.extend(instructions::reconcile_aliases(&aliases, hall_is_git)?);
+        entries.extend(instructions::reconcile_aliases(
+            &canonical,
+            &aliases,
+            hall_is_git,
+        )?);
         return Ok(entries);
     }
     instructions::reconcile(&canonical, &block, &aliases, hall_is_git)

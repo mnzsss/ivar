@@ -416,3 +416,27 @@ fn the_price_table_goes_stale_after_ninety_days() {
     assert!(!pricing::is_stale(written + 90 * 86_400));
     assert!(pricing::is_stale(written + 91 * 86_400));
 }
+
+#[test]
+fn a_root_file_holds_each_policy_block_once_and_the_pointer() {
+    use super::root_file::*;
+    let hall = format!("Loose.\n\n{P}\nOne.\n{PE}\n\nMore loose.\n\n{P}\nTwo.\n{PE}\n");
+    let RootFile::Generated(file) = root_file(&hall) else {
+        panic!("a policy block calls for a generated file");
+    };
+    assert!(is_generated(&file));
+    assert_eq!(file.matches("One.").count(), 1);
+    assert_eq!(file.matches("Two.").count(), 1);
+    assert!(!file.contains("loose"));
+    assert!(file.trim_end().ends_with(POINTER));
+}
+
+#[test]
+fn a_hall_without_a_block_keeps_the_full_file_and_broken_markers_leave_it_alone() {
+    use super::root_file::*;
+    assert_eq!(root_file("All of it.\n"), RootFile::Full);
+    assert_eq!(
+        root_file(&format!("{P}\nunterminated\n")),
+        RootFile::Invalid
+    );
+}

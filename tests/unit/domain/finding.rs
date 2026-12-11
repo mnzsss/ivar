@@ -52,6 +52,8 @@ const TABLE: &[(&str, Severity)] = &[
     ("instructions.disabled_alias_present", Severity::Error),
     ("instructions.inspect_failed", Severity::Error),
     ("instructions.managed_block_missing", Severity::Error),
+    ("instructions.alias_generated_stale", Severity::Warning),
+    ("instructions.filtering_unavailable", Severity::Info),
     ("instructions.managed_block_stale", Severity::Warning),
     ("integrate.staging_stale", Severity::Warning),
     ("mcp.auth_missing", Severity::Error),

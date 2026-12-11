@@ -13,6 +13,7 @@ pub mod measurement;
 pub mod policy;
 pub mod pricing;
 pub mod profile;
+pub mod root_file;
 pub mod snapshot;
 pub mod source;
 pub mod usage;

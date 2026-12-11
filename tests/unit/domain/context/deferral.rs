@@ -92,3 +92,29 @@ fn a_reason_cannot_forge_a_policy_marker() {
     assert!(!text.contains("<!--"));
     assert_eq!(text.lines().count(), 1);
 }
+
+#[test]
+fn the_view_drops_policy_by_bytes_and_keeps_the_rest() {
+    let admit_all = |_: &str, _: SourceClass| true;
+    let applied = view("HALL.md", HALL, &[], &admit_all);
+    assert!(applied.text.contains("Style notes."), "{}", applied.text);
+    assert!(!applied.text.contains("Never force-push."));
+    assert!(!applied.text.contains("ivar:policy"));
+}
+
+#[test]
+fn the_view_drops_an_instruction_the_profile_does_not_admit() {
+    let refuse_instructions = |_: &str, class: SourceClass| class != SourceClass::Instruction;
+    let applied = view("HALL.md", HALL, &[], &refuse_instructions);
+    assert!(!applied.text.contains("Style notes."), "{}", applied.text);
+    assert!(!applied.text.contains("Never force-push."));
+}
+
+#[test]
+fn a_marker_sharing_its_line_takes_only_its_own_bytes() {
+    let text = "Before <!-- ivar:policy:start -->\nsecret\n<!-- ivar:policy:end --> after\n";
+    let applied = view("HALL.md", text, &[], &|_, _| true);
+    assert!(applied.text.contains("Before"), "{}", applied.text);
+    assert!(applied.text.contains("after"), "{}", applied.text);
+    assert!(!applied.text.contains("secret"));
+}

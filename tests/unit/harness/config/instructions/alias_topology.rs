@@ -418,3 +418,66 @@ fn shared_instruction_surface_user_content_outside_managed_block_is_preserved_on
         "User content in regular file must be preserved byte-for-byte on conflict"
     );
 }
+
+// -- policy-only root files -------------------------------------------------
+
+#[test]
+fn a_policy_block_turns_the_alias_into_a_generated_file_and_removing_it_restores_the_symlink() {
+    let (_guard, root) = utf8_temp_dir();
+    let canonical = root.join("HALL.md");
+    let block = build_block(&hall(), &[]);
+    let alias_path = root.join("CLAUDE.md");
+    let aliases = [alias(Provider::ClaudeCode, alias_path.clone(), true)];
+    reconcile(&canonical, &block, &aliases, true).unwrap();
+
+    let with_policy = "<!-- ivar:policy:start -->\nNever.\n<!-- ivar:policy:end -->\n\nloose\n";
+    fs::write_text(&canonical, with_policy).unwrap();
+    let entries = reconcile(&canonical, &block, &aliases, true).unwrap();
+    assert_eq!(entries[1].change, Change::Updated);
+    let text = fs::read_text(&alias_path).unwrap().unwrap();
+    assert!(text.contains("Never.") && !text.contains("loose"), "{text}");
+    assert_eq!(
+        fs::read_text(&canonical)
+            .unwrap()
+            .unwrap()
+            .matches("Never.")
+            .count(),
+        1
+    );
+
+    // Idempotent.
+    let entries = reconcile(&canonical, &block, &aliases, true).unwrap();
+    assert_eq!(entries[1].change, Change::Unchanged);
+
+    // Reversible.
+    fs::write_text(&canonical, "loose\n").unwrap();
+    let entries = reconcile(&canonical, &block, &aliases, true).unwrap();
+    assert_eq!(entries[1].change, Change::Updated);
+    assert_eq!(
+        fs::read_symlink(&alias_path).unwrap(),
+        fs::SymlinkTarget::Target(Utf8PathBuf::from(CANONICAL_FILE))
+    );
+}
+
+#[test]
+fn a_users_regular_alias_is_still_preserved_when_hall_has_a_policy_block() {
+    let (_guard, root) = utf8_temp_dir();
+    let canonical = root.join("HALL.md");
+    let block = build_block(&hall(), &[]);
+    let alias_path = root.join("CLAUDE.md");
+    fs::write_text(
+        &canonical,
+        "<!-- ivar:policy:start -->\nNever.\n<!-- ivar:policy:end -->\n",
+    )
+    .unwrap();
+    fs::write_text(&alias_path, "mine\n").unwrap();
+    let entries = reconcile(
+        &canonical,
+        &block,
+        &[alias(Provider::ClaudeCode, alias_path.clone(), true)],
+        true,
+    )
+    .unwrap();
+    assert_eq!(entries[1].change, Change::Conflict);
+    assert_eq!(fs::read_text(&alias_path).unwrap().unwrap(), "mine\n");
+}
