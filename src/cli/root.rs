@@ -97,8 +97,8 @@ pub enum Command {
     /// Every finding has a severity: error, warning or info. Exit 1 when
     /// there is any error (with `--strict`, any warning too); exit 0 when
     /// there are only warnings or info. `--json` prints the `ivar.doctor/1`
-    /// schema and keeps every finding whatever the exit code. The severity
-    /// of each code is in docs/reference/doctor-findings.md.
+    /// schema and keeps every finding whatever the exit code. Each code, its
+    /// severity and how to suppress it: https://ivar.run/docs/reference/context#doctor-codes-context
     Doctor(DoctorArgs),
     /// Reconcile stale state (interactive; asks before deleting).
     Cleanup,

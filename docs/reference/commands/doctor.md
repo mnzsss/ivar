@@ -3,7 +3,7 @@
 
 # `ivar doctor`
 
-Diagnose problems and suggest fixes. Each orphan worktree is classified: safe to remove (clean, nothing unpushed, its work already on the default branch) or needing a look. A hall whose sync is stuck (diverged from its upstream, a merge, rebase or cherry-pick stopped, commits not pushed) is reported too, from git, with no network. Every finding has a severity: error, warning or info. Exit 1 when there is any error (with `--strict`, any warning too); exit 0 when there are only warnings or info. `--json` prints the `ivar.doctor/1` schema and keeps every finding whatever the exit code. The severity of each code is in docs/reference/doctor-findings.md.
+Diagnose problems and suggest fixes. Each orphan worktree is classified: safe to remove (clean, nothing unpushed, its work already on the default branch) or needing a look. A hall whose sync is stuck (diverged from its upstream, a merge, rebase or cherry-pick stopped, commits not pushed) is reported too, from git, with no network. Every finding has a severity: error, warning or info. Exit 1 when there is any error (with `--strict`, any warning too); exit 0 when there are only warnings or info. `--json` prints the `ivar.doctor/1` schema and keeps every finding whatever the exit code. Each code, its severity and how to suppress it: https://ivar.run/docs/reference/context#doctor-codes-context
 
 | flag | value | default | description |
 | --- | --- | --- | --- |

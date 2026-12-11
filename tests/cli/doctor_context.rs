@@ -271,6 +271,24 @@ fn a_suppression_without_a_reason_is_rejected_and_the_finding_stays() {
 }
 
 #[test]
+fn a_suppression_that_matches_nothing_is_a_warning() {
+    let fixture = Fixture::new("codex");
+    install_twice(&fixture);
+    fixture.configure_context(&json!({"suppressions": [
+        {"code": "context.duplicate", "scope": "external:*", "reason": "two harnesses"},
+        {"code": "context.duplicate", "scope": "external:nowhere", "reason": "typo"}
+    ]}));
+
+    let (_, doctor) = fixture.doctor(&[]);
+
+    let unused = findings(&doctor, "context.suppression_unused");
+    assert_eq!(unused.len(), 1, "{doctor}");
+    assert_eq!(unused[0]["severity"], "warning");
+    assert_eq!(unused[0]["subject"], "ivar.json context.suppressions[1]");
+    assert_eq!(unused[0]["suppressible"], false);
+}
+
+#[test]
 fn an_invalid_budget_is_a_finding_and_a_valid_one_is_advisory() {
     let fixture = Fixture::new("claude-code");
     fixture.configure_context(&json!({"budget": {"initial_percent": 500}}));
