@@ -230,6 +230,11 @@ fn rematerialise(
     view_dir: &camino::Utf8Path,
     switch: Option<&Resolved>,
 ) -> Result<view::MaterialiseReport, Failure> {
+    // Refused before anything is rewritten, so a refused switch leaves the
+    // session as it was.
+    if let Some(profile) = switch {
+        crate::action::context::profile::ensure_filters_supported(profile, provider)?;
+    }
     match switch {
         Some(profile) => view::materialise_under(
             layout,

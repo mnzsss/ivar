@@ -89,7 +89,33 @@ New in v6, none of it required:
 - Session snapshots record the hash of the resolved profile, so `ivar context diff` can tell
   whether two inventories used the same configuration.
 
-Nothing materialises a profile into a provider yet: this release resolves and records it.
+MCP tool filters reach the harness in a session (see [MCP tool filters](#mcp-tool-filters-reach-the-harness)
+below); the other profile settings are materialised as their own sections describe.
+
+### MCP tool filters reach the harness
+
+A server's own `tools` in `ivar.json`, narrowed by the session's profile (a layer only narrows),
+is written into the session's view dir, in the harness's own config, before it launches:
+
+- **Claude Code**: `tools.deny` becomes `disallowedTools` entries (`mcp__<hall>-<server>__<tool>`) in
+  the view's `.claude/settings.local.json`. Only the entries naming this hall's servers are ivar's;
+  every other entry and key stays byte for byte. Claude Code has no allow-only mechanism that also
+  excludes tools a server adds later, so a **profile** `allow` list for a server stops `session
+  start` and `session reconnect` with an error naming the server, and a server's own `allow` list
+  is reported `context.tool_filter_unsupported` and not applied. Native deferral (`alwaysLoad`) is
+  not emitted: [ADR 0016](../adr/0016-context-selection-through-native-harness-mechanisms.md) records its support as unknown.
+- **Codex**: `tools.allow` and `tools.deny` become `enabled_tools` and `disabled_tools` on the
+  server's table in the view's `.codex/config.toml`. Codex loads project config only from a trusted
+  project: in an untrusted hall the existing `codex.hall_untrusted` doctor error stands and the
+  filter is reported `context.tool_filter_not_applied`.
+- **Other harnesses** (T3, OpenCode, OMP) are reported `context.tool_filter_unsupported`.
+- `ivar context inspect --live-mcp` lists, per server, the tools with the heaviest schemas and
+  their bytes, as a suggestion. Nothing is hidden by default: you accept by adding the tools to
+  `tools.deny` in `ivar.json`.
+
+Hiding a tool is not blocking it. A hidden tool is one the model is not shown; the guard still
+decides what a session may run. These settings are not runtime-verified against the harnesses
+(`ivar doctor` reports them `partial`).
 
 ### Hall root instruction files carry policy only
 

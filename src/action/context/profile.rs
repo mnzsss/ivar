@@ -10,8 +10,9 @@ use serde::Serialize;
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::context::SourceClass;
 use crate::domain::context::profile::{
-    self, Deferral, Layers, Problem, Resolved, SettingView, World, check_known,
+    self, Deferral, Layers, Problem, Resolved, Selection, SettingView, World, check_known,
 };
+use crate::domain::provider::Provider;
 use crate::domain::skill::SkillRoot;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
 use crate::store::layout::Layout;
@@ -120,6 +121,50 @@ pub(crate) fn resolved_for_view(
         local: local_overlay::read(layout)?,
     };
     profile::resolve(&layers, Some(name)).map_err(|problems| blocked(&problems))
+}
+
+/// Refuse, before a Claude Code session starts or reconnects, a profile that
+/// gives one of the hall's MCP servers an `allow` list.
+///
+/// Claude Code has no allow-only mechanism that also excludes tools a server
+/// adds later, and ivar does not enumerate third-party tools, so a deny list
+/// built from a catalog snapshot would leave later additions available
+/// ([ADR 0016, D1](../../../docs/adr/0016-context-selection-through-native-harness-mechanisms.md)).
+/// The error names the server. Codex, which has `enabled_tools`, is not
+/// refused.
+///
+/// # Errors
+///
+/// A blocked [`Failure`] naming the first affected server.
+pub(crate) fn ensure_filters_supported(
+    resolved: &Resolved,
+    provider: Provider,
+) -> Result<(), Failure> {
+    if provider != Provider::ClaudeCode {
+        return Ok(());
+    }
+    let Some((server, _)) = resolved
+        .mcp
+        .iter()
+        .find(|(_, tracked)| matches!(tracked.value, Selection::Allow(_)))
+    else {
+        return Ok(());
+    };
+    Err(Failure::blocked(
+        "profile.mcp_allow_unsupported",
+        format!(
+            "profile `{}` gives the MCP server `{server}` an `allow` list, which Claude Code cannot apply",
+            resolved.name
+        ),
+    )
+    .expected("a `deny` list for the server: Claude Code has no allow-only filter that also excludes tools added later")
+    .actual(format!("`mcp.{server}.allow` in profile `{}`", resolved.name))
+    .fix(FixAction::safe(
+        "context.use_deny_for_claude",
+        format!(
+            "Name the tools to hide in `mcp.{server}.deny`, or start this profile under Codex. Hiding a tool is not a permission: the guard still decides what runs."
+        ),
+    )))
 }
 
 /// Every decision to defer an instruction in any layer of this hall, whatever

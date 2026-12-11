@@ -56,12 +56,14 @@ mod doc;
 mod mcp;
 pub(crate) mod session;
 mod settings;
+mod tool_filter;
 
 pub mod instructions;
 
 pub use instructions::{Change, MANAGED_END, MANAGED_START, build_block, materialise, remove};
 pub use mcp::{materialise_mcp, remove_hall_servers, remove_mcp};
 pub use settings::{materialise_settings, materialise_settings_with, remove_settings};
+pub use tool_filter::materialise_claude_tool_filters;
 
 /// Materialise Codex's hooks into `.codex/hooks.json` at `path`.
 ///
@@ -70,6 +72,20 @@ pub use settings::{materialise_settings, materialise_settings_with, remove_setti
 /// Returns [`Error`] if the file cannot be parsed as a JSON object or written.
 pub fn materialise_codex_hooks(path: &camino::Utf8Path, capture: bool) -> Result<Change, Error> {
     codex::materialise_hooks(path, capture)
+}
+
+/// Materialise the Codex per-server tool filters into the project config at
+/// `path`.
+///
+/// # Errors
+///
+/// Returns [`Error`] if the file is not valid TOML or cannot be written.
+pub fn materialise_codex_tool_filters(
+    path: &camino::Utf8Path,
+    hall: &crate::domain::name::HallName,
+    filters: &[crate::domain::context::tool_filter::ServerFilter],
+) -> Result<Change, Error> {
+    codex::materialise_tool_filters(path, hall, filters)
 }
 
 /// Take ivar's hooks out of Codex's `.codex/hooks.json` at `path`.

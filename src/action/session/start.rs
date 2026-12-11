@@ -227,6 +227,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     )?;
 
     let provider = resolve_provider(&manifest, input.provider.as_deref())?;
+    crate::action::context::profile::ensure_filters_supported(&profile, provider)?;
     if input.resume {
         let contract = providers::launch_contract(provider);
         if !contract.capabilities.supports_resume {

@@ -703,3 +703,25 @@ fn skill_filtering_never_touches_the_guard_wiring() {
 
     assert_eq!(read(), before);
 }
+
+#[test]
+fn a_claude_code_profile_with_an_allow_list_for_a_server_is_refused_naming_it() {
+    let context = serde_json::json!({"profiles": {"lean": {"mcp": {"docs": {"allow": ["read"]}}}}});
+    let (_g, root) = hall(&context, None);
+    let resolved = Resolved::implicit(profile::Choice::Implicit);
+    assert!(ensure_filters_supported(&resolved, Provider::ClaudeCode).is_ok());
+
+    let layers = Layers {
+        hall: crate::store::manifest::Manifest::read(&Layout::at(root.clone()))
+            .unwrap()
+            .unwrap()
+            .context_profiles(),
+        local: Default::default(),
+    };
+    let lean = profile::resolve(&layers, Some("lean")).unwrap();
+
+    let failure = ensure_filters_supported(&lean, Provider::ClaudeCode).unwrap_err();
+    assert_eq!(failure.code, "profile.mcp_allow_unsupported");
+    assert!(failure.what.contains("`docs`"), "{}", failure.what);
+    assert!(ensure_filters_supported(&lean, Provider::Codex).is_ok());
+}

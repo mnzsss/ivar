@@ -184,6 +184,24 @@ fn safe_config_error(mut failure: Failure) -> Failure {
     failure
 }
 
+/// The tool filters worth suggesting, from the per-tool schema bytes a live
+/// catalog measured. Nothing is applied.
+fn filter_suggestions(catalogs: &[catalog::Catalog]) -> Vec<tool_filter::Suggestion> {
+    catalogs
+        .iter()
+        .filter_map(|catalog| {
+            let tools: Vec<(String, u64)> = catalog
+                .evidence
+                .tools
+                .as_ref()?
+                .iter()
+                .map(|t| (t.name.clone(), t.schema_bytes))
+                .collect();
+            tool_filter::suggest(&catalog.source.id.to_string(), &tools)
+        })
+        .collect()
+}
+
 pub(super) fn inspect_with(
     ctx: &Ctx,
     input: &InspectInput,
@@ -234,6 +252,7 @@ pub(super) fn inspect_with(
         sources.extend(catalogs.iter().map(catalog_row));
         sources.sort_by(source_order);
     }
+    let suggestions = filter_suggestions(&catalogs);
     let findings: Vec<_> = catalogs
         .into_iter()
         .filter_map(|catalog| catalog.finding)
@@ -277,6 +296,7 @@ pub(super) fn inspect_with(
         unattributed: "unknown",
         partial: !exclusions.is_empty() || !findings.is_empty(),
         findings,
+        suggestions,
         exclusions,
         detail: input.detail || class_filter.is_some(),
     };
@@ -377,6 +397,12 @@ impl WriteHuman for InspectReport {
                 "  {} ({}): {}",
                 finding.code, finding.subject, finding.message
             )?;
+        }
+        if !self.suggestions.is_empty() {
+            writeln!(w, "Suggested tool filters (none applied):")?;
+            for suggestion in &self.suggestions {
+                writeln!(w, "  {}", suggestion.describe())?;
+            }
         }
         if !self.exclusions.is_empty() {
             writeln!(w, "Partial result. Left out:")?;

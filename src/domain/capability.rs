@@ -94,7 +94,10 @@ const CLAUDE_CONTEXT: ContextSupport = ContextSupport {
         Partial,
         "hall skills are linked into the session's `.claude/skills` and none at the hall root; user-level and plugin skills are external and never filtered",
     ),
-    mcp_tool_filters: capability(Verified, "disallowedTools / alwaysLoad (planned for M2)"),
+    mcp_tool_filters: capability(
+        Partial,
+        "per-server `tools.deny` becomes `disallowedTools` in the session's `.claude/settings.local.json`; a server `allow` list is unsupported and refused for a profile; `alwaysLoad` is not emitted while native deferral is unknown; hidden is not blocked, the guard still decides; not runtime-verified",
+    ),
     native_agents: capability(Verified, ".claude/agents (planned for M2)"),
     deferred_schemas: capability(
         Unknown,
@@ -112,8 +115,8 @@ const CODEX_CONTEXT: ContextSupport = ContextSupport {
         "hall skills are linked into the session's `.agents/skills` and none at the hall root; user-level (`~/.agents/skills`) and plugin skills are external and never filtered",
     ),
     mcp_tool_filters: capability(
-        Verified,
-        "enabled_tools / disabled_tools require a trusted project (planned for M2)",
+        Partial,
+        "per-server `tools.allow` / `tools.deny` become `enabled_tools` / `disabled_tools` in the session's `.codex/config.toml`; they need a trusted project, otherwise the filter is reported as not applied; hidden is not blocked, the guard still decides; not runtime-verified",
     ),
     native_agents: capability(Verified, ".codex/agents (planned for M2)"),
     ..CLAUDE_CONTEXT
