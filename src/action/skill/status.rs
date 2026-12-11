@@ -1,7 +1,8 @@
 //! `ivar skill status` — show skill installation state.
 //!
-//! Reports which skills exist, which are external, and whether their materialised
-//! targets diverge from the declaration.
+//! Reports which skills exist, which are external, and which are disabled. A
+//! hall skill has no target at the hall root: a session links it into its own
+//! view dir, filtered by its profile.
 
 use std::io;
 
@@ -24,24 +25,11 @@ pub struct SkillStatus {
     pub id: RepoName,
     /// Whether the skill is authored locally or points to an upstream repo.
     pub source: String,
-    /// `false` when `ivar skill disable` turned it off; a disabled skill has
-    /// no targets.
+    /// `false` when `ivar skill disable` turned it off.
     pub enabled: bool,
     /// The categories chosen when an external skill was installed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub categories: Vec<String>,
-    /// Material status for each target provider.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub targets: Vec<TargetStatus>,
-}
-
-/// Status of one target for a skill.
-#[derive(Debug, Clone, Serialize)]
-pub struct TargetStatus {
-    /// The target identifier (claude / opencode).
-    pub target: String,
-    /// What exists at the target path right now.
-    pub status: String,
 }
 
 /// What `ivar skill status` found.
@@ -73,9 +61,6 @@ impl WriteHuman for StatusOutcome {
                 format!(" (categories: {})", skill.categories.join(", "))
             };
             writeln!(w, "  [{kind}] {}{state}{categories}", skill.id)?;
-            for target in &skill.targets {
-                writeln!(w, "       {}: {}", target.target, target.status)?;
-            }
         }
         Ok(())
     }
@@ -105,16 +90,12 @@ pub fn status(ctx: &Ctx) -> Outcome<StatusOutcome> {
         };
 
         let enabled = !disabled.disabled.contains(skill.id.as_str());
-        // A hall skill has no target at the hall root: a session links it into
-        // its own view dir, filtered by its profile.
-        let targets = Vec::new();
 
         skill_statuses.push(SkillStatus {
             id: skill.id.clone(),
             source: source_label,
             enabled,
             categories,
-            targets,
         });
     }
 

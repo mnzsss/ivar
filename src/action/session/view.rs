@@ -344,7 +344,7 @@ fn materialise_repo_skills(
             Err(failure) => {
                 report.warnings.push(Warning::new(
                     "context.skill_filter_unavailable",
-                    profile.unwrap_or_default(),
+                    view_dir.as_str(),
                     format!("no skill was filtered: {}", failure.what),
                 ));
                 Resolved::implicit(profile::Choice::Implicit)

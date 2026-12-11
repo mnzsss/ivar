@@ -244,8 +244,6 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("mcp.provider_config_stale", Severity::Warning),
     ("instructions.managed_block_stale", Severity::Warning),
     ("instructions.alias_generated_stale", Severity::Warning),
-    // A root link an earlier ivar made for a hall skill; sync removes it.
-    ("skill.root_link_stale", Severity::Warning),
     // Instruction filtering needs a policy block to tell policy from the rest.
     ("instructions.filtering_unavailable", Severity::Info),
     ("integrate.staging_stale", Severity::Warning),

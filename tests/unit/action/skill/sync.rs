@@ -486,3 +486,61 @@ fn repos_naming_an_unknown_repo_warns_without_failing() {
         "{warnings:?}"
     );
 }
+
+#[test]
+fn a_recorded_root_copy_of_an_available_provider_is_removed_and_forgotten() {
+    let (_guard, root) = seeded_hall();
+    let copy = root.join(".claude/skills/ghost");
+    fs::ensure_dir(&copy).unwrap();
+    fs::write_text(&copy.join("SKILL.md"), "copied\n").unwrap();
+    record_root_copy(&root, "ghost", &copy);
+
+    let report = sync(&Ctx::new(root.clone())).unwrap();
+
+    assert!(report.is_clean());
+    assert_eq!(report.value.steps, 1);
+    assert!(!fs::exists(&copy).unwrap());
+    assert!(skill::read(&root, SkillRoot::Hall).unwrap().is_none());
+}
+
+#[test]
+fn a_recorded_copy_the_user_replaced_with_a_link_is_kept_and_forgotten() {
+    let (_guard, root) = seeded_hall();
+    let elsewhere = root.join("elsewhere");
+    fs::ensure_dir(&elsewhere).unwrap();
+    let path = root.join(".claude/skills/ghost");
+    fs::ensure_dir(path.parent().unwrap()).unwrap();
+    fs::replace_symlink_if_changed(&elsewhere, &path).unwrap();
+    record_root_copy(&root, "ghost", &path);
+
+    sync(&Ctx::new(root.clone())).unwrap();
+
+    assert!(fs::exists(&elsewhere).unwrap());
+    assert!(fs::read_symlink(&path).is_ok_and(|t| matches!(t, fs::SymlinkTarget::Target(_))));
+    assert!(skill::read(&root, SkillRoot::Hall).unwrap().is_none());
+}
+
+fn record_root_copy(root: &camino::Utf8Path, id: &str, path: &camino::Utf8Path) {
+    let mut installations = std::collections::HashMap::new();
+    installations.insert(
+        id.to_owned(),
+        InstallationEntry {
+            source_path: root.join(".ivar/skills").join(id),
+            source_hash: "mtime:1".to_owned(),
+            installed_at: "1Z".to_owned(),
+            commit_sha: None,
+            providers: [(
+                TargetId::Claude,
+                ProviderEntry {
+                    target_path: path.strip_prefix(root).unwrap().to_path_buf(),
+                    rendered_hash: "mtime:1".to_owned(),
+                    linked_at: "1Z".to_owned(),
+                    mode: Some(crate::domain::skill::RenderMode::Copy),
+                },
+            )]
+            .into_iter()
+            .collect(),
+        },
+    );
+    skill::write(root, SkillRoot::Hall, &State { installations }).unwrap();
+}

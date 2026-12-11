@@ -43,16 +43,6 @@ fn status_handles_an_empty_hall() {
 }
 
 #[test]
-fn status_lists_no_root_target_for_a_hall_skill() {
-    let (_guard, root) = seeded_hall();
-    write_skill(&root, "audit", false);
-
-    let outcome = status(&Ctx::new(root)).unwrap();
-
-    assert!(outcome.value.skills.first().unwrap().targets.is_empty());
-}
-
-#[test]
 fn the_human_surface_lists_skills_with_kind_markers() {
     let outcome = StatusOutcome {
         root: Utf8PathBuf::from("/hall"),
@@ -62,20 +52,12 @@ fn the_human_surface_lists_skills_with_kind_markers() {
                 source: "authored".to_owned(),
                 enabled: true,
                 categories: Vec::new(),
-                targets: vec![TargetStatus {
-                    target: "claude".to_owned(),
-                    status: "ok".to_owned(),
-                }],
             },
             SkillStatus {
                 id: RepoName::new("lint").unwrap(),
                 source: "external".to_owned(),
                 enabled: true,
                 categories: Vec::new(),
-                targets: vec![TargetStatus {
-                    target: "opencode".to_owned(),
-                    status: "missing".to_owned(),
-                }],
             },
         ],
     };
@@ -86,12 +68,10 @@ fn the_human_surface_lists_skills_with_kind_markers() {
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("[A] audit"));
     assert!(text.contains("[E] lint"));
-    assert!(text.contains("claude: ok"));
-    assert!(text.contains("opencode: missing"));
 }
 
 #[test]
-fn a_disabled_skill_is_reported_without_targets() {
+fn a_disabled_skill_is_reported_as_disabled() {
     let (_guard, root) = seeded_hall();
     write_skill(&root, "lint", false);
     let mut disabled = crate::store::skill::DisabledSkills::default();
@@ -102,5 +82,4 @@ fn a_disabled_skill_is_reported_without_targets() {
 
     let lint = skills.iter().find(|s| s.id.as_str() == "lint").unwrap();
     assert!(!lint.enabled);
-    assert!(lint.targets.is_empty());
 }

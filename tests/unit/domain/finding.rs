@@ -109,7 +109,7 @@ const TABLE: &[(&str, Severity)] = &[
     ("script.unsupported_extension", Severity::Error),
     ("skill.collision", Severity::Error),
     ("skill.inspect_failed", Severity::Error),
-    ("skill.root_link_stale", Severity::Warning),
+    ("skill.root_link_stale", Severity::Error),
     ("skill.unknown_repo", Severity::Error),
     ("context.budget", Severity::Warning),
     ("context.budget_invalid", Severity::Error),

@@ -295,3 +295,47 @@ fn repos_naming_an_unknown_repo_is_a_problem() {
         "{problems:?}"
     );
 }
+
+#[test]
+fn doctor_reports_a_root_copy_an_earlier_ivar_left_and_sync_clears_it() {
+    let (_guard, root) = seeded_hall();
+    let copy = root.join(".claude/skills/ghost");
+    fs::ensure_dir(&copy).unwrap();
+    fs::write_text(&copy.join("SKILL.md"), "copied\n").unwrap();
+    let mut state = crate::domain::skill_sync::State::default();
+    state.installations.insert(
+        "ghost".to_owned(),
+        crate::domain::skill_sync::InstallationEntry {
+            source_path: root.join(".ivar/skills/ghost"),
+            source_hash: "mtime:1".to_owned(),
+            installed_at: "1Z".to_owned(),
+            commit_sha: None,
+            providers: [(
+                TargetId::Claude,
+                crate::domain::skill_sync::ProviderEntry {
+                    target_path: camino::Utf8PathBuf::from(".claude/skills/ghost"),
+                    rendered_hash: "mtime:1".to_owned(),
+                    linked_at: "1Z".to_owned(),
+                    mode: Some(crate::domain::skill::RenderMode::Copy),
+                },
+            )]
+            .into_iter()
+            .collect(),
+        },
+    );
+    crate::store::skill::write(&root, crate::domain::skill::SkillRoot::Hall, &state).unwrap();
+    let ctx = Ctx::new(root.clone());
+
+    let outcome = doctor(&ctx).unwrap();
+
+    assert!(
+        outcome
+            .value
+            .problems
+            .iter()
+            .any(|p| p.code == "skill.root_link_stale" && p.subject == "ghost@claude")
+    );
+
+    skill_sync::sync(&ctx).unwrap();
+    assert_eq!(doctor(&ctx).unwrap().value.count, 0);
+}

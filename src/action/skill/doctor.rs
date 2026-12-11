@@ -11,7 +11,9 @@ use serde::Serialize;
 use crate::action::Ctx;
 use crate::action::session::repo_skills;
 use crate::domain::finding::Finding;
+use crate::domain::skill_sync::MaterialStatus;
 use crate::error::{Outcome, Report, WriteHuman};
+#[cfg(test)]
 use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
@@ -158,16 +160,21 @@ fn repo_skill_problems(layout: &Layout, home: Option<&Utf8Path>) -> Vec<Finding>
 /// harness reads the root's skill dirs whatever a session's profile says, so
 /// hall skills are delivered in the session's view dir instead and `ivar skill
 /// sync` removes what an earlier ivar left at the root. A path that is no
-/// longer the link ivar made is not reported: sync leaves it alone.
+/// longer what ivar made is not reported: sync leaves it alone. A copy counts.
 fn root_link_problems(layout: &Layout, state: &crate::domain::skill_sync::State) -> Vec<Finding> {
     let mut problems = Vec::new();
     for (id, entry) in &state.installations {
         for (target_id, provider) in &entry.providers {
             let path = layout.root().join(&provider.target_path);
-            if matches!(
-                fs::read_symlink(&path),
-                Ok(fs::SymlinkTarget::Absent) | Err(_)
-            ) {
+            // The same test sync applies before it removes a recorded path:
+            // only what ivar made (a link to the recorded source, or for a
+            // copy a real directory) is ours.
+            let mode = provider.mode.unwrap_or_default();
+            let ours = matches!(
+                crate::store::render::verify_status(&path, &entry.source_path, mode),
+                MaterialStatus::Ok | MaterialStatus::BrokenSymlink
+            );
+            if !ours {
                 continue;
             }
             problems.push(

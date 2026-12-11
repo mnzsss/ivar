@@ -14,7 +14,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use crate::action::Ctx;
@@ -131,7 +131,7 @@ fn reconcile_with_paths(
     let mut state = merge_states(&hall_state, &local_state);
 
     let available = super::available_targets(manifest);
-    let targets = build_sync_targets(&skills, layout, &available);
+    let targets: Vec<Target> = Vec::new();
     let mut steps = crate::domain::skill_sync::plan_with_options(
         &skills,
         &targets,
@@ -210,36 +210,6 @@ fn forget_replaced_links(steps: &mut Vec<Step>, state: &mut State) -> bool {
         ours
     });
     forgotten
-}
-
-fn build_sync_targets(
-    skills: &[crate::domain::skill::Skill],
-    layout: &Layout,
-    available: &[TargetId],
-) -> Vec<Target> {
-    let mut targets = Vec::new();
-    for skill in skills {
-        for &target_id in available {
-            // `target_path` is hall-relative (`.claude/skills/<id>`); the
-            // renderer and planner operate on absolute paths, so join it onto
-            // the hall root here.
-            let relative = skill::target_path(target_id, skill.id.as_str());
-            let path = layout.root().join(relative);
-            let source_hash = compute_source_hash(&skill.dir);
-            // The renderer symlinks the whole skill directory (step.source),
-            // so verify the link against that same directory.
-            let status = render::verify_status(&path, &skill.dir, skill.render_mode());
-            targets.push(Target {
-                id: target_id,
-                skill: skill.id.clone(),
-                path,
-                source_path: skill.dir.clone(),
-                source_hash,
-                status,
-            });
-        }
-    }
-    targets
 }
 
 // Execute best-effort: failures become warnings, never abort.
@@ -374,20 +344,6 @@ fn split_state(
         }
     }
     out
-}
-
-/// Compute a deterministic hash for a source directory.
-///
-/// Uses the directory's last-modified time as a change indicator. Same
-/// directory at the same time → same hash, which makes the planner report
-/// `Unchanged` on the second run (idempotency).
-fn compute_source_hash(dir: &Utf8Path) -> String {
-    let meta = fs::stat(dir).ok().flatten();
-    let mtime = meta
-        .and_then(|m| m.modified().ok())
-        .map(|t| t.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos())
-        .unwrap_or(0);
-    format!("mtime:{mtime}")
 }
 
 /// Execute a single sync step.
