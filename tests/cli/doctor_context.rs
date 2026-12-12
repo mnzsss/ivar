@@ -108,6 +108,64 @@ fn the_same_personal_skills_installed_twice_are_one_duplicate() {
 }
 
 #[test]
+fn only_import_only_instruction_files_are_excluded_from_duplicates() {
+    let fixture = Fixture::new("claude-code");
+    let manifest_path = fixture.root.join("ivar.json");
+    let mut manifest: Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["repos"] = json!([
+        {"name": "repo-a", "url": "https://example.invalid/a.git", "default_branch": "main"},
+        {"name": "repo-b", "url": "https://example.invalid/b.git", "default_branch": "main"}
+    ]);
+    fixture.write(&manifest_path, &manifest.to_string());
+
+    for repo in ["repo-a", "repo-b"] {
+        let worktree = fixture.root.join(".ivar/repos").join(repo).join("main");
+        fixture.write(
+            &worktree.join("AGENTS.md"),
+            &format!("# Rules for {repo}\n"),
+        );
+        fixture.write(&worktree.join("CLAUDE.md"), "@AGENTS.md\n");
+    }
+    let (_, doctor) = fixture.doctor(&[]);
+    assert!(
+        findings(&doctor, "context.duplicate").is_empty(),
+        "{doctor}"
+    );
+
+    for repo in ["repo-a", "repo-b"] {
+        let worktree = fixture.root.join(".ivar/repos").join(repo).join("main");
+        fixture.write(&worktree.join("CLAUDE.md"), "@AGENTS.md\nRun tests.\n");
+    }
+    let (_, doctor) = fixture.doctor(&[]);
+    let found = findings(&doctor, "context.duplicate");
+    assert_eq!(found.len(), 1, "{doctor}");
+    assert_eq!(
+        found[0]["evidence"]["ids"],
+        json!([
+            "instruction:repo-a/CLAUDE.md",
+            "instruction:repo-b/CLAUDE.md"
+        ])
+    );
+
+    for repo in ["repo-a", "repo-b"] {
+        let worktree = fixture.root.join(".ivar/repos").join(repo).join("main");
+        fixture.write(&worktree.join("CLAUDE.md"), "@AGENTS.md\n\n  @rules.md\n");
+        fixture.write(&worktree.join("rules.md"), "Run tests.\n");
+    }
+    let (_, doctor) = fixture.doctor(&[]);
+    let found = findings(&doctor, "context.duplicate");
+    assert_eq!(found.len(), 1, "{doctor}");
+    assert_eq!(
+        found[0]["evidence"]["ids"],
+        json!([
+            "instruction:repo-a/CLAUDE.md@rules.md",
+            "instruction:repo-b/CLAUDE.md@rules.md"
+        ])
+    );
+}
+
+#[test]
 fn a_legacy_instruction_file_above_the_hall_is_a_measurement_gap() {
     let fixture = Fixture::new("claude-code");
     fixture.write(
