@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0](https://github.com/mnzsss/ivar/compare/v0.24.0...v0.25.0) - 2026-12-12
+
+### Added
+
+- compute cleanup record number in ivar and validate it on apply ([#424](https://github.com/mnzsss/ivar/pull/424))
+- add ivar-doctor skill ([#422](https://github.com/mnzsss/ivar/pull/422))
+- *(doctor)* document context suppressions and warn on unused ones ([#421](https://github.com/mnzsss/ivar/pull/421))
+- select agent context with profiles and native filters (context management M2) ([#420](https://github.com/mnzsss/ivar/pull/420))
+- warn in context when an allowed shell command is destructive ([#413](https://github.com/mnzsss/ivar/pull/413))
+- record guard denials as session observations ([#411](https://github.com/mnzsss/ivar/pull/411))
+- keep subagents out of a repo's default checkout ([#407](https://github.com/mnzsss/ivar/pull/407))
+
+### Documentation
+
+- list codex in provider docs and embedded skills ([#425](https://github.com/mnzsss/ivar/pull/425))
+
+### Fixed
+
+- respect quoted shell separators in the guard ([#412](https://github.com/mnzsss/ivar/pull/412))
+
 ## [0.24.0](https://github.com/mnzsss/ivar/compare/v0.23.1...v0.24.0) - 2026-12-08
 
 ### Added
