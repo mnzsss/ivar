@@ -67,6 +67,9 @@ pub(super) struct MemorySettings {
     /// Days an open handoff or a pending message stays visible. 7 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     handoff_ttl_days: Option<NonZeroU32>,
+    /// `NNN-` numbers of `docs/memory/update/` whose collision `ivar memory lint` accepts. Empty when absent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    accepted_update_numbers: Vec<u32>,
 }
 
 /// How `ivar` treats what it learns about the hall's agent context.
@@ -144,10 +147,30 @@ pub(super) const fn is_enabled(switch: &bool) -> bool {
     *switch
 }
 
+/// The largest number a 3-digit `NNN-` prefix carries.
+const MAX_UPDATE_NUMBER: u32 = 999;
+
 impl MemorySettings {
+    pub(super) fn validate(&self) -> Result<(), Error> {
+        match self
+            .accepted_update_numbers
+            .iter()
+            .find(|number| **number > MAX_UPDATE_NUMBER)
+        {
+            Some(&number) => Err(Error::InvalidAcceptedUpdateNumber { number }),
+            None => Ok(()),
+        }
+    }
+
     /// `None` when every field is at its default, so the `memory` key disappears.
-    fn normalised(self) -> Option<Self> {
-        (!self.capture || self.handoff_ttl_days.is_some()).then_some(self)
+    /// The accepted numbers are sorted and deduplicated.
+    fn normalised(mut self) -> Option<Self> {
+        self.accepted_update_numbers.sort_unstable();
+        self.accepted_update_numbers.dedup();
+        (!self.capture
+            || self.handoff_ttl_days.is_some()
+            || !self.accepted_update_numbers.is_empty())
+        .then_some(self)
     }
 }
 
@@ -220,6 +243,14 @@ impl Manifest {
             .map_or(DEFAULT_TTL_DAYS, NonZeroU32::get)
     }
 
+    /// The update numbers whose duplicate `ivar memory lint` accepts.
+    #[must_use]
+    pub fn memory_accepted_update_numbers(&self) -> &[u32] {
+        self.memory
+            .as_ref()
+            .map_or(&[], |settings| settings.accepted_update_numbers.as_slice())
+    }
+
     /// Return a new `Manifest` with memory capture switched on or off. A
     /// `memory` key left at its defaults is dropped, so a hall that never
     /// opted out stays byte-identical.
@@ -235,6 +266,7 @@ impl Manifest {
                 .memory
                 .as_ref()
                 .and_then(|settings| settings.handoff_ttl_days),
+            accepted_update_numbers: self.memory_accepted_update_numbers().to_vec(),
         }
         .normalised();
         manifest.validate()?;

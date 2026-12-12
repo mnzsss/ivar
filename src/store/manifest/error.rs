@@ -107,6 +107,10 @@ pub enum Error {
     #[error("`agents.problem_notify` is invalid: {reason}")]
     InvalidProblemNotify { value: String, reason: String },
 
+    /// `memory.accepted_update_numbers` lists a number that no `NNN-` prefix can carry.
+    #[error("`memory.accepted_update_numbers` lists {number}, which is above 999")]
+    InvalidAcceptedUpdateNumber { number: u32 },
+
     /// `ivar graph clean --path <dir>` named a directory `graph.paths` does not list.
     #[error("graph path `{path}` is not in `ivar.json`")]
     GraphPathNotFound { path: String },
@@ -248,6 +252,13 @@ impl From<Error> for Failure {
             .fix(FixAction::safe(
                 "manifest.fix_problem_notify",
                 "Set `agents.problem_notify` to a webhook URL or `telegram:<chat_id>`, or remove it.",
+            )),
+            Error::InvalidAcceptedUpdateNumber { number } => Failure::blocked("manifest.invalid_accepted_update_number", what)
+            .expected("`NNN-` numbers between 0 and 999")
+            .actual(format!("{number}"))
+            .fix(FixAction::safe(
+                "manifest.fix_accepted_update_number",
+                "Remove the number from `memory.accepted_update_numbers`, or use one between 0 and 999.",
             )),
             Error::RollbackNotApplicable { path, found } => Failure::blocked("manifest.rollback_not_applicable", what)
             .expected("an ivar.json at the version this build writes")

@@ -51,7 +51,12 @@ by every `update` page and every `.cleanup.json` record beside them: ivar comput
 the highest one in `docs/memory/update/`, counting both, plus one.
 `ivar feature cleanup <feature> --preview --json` reports it as `record_path`, the cleanup apply
 refuses any other number, and `ivar memory lint` warns (`lint.update_number_duplicate`) when
-two files share one.
+two different slugs share one. The slug is the name without the `NNN-` prefix and the `.md` or
+`.cleanup.json` suffix, so `137-feature-x.md` with `137-feature-x.cleanup.json` is one entry, and
+only regular files count: a `137-feature-x/` image directory is ignored. Committed numbers are never
+renumbered; a file not yet committed can take the next free number. A hall accepts an existing
+collision by listing its number in `memory.accepted_update_numbers` in `ivar.json`. An accepted number
+also silences a later third file with that number.
 
 ## Front matter
 

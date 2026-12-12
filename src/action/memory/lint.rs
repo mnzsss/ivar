@@ -12,7 +12,7 @@ use crate::store::memory::anchors;
 use crate::store::memory::page_source::{parse_page, validate_page};
 
 /// A lint issue is the shared [`Finding`]: its `subject` is the page path and
-/// its `fix` is empty, because lint messages already say what to change.
+/// its `fix` is empty unless the message alone is not enough.
 pub type LintIssue = Finding;
 
 #[derive(Debug, Serialize)]
@@ -75,33 +75,76 @@ pub fn lint_in(layout: &Layout) -> Vec<LintIssue> {
 /// The file names in `docs/memory/update/`. A missing directory is empty; any
 /// other read error is returned.
 pub(crate) fn update_file_names(layout: &Layout) -> std::io::Result<Vec<String>> {
+    scan_update_dir(layout, |_| true)
+}
+
+/// The names of the entries of `docs/memory/update/` that `keep` accepts.
+fn scan_update_dir(
+    layout: &Layout,
+    keep: impl Fn(&std::fs::DirEntry) -> bool,
+) -> std::io::Result<Vec<String>> {
     let entries = match std::fs::read_dir(layout.update_pages_dir()) {
         Ok(entries) => entries,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(err) => return Err(err),
     };
-    entries
-        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
-        .collect()
-}
-
-/// A warning for each `NNN-` number that more than one file of
-/// `docs/memory/update/` carries, pages and cleanup records alike. A warning,
-/// not an error: applied records are never renumbered.
-fn duplicate_update_numbers(layout: &Layout) -> Vec<LintIssue> {
-    let mut by_number: std::collections::BTreeMap<u32, Vec<String>> =
-        std::collections::BTreeMap::new();
-    // An unreadable directory is the lint's own business elsewhere; here it
-    // simply has no numbers to compare.
-    for name in update_file_names(layout).unwrap_or_default() {
-        if let Some((number, _)) = crate::domain::memory_page::number_prefix(&name) {
-            by_number.entry(number).or_default().push(name);
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if keep(&entry) {
+            names.push(entry.file_name().to_string_lossy().into_owned());
         }
     }
-    by_number
+    Ok(names)
+}
+
+const DUPLICATE_FIX: &str = "Numbers already committed stay as they are. Rename a new file to the next free number, or accept the number in `memory.accepted_update_numbers`.";
+
+/// A warning for each `NNN-` number that more than one slug of
+/// `docs/memory/update/` carries, pages and cleanup records alike. A page and
+/// its `.cleanup.json` share a slug and count once. A warning, not an error:
+/// applied records are never renumbered. Numbers listed in
+/// `memory.accepted_update_numbers` are not reported.
+fn duplicate_update_numbers(layout: &Layout) -> Vec<LintIssue> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut findings = Vec::new();
+    let accepted: Vec<u32> = match crate::store::manifest::Manifest::read(layout) {
+        Ok(manifest) => manifest
+            .map(|manifest| manifest.memory_accepted_update_numbers().to_vec())
+            .unwrap_or_default(),
+        Err(err) => {
+            findings.push(Finding::with_severity(
+                Severity::Warning,
+                "lint.manifest_unreadable",
+                "ivar.json",
+                format!("{err}; `memory.accepted_update_numbers` is ignored"),
+                "",
+            ));
+            Vec::new()
+        }
+    };
+    let mut by_number: BTreeMap<u32, (BTreeSet<String>, Vec<String>)> = BTreeMap::new();
+    // Directories (image folders) are left out; an unreadable directory has none.
+    let names = scan_update_dir(layout, |entry| {
+        entry.file_type().is_ok_and(|kind| kind.is_file())
+    })
+    .unwrap_or_default();
+    for name in names {
+        if let Some((number, rest)) = crate::domain::memory_page::number_prefix(&name) {
+            let slug = rest
+                .strip_suffix(".cleanup.json")
+                .or_else(|| rest.strip_suffix(".md"))
+                .unwrap_or(rest)
+                .to_owned();
+            let entry = by_number.entry(number).or_default();
+            entry.0.insert(slug);
+            entry.1.push(name);
+        }
+    }
+    findings.extend(by_number
         .into_iter()
-        .filter(|(_, names)| names.len() > 1)
-        .map(|(number, mut names)| {
+        .filter(|(number, (slugs, _))| slugs.len() > 1 && !accepted.contains(number))
+        .map(|(number, (_, mut names))| {
             names.sort();
             Finding::with_severity(
                 Severity::Warning,
@@ -111,10 +154,10 @@ fn duplicate_update_numbers(layout: &Layout) -> Vec<LintIssue> {
                     "{} share the number {number:03}; the next update page or cleanup record takes the highest number plus one",
                     names.join(", ")
                 ),
-                "",
+                DUPLICATE_FIX,
             )
-        })
-        .collect()
+        }));
+    findings
 }
 
 /// The broken links and citations of the memory pages, read-only: unlike

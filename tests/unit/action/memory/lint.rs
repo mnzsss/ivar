@@ -224,3 +224,69 @@ fn two_update_files_with_one_number_are_a_warning_not_an_error() {
         Some(Severity::Warning)
     );
 }
+
+fn duplicate_issues(layout: &Layout) -> Vec<LintIssue> {
+    lint_in(layout)
+        .into_iter()
+        .filter(|issue| issue.code == "lint.update_number_duplicate")
+        .collect()
+}
+
+#[test]
+fn a_page_and_its_cleanup_record_are_one_entry() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    page(&layout, "docs/memory/update/120-feature-x.md", "# X\n");
+    page(
+        &layout,
+        "docs/memory/update/120-feature-x.cleanup.json",
+        "{}",
+    );
+
+    assert!(duplicate_issues(&layout).is_empty());
+}
+
+#[test]
+fn an_asset_directory_is_not_a_duplicate() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    page(&layout, "docs/memory/update/121-feature-y.md", "# Y\n");
+    std::fs::create_dir_all(layout.root().join("docs/memory/update/121-feature-y")).unwrap();
+
+    assert!(duplicate_issues(&layout).is_empty());
+}
+
+#[test]
+fn the_duplicate_warning_has_a_fix() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    page(&layout, "docs/memory/update/001-a.md", "# A\n");
+    page(&layout, "docs/memory/update/001-b.md", "# B\n");
+
+    let issues = duplicate_issues(&layout);
+    let fix = &issues.first().unwrap().fix.action;
+    assert!(fix.contains("memory.accepted_update_numbers"), "{fix}");
+    assert!(fix.contains("already committed stay as they are"), "{fix}");
+}
+
+#[test]
+fn an_accepted_number_is_not_reported_but_a_new_one_is() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    let manifest_path = layout.root().join("ivar.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    manifest.as_object_mut().unwrap().insert(
+        "memory".to_owned(),
+        serde_json::json!({"accepted_update_numbers": [1]}),
+    );
+    std::fs::write(&manifest_path, serde_json::to_string(&manifest).unwrap()).unwrap();
+    page(&layout, "docs/memory/update/001-a.md", "# A\n");
+    page(&layout, "docs/memory/update/001-b.md", "# B\n");
+    page(&layout, "docs/memory/update/002-c.md", "# C\n");
+    page(&layout, "docs/memory/update/002-d.md", "# D\n");
+
+    let issues = duplicate_issues(&layout);
+    assert_eq!(issues.len(), 1);
+    assert!(issues.first().unwrap().message.contains("002"));
+}

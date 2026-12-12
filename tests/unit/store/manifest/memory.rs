@@ -298,3 +298,18 @@ fn the_gateway_is_off_unless_the_hall_names_it() {
         serde_json::from_str(&format!(r#"{BASE},"context":{{"telemetry":false}}}}"#)).unwrap();
     assert!(telemetry_only.context_gateway().is_none());
 }
+
+#[test]
+fn accepted_update_numbers_round_trip_and_survive_with_memory_capture() {
+    let json = format!(r#"{BASE},"memory":{{"accepted_update_numbers":[1,7]}}}}"#);
+    let manifest: Manifest = serde_json::from_str(&json).unwrap();
+    assert_eq!(manifest.memory_accepted_update_numbers(), [1, 7]);
+
+    let toggled = manifest.with_memory_capture(true).unwrap();
+    assert_eq!(toggled.memory_accepted_update_numbers(), [1, 7]);
+    let text = serde_json::to_string(&toggled).unwrap();
+    assert!(
+        text.contains(r#""accepted_update_numbers":[1,7]"#),
+        "{text}"
+    );
+}

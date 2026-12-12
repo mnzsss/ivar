@@ -180,11 +180,13 @@ for how each canonical value materialises at each provider boundary.
 
 ### `ivar.json` `memory` key
 
-`memory` is an optional object with two optional fields:
+`memory` is an optional object with three optional fields:
 
 - `capture`, on unless set to `false`;
 - `handoff_ttl_days`, the days an open handoff or a pending message stays visible. It
-  must be 1 or more, and defaults to 7.
+  must be 1 or more, and defaults to 7;
+- `accepted_update_numbers`, a list of `NNN-` numbers of `docs/memory/update/` whose
+  collision `ivar memory lint` accepts (`lint.update_number_duplicate`). Empty when absent.
 
 It adds no `ivar.json` version: a hall that never sets it stays at its current version,
 keeps capturing and keeps the 7-day expiry.
@@ -194,8 +196,8 @@ keeps capturing and keeps the 7-day expiry.
 ```
 
 An `ivar` older than a field rejects the whole file as having an unknown field, so
-a hall that sets it needs every teammate on a release that knows it. When both fields
-are back at their defaults, the key is removed.
+a hall that sets it needs every teammate on a release that knows it. When every field
+is back at its default and the list is empty, the key is removed.
 
 ### `ivar.json` `context` key
 
