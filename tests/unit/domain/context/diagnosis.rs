@@ -181,6 +181,26 @@ fn identical_sources_are_duplicates_but_generated_copies_are_not() {
 }
 
 #[test]
+fn import_only_instruction_files_are_excluded_from_duplicates() {
+    let mut a = source(
+        SourceClass::Instruction,
+        "a/CLAUDE.md",
+        Owner::Project,
+        b"@AGENTS.md\n",
+    );
+    let mut b = source(
+        SourceClass::Instruction,
+        "b/CLAUDE.md",
+        Owner::Project,
+        b"@AGENTS.md\n",
+    );
+    a.import_only = true;
+    b.import_only = true;
+
+    assert!(duplicates(&[&a, &b]).is_empty());
+}
+
+#[test]
 fn two_always_loaded_instruction_files_in_one_scope_overlap() {
     let a = source(SourceClass::Instruction, "A.md", Owner::Project, b"1");
     let b = source(SourceClass::Instruction, "B.md", Owner::Project, b"2");

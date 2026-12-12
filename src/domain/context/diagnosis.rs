@@ -265,15 +265,19 @@ pub fn imperative_lines(text: &str) -> u64 {
 
 /// Groups of sources that carry the same content: the same hash, or copies of
 /// one canonical source. A copy ivar generates itself (`Owner::Ivar`) is never
-/// reported: `context.generated_drift` covers it.
+/// reported: `context.generated_drift` covers it. Import-only instruction files
+/// are also excluded.
 #[must_use]
 pub fn duplicates(sources: &[&ContextSource]) -> Vec<Vec<SourceId>> {
     let mut groups: BTreeMap<String, BTreeSet<SourceId>> = BTreeMap::new();
     let mut by_id: BTreeMap<&SourceId, &str> = BTreeMap::new();
-    for source in sources.iter().filter(|s| s.owner != Owner::Ivar) {
+    let comparable = sources
+        .iter()
+        .filter(|s| s.owner != Owner::Ivar && !s.import_only);
+    for source in comparable.clone() {
         by_id.insert(&source.id, &source.version);
     }
-    for source in sources.iter().filter(|s| s.owner != Owner::Ivar) {
+    for source in comparable {
         let key = source
             .derived_from
             .as_ref()

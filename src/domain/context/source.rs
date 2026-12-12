@@ -223,6 +223,8 @@ pub struct ContextSource {
     pub observability: ObservabilityState,
     /// sha256 of the content, stored next to the id.
     pub version: String,
+    /// Whether the instruction file contains only imports and blank lines.
+    pub import_only: bool,
     /// The canonical source this generated artifact is a copy of.
     pub derived_from: Option<SourceId>,
     pub freshness: Freshness,
@@ -250,6 +252,7 @@ impl ContextSource {
             delivery,
             observability,
             version: content_hash(content),
+            import_only: false,
             derived_from: None,
             freshness: Freshness {
                 changed_at: None,
