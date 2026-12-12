@@ -143,6 +143,7 @@ impl From<PlanLintArgs> for plan_lint::LintInput {
     fn from(args: PlanLintArgs) -> Self {
         Self {
             feature: args.feature.unwrap_or_default(),
+            hall_only: false,
         }
     }
 }

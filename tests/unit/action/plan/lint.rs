@@ -101,6 +101,7 @@ fn lint_checkout(root: &Utf8PathBuf) -> Outcome<LintOutcome> {
         &Ctx::new(root.clone()),
         LintInput {
             feature: "checkout".to_owned(),
+            hall_only: true,
         },
     )
 }
@@ -164,6 +165,7 @@ fn an_unknown_feature_is_blocked() {
         &Ctx::new(root),
         LintInput {
             feature: "ghost".to_owned(),
+            hall_only: true,
         },
     )
     .unwrap_err();

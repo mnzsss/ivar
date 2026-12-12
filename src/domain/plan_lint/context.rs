@@ -36,6 +36,21 @@ fn base(id: &str) -> &str {
     id.split_once("#L").map_or(id, |(head, _)| head)
 }
 
+/// The reason after the separator. A hyphen or colon only separates when
+/// spaced, so `-fast path` keeps its first character.
+fn why_of(tail: &str) -> String {
+    let tail = tail.trim();
+    let rest = if let Some(rest) = tail.strip_prefix(['—', '–']) {
+        rest
+    } else {
+        match tail.strip_prefix(['-', ':']) {
+            Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => rest,
+            _ => tail,
+        }
+    };
+    rest.trim().to_owned()
+}
+
 fn entry_of(line: &Line<'_>) -> Option<(String, String, String)> {
     let bullet = line
         .text
@@ -48,18 +63,21 @@ fn entry_of(line: &Line<'_>) -> Option<(String, String, String)> {
         Some(inner) => inner.split_once('`').unwrap_or((inner, "")),
         None => rest.split_once(char::is_whitespace).unwrap_or((rest, "")),
     };
-    let why = tail
-        .trim()
-        .trim_start_matches(['—', '–', '-', ':'])
-        .trim()
-        .to_owned();
-    Some((kind.trim().to_ascii_lowercase(), id.trim().to_owned(), why))
+    if id.trim().is_empty() {
+        return None;
+    }
+    Some((
+        kind.trim().to_ascii_lowercase(),
+        id.trim().to_owned(),
+        why_of(tail),
+    ))
 }
 
 /// Every problem in the `**Context:**` sections of `packets`.
 #[must_use]
 pub fn check(packets: &[PacketSource], catalog: &ContextCatalog) -> Vec<Finding> {
     let mut out = Vec::new();
+    let bases: BTreeSet<&str> = catalog.sources.iter().map(|s| base(s)).collect();
     for source in packets {
         let all = lines(&source.text);
         for line in section(&all, "Context").iter().skip(1) {
@@ -79,8 +97,10 @@ pub fn check(packets: &[PacketSource], catalog: &ContextCatalog) -> Vec<Finding>
             let known = match kind.as_str() {
                 "profile" => id == "none" || id == "all" || catalog.profiles.contains(&id),
                 "include" | "exclude" => {
+                    // A range must exist as written; an id without one names
+                    // the whole source.
                     catalog.sources.contains(&id)
-                        || catalog.sources.iter().any(|s| base(s) == base(&id))
+                        || (!id.contains("#L") && bases.contains(id.as_str()))
                 }
                 _ => {
                     found(
