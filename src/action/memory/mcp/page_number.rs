@@ -17,18 +17,6 @@ pub(super) fn numbered_matches(names: &[String], slug: &str) -> Vec<String> {
     files.into_iter().map(|(_, name)| name.clone()).collect()
 }
 
-/// One past the highest `NNN-` prefix among `names`, whatever their
-/// extension; 1 when there is none.
-pub(super) fn next_page_number(names: &[String]) -> u32 {
-    names
-        .iter()
-        .filter_map(|name| number_prefix(name))
-        .map(|(number, _)| number)
-        .max()
-        .unwrap_or(0)
-        .saturating_add(1)
-}
-
 #[cfg(test)]
 #[path = "../../../../tests/unit/action/memory/mcp_page_number.rs"]
 mod tests;

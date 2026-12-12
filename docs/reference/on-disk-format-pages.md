@@ -47,8 +47,11 @@ reindex lists it in `ReindexReport.invalid` and `ivar doctor` reports it as
 `memory.page_misplaced`, so a misplaced page does not vanish silently.
 
 `product` and `update` slugs start with `NNN-` (three digits). The sequence is shared
-by every `update` page and every `.cleanup.json` record beside them: the next number is
+by every `update` page and every `.cleanup.json` record beside them: ivar computes the next number:
 the highest one in `docs/memory/update/`, counting both, plus one.
+`ivar feature cleanup <feature> --preview --json` reports it as `record_path`, the cleanup apply
+refuses any other number, and `ivar memory lint` warns (`lint.update_number_duplicate`) when
+two files share one.
 
 ## Front matter
 

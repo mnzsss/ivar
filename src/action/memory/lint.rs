@@ -67,8 +67,54 @@ pub fn lint_in(layout: &Layout) -> Vec<LintIssue> {
             found.extend(broken_links(layout, &file.rel, &page.body));
         }
     }
+    found.extend(duplicate_update_numbers(layout));
     found.extend(broken_anchor_warnings(layout, true));
     found
+}
+
+/// The file names in `docs/memory/update/`. A missing directory is empty; any
+/// other read error is returned.
+pub(crate) fn update_file_names(layout: &Layout) -> std::io::Result<Vec<String>> {
+    let entries = match std::fs::read_dir(layout.update_pages_dir()) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err),
+    };
+    entries
+        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+        .collect()
+}
+
+/// A warning for each `NNN-` number that more than one file of
+/// `docs/memory/update/` carries, pages and cleanup records alike. A warning,
+/// not an error: applied records are never renumbered.
+fn duplicate_update_numbers(layout: &Layout) -> Vec<LintIssue> {
+    let mut by_number: std::collections::BTreeMap<u32, Vec<String>> =
+        std::collections::BTreeMap::new();
+    // An unreadable directory is the lint's own business elsewhere; here it
+    // simply has no numbers to compare.
+    for name in update_file_names(layout).unwrap_or_default() {
+        if let Some((number, _)) = crate::domain::memory_page::number_prefix(&name) {
+            by_number.entry(number).or_default().push(name);
+        }
+    }
+    by_number
+        .into_iter()
+        .filter(|(_, names)| names.len() > 1)
+        .map(|(number, mut names)| {
+            names.sort();
+            Finding::with_severity(
+                Severity::Warning,
+                "lint.update_number_duplicate",
+                "docs/memory/update",
+                format!(
+                    "{} share the number {number:03}; the next update page or cleanup record takes the highest number plus one",
+                    names.join(", ")
+                ),
+                "",
+            )
+        })
+        .collect()
 }
 
 /// The broken links and citations of the memory pages, read-only: unlike

@@ -308,3 +308,46 @@ fn a_live_session_that_ends_does_not_move_the_fingerprint() {
     assert!(cleared.blockers.is_empty(), "{:?}", cleared.blockers);
     assert_eq!(blocked.fingerprint, cleared.fingerprint);
 }
+
+fn run_preview_outcome(root: &Utf8PathBuf) -> CleanupOutcome {
+    cleanup(
+        &Ctx::new(root.clone()),
+        CleanupInput {
+            feature: "checkout".to_owned(),
+            preview: true,
+            record: None,
+            session_id: None,
+        },
+    )
+    .unwrap()
+    .value
+}
+
+#[test]
+fn record_path_is_the_next_free_update_number_and_stays_out_of_the_fingerprint() {
+    let (_guard, root) = hall_with_feature(&["api"], None);
+    let layout = Layout::at(root.clone());
+    let before = run_preview_outcome(&root);
+    assert_eq!(
+        before.record_path.as_deref().map(Utf8Path::as_str),
+        Some("docs/memory/update/001-checkout.cleanup.json")
+    );
+
+    fs::ensure_dir(&layout.update_pages_dir()).unwrap();
+    fs::write_text(&layout.update_pages_dir().join("559-x.md"), "# X\n").unwrap();
+    fs::write_text(&layout.update_pages_dir().join("558-y.cleanup.json"), "{}").unwrap();
+    let after = run_preview_outcome(&root);
+
+    assert_eq!(
+        after.record_path.as_deref().map(Utf8Path::as_str),
+        Some("docs/memory/update/560-checkout.cleanup.json")
+    );
+    assert_eq!(before.preview.fingerprint, after.preview.fingerprint);
+    let mut human = Vec::new();
+    after.write_human(&mut human).unwrap();
+    assert!(
+        String::from_utf8(human)
+            .unwrap()
+            .contains("Record path: docs/memory/update/560-checkout.cleanup.json")
+    );
+}

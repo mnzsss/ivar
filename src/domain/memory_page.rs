@@ -213,6 +213,19 @@ pub fn number_prefix(name: &str) -> Option<(u32, &str)> {
     Some((digits.parse().ok()?, rest))
 }
 
+/// One past the highest `NNN-` prefix among `names`, whatever their
+/// extension; 1 when there is none.
+#[must_use]
+pub fn next_page_number(names: &[String]) -> u32 {
+    names
+        .iter()
+        .filter_map(|name| number_prefix(name))
+        .map(|(number, _)| number)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1)
+}
+
 #[must_use]
 pub fn has_number_prefix(slug: &str) -> bool {
     number_prefix(slug).is_some_and(|(_, rest)| !rest.is_empty())

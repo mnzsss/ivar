@@ -68,7 +68,7 @@ Present delivery evidence for every promoted repository in manifest order:
 
 ### Step 3: Record Creation & Re-preview
 
-Write the durable cleanup record to `docs/memory/update/<NNN>-<feature>.cleanup.json`. Its number is the maximum of `docs/memory/update/` plus one, counting `.cleanup.json` files, which share the sequence with update pages. Never reuse or renumber identifiers.
+Write the durable cleanup record to `docs/memory/update/<NNN>-<feature>.cleanup.json`. Copy the path from `record_path` in `ivar feature cleanup <feature> --preview --json`: ivar picks the number, never compute it yourself. Never reuse or renumber identifiers; a record not applied yet may be renamed to the path a `feature.cleanup_record_number_invalid` refusal gives.
 
 Re-run `ivar feature cleanup <feature> --preview` right before writing, because hall state or Git refs may have changed, and bind the record to that fingerprint.
 
