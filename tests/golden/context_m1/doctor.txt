@@ -15,3 +15,4 @@ Problems in <fixture>/hall:
     fix: Keep one copy and link or remove the others.
   - [info] context.measurement_gap (external:../AGENTS.md) — ../AGENTS.md sits above the hall and ivar cannot tell whether the harness loads its 21 bytes
     fix: Check the harness's own context report, or move the file into the hall.
+[info] `HALL.md` has no `ivar:policy` block, so all of it is policy. Wrap the standing rules in <!-- ivar:policy:start --> … <!-- ivar:policy:end --> to let the rest be organised. Shown once; nothing was changed. See docs/guides/policy-block.md.

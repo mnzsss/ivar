@@ -498,10 +498,12 @@ fn init_creates_hall_md_and_the_selected_providers_relative_alias() {
 
     assert!(report.is_clean());
     assert!(fs::is_file(&root.join("HALL.md")).unwrap());
-    assert_eq!(
-        fs::read_symlink(&root.join("CLAUDE.md")).unwrap(),
-        fs::SymlinkTarget::Target(Utf8PathBuf::from("HALL.md")),
-        "the first alias must be a relative symlink to HALL.md"
+    // The new HALL.md has a policy block, so the root alias is generated.
+    assert!(
+        crate::domain::context::root_file::is_generated(
+            &fs::read_text(&root.join("CLAUDE.md")).unwrap().unwrap()
+        ),
+        "the first alias must be the generated policy-only root file"
     );
     assert!(!fs::exists(&root.join("AGENTS.md")).unwrap());
 
@@ -522,10 +524,9 @@ fn init_creates_hall_md_and_the_selected_providers_relative_alias() {
 
     assert!(report.is_clean());
     assert!(fs::is_file(&root.join("HALL.md")).unwrap());
-    assert_eq!(
-        fs::read_symlink(&root.join("AGENTS.md")).unwrap(),
-        fs::SymlinkTarget::Target(Utf8PathBuf::from("HALL.md"))
-    );
+    assert!(crate::domain::context::root_file::is_generated(
+        &fs::read_text(&root.join("AGENTS.md")).unwrap().unwrap()
+    ));
     assert!(!fs::exists(&root.join("CLAUDE.md")).unwrap());
 }
 

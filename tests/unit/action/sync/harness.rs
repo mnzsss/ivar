@@ -226,9 +226,11 @@ fn command_write_failure_warns_and_other_provider_steps_continue() {
 #[test]
 fn sync_repairs_absent_and_wrong_enabled_symlinks() {
     let (_guard, root) = hall_with_all_providers();
+    crate::test_support::drop_policy_section(&root);
     // Break both aliases: remove CLAUDE.md, point AGENTS.md elsewhere.
     fs::remove_file(&root.join("CLAUDE.md")).unwrap();
     fs::write_text(&root.join("other.md"), "x").unwrap();
+    fs::remove_file(&root.join("AGENTS.md")).unwrap();
     fs::create_symlink(Utf8Path::new("other.md"), &root.join("AGENTS.md")).unwrap();
     let ctx = Ctx::new(root.clone());
 

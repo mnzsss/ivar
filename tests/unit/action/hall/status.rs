@@ -43,6 +43,7 @@ fn the_human_surface_of_status_names_the_health() {
         root: Utf8PathBuf::from("/hall"),
         health: "operational",
         context: None,
+        policy_hint: None,
         repos: vec![RepoStatusEntry {
             name: crate::domain::name::RepoName::new("api").unwrap(),
             bare_cloned: true,

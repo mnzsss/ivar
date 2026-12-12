@@ -43,10 +43,20 @@ fn symlink_target(root: &Utf8Path, name: &str) -> std::path::PathBuf {
     })
 }
 
+/// `ivar init` for a hall shaped like every pre-policy hall: the new policy
+/// section is removed again and `sync` restores the symlink aliases.
+fn init_without_policy(root: &Utf8Path) {
+    ivar().current_dir(root).arg("init").assert().success();
+    let hall = std::fs::read_to_string(root.join("HALL.md")).unwrap();
+    let start = hall.find("Standing rules that must always apply").unwrap();
+    std::fs::write(root.join("HALL.md"), &hall[..start]).unwrap();
+    ivar().current_dir(root).arg("sync").assert().success();
+}
+
 /// A hall with both providers registered, so both aliases exist.
 fn hall_with_both_providers() -> (tempfile::TempDir, camino::Utf8PathBuf) {
     let (guard, root) = hall_root();
-    ivar().current_dir(&root).arg("init").assert().success();
+    init_without_policy(&root);
     ivar()
         .current_dir(&root)
         .args(["provider", "add", "opencode"])
@@ -61,7 +71,7 @@ fn hall_with_both_providers() -> (tempfile::TempDir, camino::Utf8PathBuf) {
 fn init_creates_hall_md_and_the_selected_relative_alias() {
     let (_guard, root) = hall_root();
 
-    ivar().current_dir(&root).arg("init").assert().success();
+    init_without_policy(&root);
 
     assert!(root.join("HALL.md").is_file());
     assert_eq!(
@@ -81,7 +91,7 @@ fn init_creates_hall_md_and_the_selected_relative_alias() {
 fn repo_add_exposes_the_relations_next_action() {
     // JSON surface: the structured next action.
     let (_guard, root) = hall_root();
-    ivar().current_dir(&root).arg("init").assert().success();
+    init_without_policy(&root);
     let origin = seeded_repo(&root.parent().unwrap().join("origins").join("api"), "main");
     let json = ivar()
         .current_dir(&root)
@@ -96,7 +106,7 @@ fn repo_add_exposes_the_relations_next_action() {
 
     // Human surface: the same invitation, rendered from the same value.
     let (_guard, root) = hall_root();
-    ivar().current_dir(&root).arg("init").assert().success();
+    init_without_policy(&root);
     let origin = seeded_repo(&root.parent().unwrap().join("origins").join("web"), "main");
     let human = ivar()
         .current_dir(&root)
@@ -119,7 +129,7 @@ fn repo_add_exposes_the_relations_next_action() {
 #[test]
 fn provider_add_creates_the_second_alias_immediately() {
     let (_guard, root) = hall_root();
-    ivar().current_dir(&root).arg("init").assert().success();
+    init_without_policy(&root);
 
     ivar()
         .current_dir(&root)
@@ -269,7 +279,7 @@ fn discovery_and_feature_sessions_use_hall_bytes_not_alias_bytes() {
     // A hall whose root alias is broken: the session file must still come
     // from HALL.md, never from the alias.
     let (_guard, root) = hall_root();
-    ivar().current_dir(&root).arg("init").assert().success();
+    init_without_policy(&root);
     ivar()
         .current_dir(&root)
         .args(["feature", "create", "checkout"])
@@ -314,7 +324,7 @@ fn discovery_and_feature_sessions_use_hall_bytes_not_alias_bytes() {
 #[test]
 fn missing_hall_warns_but_session_materialisation_succeeds() {
     let (_guard, root) = hall_root();
-    ivar().current_dir(&root).arg("init").assert().success();
+    init_without_policy(&root);
     ivar()
         .current_dir(&root)
         .args(["feature", "create", "checkout"])
