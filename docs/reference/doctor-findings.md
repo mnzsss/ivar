@@ -109,7 +109,7 @@ the origin, such as a source id or a file.
 | --- | --- |
 | `context.size` | a file against the instruction limit its provider declares (Codex: `project_doc_max_bytes`, 32 KiB) |
 | `context.measurement_gap` | ivar cannot measure something: a provider that declares no limit, or a file above the hall a harness may or may not load. It never invents a limit |
-| `context.duplicate` | the same content, or copies of one source, in several places |
+| `context.duplicate` | the same content, or copies of one source, in several places. Instruction files containing only imports and blank lines are excluded from comparison |
 | `context.scope_overlap` | two always-loaded instruction files in one scope |
 | `context.reference_broken` | an `@import` of a missing file, or a broken memory link or citation (read from `ivar memory lint`) |
 | `context.symlink_outside` | a link resolving outside the hall, its repos and the home directory. Not suppressible |

@@ -151,6 +151,21 @@ fn logical(root: &Utf8Path, path: &Utf8Path) -> String {
         .map_or_else(|_| path.as_str().to_owned(), |p| p.as_str().to_owned())
 }
 
+fn import_path(line: &str) -> Option<&str> {
+    line.trim()
+        .strip_prefix('@')
+        .filter(|path| !path.is_empty() && !path.contains(char::is_whitespace))
+}
+
+fn non_blank_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter(|line| !line.trim().is_empty())
+}
+
+fn is_import_only(text: &str) -> bool {
+    let mut lines = non_blank_lines(text).peekable();
+    lines.peek().is_some() && lines.all(|line| import_path(line).is_some())
+}
+
 impl Walker {
     fn exclude(&mut self, path: &str, why: Why) {
         self.scan.exclusions.push(Exclusion {
@@ -364,11 +379,10 @@ impl Walker {
         }
         let imports: Vec<String> = text
             .lines()
-            .filter_map(|l| l.trim().strip_prefix('@'))
-            .filter(|p| !p.is_empty() && !p.contains(char::is_whitespace))
+            .filter_map(import_path)
             .map(str::to_owned)
             .collect();
-        let source = ContextSource::new(
+        let mut source = ContextSource::new(
             SourceClass::Instruction,
             origin,
             scope.clone(),
@@ -377,6 +391,7 @@ impl Walker {
             ObservabilityState::Known(Observability::Inferred),
             text.as_bytes(),
         );
+        source.import_only = !imports.is_empty() && imports.len() == non_blank_lines(&text).count();
         self.push(source, path, vec![(Part::Whole, text)]);
         let dir = path.parent().map(Utf8Path::to_owned).unwrap_or_default();
         self.importing.push(real);
@@ -417,7 +432,7 @@ impl Walker {
                 let shown = format!("{up}{file}");
                 let in_place = canon(d).join(file);
                 if let Some(text) = self.read_allowing(&path, &shown, Some(&in_place)) {
-                    let source = ContextSource::new(
+                    let mut source = ContextSource::new(
                         SourceClass::External,
                         &shown,
                         Scope::User,
@@ -428,6 +443,7 @@ impl Walker {
                         },
                         text.as_bytes(),
                     );
+                    source.import_only = is_import_only(&text);
                     self.push(source, &path, vec![(Part::Whole, text)]);
                 }
             }
