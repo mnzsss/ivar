@@ -5,6 +5,7 @@
 pub mod add;
 pub mod auth;
 pub(crate) mod context_inspect;
+pub(crate) mod context_suggest;
 pub mod edit;
 pub mod groups;
 pub(crate) mod output;

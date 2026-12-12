@@ -65,7 +65,7 @@ impl ToolGroup {
             _ if tool.starts_with("memory_handoff_") || tool.starts_with("memory_message_") => {
                 Self::Handoff
             }
-            "context_inspect" => Self::Context,
+            "context_inspect" | "context_suggest" => Self::Context,
             _ => return None,
         })
     }

@@ -265,6 +265,7 @@ fn context_catalog() -> ContextCatalog {
     ContextCatalog {
         profiles: ["lean".to_owned()].into(),
         sources: ["skill:ivar-plan".to_owned(), "memory:a.md#L1-9".to_owned()].into(),
+        resolved: Default::default(),
     }
 }
 

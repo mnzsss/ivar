@@ -153,6 +153,11 @@ fn entries(lines: &[Line<'_>]) -> Vec<Entry> {
         .collect()
 }
 
+/// Paths declared by a task's Files section.
+pub fn task_paths(text: &str) -> impl Iterator<Item = String> {
+    entries(&lines(text)).into_iter().map(|entry| entry.path)
+}
+
 pub(super) fn created_paths_of(packets: &[PacketSource]) -> Created {
     let mut created = Created::new();
     for source in packets {

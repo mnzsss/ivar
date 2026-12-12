@@ -27,7 +27,7 @@ fn doc(rel: &str) -> String {
 fn the_docs_describe_the_memory_review_gate() {
     let tools = doc("docs/reference/mcp-tools.md");
     assert!(tools.contains("| `memory_review` |"));
-    assert!(tools.contains("The default surface lists 21 tools"));
+    assert!(tools.contains("The default surface lists 22 tools"));
     assert!(tools.contains("all tools on the server"));
     assert!(doc("docs/reference/limitations-memory.md").contains("## The memory review"));
     assert!(doc("docs/reference/limitations-delivery.md").contains("--skip-memory-review"));

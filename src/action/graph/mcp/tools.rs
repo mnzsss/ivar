@@ -11,7 +11,7 @@ use crate::action::mcp::groups::ToolGroup;
 /// in callers, greps and reads; CodeGraph ships the same default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
 pub enum ToolSurface {
-    /// `graph_explore`, `graph_feedback`, the memory tools and `context_inspect`.
+    /// `graph_explore`, `graph_feedback`, the memory tools and the context tools.
     #[default]
     Explore,
     /// Every graph tool.
@@ -50,6 +50,7 @@ pub fn list_tools_in(surface: ToolSurface, groups: Option<&[ToolGroup]>) -> Valu
     let mut listed = graph_tools.as_array().cloned().unwrap_or_default();
     listed.extend(crate::action::memory::mcp::tool_definitions());
     listed.push(crate::action::mcp::context_inspect::definition());
+    listed.push(crate::action::mcp::context_suggest::definition());
     listed.retain(|tool| {
         groups.is_none_or(|groups| {
             tool["name"]

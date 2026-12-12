@@ -20,6 +20,16 @@ Show what context a session here will receive, what it costs and what ivar canno
 | `--full` |  |  | Add absolute paths and full hashes to the export. Check it before sharing |
 
 
+## `ivar context suggest`
+
+Suggest context sources for a feature task packet
+
+| argument | required | description |
+| --- | --- | --- |
+| `feature` | yes |  |
+| `task` | yes |  |
+
+
 ## `ivar context profile`
 
 Show the context profile a session here would use, and where each setting comes from. Layers apply hall, then `.ivar/local.json`; `--profile` chooses which profile resolves. Names the profile cites that the hall does not have are errors, as they are for `session start`.

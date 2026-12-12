@@ -10,6 +10,8 @@ pub mod profile;
 pub mod report;
 mod scan;
 pub(crate) mod snapshot;
+pub mod suggest;
+pub(crate) mod task_sources;
 pub(crate) mod usage;
 
 #[cfg(test)]

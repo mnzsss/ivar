@@ -282,6 +282,10 @@ fn memory_calls(root: &camino::Utf8Path) -> Vec<(&'static str, Value)> {
         ("memory_message_pop", json!({})),
         ("memory_message_cancel", json!({"message_id": "none"})),
         ("context_inspect", json!({})),
+        (
+            "context_suggest",
+            json!({"feature": "suggest", "task": "01-task"}),
+        ),
     ]
 }
 
@@ -291,6 +295,21 @@ fn memory_hall() -> (tempfile::TempDir, camino::Utf8PathBuf) {
     std::fs::write(
         root.join("docs/memory/gotcha/a.md"),
         "# A\nabout teardown\n",
+    )
+    .unwrap();
+    use crate::domain::feature::Feature;
+    use crate::domain::name::{BranchName, FeatureName};
+    use crate::store::layout::Layout;
+    let layout = Layout::at(root.clone());
+    let name = FeatureName::new("suggest").unwrap();
+    Feature::new(name.clone(), BranchName::new("suggest").unwrap())
+        .write(&layout)
+        .unwrap();
+    let tasks = layout.plan_dir(&name).join("tasks");
+    std::fs::create_dir_all(&tasks).unwrap();
+    std::fs::write(
+        tasks.join("01-task.md"),
+        "**Files:**\n- Create: `src/new.rs`\n",
     )
     .unwrap();
     (guard, root)
@@ -391,7 +410,10 @@ fn groups_narrow_the_listed_tools_and_refuse_the_others() {
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&[ToolGroup::Context]), ["context_inspect"]);
+    assert_eq!(
+        names(&[ToolGroup::Context]),
+        ["context_inspect", "context_suggest"]
+    );
     assert_eq!(names(&[ToolGroup::Graph]).len(), 12);
     let memory = names(&[
         ToolGroup::MemoryRead,
@@ -448,7 +470,7 @@ fn the_default_surface_stays_within_its_byte_budget() {
     // Measured before the contract: 21 tools, 16974 bytes. After: 17852 bytes, the three
     // short arguments of each read-only tool. Keep the whole surface under 20 KB.
     let tools = list_tools(ToolSurface::Explore);
-    assert_eq!(tools.as_array().unwrap().len(), 21);
+    assert_eq!(tools.as_array().unwrap().len(), 22);
     let bytes = serde_json::to_string(&tools).unwrap().len();
     assert!(bytes < 20_000, "the default tool surface is {bytes} bytes");
 }
