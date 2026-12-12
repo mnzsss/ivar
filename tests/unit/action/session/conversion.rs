@@ -34,6 +34,7 @@ fn hall_with_discovery_session() -> (tempfile::TempDir, Utf8PathBuf) {
         },
     )
     .unwrap();
+    crate::test_support::drop_policy_section(&root);
 
     let origins = root.parent().unwrap().join("origins");
     let api_origin = seeded_repo(&origins.join("api"), "main");

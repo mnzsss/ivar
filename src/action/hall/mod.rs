@@ -19,6 +19,7 @@ mod cleanup;
 mod doctor;
 mod init;
 mod migrate;
+mod policy_hint;
 mod resolve;
 mod resolver;
 mod status;

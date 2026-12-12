@@ -99,6 +99,9 @@ pub struct DoctorOutcome {
     /// Orphan worktrees `--fix` removed. Empty without `--fix`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<Utf8PathBuf>,
+    /// The one-time `ivar:policy` hint. Human output only: never in JSON.
+    #[serde(skip)]
+    pub policy_hint: Option<super::policy_hint::PolicyHint>,
 }
 
 impl DoctorOutcome {
@@ -122,6 +125,7 @@ impl DoctorOutcome {
             new_warnings: 0,
             graph_watch_leader,
             removed,
+            policy_hint: None,
         }
     }
 
@@ -187,6 +191,9 @@ impl DoctorOutcome {
         }
         if let Some(since) = &self.since {
             since.write_human(w)?;
+        }
+        if let Some(hint) = &self.policy_hint {
+            hint.write_human(w)?;
         }
         Ok(())
     }
@@ -311,6 +318,7 @@ pub fn doctor_with(
         graph_watch_leader,
         orphans.removed,
     );
+    outcome.policy_hint = super::policy_hint::pending(&layout);
     outcome.suppressed = silenced
         .into_iter()
         .map(|(suppression, finding)| Suppressed {

@@ -156,6 +156,8 @@ now handles this by what `HALL.md` contains:
   the session adds nothing of `HALL.md`. `ivar doctor` notes that instruction filtering is
   unavailable for the hall (`instructions.filtering_unavailable`); add an `ivar:policy` block to
   turn it on.
+  A hall with no block also gets a one-time `info` hint from `ivar doctor` or `ivar status` (not in
+  `--json`); see [Policy and instructions](policy-block.md). Nothing is rewritten.
 
 The session warning `context.deferral_unavailable` is now `context.profile_unavailable` (a profile
 that does not resolve, so nothing was filtered or deferred). A hall without a policy block now

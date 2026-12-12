@@ -77,16 +77,16 @@ fn provider_add_creates_the_new_aliases_through_the_shared_reconciler() {
     let report = add(&ctx, &add_input("opencode")).unwrap();
 
     assert!(report.is_clean());
-    assert_eq!(
-        fs::read_symlink(&root.join("AGENTS.md")).unwrap(),
-        fs::SymlinkTarget::Target(Utf8PathBuf::from("HALL.md")),
-        "adding OpenCode must immediately create its relative alias"
+    assert!(
+        crate::domain::context::root_file::is_generated(
+            &fs::read_text(&root.join("AGENTS.md")).unwrap().unwrap()
+        ),
+        "adding OpenCode must immediately create its generated root alias"
     );
     // The existing Claude alias is untouched.
-    assert_eq!(
-        fs::read_symlink(&root.join("CLAUDE.md")).unwrap(),
-        fs::SymlinkTarget::Target(Utf8PathBuf::from("HALL.md"))
-    );
+    assert!(crate::domain::context::root_file::is_generated(
+        &fs::read_text(&root.join("CLAUDE.md")).unwrap().unwrap()
+    ));
 }
 
 #[test]

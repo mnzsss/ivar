@@ -440,6 +440,14 @@ impl Layout {
         self.ivar_dir().join("local.json")
     }
 
+    /// `<hall>/.ivar/context/policy-hint-shown` — an empty file recording that
+    /// the one-time `ivar:policy` hint was shown. Ignored by the `.ivar/*` line
+    /// like the rest of local state.
+    #[must_use]
+    pub fn policy_hint_marker(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("context").join("policy-hint-shown")
+    }
+
     /// `<hall>/.ivar/memory.db` — the hall memory. Only `ivar memory clean`
     /// deletes it.
     #[must_use]

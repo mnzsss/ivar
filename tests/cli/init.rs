@@ -188,3 +188,125 @@ fn a_conflicting_origin_is_refused_with_both_urls() {
         .stderr(predicate::str::contains("git@example.com:acme/hall.git"))
         .stderr(predicate::str::contains("git@example.com:other/hall.git"));
 }
+
+/// The generated `HALL.md`, byte for byte: the managed block ivar owns, then
+/// the explanation line and the empty policy block.
+#[test]
+fn hall_md_starts_with_an_empty_policy_block() {
+    let (_guard, root) = utf8_temp_dir();
+
+    ivar().current_dir(&root).arg("init").assert().success();
+
+    let hall = std::fs::read_to_string(root.join("HALL.md")).expect("read HALL.md");
+    let policy = "Standing rules that must always apply go between the policy markers below; ivar never edits, cuts or defers them.\n<!-- ivar:policy:start -->\n<!-- ivar:policy:end -->\n";
+    assert!(hall.ends_with(policy), "HALL.md was:\n{hall}");
+    assert_eq!(hall.matches("<!-- ivar:policy:start -->").count(), 1);
+    assert!(hall.starts_with("<!-- ivar:managed:start -->"));
+}
+
+#[test]
+fn init_never_overwrites_an_existing_hall_md() {
+    let (_guard, root) = utf8_temp_dir();
+    std::fs::write(root.join("HALL.md"), "Mine.\n").unwrap();
+
+    ivar().current_dir(&root).arg("init").assert().success();
+
+    let hall = std::fs::read_to_string(root.join("HALL.md")).unwrap();
+    assert!(hall.ends_with("Mine.\n"), "{hall}");
+    assert!(!hall.contains("ivar:policy"), "{hall}");
+}
+
+fn init_without_block(root: &camino::Utf8Path) {
+    ivar().current_dir(root).arg("init").assert().success();
+    std::fs::write(root.join("HALL.md"), "Plain hall notes.\n").unwrap();
+}
+
+#[test]
+fn an_existing_hall_gets_the_policy_hint_once_and_nothing_is_rewritten() {
+    let (_guard, root) = utf8_temp_dir();
+    init_without_block(&root);
+    let marker = root.join(".ivar/context/policy-hint-shown");
+
+    // --json never prints the hint and never writes the marker.
+    let json = ivar()
+        .current_dir(&root)
+        .args(["--json", "doctor"])
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&json.stdout).contains("ivar:policy"));
+    assert!(!marker.exists());
+    ivar()
+        .current_dir(&root)
+        .args(["--json", "status"])
+        .assert()
+        .success();
+    assert!(!marker.exists());
+
+    ivar()
+        .current_dir(&root)
+        .arg("status")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "`HALL.md` has no `ivar:policy` block",
+        ));
+    assert!(marker.exists());
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "");
+
+    // Shared marker: doctor does not repeat it either.
+    let doctor = ivar().current_dir(&root).arg("doctor").output().unwrap();
+    assert!(!String::from_utf8_lossy(&doctor.stdout).contains("ivar:policy"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("HALL.md")).unwrap(),
+        "Plain hall notes.\n"
+    );
+}
+
+#[test]
+fn doctor_shows_the_hint_and_a_block_silences_it_marker_or_not() {
+    let (_guard, root) = utf8_temp_dir();
+    init_without_block(&root);
+
+    ivar()
+        .current_dir(&root)
+        .arg("doctor")
+        .assert()
+        .stdout(predicate::str::contains(
+            "[info] `HALL.md` has no `ivar:policy` block",
+        ));
+
+    std::fs::remove_file(root.join(".ivar/context/policy-hint-shown")).unwrap();
+    std::fs::write(
+        root.join("HALL.md"),
+        "<!-- ivar:policy:start -->\nRule.\n<!-- ivar:policy:end -->\n",
+    )
+    .unwrap();
+    let out = ivar().current_dir(&root).arg("doctor").output().unwrap();
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("no `ivar:policy` block"));
+    assert!(!root.join(".ivar/context/policy-hint-shown").exists());
+}
+
+#[test]
+fn a_new_hall_gets_no_hint() {
+    let (_guard, root) = utf8_temp_dir();
+    ivar().current_dir(&root).arg("init").assert().success();
+
+    let out = ivar().current_dir(&root).arg("status").output().unwrap();
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("no `ivar:policy` block"));
+    assert!(!root.join(".ivar/context/policy-hint-shown").exists());
+}
+
+#[test]
+fn invalid_markers_are_policy_and_get_no_hint() {
+    let (_guard, root) = utf8_temp_dir();
+    ivar().current_dir(&root).arg("init").assert().success();
+    let broken = "<!-- ivar:policy:start -->\nunterminated\n";
+    std::fs::write(root.join("HALL.md"), broken).unwrap();
+
+    let out = ivar().current_dir(&root).arg("status").output().unwrap();
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("no `ivar:policy` block"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("HALL.md")).unwrap(),
+        broken
+    );
+}

@@ -150,10 +150,9 @@ fn removing_omp_keeps_the_agents_alias_opencode_still_owns() {
 
     remove(&ctx, &input("omp", None)).unwrap();
 
-    assert_eq!(
-        fs::read_symlink(&root.join("AGENTS.md")).unwrap(),
-        fs::SymlinkTarget::Target(Utf8PathBuf::from("HALL.md"))
-    );
+    assert!(crate::domain::context::root_file::is_generated(
+        &fs::read_text(&root.join("AGENTS.md")).unwrap().unwrap()
+    ));
 }
 
 #[test]
