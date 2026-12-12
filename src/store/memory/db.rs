@@ -246,6 +246,34 @@ impl MemoryDb {
         Ok(Self { conn })
     }
 
+    /// Rebuilds every FTS5 index and verifies each, in one transaction, then
+    /// returns every row of `PRAGMA quick_check` (`["ok"]` when sound).
+    ///
+    /// # Errors
+    ///
+    /// The `SQLite` error when a rebuild or an FTS5 `integrity-check` fails;
+    /// the transaction rolls back and nothing is changed then. The
+    /// `integrity-check` of an external-content table also compares the index
+    /// with its content table, so rows and index that disagree fail here too.
+    /// The rebuild is committed before `quick_check` runs: when that still
+    /// reports damage, the rebuilt indexes stay and the rows say what remains.
+    pub fn rebuild_fts(&mut self) -> rusqlite::Result<Vec<String>> {
+        let tx = self.conn.transaction()?;
+        for table in crate::store::memory::schema::FTS_TABLES {
+            tx.execute(
+                &format!("INSERT INTO {table}({table}) VALUES('rebuild')"),
+                [],
+            )?;
+            tx.execute(
+                &format!("INSERT INTO {table}({table}) VALUES('integrity-check')"),
+                [],
+            )?;
+        }
+        tx.commit()?;
+        let mut stmt = self.conn.prepare("PRAGMA quick_check")?;
+        stmt.query_map([], |row| row.get(0))?.collect()
+    }
+
     /// Reads the header and schema of the memory database at `path` without
     /// writing to it.
     ///

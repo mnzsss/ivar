@@ -130,7 +130,9 @@ and `observations_fts_delete` after `DELETE`, which uses the FTS5 `'delete'` com
 `UPDATE` stays blocked by `observations_no_update`. The migration runs the FTS5
 `'rebuild'` command once, so observations that exist when a schema 2 file migrates are
 searchable. The page reindex never touches `observations` or its index: observations
-cannot be rebuilt from anything.
+cannot be rebuilt from anything. `ivar memory repair` is the command that rebuilds the FTS5
+indexes (`pages_fts`, `observations_fts`, `request_fingerprints_fts`) with the FTS5 `'rebuild'`
+command; it deletes nothing.
 
 The incremental reindex compares `size` and `mtime_ns` with the row and, when they
 differ, confirms by `content_hash` before rewriting. A pass, incremental or full, is one

@@ -59,6 +59,8 @@ pub enum MemoryCommand {
     },
     /// Rebuild the page index from docs/memory. Observations are not touched.
     Reindex,
+    /// Rebuild the full-text indexes of the memory database (pages, observations, request fingerprints) and check the result. Deletes nothing; use it when `ivar doctor` reports `memory.fts_corrupt`. Holds the memory lock while it runs, which takes a few seconds on tens of thousands of observations and blocks capture and drain meanwhile. Exits non-zero when the database is still damaged afterwards.
+    Repair,
     /// Check the pages under docs/memory against the page rules. Exits non-zero when any rule is broken.
     Lint,
     /// Show what a feature wrote to memory, its gaps and the pages its diff may have made stale, plus the last review. Drains the capture spool first, unless `--read-only`; `--confirm` records the review that `ivar feature deliver` requires, the way the memory_review MCP tool does.
