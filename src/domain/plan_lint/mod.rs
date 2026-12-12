@@ -11,8 +11,11 @@
 //! The checks read text and ask [`RepoFiles`] one question — how big is this
 //! file, if it exists — so the rules stay testable without a repo on disk.
 
+mod context;
 mod deps;
 mod packet;
+
+pub use context::{ContextCatalog, check as lint_context, declares_context};
 
 use crate::domain::finding::Severity;
 use crate::error::Failure;
@@ -39,6 +42,13 @@ pub const CREATE_EXISTS: &str = "plan.lint.create_exists";
 pub const TEST_IN_OVERSIZED_FILE: &str = "plan.lint.test_in_oversized_file";
 /// A consumer does not (transitively) wait for the producer of an interface.
 pub const MISSING_DEPENDENCY: &str = "plan.lint.missing_dependency";
+
+/// A `**Context:**` entry names an id the inventory (or hall) does not have.
+pub const CONTEXT_UNKNOWN_ID: &str = "plan.lint.context_unknown_id";
+/// A `**Context:**` entry does not say why.
+pub const CONTEXT_WITHOUT_WHY: &str = "plan.lint.context_without_why";
+/// A `**Context:**` line is not `<profile|include|exclude>: <id> — <why>`.
+pub const CONTEXT_MALFORMED: &str = "plan.lint.context_malformed";
 
 /// What the repo's file tree can say about a path a packet names.
 pub trait RepoFiles {

@@ -253,3 +253,72 @@ fn a_signature_a_packet_consumes_counts_as_a_consumer() {
     let plan = plan.replace("| 1 | uses it |", "| — | uses it |");
     assert_eq!(codes(&plan, &packets), [MISSING_DEPENDENCY]);
 }
+
+fn context_packet(entries: &str) -> PacketSource {
+    PacketSource {
+        file: "01-thing.md".to_owned(),
+        text: format!("### Task 1: Thing\n**Context:**\n{entries}\n**Readers:**\n"),
+    }
+}
+
+fn context_catalog() -> ContextCatalog {
+    ContextCatalog {
+        profiles: ["lean".to_owned()].into(),
+        sources: ["skill:ivar-plan".to_owned(), "memory:a.md#L1-9".to_owned()].into(),
+    }
+}
+
+fn context_codes(entries: &str) -> Vec<&'static str> {
+    lint_context(&[context_packet(entries)], &context_catalog())
+        .iter()
+        .map(|f| f.code)
+        .collect()
+}
+
+#[test]
+fn a_context_with_known_ids_and_reasons_is_clean() {
+    let entries = "- profile: lean — only reads code\n\
+        - include: `skill:ivar-plan` — it plans\n\
+        - exclude: `memory:a.md` — unrelated\n\
+        - profile: none — whole session context";
+    assert!(context_codes(entries).is_empty());
+}
+
+#[test]
+fn a_context_rejects_an_unknown_id() {
+    assert_eq!(
+        context_codes("- include: `skill:nope` — needed"),
+        [CONTEXT_UNKNOWN_ID]
+    );
+    assert_eq!(
+        context_codes("- profile: ghost — needed"),
+        [CONTEXT_UNKNOWN_ID]
+    );
+}
+
+#[test]
+fn a_context_entry_needs_a_why() {
+    assert_eq!(
+        context_codes("- include: `skill:ivar-plan`"),
+        [CONTEXT_WITHOUT_WHY]
+    );
+    assert_eq!(context_codes("- profile: lean —"), [CONTEXT_WITHOUT_WHY]);
+}
+
+#[test]
+fn a_context_rejects_an_unknown_kind() {
+    assert_eq!(
+        context_codes("- grant: `skill:ivar-plan` — x"),
+        [CONTEXT_MALFORMED]
+    );
+}
+
+#[test]
+fn a_packet_without_a_context_section_is_not_checked() {
+    let packet = PacketSource {
+        file: "01-thing.md".to_owned(),
+        text: "### Task 1: Thing\n".to_owned(),
+    };
+    assert!(!declares_context(std::slice::from_ref(&packet)));
+    assert!(lint_context(&[packet], &context_catalog()).is_empty());
+}

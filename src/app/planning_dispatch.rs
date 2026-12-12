@@ -183,7 +183,13 @@ pub(super) fn dispatch_plan(
         PlanCommand::Lint(args) => {
             match resolve_single_feature(ctx, args.feature, "Select a feature to lint") {
                 Ok(feature) => respond(
-                    plan_lint::lint(ctx, plan_lint::LintInput { feature }),
+                    plan_lint::lint(
+                        ctx,
+                        plan_lint::LintInput {
+                            feature,
+                            hall_only: false,
+                        },
+                    ),
                     json,
                     stdout,
                     stderr,

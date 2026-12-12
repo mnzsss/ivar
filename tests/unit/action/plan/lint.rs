@@ -101,6 +101,7 @@ fn lint_checkout(root: &Utf8PathBuf) -> Outcome<LintOutcome> {
         &Ctx::new(root.clone()),
         LintInput {
             feature: "checkout".to_owned(),
+            hall_only: true,
         },
     )
 }
@@ -164,6 +165,7 @@ fn an_unknown_feature_is_blocked() {
         &Ctx::new(root),
         LintInput {
             feature: "ghost".to_owned(),
+            hall_only: true,
         },
     )
     .unwrap_err();
@@ -184,5 +186,24 @@ fn the_human_surface_counts_packets_and_problems() {
     assert_eq!(
         String::from_utf8(out).unwrap(),
         "Linted 2 task packet(s) of `checkout`: 2 problem(s)\n"
+    );
+}
+
+#[test]
+fn a_context_with_an_unknown_id_and_a_missing_why_is_reported() {
+    let (_guard, root) = hall();
+    let packet = GOOD.replace(
+        "**Readers:**",
+        "**Context:**\n- profile: none — whole session\n- include: `skill:no-such` — needed\n- exclude: `skill:also-no-such`\n**Readers:**",
+    );
+    write_plan_and_packet(&root, &packet);
+
+    let report = lint_checkout(&root).unwrap();
+
+    let codes: Vec<_> = report.warnings.iter().map(|w| w.code).collect();
+    assert!(codes.contains(&"plan.lint.context_unknown_id"), "{codes:?}");
+    assert!(
+        codes.contains(&"plan.lint.context_without_why"),
+        "{codes:?}"
     );
 }
