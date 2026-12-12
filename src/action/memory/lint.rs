@@ -75,30 +75,30 @@ pub fn lint_in(layout: &Layout) -> Vec<LintIssue> {
 /// The file names in `docs/memory/update/`. A missing directory is empty; any
 /// other read error is returned.
 pub(crate) fn update_file_names(layout: &Layout) -> std::io::Result<Vec<String>> {
+    scan_update_dir(layout, |_| true)
+}
+
+/// The names of the entries of `docs/memory/update/` that `keep` accepts.
+fn scan_update_dir(
+    layout: &Layout,
+    keep: impl Fn(&std::fs::DirEntry) -> bool,
+) -> std::io::Result<Vec<String>> {
     let entries = match std::fs::read_dir(layout.update_pages_dir()) {
         Ok(entries) => entries,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(err) => return Err(err),
     };
-    entries
-        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
-        .collect()
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if keep(&entry) {
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    Ok(names)
 }
 
-const DUPLICATE_FIX: &str = "Numbers already committed stay as they are. Rename a file that is not committed yet to the next free number, or accept the number by adding it to `memory.accepted_update_numbers` in ivar.json";
-
-/// The regular files of `docs/memory/update/`; directories (image folders)
-/// are left out. A missing or unreadable directory has none.
-fn update_regular_file_names(layout: &Layout) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(layout.update_pages_dir()) else {
-        return Vec::new();
-    };
-    entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect()
-}
+const DUPLICATE_FIX: &str = "Numbers already committed stay as they are. Rename a new file to the next free number, or accept the number in `memory.accepted_update_numbers`.";
 
 /// A warning for each `NNN-` number that more than one slug of
 /// `docs/memory/update/` carries, pages and cleanup records alike. A page and
@@ -107,13 +107,29 @@ fn update_regular_file_names(layout: &Layout) -> Vec<String> {
 /// `memory.accepted_update_numbers` are not reported.
 fn duplicate_update_numbers(layout: &Layout) -> Vec<LintIssue> {
     use std::collections::{BTreeMap, BTreeSet};
-    let accepted: Vec<u32> = crate::store::manifest::Manifest::read(layout)
-        .ok()
-        .flatten()
-        .map(|manifest| manifest.memory_accepted_update_numbers().to_vec())
-        .unwrap_or_default();
+    let mut findings = Vec::new();
+    let accepted: Vec<u32> = match crate::store::manifest::Manifest::read(layout) {
+        Ok(manifest) => manifest
+            .map(|manifest| manifest.memory_accepted_update_numbers().to_vec())
+            .unwrap_or_default(),
+        Err(err) => {
+            findings.push(Finding::with_severity(
+                Severity::Warning,
+                "lint.manifest_unreadable",
+                "ivar.json",
+                format!("{err}; `memory.accepted_update_numbers` is ignored"),
+                "",
+            ));
+            Vec::new()
+        }
+    };
     let mut by_number: BTreeMap<u32, (BTreeSet<String>, Vec<String>)> = BTreeMap::new();
-    for name in update_regular_file_names(layout) {
+    // Directories (image folders) are left out; an unreadable directory has none.
+    let names = scan_update_dir(layout, |entry| {
+        entry.file_type().is_ok_and(|kind| kind.is_file())
+    })
+    .unwrap_or_default();
+    for name in names {
         if let Some((number, rest)) = crate::domain::memory_page::number_prefix(&name) {
             let slug = rest
                 .strip_suffix(".cleanup.json")
@@ -125,7 +141,7 @@ fn duplicate_update_numbers(layout: &Layout) -> Vec<LintIssue> {
             entry.1.push(name);
         }
     }
-    by_number
+    findings.extend(by_number
         .into_iter()
         .filter(|(number, (slugs, _))| slugs.len() > 1 && !accepted.contains(number))
         .map(|(number, (_, mut names))| {
@@ -140,8 +156,8 @@ fn duplicate_update_numbers(layout: &Layout) -> Vec<LintIssue> {
                 ),
                 DUPLICATE_FIX,
             )
-        })
-        .collect()
+        }));
+    findings
 }
 
 /// The broken links and citations of the memory pages, read-only: unlike

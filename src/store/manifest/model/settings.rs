@@ -147,9 +147,26 @@ pub(super) const fn is_enabled(switch: &bool) -> bool {
     *switch
 }
 
+/// The largest number a 3-digit `NNN-` prefix carries.
+const MAX_UPDATE_NUMBER: u32 = 999;
+
 impl MemorySettings {
+    pub(super) fn validate(&self) -> Result<(), Error> {
+        match self
+            .accepted_update_numbers
+            .iter()
+            .find(|number| **number > MAX_UPDATE_NUMBER)
+        {
+            Some(&number) => Err(Error::InvalidAcceptedUpdateNumber { number }),
+            None => Ok(()),
+        }
+    }
+
     /// `None` when every field is at its default, so the `memory` key disappears.
-    fn normalised(self) -> Option<Self> {
+    /// The accepted numbers are sorted and deduplicated.
+    fn normalised(mut self) -> Option<Self> {
+        self.accepted_update_numbers.sort_unstable();
+        self.accepted_update_numbers.dedup();
         (!self.capture
             || self.handoff_ttl_days.is_some()
             || !self.accepted_update_numbers.is_empty())

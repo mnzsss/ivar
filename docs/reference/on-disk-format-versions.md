@@ -197,7 +197,7 @@ keeps capturing and keeps the 7-day expiry.
 
 An `ivar` older than a field rejects the whole file as having an unknown field, so
 a hall that sets it needs every teammate on a release that knows it. When every field
-are back at their defaults, and the list is empty, the key is removed.
+is back at its default and the list is empty, the key is removed.
 
 ### `ivar.json` `context` key
 

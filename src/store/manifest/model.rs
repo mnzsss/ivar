@@ -496,6 +496,10 @@ impl Manifest {
             agents.validate()?;
         }
 
+        if let Some(memory) = &self.memory {
+            memory.validate()?;
+        }
+
         if let Some(graph) = &self.graph {
             let mut seen: HashSet<&str> = HashSet::new();
             for path in &graph.paths {
