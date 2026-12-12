@@ -111,14 +111,22 @@ pub(super) fn graph(
             };
             let origin = format!("{repo}/{path}");
             let text = task_sources::confined(root, &path).and_then(|file| file_text(&file));
-            report.add(Candidate::new(
+            let mut candidate = Candidate::new(
                 format!("graph:{origin}"),
                 origin,
                 format!("repo:{repo}"),
                 format!("Direct graph neighbour of {}:{}", task.repo, task.path),
                 false,
                 text.as_deref(),
-            ));
+            );
+            if text.is_none() {
+                candidate.status = "unavailable";
+                candidate.reasons.insert(
+                    "Graph neighbour could not be read from the checkout or exceeds the read limit"
+                        .to_owned(),
+                );
+            }
+            report.add(candidate);
         }
     }
 }

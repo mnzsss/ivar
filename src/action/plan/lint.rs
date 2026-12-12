@@ -69,20 +69,22 @@ struct BaseViews(Vec<(RepoName, Utf8PathBuf)>);
 
 impl RepoFiles for BaseViews {
     fn len(&self, path: &str) -> Result<Option<u64>, Failure> {
+        let qualified = path.split_once(':');
         for (repo, root) in &self.0 {
-            let path = match path.split_once(':') {
+            let (path, rooted) = match qualified {
                 Some((qualifier, relative))
                     if qualifier == repo.as_str()
                         && crate::action::context::task_sources::relative(relative) =>
                 {
-                    relative
+                    (relative, None)
                 }
                 Some(_) => continue,
-                None => path,
+                None => (
+                    path,
+                    path.strip_prefix(repo.as_str())
+                        .and_then(|rest| rest.strip_prefix('/')),
+                ),
             };
-            let rooted = path
-                .strip_prefix(repo.as_str())
-                .and_then(|rest| rest.strip_prefix('/'));
             for candidate in std::iter::once(path).chain(rooted) {
                 let full = root.join(candidate);
                 if let Some(meta) = fs::stat(&full)?

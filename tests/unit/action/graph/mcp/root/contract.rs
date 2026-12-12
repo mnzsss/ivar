@@ -335,6 +335,44 @@ fn every_memory_and_context_tool_reports_size_truncation_and_cursor() {
 }
 
 #[test]
+fn context_suggestions_accept_output_projection_and_continuation() {
+    use std::fmt::Write as _;
+
+    let (_guard, root) = memory_hall();
+    let db = GraphDb::open_in_memory().unwrap();
+    let mut task = String::from("**Files:**\n");
+    for index in 0..40 {
+        writeln!(task, "- Create: `missing:src/file_{index:02}.rs`").unwrap();
+    }
+    std::fs::write(root.join(".ivar/features/suggest/tasks/01-task.md"), task).unwrap();
+    let args = json!({
+        "feature": "suggest", "task": "01-task", "max_bytes": 1000,
+        "fields": ["task", "reason"],
+    });
+    let tool = "context_suggest";
+    let (pages, _) = walk(&db, root.as_std_path(), tool, &args);
+    assert!(pages.len() > 1);
+    let mut reasons = Vec::new();
+    for page in pages {
+        assert!(page.len() <= 1000);
+        let page: Value = serde_json::from_str(&page).unwrap();
+        assert_eq!(page["task"], "01-task.md");
+        assert!(page.get("feature").is_none());
+        reasons.extend(page["notes"].as_array().unwrap().iter().cloned());
+    }
+    for index in 0..40 {
+        let reason = format!("No checkout resolves missing:src/file_{index:02}.rs");
+        assert_eq!(
+            reasons
+                .iter()
+                .filter(|note| note["reason"] == reason)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn a_big_memory_page_is_cut_and_the_cursor_returns_all_of_it() {
     let (_guard, root) = memory_hall();
     let db = GraphDb::open_in_memory().unwrap();

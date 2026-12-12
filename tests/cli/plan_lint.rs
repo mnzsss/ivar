@@ -192,7 +192,7 @@ fn approval_accepts_valid_packets_and_plans_without_packets() {
 
 #[test]
 fn only_explicit_lint_reports_missing_files_in_a_repo() {
-    let packet = VALID.replace("Create: `src/new.rs`", "Modify: `src/missing.rs`");
+    let packet = VALID.replace("Create: `src/new.rs`", "Modify: `api:api/src/lib.rs`");
     let (_guard, root) = hall_with_packet(&packet);
     let manifest_path = root.join("ivar.json");
     let mut manifest: serde_json::Value =
@@ -202,6 +202,7 @@ fn only_explicit_lint_reports_missing_files_in_a_repo() {
     ]);
     std::fs::write(manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
     std::fs::create_dir_all(root.join(".ivar/repos/api/main/src")).unwrap();
+    std::fs::write(root.join(".ivar/repos/api/main/src/lib.rs"), "").unwrap();
     std::fs::write(
         root.join(".ivar/features/checkout/plan.md"),
         "---\nrepos: [api]\n---\n# Plan\n",
@@ -214,6 +215,12 @@ fn only_explicit_lint_reports_missing_files_in_a_repo() {
         lint_json(&root, 1)["warnings"][0]["code"],
         "plan.lint.modify_missing"
     );
+    std::fs::write(
+        root.join(".ivar/features/checkout/tasks/01-thing.md"),
+        packet.replace("api:api/", "api/"),
+    )
+    .unwrap();
+    assert_eq!(lint_json(&root, 0)["problems"], 0);
 }
 
 fn approve_upstream(root: &Utf8Path) {
@@ -295,6 +302,7 @@ fn suggestions_keep_ambiguous_required_rules_first_and_lint_their_ids() {
     let memory = pos("memory:decision/testing");
     let graph = pos("graph:api/src/helper.rs");
     assert!(memory > web && graph > memory);
+    assert_eq!(candidates[graph]["status"], "included");
     assert_eq!(candidates[memory]["scopes"].as_array().unwrap().len(), 2);
     assert!(
         candidates[graph + 1..]
@@ -325,6 +333,89 @@ fn suggestions_keep_ambiguous_required_rules_first_and_lint_their_ids() {
     )
     .unwrap();
     assert_eq!(lint_json(&root, 0)["problems"], 0);
+    assert_unreadable_graph_neighbour(&root);
+}
+
+fn assert_unreadable_graph_neighbour(root: &Utf8Path) {
+    let helper = root.join(".ivar/repos/api/main/src/helper.rs");
+    std::fs::remove_file(&helper).unwrap();
+    for oversized in [false, true] {
+        if oversized {
+            std::fs::File::create(&helper)
+                .unwrap()
+                .set_len(1024 * 1024 + 1)
+                .unwrap();
+        }
+        let result = command_json(root, &["context", "suggest", "checkout", "01-thing"], 0);
+        let item = result["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "graph:api/src/helper.rs")
+            .unwrap();
+        assert_eq!(item["status"], "unavailable");
+        assert!(item["tokens"].is_null());
+        assert!(item["reasons"].to_string().contains("could not be read"));
+    }
+}
+
+#[test]
+fn suggestions_use_checkout_evidence_before_a_single_promotion() {
+    use ivar::domain::{
+        feature::Feature,
+        name::{FeatureName, RepoName},
+    };
+    use ivar::store::layout::Layout;
+
+    let (_guard, root) = hall_with_packet(&VALID.replace(
+        "- Create: `src/new.rs`",
+        "- Modify: `src/web.rs`\n- Create: `new/api.rs`",
+    ));
+    let manifest_path = root.join("ivar.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["repos"] = serde_json::json!([
+        {"name": "api", "url": "https://example.invalid/api.git", "default_branch": "main"},
+        {"name": "web", "url": "https://example.invalid/web.git", "default_branch": "main"}
+    ]);
+    std::fs::write(manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let layout = Layout::at(root.clone());
+    let name = FeatureName::new("checkout").unwrap();
+    let api = RepoName::new("api").unwrap();
+    let mut feature = Feature::read(&layout, &name).unwrap().unwrap();
+    feature.promote(api.clone());
+    feature.write(&layout).unwrap();
+    let api_root = layout.repo_worktree(&api, &feature.branch);
+    let web_root = root.join(".ivar/repos/web/main");
+    for checkout in [&api_root, &web_root] {
+        std::fs::create_dir_all(checkout.join("src")).unwrap();
+        std::fs::write(checkout.join("src/AGENTS.md"), "Follow the local rules.").unwrap();
+    }
+    std::fs::write(api_root.join("AGENTS.md"), "Run API tests.").unwrap();
+    std::fs::write(web_root.join("src/web.rs"), "fn web() {}").unwrap();
+    std::fs::write(
+        layout.plan_dir(&name).join("plan.md"),
+        "---\nrepos: [web]\n---\n# Plan\n",
+    )
+    .unwrap();
+
+    let result = command_json(&root, &["context", "suggest", "checkout", "01-thing"], 0);
+    let candidates = result["candidates"].as_array().unwrap();
+    assert!(
+        candidates
+            .iter()
+            .any(|item| item["id"] == "instruction:web/src/AGENTS.md")
+    );
+    assert!(
+        candidates
+            .iter()
+            .any(|item| item["id"] == "instruction:api/AGENTS.md")
+    );
+    assert!(
+        candidates
+            .iter()
+            .all(|item| item["id"] != "instruction:api/src/AGENTS.md")
+    );
 }
 
 fn seed_suggestion_sources(root: &Utf8Path) {

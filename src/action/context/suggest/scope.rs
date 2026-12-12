@@ -25,6 +25,13 @@ pub(super) fn resolve(
                     .any(|name| name.as_str() == repo.as_str())
         })
         .collect();
+    let promoted = feature
+        .promotions
+        .keys()
+        .next()
+        .filter(|_| feature.promotions.len() == 1)
+        .and_then(|name| roots.get_key_value(name.as_str()))
+        .map(|(name, _)| name);
     for raw in paths.collect::<BTreeSet<_>>() {
         let (qualifier, path) = raw
             .split_once(':')
@@ -43,12 +50,7 @@ pub(super) fn resolve(
                 .map(|(name, _)| name)
                 .into_iter()
                 .collect(),
-            None if feature.promotions.len() == 1 => feature
-                .promotions
-                .keys()
-                .filter_map(|name| roots.get_key_value(name.as_str()).map(|(name, _)| name))
-                .collect(),
-            None => closest(roots, &pool, path),
+            None => closest(roots, &pool, path, promoted),
         };
         if repos.is_empty() {
             report.note(
@@ -76,8 +78,19 @@ pub(super) fn resolve(
     out
 }
 
-fn closest<'a>(roots: &Roots, pool: &[&'a String], path: &str) -> Vec<&'a String> {
+fn closest<'a>(
+    roots: &Roots,
+    pool: &[&'a String],
+    path: &str,
+    promoted: Option<&'a String>,
+) -> Vec<&'a String> {
     for ancestor in Utf8Path::new(path).ancestors() {
+        // Reaching the checkout root means no path or parent directory matched.
+        if ancestor.as_str().is_empty()
+            && let Some(repo) = promoted
+        {
+            return vec![repo];
+        }
         let found: Vec<_> = pool
             .iter()
             .copied()
