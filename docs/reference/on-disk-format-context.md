@@ -43,3 +43,13 @@ reported: codes, subjects, severities and a hash of the evidence, never content.
 | --- | --- |
 | `findings_runs` | doctor run: `id`, `at`, `manifest_hash` (of `ivar.json`), `ivar_version` |
 | `findings_history` | finding of a run: `run_id` (deleted with its run), `code`, `subject`, `evidence_hash`, `severity` |
+
+## Task attempts (schema 13)
+
+Schema 13 adds which harness subagents ran a task, so [`ivar context report`](../reference/commands/context.md#ivar-context-report)
+can attribute usage per task. [`ivar context bind`](../reference/commands/context.md#ivar-context-bind) appends one
+row per dispatch: ids only, never content. They are kept until `ivar context forget`, like named snapshots.
+
+| Table | One row per |
+| --- | --- |
+| `context_task_attempts` | dispatch of a task: `task` (`<feature>/<task>`, the key of its `agent:<feature>/<task>` snapshot), `attempt` (from 1: the first is the task's own agent, every later one a retry), `agent_id` (the id the harness gave the subagent), `bound_at` |

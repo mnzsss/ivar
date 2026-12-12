@@ -1,0 +1,254 @@
+//! Task context across features: snapshots that never mix, staleness a
+//! reviewer sees, and the attempts `context bind` records.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use camino::{Utf8Path, Utf8PathBuf};
+use serde_json::Value;
+
+use crate::common::{hall_root, ivar};
+
+fn packet(include: &[&str]) -> String {
+    let context: String = include
+        .iter()
+        .map(|id| format!("- include: {id} — needed for the task\n"))
+        .collect();
+    format!(
+        "### Task 1: Thing\n**Files:**\n- Create: `src/new.rs`\n**Context:**\n- profile: none — no profile\n{context}- [ ] **Step 1: Write the failing test**\n"
+    )
+}
+
+fn ivar_in(root: &Utf8Path, args: &[&str]) -> assert_cmd::Command {
+    let mut command = ivar();
+    command
+        .current_dir(root)
+        .env("HOME", root.parent().unwrap().join("home"))
+        .env_remove("IVAR_SESSION_ID")
+        .env_remove("IVAR_HALL_ROOT")
+        .arg("--json")
+        .args(args);
+    command
+}
+
+fn json(root: &Utf8Path, args: &[&str], code: i32) -> Value {
+    let assert = ivar_in(root, args).assert().code(code);
+    serde_json::from_slice(&assert.get_output().stdout).expect("valid json")
+}
+
+fn write(path: &Utf8Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn hall_with_features(features: &[(&str, &[&str])]) -> (tempfile::TempDir, Utf8PathBuf) {
+    let (guard, root) = hall_root();
+    ivar().current_dir(&root).arg("init").assert().success();
+    for (feature, include) in features {
+        for args in [["feature", "create", feature], ["plan", "create", feature]] {
+            ivar().current_dir(&root).args(args).assert().success();
+        }
+        write(
+            &root.join(format!(".ivar/features/{feature}/tasks/01-thing.md")),
+            &packet(include),
+        );
+    }
+    write(&root.join("docs/memory/decision/alpha.md"), "# Alpha\n");
+    write(&root.join("docs/memory/decision/beta.md"), "# Beta\n");
+    (guard, root)
+}
+
+fn save(root: &Utf8Path, name: &str, include: &[&str]) {
+    let mut args = vec!["context", "inspect", "--save", name];
+    for id in include {
+        args.extend(["--include", id]);
+    }
+    ivar_in(root, &args).assert().code(0);
+}
+
+fn check(root: &Utf8Path, task: &str) -> Value {
+    json(root, &["context", "check", task], 0)
+}
+
+#[test]
+fn the_same_task_name_in_two_features_keeps_separate_snapshots_and_staleness() {
+    let (_guard, root) = hall_with_features(&[
+        ("checkout", &["memory:decision/alpha"]),
+        ("billing", &["memory:decision/beta"]),
+    ]);
+    save(&root, "agent:checkout/01-thing", &["memory:decision/alpha"]);
+    save(&root, "agent:billing/01-thing", &["memory:decision/beta"]);
+
+    // Both snapshots exist: neither overwrote the other.
+    let diff = json(
+        &root,
+        &[
+            "context",
+            "diff",
+            "agent:checkout/01-thing",
+            "agent:billing/01-thing",
+        ],
+        0,
+    );
+    let ids = |side: &str| -> Vec<String> {
+        diff[side]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert!(ids("removed").contains(&"memory:decision/alpha".to_owned()));
+    assert!(ids("added").contains(&"memory:decision/beta".to_owned()));
+
+    assert_eq!(check(&root, "checkout/01-thing")["context"], "fresh");
+    assert_eq!(check(&root, "billing/01-thing")["context"], "fresh");
+
+    // A source changed during one task marks only that task stale.
+    write(
+        &root.join("docs/memory/decision/alpha.md"),
+        "# Alpha, edited\n",
+    );
+    let stale = check(&root, "checkout/01-thing");
+    assert_eq!(stale["context"], "stale");
+    assert_eq!(stale["stale"][0]["id"], "memory:decision/alpha");
+    assert_eq!(stale["stale"][0]["why"], "changed");
+    assert!(stale["required_action"].as_str().is_some());
+    assert_eq!(check(&root, "billing/01-thing")["context"], "fresh");
+
+    // A source that no longer resolves is stale too.
+    std::fs::remove_file(root.join("docs/memory/decision/beta.md")).unwrap();
+    let gone = check(&root, "billing/01-thing");
+    assert_eq!(gone["context"], "stale");
+    assert_eq!(gone["stale"][0]["why"], "removed");
+}
+
+#[test]
+fn an_include_that_was_not_recorded_is_unknown_never_fresh() {
+    let (_guard, root) = hall_with_features(&[(
+        "checkout",
+        &["memory:decision/alpha", "memory:decision/missing"],
+    )]);
+    let assert = ivar_in(
+        &root,
+        &[
+            "context",
+            "inspect",
+            "--save",
+            "agent:checkout/01-thing",
+            "--include",
+            "memory:decision/alpha",
+            "--include",
+            "memory:decision/missing",
+        ],
+    )
+    .assert()
+    .code(0);
+    let out: Value = serde_json::from_slice(&assert.get_output().stdout).unwrap();
+    assert_eq!(out["warnings"][0]["code"], "context.include_unresolved");
+
+    let report = check(&root, "checkout/01-thing");
+    assert_eq!(report["context"], "unknown");
+    assert_eq!(report["unknown"][0], "memory:decision/missing");
+
+    // No snapshot at all is unknown as well.
+    assert_eq!(check(&root, "checkout/02-other")["context"], "unknown");
+}
+
+#[test]
+fn include_needs_save_and_a_task_name() {
+    let (_guard, root) = hall_with_features(&[("checkout", &[])]);
+    ivar_in(
+        &root,
+        &["context", "inspect", "--include", "memory:decision/alpha"],
+    )
+    .assert()
+    .failure();
+    ivar_in(
+        &root,
+        &[
+            "context",
+            "inspect",
+            "--save",
+            "plain",
+            "--include",
+            "memory:decision/alpha",
+        ],
+    )
+    .assert()
+    .code(2);
+}
+
+#[test]
+fn bind_appends_attempts_per_task_and_the_first_is_not_a_retry() {
+    let (_guard, root) = hall_with_features(&[("checkout", &[]), ("billing", &[])]);
+    let first = json(
+        &root,
+        &["context", "bind", "checkout/01-thing", "agent-a"],
+        0,
+    );
+    assert_eq!(
+        (first["attempt"].as_u64(), first["retry"].as_bool()),
+        (Some(1), Some(false))
+    );
+    let retry = json(
+        &root,
+        &["context", "bind", "checkout/01-thing", "agent-b"],
+        0,
+    );
+    assert_eq!(
+        (retry["attempt"].as_u64(), retry["retry"].as_bool()),
+        (Some(2), Some(true))
+    );
+    // The same id again keeps its number, and another feature starts at 1.
+    let again = json(
+        &root,
+        &["context", "bind", "checkout/01-thing", "agent-a"],
+        0,
+    );
+    assert_eq!(again["attempt"], 1);
+    let other = json(
+        &root,
+        &["context", "bind", "billing/01-thing", "agent-c"],
+        0,
+    );
+    assert_eq!(other["attempt"], 1);
+
+    for bad in [["01-thing", "agent-a"], ["checkout/01-thing", "bad id"]] {
+        ivar_in(&root, &["context", "bind", bad[0], bad[1]])
+            .assert()
+            .code(2);
+    }
+}
+
+#[test]
+fn a_policy_change_after_dispatch_is_flagged_with_the_required_action() {
+    let (_guard, root) = hall_with_features(&[("checkout", &[])]);
+    let policy =
+        |rule: &str| format!("<!-- ivar:policy:start -->\n{rule}\n<!-- ivar:policy:end -->\n");
+    write(&root.join("HALL.md"), &policy("Never force-push."));
+    save(&root, "agent:checkout/01-thing", &[]);
+    assert_eq!(check(&root, "checkout/01-thing")["context"], "fresh");
+
+    write(&root.join("HALL.md"), &policy("Never force-push or amend."));
+
+    let report = check(&root, "checkout/01-thing");
+    assert_eq!(report["context"], "stale");
+    assert!(
+        report["stale"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["class"] == "policy")
+    );
+    assert!(
+        report["required_action"]
+            .as_str()
+            .unwrap()
+            .contains("policy")
+    );
+}

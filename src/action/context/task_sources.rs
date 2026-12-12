@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 
 use crate::action::{read_manifest, session::base_view};
+use crate::domain::context::SourceClass;
 use crate::domain::feature::Feature;
 use crate::domain::name::FeatureName;
 use crate::domain::plan_lint::{PacketSource, context_references};
@@ -134,4 +135,45 @@ pub(crate) fn resolve(
             }
         })
         .collect())
+}
+
+/// The class a dynamic task id is recorded under, `None` for any other id.
+pub(super) fn dynamic_class(id: &str) -> Option<&'static str> {
+    match id.split_once(':')?.0 {
+        "instruction" => Some(SourceClass::Instruction.as_str()),
+        "memory" => Some(SourceClass::Memory.as_str()),
+        "graph" => Some(SourceClass::External.as_str()),
+        _ => None,
+    }
+}
+
+/// The text a dynamic id names right now, through the same helpers `resolve`
+/// uses. `None` when it does not resolve: a graph id is the file it names, its
+/// index state is not part of the answer.
+pub(super) fn current_text(
+    layout: &Layout,
+    roots: &BTreeMap<String, Utf8PathBuf>,
+    id: &str,
+) -> Option<String> {
+    let (prefix, path) = id.split_once(':')?;
+    let file = if prefix == "memory" {
+        memory_file(layout, path)?
+    } else {
+        let (repo, path) = path.split_once('/')?;
+        match prefix {
+            "instruction"
+                if matches!(
+                    Utf8Path::new(path).file_name(),
+                    Some("AGENTS.md" | "CLAUDE.md")
+                ) => {}
+            "graph" => {}
+            _ => return None,
+        }
+        confined(roots.get(repo)?, path).filter(|file| file.is_file())?
+    };
+    let meta = fs::stat(&file).ok().flatten()?;
+    if !meta.is_file() || meta.len() > super::scan::MAX_FILE_BYTES {
+        return None;
+    }
+    fs::read_text(&file).ok().flatten()
 }

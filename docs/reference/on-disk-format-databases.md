@@ -66,7 +66,7 @@ shared by every session, in WAL mode, with writers serialised on `.ivar/memory.l
 | --- | --- |
 | `PRAGMA application_id` | `0x69766d31` (`ivm1`) |
 | Schema version | the single row of `memory_schema(version)`, mirrored in `PRAGMA user_version` |
-| Current schema | 12 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, `context_snapshots`, `context_snapshot_sources`, `context_session_totals`, `context_requests`, `context_loads`, `findings_runs`, `findings_history`, search |
+| Current schema | 13 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, `context_snapshots`, `context_snapshot_sources`, `context_session_totals`, `context_requests`, `context_loads`, `findings_runs`, `findings_history`, `context_task_attempts`, search |
 
 ### Observations (schema 2)
 

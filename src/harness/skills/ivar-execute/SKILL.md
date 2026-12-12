@@ -60,7 +60,7 @@ Print evidence to the transcript: each wave's validation output and result, each
 Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Before dispatching each wave, run `ivar plan status <feature> --json`. Require the Plan gate to be approved, the receipt to be active and the receipt's `plan_matches` to be true. If a gate needs revision or a packet changed, stop the wave and use the revision workflow before dispatching more work.
 
 1. **Dispatch:** send the wave's task packets to implementation subagents, each prompt built from `references/subagent.md` with absolute paths and the packet's `**Design ref:**`. The coordinator NEVER writes or edits feature code; subagents make every edit.
-   Copy the packet's `**Context:**` into the prompt too and save the agent's context with `ivar context inspect --save agent:<task>` (see `references/subagent.md`).
+   Copy the packet's `**Context:**` into the prompt too. Before dispatch, save the agent's context with `ivar context inspect --save agent:<feature>/<task> --include <id>...` (one `--include` per `include` id of the packet, never the excludes), and right after each dispatch and re-dispatch bind the subagent with `ivar context bind <feature>/<task> <agent_id>` (see `references/subagent.md`). A failed save or bind is a warning, never a reason to skip the task.
    Copy the packet's `**Memory refs:**` into the prompt as well. In a run, only the coordinator writes memory: when a wave goes red and is then fixed, record the cause as a `gotcha` (or the repeatable steps as a `procedure`) with `memory_write_page`; subagents never write it, they report `Learnings` and you decide what becomes a page. Outside a session bound to the feature, pass `feature: <feature>` to `memory_write_page` and `memory_patch_page`; without it the answer carries a notice that the call was not attributed to a feature.
    When the `t3-code` MCP tools `delegate_task` and `task_status` are available,
    you may dispatch each packet with `delegate_task` instead of your harness's own
@@ -106,7 +106,7 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
 ## Phase 4: Finish and hand off
 
 1. Pick the outcome: `succeeded` (validation green, no blocking findings), `failed` (deferred failures or blocking findings left at the cap), or `blocked` (an unrecoverable blocker).
-2. Write the report to the session's `.tmp/<feature>-run-report.json`. `ivar feature execute finish --print-schema` prints its shape: `summary`, `tasks` and `verification` are required; `deviations`, `blockers`, `follow_ups` and `agents` are optional. Capped findings go in `follow_ups`.
+2. Write the report to the session's `.tmp/<feature>-run-report.json`. `ivar feature execute finish --print-schema` prints its shape: `summary`, `tasks` and `verification` are required, and each task may carry `context` (source ids only), `revision`, `open_questions` and `agent_id` (`unknown` when the harness gave none); `deviations`, `blockers`, `follow_ups` and `agents` are optional. Capped findings go in `follow_ups`.
 3. Close the run, then print `ivar feature execute status <feature>` verbatim:
    ```bash
    ivar feature execute finish <feature> --report-json <path> --outcome <succeeded|failed|blocked>

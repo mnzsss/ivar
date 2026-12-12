@@ -1,7 +1,10 @@
 //! `ivar context`: what context a session receives, and what it costs.
 
+pub mod bind;
 pub mod capabilities;
 mod catalog;
+pub mod check;
+mod consumption;
 pub mod diff;
 pub mod forget;
 pub(crate) mod gateway;
@@ -11,6 +14,7 @@ pub mod report;
 mod scan;
 pub(crate) mod snapshot;
 pub mod suggest;
+mod task_records;
 pub(crate) mod task_sources;
 pub(crate) mod usage;
 

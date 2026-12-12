@@ -18,5 +18,6 @@ pub mod retention;
 pub mod schema;
 pub mod split;
 pub mod spool;
+pub mod task_attempts;
 pub mod telemetry;
 pub mod usage;

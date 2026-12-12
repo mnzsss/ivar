@@ -9,5 +9,24 @@ inventory snapshot and the unattributed remainder. Costs come from the harness
 where available or from ivar's price table for supported models. Missing
 measurements appear as `unknown`.
 
+## Consumption per agent
+
+Each session also reports `consumption`: the total, one row per agent, the
+retries and the independent tasks. `ivar-execute` ties each subagent to its task
+with `ivar context bind <feature>/<task> <agent_id>`; a task's usage is the sum
+over its bound agent ids, and the second and later agents of a task are its
+retries, in their own column. An `agent_id` with no bound task stays
+`unattributed` (`no agent_id at dispatch`). Claude Code requests are
+deduplicated by `requestId`. Codex rollouts carry no `agent_id`, so Codex usage
+is `unattributed` (`codex: no agent_id in rollout`) and its task and retry
+columns read `unknown`; retries of Codex and the gateway are `unknown` too.
+
+## Is the task's context stale?
+
+`ivar context check <feature>/<task>` hashes every source of the task's
+`agent:<feature>/<task>` snapshot again. It prints `context: fresh`, `stale`
+(a source changed or no longer resolves; a changed policy names the action:
+re-dispatch the task) or `unknown` (an include the snapshot never recorded).
+
 [Command reference](../reference/commands/context.md#ivar-context-report) ·
 [Session usage and gateway coverage](context-inspect.md#session-usage)

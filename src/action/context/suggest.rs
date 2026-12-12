@@ -242,7 +242,11 @@ pub(crate) fn for_layout(layout: &Layout, input: SuggestInput) -> Result<Suggest
     Ok(report)
 }
 
-fn read_task(layout: &Layout, dir: &Utf8Path, task: String) -> Result<(String, String), Failure> {
+pub(super) fn read_task(
+    layout: &Layout,
+    dir: &Utf8Path,
+    task: String,
+) -> Result<(String, String), Failure> {
     let file = if task.ends_with(".md") {
         task
     } else {

@@ -13,6 +13,33 @@ pub struct TaskResult {
     pub status: TaskStatus,
     /// What it produced, in one or two sentences.
     pub result: String,
+    /// The context the task's agent received, as source ids only (the
+    /// packet's `**Context:**` ids), never their text or a transcript. A
+    /// handoff is data: it never carries policy or changes a global rule, and
+    /// the closed shape of this struct leaves no field that could.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context: Vec<String>,
+    /// The revision the work landed at, so a consumer reads it without the
+    /// transcript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// What the agent needs and may not take: a resource to request or a
+    /// blocker. An agent asks here; it never widens its own scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_questions: Vec<String>,
+    /// The id the harness gave the subagent, or `unknown` when it gave none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+}
+
+/// Whether `id` reads as a context source id (`<kind>:<path>`) and not as
+/// prose: one token, no whitespace.
+fn is_source_id(id: &str) -> bool {
+    id.len() <= 256
+        && !id.contains(char::is_whitespace)
+        && id
+            .split_once(':')
+            .is_some_and(|(kind, rest)| !kind.is_empty() && !rest.is_empty())
 }
 
 /// How one reported task ended.
@@ -141,6 +168,47 @@ impl CoordinatorReport {
                  and what it said.",
             )));
         }
+        for task in &self.tasks {
+            if let Some(id) = task.context.iter().find(|id| !is_source_id(id)) {
+                return Err(Failure::blocked(
+                    "execute.report_context_not_ids",
+                    format!(
+                        "`context` of task `{}` holds `{id}`, which is not a source id",
+                        task.title
+                    ),
+                )
+                .fix(FixAction::safe(
+                    "execute.report_context",
+                    "List only source ids such as `memory:gotcha/x` in `context`; put \
+                     questions in `open_questions`.",
+                )));
+            }
+            if task.open_questions.iter().any(|q| q.trim().is_empty())
+                || task
+                    .agent_id
+                    .as_deref()
+                    .is_some_and(|id| id != "unknown" && !is_plain_id(id))
+            {
+                return Err(Failure::blocked(
+                    "execute.report_handoff_invalid",
+                    format!(
+                        "task `{}` has a blank open question or an invalid `agent_id`",
+                        task.title
+                    ),
+                )
+                .fix(FixAction::safe(
+                    "execute.report_handoff",
+                    "Drop blank `open_questions`; set `agent_id` to the harness id or `unknown`.",
+                )));
+            }
+        }
         Ok(())
     }
+}
+
+fn is_plain_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
