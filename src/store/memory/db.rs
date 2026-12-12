@@ -251,8 +251,12 @@ impl MemoryDb {
     ///
     /// # Errors
     ///
-    /// The `SQLite` error when a rebuild or integrity check fails; nothing is
-    /// changed then.
+    /// The `SQLite` error when a rebuild or an FTS5 `integrity-check` fails;
+    /// the transaction rolls back and nothing is changed then. The
+    /// `integrity-check` of an external-content table also compares the index
+    /// with its content table, so rows and index that disagree fail here too.
+    /// The rebuild is committed before `quick_check` runs: when that still
+    /// reports damage, the rebuilt indexes stay and the rows say what remains.
     pub fn rebuild_fts(&mut self) -> rusqlite::Result<Vec<String>> {
         let tx = self.conn.transaction()?;
         for table in crate::store::memory::schema::FTS_TABLES {

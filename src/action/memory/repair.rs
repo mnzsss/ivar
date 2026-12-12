@@ -43,11 +43,12 @@ pub fn repair(ctx: &Ctx) -> Outcome<MemoryRepairOutcome> {
     let verdict = rows.join("; ");
     if rows != ["ok"] {
         return Err(failed(format!(
-            "the memory database is still damaged after the rebuild: {verdict}"
+            "the memory database is still damaged after the rebuild ({} quick_check rows): {verdict}",
+            rows.len()
         )));
     }
     Ok(Report::new(MemoryRepairOutcome {
-        rebuilt: FTS_TABLES.map(str::to_owned).to_vec(),
+        rebuilt: FTS_TABLES.iter().map(|table| (*table).to_owned()).collect(),
         verdict,
     }))
 }

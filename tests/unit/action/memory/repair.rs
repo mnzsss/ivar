@@ -68,3 +68,17 @@ fn repair_on_a_sound_database_succeeds_and_changes_nothing() {
     let db = MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
     assert_eq!(count(&db), 50);
 }
+
+#[test]
+fn repair_fails_when_the_database_cannot_be_opened() {
+    let (_guard, root, layout) = hall_with_observations();
+    std::fs::write(
+        layout.memory_db().as_std_path(),
+        b"this is not a sqlite database, only text padding it out to a header",
+    )
+    .unwrap();
+
+    let failure = repair(&Ctx::new(root)).unwrap_err();
+
+    assert_eq!(failure.code, "memory.repair_failed");
+}

@@ -166,6 +166,11 @@ enum Verdict {
     Corrupt,
 }
 
+/// Assumes `SQLite` words an FTS5 index fault in `PRAGMA quick_check` as
+/// `malformed inverted index for FTS5 table main.<table>`. Any other wording
+/// classifies as `Corrupt`, the safe direction (`memory.db_corrupt`).
+/// `quick_check` always returns at least one row, so an empty set is treated
+/// as sound rather than damaged.
 fn classify_quick_check(rows: &[String]) -> Verdict {
     if rows.is_empty() || rows == ["ok"] {
         return Verdict::Ok;
