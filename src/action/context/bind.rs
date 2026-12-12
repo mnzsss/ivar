@@ -66,7 +66,12 @@ pub fn run(ctx: &Ctx, input: &BindInput) -> Outcome<BindReport> {
     let failed = |e: &dyn std::fmt::Display| Failure::failed("context.bind_failed", e.to_string());
     let mut db = MemoryDb::open(layout.memory_db().as_std_path()).map_err(|e| failed(&e))?;
     let attempt = task_attempts::bind(db.conn_mut(), task, &input.agent_id, &rfc3339_now())
-        .map_err(|e| failed(&e))?;
+        .map_err(|e| match e {
+            task_attempts::BindError::TaskTaken(_) => {
+                Failure::blocked("context.agent_already_bound", e.to_string())
+            }
+            task_attempts::BindError::Sqlite(_) => failed(&e),
+        })?;
     Ok(Report::new(BindReport {
         schema: SCHEMA,
         task: task.to_owned(),

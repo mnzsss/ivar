@@ -218,6 +218,11 @@ fn bind_appends_attempts_per_task_and_the_first_is_not_a_retry() {
     );
     assert_eq!(other["attempt"], 1);
 
+    // An agent runs one task: binding it to a second task is refused.
+    ivar_in(&root, &["context", "bind", "billing/01-thing", "agent-a"])
+        .assert()
+        .code(2);
+
     for bad in [["01-thing", "agent-a"], ["checkout/01-thing", "bad id"]] {
         ivar_in(&root, &["context", "bind", bad[0], bad[1]])
             .assert()

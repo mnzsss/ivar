@@ -17,9 +17,20 @@ pub struct Attempt {
 ///
 /// # Errors
 ///
-/// When `SQLite` fails.
-pub fn bind(conn: &mut Connection, task: &str, agent_id: &str, at: &str) -> rusqlite::Result<u64> {
+/// [`BindError::TaskTaken`] when `agent_id` is already bound to another task,
+/// and [`BindError::Sqlite`] when `SQLite` fails.
+pub fn bind(conn: &mut Connection, task: &str, agent_id: &str, at: &str) -> Result<u64, BindError> {
     let tx = Transaction::new(conn, TransactionBehavior::Immediate)?;
+    let other: Option<String> = tx
+        .query_row(
+            "SELECT task FROM context_task_attempts WHERE agent_id = ?1 AND task <> ?2 LIMIT 1",
+            [agent_id, task],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(other) = other {
+        return Err(BindError::TaskTaken(other));
+    }
     let known: Option<u64> = tx
         .query_row(
             "SELECT attempt FROM context_task_attempts WHERE task = ?1 AND agent_id = ?2",
@@ -45,6 +56,15 @@ pub fn bind(conn: &mut Connection, task: &str, agent_id: &str, at: &str) -> rusq
     };
     tx.commit()?;
     Ok(attempt)
+}
+
+/// Why an agent could not be bound.
+#[derive(Debug, thiserror::Error)]
+pub enum BindError {
+    #[error("agent is already bound to {0}: an agent runs one task")]
+    TaskTaken(String),
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
 }
 
 /// Every attempt, by task and attempt number.

@@ -11,7 +11,7 @@ use std::io;
 use serde::Serialize;
 
 use crate::action::{Ctx, discover_hall};
-use crate::domain::context::{Record, SourceClass, content_hash};
+use crate::domain::context::{Record, Scope, SourceClass, content_hash};
 use crate::domain::name::FeatureName;
 use crate::domain::plan_lint::context_entries;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
@@ -19,6 +19,7 @@ use crate::store::layout::Layout;
 use crate::store::memory::context as store;
 use crate::store::memory::db::{ReadOnlyOpen, open_current_read_only};
 
+use super::bind::valid_task;
 use super::inspect::{InspectInput, inventory};
 use super::task_records::{feature_roots, split_name};
 use super::task_sources::{current_text, dynamic_class};
@@ -67,7 +68,8 @@ pub fn run(ctx: &Ctx, input: &CheckInput) -> Outcome<CheckReport> {
     let layout = discover_hall(ctx)?;
     let task = input.task.strip_prefix("agent:").unwrap_or(&input.task);
     let name = format!("agent:{task}");
-    let Some((feature, packet)) = split_name(&name) else {
+    let split = split_name(&name).filter(|_| valid_task(task));
+    let Some((feature, packet)) = split else {
         return Err(Failure::blocked(
             "context.invalid_task",
             "a task is named `<feature>/<task>`",
@@ -97,8 +99,11 @@ pub fn run(ctx: &Ctx, input: &CheckInput) -> Outcome<CheckReport> {
         }));
     };
     let roots = feature_roots(&layout, feature)?;
+    // Only the scopes the snapshot covers are compared: a snapshot without
+    // user-level sources is not made stale by a change in the user's home.
+    let user_scope = Scope::User.to_string();
     let inventory_input = InspectInput {
-        hall_only: cfg!(test),
+        hall_only: !before.iter().any(|r| r.scope == user_scope),
         ..InspectInput::default()
     };
     let now = inventory(ctx, &layout, &inventory_input, &header.model)?;
@@ -106,9 +111,10 @@ pub fn run(ctx: &Ctx, input: &CheckInput) -> Outcome<CheckReport> {
     let unknown: Vec<String> = included
         .into_iter()
         .filter(|id| {
+            let prefix = format!("{id}#");
             !before
                 .iter()
-                .any(|r| r.id == *id || r.id.starts_with(&format!("{id}#")))
+                .any(|r| r.id == *id || r.id.starts_with(&prefix))
         })
         .collect();
     let policy = stale
