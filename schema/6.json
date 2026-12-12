@@ -219,6 +219,15 @@
       "additionalProperties": false,
       "description": "How `ivar` treats the hall's session memory.",
       "properties": {
+        "accepted_update_numbers": {
+          "description": "`NNN-` numbers of `docs/memory/update/` whose collision `ivar memory lint` accepts. Empty when absent.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
         "capture": {
           "description": "Whether session hooks record Observations. On unless set to `false`.",
           "type": "boolean"

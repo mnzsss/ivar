@@ -293,5 +293,5 @@ without asking. They narrow the risk; they are not a sandbox.
 
 ## Older `ivar`
 
-A hall that sets `memory.capture` or `memory.handoff_ttl_days` in `ivar.json` cannot be
+A hall that sets `memory.capture`, `memory.handoff_ttl_days` or `memory.accepted_update_numbers` in `ivar.json` cannot be
 read by an `ivar` that predates the key. See [On-disk format: versions](on-disk-format-versions.md).
