@@ -35,7 +35,7 @@ group.
 | `memory.read` | `memory_query`, `memory_status`, `memory_read_page`, `memory_recent`, `memory_read_session_observations`, `memory_lint` |
 | `memory.write` | `memory_write_page`, `memory_patch_page`, `memory_delete_page`, `memory_review` |
 | `handoff` | `memory_handoff_*` and `memory_message_*` |
-| `context` | `context_inspect` |
+| `context` | `context_inspect`, `context_suggest` |
 
 `ivar graph mcp --groups graph,memory.read` serves only the tools of those groups, among
 the tools `--tools` lists. A call to a tool of another group is a tool error.

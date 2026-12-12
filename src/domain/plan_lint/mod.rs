@@ -15,7 +15,11 @@ mod context;
 mod deps;
 mod packet;
 
-pub use context::{ContextCatalog, check as lint_context, declares_context};
+pub use context::{
+    ContextCatalog, check as lint_context, context_entries, context_references, declares_context,
+    dynamic_prefix,
+};
+pub use packet::task_paths;
 
 use crate::domain::finding::Severity;
 use crate::error::Failure;

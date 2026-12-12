@@ -307,7 +307,7 @@ pub(crate) fn effective_plan_fingerprint(
 
 /// The repos `plan.md` declares in its `repos:` frontmatter, validated as
 /// names. Empty when the plan is absent or declares none — a legacy plan.
-pub(super) fn plan_declared_repos(
+pub(crate) fn plan_declared_repos(
     layout: &Layout,
     feature: &FeatureName,
 ) -> Result<Vec<RepoName>, Failure> {

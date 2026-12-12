@@ -22,6 +22,8 @@ pub struct ContextCatalog {
     pub profiles: BTreeSet<String>,
     /// The source ids of the inventory.
     pub sources: BTreeSet<String>,
+    /// Dynamic source ids resolved by the action.
+    pub resolved: BTreeSet<String>,
 }
 
 /// Whether any packet carries a `**Context:**` section.
@@ -73,6 +75,32 @@ fn entry_of(line: &Line<'_>) -> Option<(String, String, String)> {
     ))
 }
 
+/// Prefixes resolved outside the static inventory.
+pub fn dynamic_prefix(id: &str) -> Option<&str> {
+    id.split_once(':')
+        .map(|(prefix, _)| prefix)
+        .filter(|prefix| matches!(*prefix, "instruction" | "memory" | "graph"))
+}
+
+/// The planner's existing Context entries.
+pub fn context_entries(text: &str) -> Vec<(String, String, String)> {
+    section(&lines(text), "Context")
+        .iter()
+        .skip(1)
+        .filter(|line| !line.fenced)
+        .filter_map(entry_of)
+        .collect()
+}
+
+/// Include and exclude IDs that the action may need to resolve.
+pub fn context_references(source: &PacketSource) -> Vec<String> {
+    context_entries(&source.text)
+        .into_iter()
+        .filter(|(kind, _, _)| matches!(kind.as_str(), "include" | "exclude"))
+        .map(|(_, id, _)| id)
+        .collect()
+}
+
 /// Every problem in the `**Context:**` sections of `packets`.
 #[must_use]
 pub fn check(packets: &[PacketSource], catalog: &ContextCatalog) -> Vec<Finding> {
@@ -100,6 +128,7 @@ pub fn check(packets: &[PacketSource], catalog: &ContextCatalog) -> Vec<Finding>
                     // A range must exist as written; an id without one names
                     // the whole source.
                     catalog.sources.contains(&id)
+                        || catalog.resolved.contains(&id)
                         || (!id.contains("#L") && bases.contains(id.as_str()))
                 }
                 _ => {
@@ -113,9 +142,12 @@ pub fn check(packets: &[PacketSource], catalog: &ContextCatalog) -> Vec<Finding>
             if !known {
                 found(
                     CONTEXT_UNKNOWN_ID,
-                    format!(
-                        "`{id}` is not in the context inventory: check `ivar context inspect --detail`"
-                    ),
+                    match dynamic_prefix(&id).filter(|_| kind != "profile") {
+                        Some(prefix) => format!("unknown `{prefix}:` context source `{id}`"),
+                        None => format!(
+                            "`{id}` is not in the context inventory: check `ivar context inspect --detail`"
+                        ),
+                    },
                 );
             }
             if !why.chars().any(char::is_alphanumeric) {

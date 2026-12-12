@@ -8,6 +8,8 @@ pub enum ContextCommand {
     /// are always a range with the method that made them; bytes are exact.
     /// `--json` prints the `ivar.context.inspect/1` schema with every source.
     Inspect(InspectArgs),
+    /// Suggest context sources for a feature task packet.
+    Suggest { feature: String, task: String },
     /// Show the context profile a session here would use, and where each
     /// setting comes from.
     ///

@@ -6,6 +6,7 @@ pub mod layer;
 pub mod repo;
 pub(crate) mod row;
 pub mod symbols;
+mod task_context;
 pub mod types;
 pub mod usage;
 pub mod watch;
@@ -110,6 +111,17 @@ impl GraphDb {
         )?;
         Ok(db)
     }
+    /// Open a read-only main database with connection-local graph views.
+    pub(crate) fn open_task_view(path: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let db = Self { conn };
+        db.ensure_views_base_mode()?;
+        Ok(db)
+    }
+
     /// Runs `f` inside a `BEGIN IMMEDIATE` transaction, committing on success and
     /// rolling back on error.
     fn in_transaction<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {

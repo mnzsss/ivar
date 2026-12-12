@@ -69,10 +69,22 @@ struct BaseViews(Vec<(RepoName, Utf8PathBuf)>);
 
 impl RepoFiles for BaseViews {
     fn len(&self, path: &str) -> Result<Option<u64>, Failure> {
+        let qualified = path.split_once(':');
         for (repo, root) in &self.0 {
-            let rooted = path
-                .strip_prefix(repo.as_str())
-                .and_then(|rest| rest.strip_prefix('/'));
+            let (path, rooted) = match qualified {
+                Some((qualifier, relative))
+                    if qualifier == repo.as_str()
+                        && crate::action::context::task_sources::relative(relative) =>
+                {
+                    (relative, None)
+                }
+                Some(_) => continue,
+                None => (
+                    path,
+                    path.strip_prefix(repo.as_str())
+                        .and_then(|rest| rest.strip_prefix('/')),
+                ),
+            };
             for candidate in std::iter::once(path).chain(rooted) {
                 let full = root.join(candidate);
                 if let Some(meta) = fs::stat(&full)?
@@ -133,7 +145,7 @@ pub fn lint(ctx: &Ctx, input: LintInput) -> Outcome<LintOutcome> {
     let mut findings = plan_lint::lint(&plan, &packets, files)?;
     let mut inventory_warning = None;
     if plan_lint::declares_context(&packets) {
-        match context_catalog(ctx, &layout, input.hall_only) {
+        match context_catalog(ctx, &layout, &feature, &packets, input.hall_only) {
             Ok(catalog) => findings.extend(plan_lint::lint_context(&packets, &catalog)),
             Err(failure) => inventory_warning = Some(failure),
         }
@@ -162,6 +174,8 @@ pub fn lint(ctx: &Ctx, input: LintInput) -> Outcome<LintOutcome> {
 fn context_catalog(
     ctx: &Ctx,
     layout: &Layout,
+    feature: &FeatureName,
+    packets: &[PacketSource],
     hall_only: bool,
 ) -> Result<plan_lint::ContextCatalog, Failure> {
     let layers = Layers {
@@ -173,9 +187,13 @@ fn context_catalog(
         ..InspectInput::default()
     };
     let records = inventory(ctx, layout, &input, DEFAULT_MODEL)?;
+    let mut sources = crate::action::context::task_sources::static_ids(layout, feature)?;
+    sources.extend(records.into_iter().map(|record| record.id));
+    let resolved = crate::action::context::task_sources::resolve(layout, feature, packets)?;
     Ok(plan_lint::ContextCatalog {
+        resolved,
         profiles: layers.names().into_iter().collect(),
-        sources: records.into_iter().map(|r| r.id).collect(),
+        sources,
     })
 }
 

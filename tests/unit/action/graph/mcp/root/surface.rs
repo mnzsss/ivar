@@ -36,7 +36,7 @@ fn test_mcp_initialize_and_tools_list() {
     let tools = list_resp["result"]["tools"]
         .as_array()
         .expect("tools array");
-    assert_eq!(tools.len(), 31);
+    assert_eq!(tools.len(), 32);
     assert!(tools.iter().any(|tool| tool["name"] == "context_inspect"));
     let tool_names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert!(tool_names.contains(&"graph_feedback"));
