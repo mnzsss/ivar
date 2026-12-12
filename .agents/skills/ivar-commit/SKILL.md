@@ -1,5 +1,5 @@
 ---
-name: commit
+name: ivar-commit
 description: Follow these conventions when creating commits.  Each commit should represent one logical unit of work.
 ---
 
