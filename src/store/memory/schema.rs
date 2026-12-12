@@ -151,6 +151,10 @@ END;
 INSERT INTO observations_fts (observations_fts) VALUES ('rebuild');
 ";
 
+/// The FTS5 tables of the memory schema; all are derived indexes that the
+/// FTS5 `rebuild` command recreates.
+pub const FTS_TABLES: [&str; 3] = ["pages_fts", "observations_fts", "request_fingerprints_fts"];
+
 pub(crate) const MIGRATION_V4: &str = "
 ALTER TABLE pages ADD COLUMN anchors_pending INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE page_anchors (

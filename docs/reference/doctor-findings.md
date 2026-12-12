@@ -40,6 +40,12 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
 * `info`: `memory.db_not_checked`, `context.scope_overlap`, `context.measurement_gap`,
   `context.pricing_stale`, `context.gateway_missing`.
 
+`memory.fts_corrupt` and `memory.db_corrupt` are both `error`s. The first means every `quick_check`
+row of `memory.db` names a damaged FTS5 index of the schema, and `ivar memory repair` rebuilds it
+without deleting anything. The second covers every other failure (it cannot be opened, another
+`application_id`, any row that is not such an index) and its fix, `ivar memory clean`, deletes
+every observation.
+
 `context.size` is an `error` when a file exceeds the limit its provider declares (the harness
 truncates it). `context.reference_broken` and `context.symlink_outside` are `error`s, and so are
 `context.budget_invalid` and `context.suppression_invalid`, which report a bad `ivar.json` entry.

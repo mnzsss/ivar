@@ -7,6 +7,7 @@
 
 use camino::Utf8PathBuf;
 
+use super::{Verdict, classify_quick_check};
 use crate::action::Ctx;
 use crate::action::hall::{DoctorOutcome, Finding, InitInput, doctor, init};
 use crate::domain::mcp::McpServerDef;
@@ -168,6 +169,115 @@ fn doctor_names_a_corrupt_memory_database() {
         "{}",
         corrupt.fix.action
     );
+}
+
+fn damaged_fts_hall(tables: &[&str]) -> (tempfile::TempDir, Utf8PathBuf) {
+    let (guard, root, layout) = initialised_hall();
+    drop(GraphDb::open(layout.graph_db().as_std_path()).unwrap());
+    let memory = MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
+    for n in 0..50 {
+        memory
+            .conn()
+            .execute(
+                "INSERT INTO observations
+                   (event_id, source_event, occurred_at, session_id, native_session_id, provider,
+                    ivar_version, feature, parent_feature, repo, origin, importance, attempt_id, body)
+                 VALUES (?1, 'session.prompted', '2026-01-01T00:00:00Z', 's', '', '', '', '', '', '', 'user', 1, '', ?2)",
+                rusqlite::params![format!("e{n}"), format!("body {n} words")],
+            )
+            .unwrap();
+    }
+    memory
+        .conn()
+        .execute_batch(
+            "INSERT INTO pages_fts (rowid, title, tags, body) VALUES (1, 'a', 'b', 'c d e');",
+        )
+        .unwrap();
+    for table in tables {
+        memory
+            .conn()
+            .execute_batch(&format!(
+                "UPDATE {table}_data SET block = x'0102030405'
+                 WHERE id = (SELECT max(id) FROM {table}_data)"
+            ))
+            .unwrap();
+    }
+    drop(memory);
+    (guard, root)
+}
+
+#[test]
+fn doctor_names_a_damaged_fts_index_as_repairable() {
+    let (_guard, root) = damaged_fts_hall(&["observations_fts"]);
+
+    let report = doctor(&Ctx::new(root)).unwrap();
+
+    let fts = finding(&report.value, "memory.fts_corrupt");
+    assert!(
+        fts.fix.action.contains("ivar memory repair"),
+        "{}",
+        fts.fix.action
+    );
+    assert!(
+        report
+            .value
+            .findings
+            .iter()
+            .all(|f| f.code != "memory.db_corrupt"),
+        "{:?}",
+        report.value.findings
+    );
+}
+
+#[test]
+fn doctor_names_two_damaged_fts_indexes_in_one_finding() {
+    let (_guard, root) = damaged_fts_hall(&["observations_fts", "pages_fts"]);
+
+    let report = doctor(&Ctx::new(root)).unwrap();
+
+    let fts = finding(&report.value, "memory.fts_corrupt");
+    assert!(fts.message.contains("observations_fts"), "{}", fts.message);
+    assert!(fts.message.contains("pages_fts"), "{}", fts.message);
+    assert_eq!(
+        report
+            .value
+            .findings
+            .iter()
+            .filter(|f| f.code == "memory.fts_corrupt")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn classifier_sends_anything_but_schema_fts_rows_to_corrupt() {
+    let fts = |t: &str| format!("malformed inverted index for FTS5 table main.{t}");
+    assert_eq!(classify_quick_check(&["ok".to_owned()]), Verdict::Ok);
+    assert_eq!(
+        classify_quick_check(&[fts("pages_fts"), fts("pages_fts")]),
+        Verdict::Fts(vec!["pages_fts"])
+    );
+    assert_eq!(
+        classify_quick_check(&[fts("pages_fts"), "row 3 missing from index x".to_owned()]),
+        Verdict::Corrupt
+    );
+    assert_eq!(classify_quick_check(&[fts("other_fts")]), Verdict::Corrupt);
+}
+
+#[test]
+fn doctor_corrupt_text_warns_that_clean_deletes_observations() {
+    let (_guard, root, layout) = initialised_hall();
+    drop(GraphDb::open(layout.graph_db().as_std_path()).unwrap());
+    std::fs::write(
+        layout.memory_db(),
+        b"not a sqlite database, just junk bytes",
+    )
+    .unwrap();
+
+    let report = doctor(&Ctx::new(root)).unwrap();
+
+    let corrupt = finding(&report.value, "memory.db_corrupt");
+    assert!(corrupt.fix.action.contains("deletes every observation"));
 }
 
 #[test]

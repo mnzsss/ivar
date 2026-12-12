@@ -43,6 +43,11 @@ Search the pages under docs/memory. When no page matches and no filter is set, r
 Rebuild the page index from docs/memory. Observations are not touched
 
 
+## `ivar memory repair`
+
+Rebuild the full-text indexes of the memory database (pages, observations, request fingerprints) and check the result. Deletes nothing; use it when `ivar doctor` reports `memory.fts_corrupt`. Holds the memory lock while it runs, which takes a few seconds on tens of thousands of observations and blocks capture and drain meanwhile. Exits non-zero when the database is still damaged afterwards
+
+
 ## `ivar memory lint`
 
 Check the pages under docs/memory against the page rules. Exits non-zero when any rule is broken

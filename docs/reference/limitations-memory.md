@@ -200,12 +200,12 @@ The tools are in [MCP tools](mcp-tools.md).
   unreadable (for example the spool filled up mid-write), `last.incomplete` is `true`
   and a warning says so; the lists of the remaining parts are kept, but the delivery gate
   does not accept an incomplete review, and a confirmation that fails mid-write reports
-  how many parts were recorded. A single path or the
-  heads of very many repos larger than one body is still cut. A record written before
-  parts existed has no `review_id` and is read as one part.
-- A page written through an unbound MCP server without `feature` is recorded with no
-  feature and no session. Nothing reassigns it later, so the review shows `written: none`
-  for it. `ivar memory review <feature> --confirm` attests the review, not those pages.
+  how many parts were recorded. A single path or the heads of very many repos larger than one
+  body is still cut. A record written before parts existed has no `review_id` and is
+  read as one part.
+- A page written through an unbound MCP server without `feature` has no feature or
+  session; the review shows `written: none` for it.
+  `ivar memory review <feature> --confirm` attests the review, not them.
 
 ## Read-only status and review
 
@@ -236,6 +236,9 @@ a read, not a degraded run of the same command.
 - `ivar doctor` reads `memory.db` the same way, so a sound database in a read-only
   `.ivar/` is not `memory.db_corrupt`. When SQLite cannot read it at all there (a `-wal`
   with content), the doctor reports `memory.db_not_checked` instead of corruption.
+- A damaged FTS5 index is `memory.fts_corrupt`: `ivar memory repair` rebuilds it under
+  `memory.lock`. Other damage is `memory.db_corrupt`; `ivar memory clean` deletes every
+  observation.
 
 ## Handoffs and messages
 

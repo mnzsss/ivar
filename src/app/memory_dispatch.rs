@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use super::respond::respond;
 use crate::action::Ctx;
 use crate::action::memory::coordination::cli;
-use crate::action::memory::{clean, eval, lint, query, reindex, review, status};
+use crate::action::memory::{clean, eval, lint, query, reindex, repair, review, status};
 use crate::cli::MemoryCommand;
 use crate::cli::memory::{EvalCommand, HandoffCommand};
 
@@ -104,6 +104,7 @@ pub(super) fn dispatch_memory(
             EvalCommand::Run { file, k } => respond(eval::run(ctx, &file, k), json, stdout, stderr),
         },
         MemoryCommand::Reindex => respond(reindex::reindex(ctx), json, stdout, stderr),
+        MemoryCommand::Repair => respond(repair::repair(ctx), json, stdout, stderr),
         MemoryCommand::Handoff { command } => match command {
             HandoffCommand::Begin {
                 summary,

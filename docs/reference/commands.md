@@ -178,21 +178,22 @@ Misses and usage rows are pruned after 30 days, the window `ivar graph stats` re
 | `graph.watch_catchup_pending` | unindexed changes in a scope with no watcher leader | `ivar graph index` or start `ivar graph mcp` |
 | `graph.db_missing` | the graph MCP server is registered but `.ivar/graph.db` is gone | `ivar graph index` |
 | `memory.db_missing` | `.ivar/graph.db` exists without `.ivar/memory.db` | `ivar memory status` creates it |
-| `memory.db_corrupt` | `.ivar/memory.db` fails to open or `quick_check`, or has another `application_id` | `ivar memory clean`, then `ivar memory status` |
+| `memory.fts_corrupt` | every `quick_check` row of `memory.db` is a damaged FTS5 index | `ivar memory repair`, deletes nothing |
+| `memory.db_corrupt` | `memory.db` fails to open or `quick_check`, or has another `application_id` | `ivar memory clean` (deletes observations), then `ivar memory status` |
 | `memory.db_not_checked` | `memory.db` unreadable in a read-only `.ivar/` | `ivar doctor` where it is writable |
 | `memory.schema_newer` | memory schema newer than the binary | `ivar upgrade` |
 | `memory.db_polluted` | an older `ivar` put graph tables in `.ivar/memory.db` | stop the older `ivar`, then `ivar memory status` repairs it |
 | `memory.split_busy` | a legacy graph at `.ivar/memory.db` is open elsewhere, so not moved | stop sessions and MCP servers of an older `ivar`, then `ivar doctor` |
 | `memory.split_failed` | moving the legacy graph failed | check `.ivar/` permissions and space, then `ivar doctor` |
 | `memory.spool_orphan` | a capture spool file has waited over an hour to be drained | `ivar memory status` drains it |
-| `memory.spool_dropped` | events were dropped because a session spool reached 8 MiB, and the last drop was within 7 days | `ivar memory status`, or keep `ivar graph mcp` running; clears after 7 days without drops |
+| `memory.spool_dropped` | events were dropped because a session spool reached 8 MiB, and the last drop was within 7 days | `ivar memory status`, or keep `ivar graph mcp` running; clears after 7 quiet days |
 | `memory.drain_failed` | the last capture spool drain failed | `ivar memory status`; if repeated, check `ivar doctor` |
 | `memory.sweep_failed` | the last retention sweep failed | as above |
 | `memory.consolidate_failed` | the last consolidation of session pages failed | as above |
 | `memory.retention_overdue` | session observations older than 37 days are still stored | keep `ivar graph mcp` running; its leader deletes them hourly |
 | `context.pricing_stale` | the built-in price table is over 90 days old | `ivar upgrade` |
 | `provider.capture_hook_missing` | `memory.capture` is on and a provider has no capture hook | `ivar sync`, or set `memory.capture` to false in `ivar.json` |
-| `repo.worktree_orphaned` | a worktree on a branch no feature owns | safe to remove (clean, pushed, on the default branch) or needs a look; `--github` checks its PR, `--fix` removes safe ones: [rules](doctor-worktrees.md) |
+| `repo.worktree_orphaned` | a worktree on a branch no feature owns | safe to remove or needs a look; `--github` checks its PR, `--fix` removes safe ones: [rules](doctor-worktrees.md) |
 | `repo.worktree_unregistered` | a checkout under `repos/<repo>/` that git does not list as a worktree, often from a failed removal | if unneeded, `rm -rf` it (`chmod u+w` first if read-only) |
 | `hall.sync_*` | hall sync diverged, unpushed or stopped | [details](doctor-hall-sync.md) |
 
@@ -207,7 +208,7 @@ Page findings of `ivar doctor`:
 
 | Code | Meaning | Fix |
 | --- | --- | --- |
-| `memory.legacy_docs` | `docs/product` or `docs/updates` holds a Markdown page at any depth; empty folders are not reported | the printed `git mv` (`mv -n` without git) on the folder, or its contents if the destination exists. Nothing is overwritten: a page already there stays; resolve by hand. Hidden entries are skipped |
+| `memory.legacy_docs` | `docs/product` or `docs/updates` holds a Markdown page at any depth | the printed `git mv` (`mv -n` without git) on the folder, or its contents if the destination exists. A page already there stays; resolve by hand. |
 | `memory.legacy_hall_index` | `HALL.md` still has an unused `ivar:product-docs` or `ivar:updates` region | delete them; find pages with `memory_query` |
 | `memory.page_invalid` | front matter does not parse, `kind` differs from the directory, or `expires_at` is not `YYYY-MM-DDTHH:MM:SSZ` | edit the page |
 | `memory.page_kind_unknown` | a directory under `docs/memory/` or `.ivar/memory/` is not a kind of that root | rename or move it |

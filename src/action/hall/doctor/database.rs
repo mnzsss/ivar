@@ -12,7 +12,7 @@ use crate::action::graph::mcp_registration::runs_graph_mcp;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::memory::db::{MemoryDb, MemoryDbError, open_for_reading};
-use crate::store::memory::schema::MEMORY_SCHEMA_VERSION;
+use crate::store::memory::schema::{FTS_TABLES, MEMORY_SCHEMA_VERSION};
 use crate::store::memory::split::{SplitError, ensure_split, probe_legacy_graph_db};
 
 use crate::domain::finding::Finding;
@@ -77,7 +77,9 @@ fn memory_db_diagnosis(path: &Utf8Path) -> Option<Finding> {
             "memory.db_corrupt",
             path.to_string(),
             format!("`{path}` is not a usable memory database: {reason}"),
-            "Run `ivar memory clean`, then `ivar memory status` to create it afresh.".to_owned(),
+            "Run `ivar memory clean`, which deletes every observation, then \
+             `ivar memory status` to create it afresh."
+                .to_owned(),
         )
     };
     let not_checked = |reason: String| {
@@ -98,8 +100,19 @@ fn memory_db_diagnosis(path: &Utf8Path) -> Option<Finding> {
         Err(error) => return Some(corrupt(error.to_string())),
     };
     match quick_check(path.as_std_path()) {
-        Ok(verdict) if verdict == "ok" => {}
-        Ok(verdict) => return Some(corrupt(verdict)),
+        Ok(rows) => match classify_quick_check(&rows) {
+            Verdict::Ok => {}
+            Verdict::Fts(tables) => {
+                let names = tables.join("`, `");
+                return Some(Finding::new(
+                    "memory.fts_corrupt",
+                    path.to_string(),
+                    format!("the full-text index of `{names}` in `{path}` is damaged"),
+                    "Run `ivar memory repair`, then `ivar doctor` again.".to_owned(),
+                ));
+            }
+            Verdict::Corrupt => return Some(corrupt(rows.join("; "))),
+        },
         Err(error) if is_unreadable_here(&error) => return Some(not_checked(error.to_string())),
         Err(error) => return Some(corrupt(error.to_string())),
     }
@@ -139,9 +152,39 @@ fn is_unreadable_here(error: &rusqlite::Error) -> bool {
 
 // Only memory.db gets a full quick_check: it is small and primary, while
 // graph.db can be hundreds of MB and is rebuilt by `ivar graph index`.
-fn quick_check(path: &Path) -> rusqlite::Result<String> {
+fn quick_check(path: &Path) -> rusqlite::Result<Vec<String>> {
     let conn = open_for_reading(path)?;
-    conn.query_row("PRAGMA quick_check", [], |row| row.get(0))
+    let mut stmt = conn.prepare("PRAGMA quick_check")?;
+    stmt.query_map([], |row| row.get(0))?.collect()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    Ok,
+    /// Every row is a damaged FTS5 index of the schema: `ivar memory repair` fixes it.
+    Fts(Vec<&'static str>),
+    Corrupt,
+}
+
+fn classify_quick_check(rows: &[String]) -> Verdict {
+    if rows.is_empty() || rows == ["ok"] {
+        return Verdict::Ok;
+    }
+    let mut tables = Vec::new();
+    for row in rows {
+        let named = row
+            .strip_prefix("malformed inverted index for FTS5 table main.")
+            .and_then(|table| FTS_TABLES.iter().find(|known| **known == table));
+        match named {
+            Some(table) => {
+                if !tables.contains(table) {
+                    tables.push(*table);
+                }
+            }
+            None => return Verdict::Corrupt,
+        }
+    }
+    Verdict::Fts(tables)
 }
 
 #[cfg(test)]

@@ -66,6 +66,7 @@ const TABLE: &[(&str, Severity)] = &[
     ("memory.db_not_checked", Severity::Info),
     ("memory.db_polluted", Severity::Error),
     ("memory.drain_failed", Severity::Error),
+    ("memory.fts_corrupt", Severity::Error),
     ("memory.index_failed", Severity::Error),
     ("memory.legacy_docs", Severity::Warning),
     ("memory.legacy_hall_index", Severity::Warning),
