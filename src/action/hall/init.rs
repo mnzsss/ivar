@@ -212,10 +212,10 @@ pub fn init(ctx: &Ctx, input: &InitInput) -> Outcome<InitOutcome> {
     if want_git {
         apply_git(&mut report, &root, origin.as_deref());
     }
+    write_policy_block(&layout, &mut report);
     // The canonical instructions and the first provider alias, through the
     // same reconciler `ivar sync` runs. A conflict (say, a pre-existing
     // regular CLAUDE.md) warns without rolling the hall back.
-    write_policy_block(&layout, &mut report);
     for warning in sync::materialise_instructions(&layout, &manifest) {
         report.warn(warning);
     }
@@ -243,8 +243,11 @@ const POLICY_SECTION: &str = concat!(
 fn write_policy_block(layout: &Layout, report: &mut Report<InitOutcome>) {
     let path = layout.hall_instructions();
     // `create_new_text` refuses an existing file, so nothing is overwritten.
-    if matches!(fs::exists(&path), Ok(false))
-        && let Err(error) = fs::create_new_text(&path, POLICY_SECTION)
+    if let Err(error) = fs::create_new_text(&path, POLICY_SECTION)
+        && !matches!(
+            &error,
+            fs::Error::Write { source, .. } if source.kind() == std::io::ErrorKind::AlreadyExists
+        )
     {
         report.warn(Warning::new(
             "hall.policy_block_not_written",

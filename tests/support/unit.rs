@@ -44,8 +44,6 @@ mod scripted_confirm;
 
 pub(crate) use scripted_confirm::Scripted;
 
-/// `fake`'s `gh` script with its state files in the environment — what a
-/// test extends with a one-off switch such as `GH_FAKE_READY_FAIL`.
 /// Remove the policy section `ivar init` writes into `HALL.md`, leaving a hall
 /// without a policy block (the shape every existing hall has).
 pub(crate) fn drop_policy_section(root: &Utf8Path) {
@@ -60,6 +58,8 @@ pub(crate) fn drop_policy_section(root: &Utf8Path) {
     }
 }
 
+/// `fake`'s `gh` script with its state files in the environment — what a
+/// test extends with a one-off switch such as `GH_FAKE_READY_FAIL`.
 pub(crate) fn fake_gh_command(fake: &FakeGh) -> crate::infra::proc::Command {
     crate::infra::proc::Command::new(fake.dir.join("gh").as_str())
         .env("GH_FAKE_STATE", fake.state.as_str())

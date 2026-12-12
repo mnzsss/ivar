@@ -5,6 +5,13 @@
 //! `.ivar/context/`, so it is not repeated; `--json` never shows it and never
 //! writes the marker. Nothing here ever edits `HALL.md`.
 //!
+//! Rendering is the only place that knows the hint reached the user, and the
+//! action layer has no hook after rendering, so `PolicyHint::write_human` is
+//! the one render that records the marker (after the line is written and
+//! flushed). That makes it a deliberate exception to "status and doctor are
+//! read-only". The marker is best effort: a read-only hall just repeats the
+//! hint. Two concurrent runs may both print it; that is accepted.
+//!
 //! A `HALL.md` whose markers are invalid is read as all policy (the safe
 //! reading), so it gets no hint either: the user has markers to fix first.
 
@@ -23,7 +30,8 @@ pub struct PolicyHint {
 }
 
 /// The hint for `layout`, when `HALL.md` has no policy block and the hint has
-/// not been shown before. Read-only.
+/// not been shown before. Read-only. An unreadable marker counts as shown, so
+/// the hint stays quiet rather than repeating on a broken hall.
 pub(super) fn pending(layout: &Layout) -> Option<PolicyHint> {
     let marker = layout.policy_hint_marker();
     if fs::exists(&marker).unwrap_or(true) {
