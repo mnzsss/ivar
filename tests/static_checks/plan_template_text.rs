@@ -62,6 +62,10 @@ fn packet_context_section_is_planned_and_snapshotted_per_agent() {
     assert!(task.contains("**Context:**"));
     assert!(task.contains("<id> — <why>"));
     assert!(sub.contains("**Context:**"));
-    assert!(sub.contains("ivar context inspect --save agent:<task>"));
-    assert!(shipped("skills/ivar-execute/SKILL.md").contains("agent:<task>"));
+    assert!(sub.contains("ivar context inspect --save agent:<feature>/<task> --include"));
+    assert!(sub.contains("ivar context bind <feature>/<task> <agent_id>"));
+    let skill = shipped("skills/ivar-execute/SKILL.md");
+    assert!(skill.contains("agent:<feature>/<task>"));
+    assert!(skill.contains("ivar context bind <feature>/<task> <agent_id>"));
+    assert!(!sub.contains("agent:<task>") && !skill.contains("agent:<task>"));
 }

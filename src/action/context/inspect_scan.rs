@@ -202,6 +202,25 @@ fn filter_suggestions(catalogs: &[catalog::Catalog]) -> Vec<tool_filter::Suggest
         .collect()
 }
 
+/// Keep the inventory, and the task's dynamic sources, under `name`.
+fn save_snapshot(
+    layout: &Layout,
+    name: &str,
+    model: &str,
+    input: &InspectInput,
+    scan: &Scan,
+    measured: &[(Entry, Tokens)],
+    catalogs: &[catalog::Catalog],
+) -> Result<Vec<Warning>, Failure> {
+    let mut records = records(scan, measured);
+    records.extend(catalogs.iter().filter_map(catalog_record));
+    let (dynamic, warnings) =
+        super::task_records::records(layout, name, model, &input.include, &records)?;
+    records.extend(dynamic);
+    snapshot::save_named(layout, name, model, &records)?;
+    Ok(warnings)
+}
+
 pub(super) fn inspect_with(
     ctx: &Ctx,
     input: &InspectInput,
@@ -220,11 +239,16 @@ pub(super) fn inspect_with(
         measured,
     } = gather(ctx, &layout, input, &model)?;
     let catalogs = catalog::collect(&layout, &model, input.live_mcp, connect)?;
-    if let Some(name) = input.save.as_deref() {
-        let mut records = records(&scan, &measured);
-        records.extend(catalogs.iter().filter_map(catalog_record));
-        snapshot::save_named(&layout, name, &model, &records)?;
-    }
+    let save_warnings = match input.save.as_deref() {
+        Some(name) => save_snapshot(&layout, name, &model, input, &scan, &measured, &catalogs)?,
+        None if !input.include.is_empty() => {
+            return Err(Failure::blocked(
+                "context.include_needs_save",
+                "`--include` is only valid together with `--save`",
+            ));
+        }
+        None => Vec::new(),
+    };
     let entries: Vec<Entry> = measured
         .iter()
         .map(|(e, _)| e.clone())
@@ -281,6 +305,7 @@ pub(super) fn inspect_with(
             "holds absolute paths: check it before you share it",
         )
     });
+    let warnings: Vec<Warning> = warnings.into_iter().chain(save_warnings).collect();
     let report = InspectReport {
         schema: SCHEMA,
         target,
@@ -300,10 +325,7 @@ pub(super) fn inspect_with(
         exclusions,
         detail: input.detail || class_filter.is_some(),
     };
-    Ok(Report::with_warnings(
-        report,
-        warnings.into_iter().collect(),
-    ))
+    Ok(Report::with_warnings(report, warnings))
 }
 
 fn range(t: &TokenRow) -> String {

@@ -320,6 +320,18 @@ pub fn run(cli: Cli) -> ExitCode {
                 &mut stdout,
                 &mut stderr,
             ),
+            crate::cli::context::ContextCommand::Bind(args) => respond(
+                crate::action::context::bind::run(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
+            crate::cli::context::ContextCommand::Check(args) => respond(
+                crate::action::context::check::run(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
             crate::cli::context::ContextCommand::Forget(args) => respond(
                 crate::action::context::forget::run(&ctx, &args.into()),
                 json,
