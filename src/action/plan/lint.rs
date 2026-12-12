@@ -124,7 +124,11 @@ pub fn lint(ctx: &Ctx, input: LintInput) -> Outcome<LintOutcome> {
     let views = BaseViews(roots);
     let files: Option<&dyn RepoFiles> = (!views.0.is_empty()).then_some(&views);
 
-    let findings = plan_lint::lint(&plan, &packets, files)?;
+    let mut findings = plan_lint::lint(&plan, &packets, files)?;
+    if plan_lint::declares_context(&packets) {
+        let catalog = context_catalog(ctx, &layout)?;
+        findings.extend(plan_lint::lint_context(&packets, &catalog));
+    }
     let outcome = LintOutcome {
         root: layout.root().to_path_buf(),
         feature,
@@ -135,6 +139,30 @@ pub fn lint(ctx: &Ctx, input: LintInput) -> Outcome<LintOutcome> {
         outcome,
         findings.iter().map(warning).collect(),
     ))
+}
+
+/// The profiles and source ids a `**Context:**` entry may name.
+fn context_catalog(
+    ctx: &Ctx,
+    layout: &crate::store::layout::Layout,
+) -> Result<plan_lint::ContextCatalog, Failure> {
+    use crate::action::context::inspect::{DEFAULT_MODEL, InspectInput, inventory};
+    use crate::domain::context::profile::Layers;
+
+    let layers = Layers {
+        hall: read_manifest(layout)?.context_profiles(),
+        local: crate::store::local_overlay::read(layout)?,
+    };
+    // Unit tests must not walk the developer's home.
+    let input = InspectInput {
+        hall_only: cfg!(test),
+        ..InspectInput::default()
+    };
+    let records = inventory(ctx, layout, &input, DEFAULT_MODEL)?;
+    Ok(plan_lint::ContextCatalog {
+        profiles: layers.names().into_iter().collect(),
+        sources: records.into_iter().map(|r| r.id).collect(),
+    })
 }
 
 /// Apply the packet rules that depend only on the plan and packet text.

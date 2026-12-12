@@ -15,6 +15,10 @@ task in `plan.md`. Name files with a two-digit order prefix (e.g.
 - Test: `tests/exact/path.rs`
 **Design ref:** [Figma node URL or id the task implements, or `none`]
 **Memory refs:** [paths of the pages in the `analysis.md` "Conhecimento prévio" section that apply to this task, or `none`]
+**Context:**
+- profile: [`<profile>` or `none` — why this agent gets it]
+- include: [`<source id>` — why the agent needs it; omit the line when none]
+- exclude: [`<source id>` — why the agent can do without it; omit the line when none]
 **Requirement or decision:** [requirement IDs, links to accepted decisions, or the agreed outcome for the short path]
 **Observable outcome:** [behavior or migration milestone, interface, and how to demonstrate the result after the listed dependencies]
 **Readers:**
@@ -49,6 +53,14 @@ task in `plan.md`. Name files with a two-digit order prefix (e.g.
 - [ ] **Step 4: Run test to verify it passes**  Run: `...`  Expected: PASS
 - [ ] **Step 5: Commit**
 ````
+
+`**Context:**` states which context the task's agent gets and why. Every entry
+is `<id> — <why>`: the profile (`none` records that the task runs without one),
+then the sources to include or exclude, with ids from `ivar context inspect
+--detail`. A profile only selects what the agent sees and never changes what it
+may write. `ivar plan lint` rejects an id the inventory does not have and an
+entry without a why. A packet with no `**Context:**` section gets the session's
+context.
 
 Use the same requirement or decision and check in the plan's Review Focus
 table. A packet should demonstrate its outcome without waiting for later
@@ -85,4 +97,5 @@ before dispatching the review:
 |---|---|
 | Requirement Coverage | Requirement or decision links the packet to the plan's Review Focus table. Observable outcome names the interface, the expected result, and how to demonstrate it |
 | Blast Radius | Every packet has a Readers section holding real `git grep -n` output run without a pathspec; each reader's constraint is named; the Verification checks are at least as wide as those readers, and a reader no command can check is verified by reading it |
+| Context | When present, `**Context:**` names a profile or `none`, and every entry is `<id> — <why>` with an id from the inventory |
 | Literal Code | Step 1 shows the test's source, never a description of it; Step 3 shows the exact call or signature at each point that decides behaviour; every described step carries `**Sketch:**` whose reason states why literal code is inappropriate there — a marker with a generic or absent reason is an issue |

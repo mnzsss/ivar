@@ -474,7 +474,7 @@ fn gather(
 }
 
 /// The inventory of the target, as a snapshot keeps it.
-pub(super) fn inventory(
+pub(crate) fn inventory(
     ctx: &Ctx,
     layout: &Layout,
     input: &InspectInput,

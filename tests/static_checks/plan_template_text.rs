@@ -54,3 +54,14 @@ fn phase_transitions_offer_approve_and_continue_and_templates_match_execute() {
     assert!(shipped("skills/ivar-plan/SKILL.md").contains("On omp"));
     assert!(shipped("skills/ivar-deliver/SKILL.md").contains("## After delivery"));
 }
+
+#[test]
+fn packet_context_section_is_planned_and_snapshotted_per_agent() {
+    let task = shipped("skills/ivar-plan/references/task-template.md");
+    let sub = shipped("skills/ivar-execute/references/subagent.md");
+    assert!(task.contains("**Context:**"));
+    assert!(task.contains("<id> — <why>"));
+    assert!(sub.contains("**Context:**"));
+    assert!(sub.contains("ivar context inspect --save agent:<task>"));
+    assert!(shipped("skills/ivar-execute/SKILL.md").contains("agent:<task>"));
+}
