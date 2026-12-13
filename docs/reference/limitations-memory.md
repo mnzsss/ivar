@@ -197,12 +197,11 @@ The tools are in [MCP tools](mcp-tools.md).
 - A confirmation too large for one 4 KiB observation body is recorded as several
   `memory.reviewed` events (parts) that share a `review_id`, and `last` joins them, so
   every verdict and every written and stale path is kept. If a part is missing or
-  unreadable (for example the spool filled up mid-write), `last.incomplete` is `true`
-  and a warning says so; the lists of the remaining parts are kept, but the delivery gate
-  does not accept an incomplete review, and a confirmation that fails mid-write reports
-  how many parts were recorded. A single path or the heads of very many repos larger than one
-  body is still cut. A record written before parts existed has no `review_id` and is
-  read as one part.
+  unreadable (say, a full spool), `last.incomplete` is `true` and a warning says so; the
+  remaining parts are kept, but the delivery gate refuses an incomplete review, and a
+  confirmation that fails mid-write reports how many parts were recorded. A single path
+  or repo-heads list larger than one body is still cut. A record from before parts
+  has no `review_id` and is read as one part.
 - A page written through an unbound MCP server without `feature` has no feature or
   session; the review shows `written: none` for it.
   `ivar memory review <feature> --confirm` attests the review, not them.
