@@ -44,6 +44,7 @@ fn smart_fetch_advances_default_branches_and_never_touches_feature_worktrees() {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();
@@ -94,6 +95,7 @@ fn smart_fetch_warns_and_continues_when_a_repo_fails() {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();
@@ -129,6 +131,7 @@ fn relay_starts_a_new_session_with_a_different_provider() {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap()
@@ -144,6 +147,7 @@ fn relay_starts_a_new_session_with_a_different_provider() {
             relay: true,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();
@@ -181,6 +185,7 @@ fn relay_without_an_explicit_provider_is_blocked() {
             relay: true,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap_err();
@@ -202,6 +207,7 @@ fn relay_with_the_same_provider_as_the_previous_session_is_blocked() {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();
@@ -216,6 +222,7 @@ fn relay_with_the_same_provider_as_the_previous_session_is_blocked() {
             relay: true,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap_err();
@@ -239,6 +246,7 @@ fn relay_without_a_previous_session_is_blocked() {
             relay: true,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap_err();

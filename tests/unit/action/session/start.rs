@@ -457,6 +457,7 @@ fn t3_input(feature: &str) -> StartInput {
         relay: false,
         prompt: None,
         profile: None,
+        capture: false,
     }
 }
 

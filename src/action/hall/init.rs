@@ -73,6 +73,9 @@ pub struct InitOutcome {
     pub origin: Option<String>,
 }
 
+/// The last line of human `ivar init` output.
+const CAPTURE_HINT: &str = "To debug what reaches the model: ivar session start --capture";
+
 impl WriteHuman for InitOutcome {
     /// The human-readable rendering `bin/ivar.rs` writes when `--json` is
     /// absent. Takes a writer rather than printing directly — `println!` is
@@ -86,10 +89,13 @@ impl WriteHuman for InitOutcome {
             self.name, self.root, self.provider
         )?;
         match (self.git, &self.origin) {
-            (true, Some(origin)) => writeln!(w, "Git repository ready (origin: {origin})"),
-            (true, None) => writeln!(w, "Git repository ready (no origin)"),
-            (false, _) => Ok(()),
+            (true, Some(origin)) => writeln!(w, "Git repository ready (origin: {origin})")?,
+            (true, None) => writeln!(w, "Git repository ready (no origin)")?,
+            (false, _) => {}
         }
+        // A hint, not a question, and never in `--json`: capture is a
+        // debugging tool, turned on by whoever needs it, not by the hall.
+        writeln!(w, "{CAPTURE_HINT}")
     }
 }
 

@@ -66,7 +66,7 @@ use crate::tui::driver::{Driver, ShellSpec};
 use crate::tui::pty::PtsPty;
 
 use super::super::{discover_hall, read_manifest};
-use super::{base_view, hook, lookup, view};
+use super::{base_view, hook, lookup, request_capture, view};
 
 /// What `ivar session start` needs.
 #[derive(Debug, Clone)]
@@ -91,6 +91,16 @@ pub struct StartInput {
     /// The context profile to start under; `None` takes the local, then the
     /// hall, default, then the implicit `all`.
     pub profile: Option<String>,
+    /// Capture this session's model requests, whatever `.ivar/local.json`
+    /// says. Refused for a provider that cannot capture.
+    pub capture: bool,
+}
+
+/// Where a session's model requests are captured.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CaptureOutcome {
+    /// The directory the requests are written to.
+    pub directory: Utf8PathBuf,
 }
 
 /// What `ivar session start` did — a summary, since the interactive part
@@ -117,6 +127,9 @@ pub struct StartOutcome {
     /// detached and bound to no feature).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_notice: Option<String>,
+    /// Set when request capture is on for this session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<CaptureOutcome>,
 }
 
 impl WriteHuman for StartOutcome {
@@ -144,6 +157,13 @@ impl WriteHuman for StartOutcome {
             if let Some(notice) = &self.memory_notice {
                 writeln!(w, "Note: {notice}")?;
             }
+            if let Some(capture) = &self.capture {
+                writeln!(
+                    w,
+                    "Request capture is on: the launch writes model requests to {}",
+                    capture.directory
+                )?;
+            }
             Ok(())
         } else {
             writeln!(w, "{subject} ended. View dir: {}", self.view_dir)
@@ -157,12 +177,14 @@ fn new_state(
     started_at: &str,
     feature: Option<&Feature>,
     profile: &crate::domain::context::profile::Resolved,
+    capture_requested: bool,
 ) -> SessionState {
     let mut state = SessionState::new(provider, started_at);
     if let Some(feature) = feature {
         state.bind(feature.name.clone(), started_at);
     }
     state.profile = profile.recorded_name();
+    state.capture_requested = capture_requested;
     state
 }
 
@@ -244,6 +266,19 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         check_relay(&layout, &feature.name, input.provider.as_deref(), provider)?;
     }
 
+    // Refused here for a provider that cannot capture, before any view dir.
+    let capture = request_capture::resolve(&layout, provider, input.capture)?;
+    // A session with no tty is detached: nothing launches, so nothing captures.
+    let detached = input.detached
+        || (provider != Provider::T3
+            && !crate::infra::term::is_tty(crate::infra::term::Stream::Stdout));
+    if capture.upstream.is_some() && !detached {
+        // Capture is on or the session does not start: a base URL that is
+        // already set, or a port that cannot be bound, refuses it now.
+        request_capture::ensure_no_gateway(&layout, provider, None, &[])?;
+        drop(request_capture::bind()?);
+    }
+
     let opens_in_host = provider == Provider::T3 && !input.detached;
     if opens_in_host {
         providers::t3::host::preflight()?;
@@ -260,6 +295,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     //    the guard-applying materialisation below.
     let mut warnings = smart_fetch_warnings(&layout, &manifest, ctx);
     warnings.extend(preflight_warning);
+    warnings.extend(capture.warnings);
     warnings.extend(purge_captures(&layout, SystemTime::now()));
 
     // 1b. The base view, also before the view dir: every repo the feature
@@ -291,8 +327,24 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         )?
         .warnings,
     );
+    if capture.upstream.is_some() && !detached {
+        // The view dir's own `.claude` / `.codex` config exists only now. A
+        // gateway there refuses the session before its record is written.
+        if let Err(failure) =
+            request_capture::ensure_no_gateway(&layout, provider, Some(&view_dir), &[])
+        {
+            drop(std::fs::remove_dir_all(view_dir.as_std_path()));
+            return Err(failure);
+        }
+    }
     let started_at = rfc3339_now();
-    let state = new_state(provider, &started_at, feature.as_ref(), &profile);
+    let state = new_state(
+        provider,
+        &started_at,
+        feature.as_ref(),
+        &profile,
+        input.capture,
+    );
     state.write(&view_dir)?;
 
     warnings.extend(crate::action::context::snapshot::on_session_start(
@@ -320,14 +372,20 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     // 4. The agent command — skipped entirely for a detached session, and
     //    also when stdout is not a tty (there is no TUI to run it under, and
     //    spawning without one just leaves an agent with no one attached).
-    let detached = input.detached
-        || (provider != Provider::T3
-            && !crate::infra::term::is_tty(crate::infra::term::Stream::Stdout));
+    let capture_outcome = capture.upstream.is_some().then(|| CaptureOutcome {
+        directory: layout.captures_dir().join(session_id.as_str()),
+    });
     if opens_in_host {
         warnings.extend(open_in_t3(&session_id, &view_dir));
     } else if !detached {
-        let command =
+        let mut command =
             wrap_with_sandbox(provider, &session_id, input.resume, input.prompt.as_deref())?;
+        if let Some(capture) = &capture_outcome {
+            // Said once, here, before the frame: nothing about capture is
+            // drawn inside the TUI, so the launcher must not say it again.
+            announce_capture(&capture.directory);
+            command = command.env(request_capture::ANNOUNCED_ENV, "1");
+        }
         let width = crate::infra::term::width();
         let height = 24;
 
@@ -356,9 +414,16 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
             launch_command,
             opened_in_host: opens_in_host,
             memory_notice: memory_notice.map(str::to_owned),
+            capture: capture_outcome,
         },
         warnings,
     ))
+}
+
+/// The one line a capturing session prints, on stderr, before the TUI frame.
+#[allow(clippy::print_stderr)]
+fn announce_capture(directory: &camino::Utf8Path) {
+    eprintln!("{}", request_capture::notice(directory));
 }
 
 /// Refuse a Codex session that would start without ivar's guard, or an

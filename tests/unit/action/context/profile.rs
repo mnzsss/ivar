@@ -71,6 +71,7 @@ fn start_detached(ctx: &Ctx, profile: Option<&str>) -> Result<String, Failure> {
             relay: false,
             prompt: None,
             profile: profile.map(str::to_owned),
+            capture: false,
         },
     )
     .map(|r| r.value.session_id)

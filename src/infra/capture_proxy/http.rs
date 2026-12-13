@@ -181,6 +181,14 @@ pub(super) fn reply(client: &mut TcpStream, status: StatusCode) -> io::Result<()
     )
 }
 
+/// `404 Not Found` with no body: a request that does not carry the session token.
+pub(super) fn reply_not_found(client: &mut TcpStream) -> io::Result<()> {
+    write!(
+        client,
+        "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    )
+}
+
 /// Streams the response and returns whether the capture fit within its limit.
 pub(super) fn write_response(
     client: &mut TcpStream,

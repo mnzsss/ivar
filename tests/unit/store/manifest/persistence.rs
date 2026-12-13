@@ -189,6 +189,27 @@ fn unknown_key_is_rejected_naming_the_key() {
     assert!(message.contains("nickname"), "message was: {message}");
 }
 
+#[test]
+fn a_capture_key_in_ivar_json_fails_validation() {
+    // Capture is a user's own choice, in `.ivar/local.json`, never the hall's.
+    for extra in [
+        r#""capture":{"enabled":true}"#,
+        r#""context":{"capture":{"enabled":true}}"#,
+    ] {
+        let (_dir, root) = utf8_temp_dir();
+        let layout = Layout::at(root);
+        fs::write_text(
+            &layout.manifest(),
+            &format!(
+                r#"{{"version":6,"name":"acme","providers":{{"available":["claude-code"],"default":"claude-code"}},"repos":[],{extra}}}"#
+            ),
+        )
+        .unwrap();
+        let message = Manifest::read(&layout).unwrap_err().to_string();
+        assert!(message.contains("capture"), "{extra}: {message}");
+    }
+}
+
 // -- a hand-edited traversal in a repo name is rejected at deserialize ----
 
 #[test]

@@ -103,6 +103,7 @@ fn hall_with_session(promoted: &[&str]) -> (tempfile::TempDir, Utf8PathBuf) {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();
@@ -513,6 +514,7 @@ fn connect_with_an_ambiguous_prefix_is_blocked() {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();
@@ -552,6 +554,7 @@ fn connect_by_feature_names_discovery_sessions_as_convert_candidates() {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap()
@@ -990,6 +993,7 @@ fn detached_t3_session(root: &Utf8PathBuf) -> String {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();

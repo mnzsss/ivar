@@ -335,21 +335,24 @@ fn remove_directory(parent: &OwnedFd, name: &OsStr, dir: &OwnedFd) -> io::Result
 #[path = "../../tests/unit/store/captures.rs"]
 mod tests;
 
-/// Start the opt-in capture proxy using this session's capture store.
+/// Serve the opt-in capture proxy on a bound port, writing through this
+/// session's capture store. Only requests under `/<token>` are served.
 ///
 /// # Errors
-/// Returns an error if the loopback listener cannot start.
-pub fn start_proxy(
+/// Returns an error if the listener thread cannot start.
+pub fn serve_proxy(
     layout: Layout,
     session: SessionId,
+    bound: crate::infra::capture_proxy::Bound,
     upstream: crate::infra::capture_proxy::Upstream,
+    token: String,
 ) -> io::Result<crate::infra::capture_proxy::Proxy> {
-    crate::infra::capture_proxy::Proxy::start(upstream, move |exchange| {
+    bound.serve(upstream, token, move |exchange| {
         write_exchange(&layout, &session, &exchange)
     })
 }
 
-fn write_exchange(
+pub(crate) fn write_exchange(
     layout: &Layout,
     session: &SessionId,
     exchange: &crate::infra::capture_proxy::Exchange,

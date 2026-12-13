@@ -95,13 +95,18 @@ pub struct Proxy {
 impl Proxy {
     /// Start a proxy on a free loopback port with a capture writer.
     ///
+    /// Only a request whose path starts with `/<token>` is served: the prefix
+    /// is removed before the request is forwarded. Any other request gets an
+    /// empty `404`, reaches no upstream and is not written.
+    ///
     /// # Errors
     /// Returns an error if binding or starting the listener fails.
     pub fn start(
         upstream: Upstream,
+        token: String,
         save: impl Fn(Exchange) -> io::Result<()> + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        Self::listen(upstream, upstream.base().to_owned(), save)
+        Self::listen(upstream, upstream.base().to_owned(), token, save)
     }
 
     #[cfg(test)]
@@ -114,6 +119,7 @@ impl Proxy {
         Self::listen(
             upstream,
             format!("http://{addr}{}", upstream.prefix()),
+            TEST_TOKEN.to_owned(),
             save,
         )
     }
@@ -121,15 +127,75 @@ impl Proxy {
     fn listen(
         upstream: Upstream,
         base: String,
+        token: String,
         save: impl Fn(Exchange) -> io::Result<()> + Send + Sync + 'static,
     ) -> io::Result<Self> {
+        Bound::bind()?.serve_with(upstream, base, token, save)
+    }
+
+    /// Reserve a free loopback port without serving it yet, so the caller
+    /// can learn the port, change its own restrictions, and only then start
+    /// the threads that serve.
+    ///
+    /// # Errors
+    /// Returns an error if no loopback port can be bound.
+    pub fn bind() -> io::Result<Bound> {
+        Bound::bind()
+    }
+
+    #[must_use]
+    pub const fn local_addr(&self) -> SocketAddr {
+        self.addr
+    }
+}
+
+/// A bound loopback port that nothing serves yet.
+#[derive(Debug)]
+pub struct Bound {
+    listener: TcpListener,
+    addr: SocketAddr,
+}
+
+impl Bound {
+    fn bind() -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let addr = listener.local_addr()?;
+        Ok(Self { listener, addr })
+    }
+
+    #[must_use]
+    pub const fn local_addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// Serve this port. The serving threads are spawned here, so they carry
+    /// whatever restrictions the calling thread has by now.
+    ///
+    /// # Errors
+    /// Returns an error if the listener thread cannot start.
+    pub fn serve(
+        self,
+        upstream: Upstream,
+        token: String,
+        save: impl Fn(Exchange) -> io::Result<()> + Send + Sync + 'static,
+    ) -> io::Result<Proxy> {
+        self.serve_with(upstream, upstream.base().to_owned(), token, save)
+    }
+
+    fn serve_with(
+        self,
+        upstream: Upstream,
+        base: String,
+        token: String,
+        save: impl Fn(Exchange) -> io::Result<()> + Send + Sync + 'static,
+    ) -> io::Result<Proxy> {
+        let Self { listener, addr } = self;
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let state = Arc::new(State {
             upstream,
             base,
+            token,
             save,
             loop_guard: Mutex::default(),
             write_warned: AtomicBool::default(),
@@ -151,16 +217,11 @@ impl Proxy {
                         });
                 }
             })?;
-        Ok(Self {
+        Ok(Proxy {
             addr,
             stop,
             listener: Some(listener),
         })
-    }
-
-    #[must_use]
-    pub const fn local_addr(&self) -> SocketAddr {
-        self.addr
     }
 }
 
@@ -177,6 +238,8 @@ impl Drop for Proxy {
 struct State<F> {
     upstream: Upstream,
     base: String,
+    /// The per-launch secret every request path starts with. Memory only.
+    token: String,
     save: F,
     loop_guard: Mutex<LoopGuard>,
     write_warned: AtomicBool,
@@ -193,8 +256,12 @@ impl<F: Fn(Exchange) -> io::Result<()>> State<F> {
             Err(status) => return http::reply(&mut client, status),
         };
         let method = request.method().clone();
-        let target = request.uri().to_string();
-        let path = request.uri().path();
+        let Some(target) = strip_token(&self.token, request.uri()) else {
+            return http::reply_not_found(&mut client);
+        };
+        let path = target
+            .split_once('?')
+            .map_or(target.as_str(), |(path, _)| path);
         let url = upstream_url(&self.base, self.upstream.prefix(), path, &target);
         let timestamp = SystemTime::now();
         let response = transport::forward(&client, &request, &url);
@@ -236,6 +303,29 @@ impl<F: Fn(Exchange) -> io::Result<()>> State<F> {
         }
         result.map(|_| ())
     }
+}
+
+/// The request target with the `/<token>` prefix removed, or `None` when the
+/// path does not start with it.
+fn strip_token(token: &str, uri: &ureq::http::Uri) -> Option<String> {
+    let path = uri.path().strip_prefix('/')?;
+    let (given, rest) = path.split_at_checked(token.len())?;
+    if !constant_time_eq(given.as_bytes(), token.as_bytes()) {
+        return None;
+    }
+    let path = match rest {
+        "" => "/",
+        rest if rest.starts_with('/') => rest,
+        _ => return None,
+    };
+    Some(match uri.query() {
+        Some(query) => format!("{path}?{query}"),
+        None => path.to_owned(),
+    })
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 fn upstream_url(base: &str, prefix: &str, path: &str, target: &str) -> String {
@@ -374,6 +464,9 @@ impl LoopGuard {
         false
     }
 }
+
+#[cfg(test)]
+pub(crate) const TEST_TOKEN: &str = "test-token";
 
 #[cfg(test)]
 #[path = "../../tests/unit/infra/capture_proxy.rs"]

@@ -28,6 +28,7 @@ fn detached_start_creates_the_view_dir_without_launching_a_provider() {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();
@@ -58,6 +59,7 @@ fn detached_start_reports_enforced_launch_command() {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();
@@ -95,6 +97,7 @@ fn a_detached_resume_reports_a_launch_command_that_resumes() {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();
@@ -128,6 +131,7 @@ fn a_detached_start_with_a_prompt_quotes_it_and_keeps_no_record_of_it() {
             relay: false,
             prompt: Some(prompt.to_owned()),
             profile: None,
+            capture: false,
         },
     )
     .unwrap()
@@ -162,6 +166,7 @@ fn a_prompted_resume_on_opencode_is_refused_before_the_view_dir() {
             relay: false,
             prompt: Some("go".to_owned()),
             profile: None,
+            capture: false,
         },
     )
     .unwrap_err();
@@ -217,6 +222,7 @@ fn start_without_a_tty_leaves_a_detached_session() {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();
@@ -241,6 +247,7 @@ fn a_detached_discovery_start_notices_that_memory_tools_are_unbound() {
         relay: false,
         prompt: None,
         profile: None,
+        capture: false,
     };
 
     let discovery = start(&ctx, input(None)).unwrap().value;
@@ -289,6 +296,7 @@ fn start_without_a_feature_creates_a_discovery_session() {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();
@@ -335,6 +343,7 @@ fn a_started_discovery_session_can_be_converted() {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap()
@@ -394,9 +403,86 @@ fn relay_without_a_feature_is_blocked() {
             relay: true,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap_err();
 
     assert_eq!(failure.code, "session.relay_needs_feature");
+}
+
+// -- request capture -------------------------------------------------------
+
+fn capture_input(provider: Option<&str>, capture: bool) -> StartInput {
+    StartInput {
+        feature: Some("checkout".to_owned()),
+        resume: false,
+        provider: provider.map(str::to_owned),
+        detached: true,
+        relay: false,
+        prompt: None,
+        profile: None,
+        capture,
+    }
+}
+
+#[test]
+fn capture_on_an_unsupported_provider_fails_before_any_view_dir_exists() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let layout = Layout::at(root.clone());
+    let sessions = layout.feature_sessions_dir(&FeatureName::new("checkout").unwrap());
+    for provider in ["opencode", "omp", "t3"] {
+        let failure = start(&Ctx::new(root.clone()), capture_input(Some(provider), true))
+            .expect_err(provider);
+        assert_eq!(failure.code, "session.capture_unsupported", "{provider}");
+        assert!(
+            !sessions.exists() || std::fs::read_dir(&sessions).unwrap().next().is_none(),
+            "{provider}"
+        );
+    }
+    assert!(!layout.captures_dir().exists());
+}
+
+#[test]
+fn a_detached_capture_start_records_the_request_and_starts_no_proxy() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let layout = Layout::at(root.clone());
+    let report = start(
+        &Ctx::new(root.clone()),
+        capture_input(Some("claude-code"), true),
+    )
+    .unwrap();
+    let outcome = &report.value;
+    assert_eq!(
+        outcome.capture.as_ref().unwrap().directory,
+        layout.captures_dir().join(&outcome.session_id)
+    );
+    let state = SessionState::read(&outcome.view_dir).unwrap().unwrap();
+    assert!(state.capture_requested);
+    // Nothing launched, so nothing was written under the capture root.
+    assert!(!layout.captures_dir().join(&outcome.session_id).exists());
+    let json = serde_json::to_value(outcome).unwrap();
+    assert!(json["capture"]["directory"].is_string());
+    let mut human = Vec::new();
+    outcome.write_human(&mut human).unwrap();
+    assert!(
+        String::from_utf8(human)
+            .unwrap()
+            .contains("Request capture is on")
+    );
+}
+
+#[test]
+fn without_capture_the_record_and_the_outcome_say_nothing_about_it() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let report = start(&Ctx::new(root), capture_input(Some("claude-code"), false)).unwrap();
+    assert!(report.value.capture.is_none());
+    let raw = std::fs::read_to_string(report.value.view_dir.join("state.json")).unwrap();
+    assert!(!raw.contains("capture"), "{raw}");
+    assert!(
+        serde_json::to_value(&report.value)
+            .unwrap()
+            .get("capture")
+            .is_none()
+    );
 }

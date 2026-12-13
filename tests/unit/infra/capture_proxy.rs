@@ -18,7 +18,7 @@ fn request(proxy: &Proxy, path: &str) -> TcpStream {
     client.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
     write!(
         client,
-        "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{{}}"
+        "POST /{TEST_TOKEN}{path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{{}}"
     )
     .unwrap();
     client
@@ -205,7 +205,7 @@ fn arbitrary_method_and_unknown_response_encoding_pass_through() {
     .unwrap();
     let mut client = TcpStream::connect(proxy.local_addr()).unwrap();
     client.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
-    client.write_all(b"PROPFIND /backend-api/codex/other HTTP/1.1\r\nHost: localhost\r\nConnection: x-local\r\nX-Local: omit\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n").unwrap();
+    client.write_all(b"PROPFIND /test-token/backend-api/codex/other HTTP/1.1\r\nHost: localhost\r\nConnection: x-local\r\nX-Local: omit\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n").unwrap();
     let mut server = accept_loopback(&upstream);
     let forwarded = http::read_request(&mut server).unwrap();
     assert_eq!(forwarded.method(), "PROPFIND");
@@ -316,4 +316,71 @@ fn response_beyond_capture_limit_still_reaches_the_client() {
     assert_eq!(body.pop(), Some(b'!'));
     assert_eq!(exchange.response, body);
     assert!(!exchange.complete);
+}
+
+#[test]
+fn request_without_the_token_gets_an_empty_404_and_reaches_no_upstream() {
+    let upstream = upstream();
+    upstream.set_nonblocking(true).unwrap();
+    let (output, captures) = mpsc::channel();
+    let proxy = Proxy::start_test(
+        Upstream::Anthropic,
+        upstream.local_addr().unwrap(),
+        move |exchange| output.send(exchange).map_err(io::Error::other),
+    )
+    .unwrap();
+    for path in [
+        "/v1/messages",
+        "/wrong-token/v1/messages",
+        "/test-tokenX/v1/messages",
+        "/test-token-extra",
+    ] {
+        let mut client = TcpStream::connect(proxy.local_addr()).unwrap();
+        client.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
+        write!(
+            client,
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{{}}"
+        )
+        .unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"), "{path}");
+        assert!(response.ends_with("\r\n\r\n"), "{path}: {response:?}");
+    }
+    assert!(upstream.accept().is_err());
+    assert!(captures.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+#[test]
+fn request_with_the_token_is_forwarded_without_the_prefix() {
+    let upstream = upstream();
+    let (output, captures) = mpsc::channel();
+    let proxy = Proxy::start_test(
+        Upstream::Anthropic,
+        upstream.local_addr().unwrap(),
+        move |exchange| output.send(exchange).map_err(io::Error::other),
+    )
+    .unwrap();
+    let mut client = TcpStream::connect(proxy.local_addr()).unwrap();
+    client.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
+    write!(
+        client,
+        "POST /test-token/v1/messages?beta=true HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{{}}"
+    )
+    .unwrap();
+    let mut server = accept_loopback(&upstream);
+    let forwarded = http::read_request(&mut server).unwrap();
+    assert_eq!(forwarded.uri().path(), "/v1/messages");
+    assert_eq!(forwarded.uri().query(), Some("beta=true"));
+    server
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+        .unwrap();
+    let mut response = String::new();
+    BufReader::new(client)
+        .read_to_string(&mut response)
+        .unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK"));
+    let exchange = captures.recv_timeout(TEST_TIMEOUT).unwrap();
+    assert_eq!(exchange.path, "/v1/messages?beta=true");
+    assert!(!format!("{exchange:?}").contains("test-token"));
 }

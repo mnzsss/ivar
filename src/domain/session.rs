@@ -69,6 +69,24 @@ pub struct SessionState {
     /// implicit `all`. Only `ivar session reconnect --profile` changes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Whether `session start --capture` asked for request capture. A request
+    /// only: the launcher resolves capture again from `.ivar/local.json`, which
+    /// is outside the view dir, and the view dir never chooses the upstream.
+    /// Anything that is not a boolean reads as `false`.
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "lenient_bool"
+    )]
+    pub capture_requested: bool,
+}
+
+/// A boolean, or `false` for any other JSON value: a record that was edited
+/// into something unreadable must not make the whole session unreadable.
+fn lenient_bool<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(deserializer)?
+        .as_bool()
+        .unwrap_or(false))
 }
 
 impl SessionState {
@@ -83,6 +101,7 @@ impl SessionState {
             started_at: started_at.into(),
             feature_bound_at: None,
             profile: None,
+            capture_requested: false,
         }
     }
 

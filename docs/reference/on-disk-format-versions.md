@@ -71,6 +71,8 @@ The optional `.ivar/local.json` (gitignored, not part of the migration chain) ca
 { "version": 1, "context": { "default_profile": "lean", "profiles": { "lean": { "skills": { "deny": ["x"] } } } } }
 ```
 
+It also takes `context.capture` (`enabled`, default `false`; `codex_upstream`, `chatgpt` or `api`, default `chatgpt`), which turns on request capture for the user's sessions. An unknown key under `context.capture` is an error, and `ivar.json` has no capture setting. `session start --capture` records `capture_requested: true` in a session's `state.json` (absent otherwise, and still version 1) so that a later `ivar session sandbox` launch honours it; the upstream always comes from `local.json`.
+
 ### `ivar.json` v2
 
 v2 adds two things, both with embedded defaults so v1 files migrate cleanly:

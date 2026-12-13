@@ -132,6 +132,24 @@ pub fn start_command(
     }
 }
 
+/// Where a base URL or gateway is already configured for `provider`: in its
+/// environment, in the user's own config, in a config file under any of
+/// `dirs` (the hall root, the session's view dir), or in `user_args`. Request
+/// capture would override it, so it refuses instead. `None` when there is none,
+/// and for a provider whose requests are not captured.
+#[must_use]
+pub fn base_url_conflict(
+    provider: Provider,
+    dirs: &[camino::Utf8PathBuf],
+    user_args: &[String],
+) -> Option<String> {
+    match provider {
+        Provider::ClaudeCode => claude_code::launch::base_url_conflict(dirs),
+        Provider::Codex => codex::launch::base_url_conflict(dirs, user_args),
+        Provider::OpenCode | Provider::Omp | Provider::T3 => None,
+    }
+}
+
 /// The provider-native argv that hands `prompt` to the agent as its first
 /// message. Appended last, after any caller arguments.
 ///

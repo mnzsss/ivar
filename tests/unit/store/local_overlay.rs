@@ -48,3 +48,48 @@ fn an_unknown_key_a_newer_version_or_bad_json_blocks() {
     let (_guard, layout) = layout_with(Some("{"));
     assert!(read(&layout).is_err());
 }
+
+#[test]
+fn request_capture_defaults_to_off_and_chatgpt() {
+    let (_guard, layout) = layout_with(None);
+    assert_eq!(
+        read_request_capture(&layout).unwrap(),
+        RequestCaptureSetting::default()
+    );
+    let (_guard, layout) = layout_with(Some(r#"{"context":{"capture":{}}}"#));
+    let setting = read_request_capture(&layout).unwrap();
+    assert!(!setting.enabled);
+    assert_eq!(setting.codex_upstream, CodexUpstream::Chatgpt);
+}
+
+#[test]
+fn request_capture_is_read_and_leaves_the_profile_layer_alone() {
+    let (_guard, layout) = layout_with(Some(
+        r#"{"context":{"default_profile":"lean","capture":{"enabled":true,"codex_upstream":"api"}}}"#,
+    ));
+    let setting = read_request_capture(&layout).unwrap();
+    assert!(setting.enabled);
+    assert_eq!(setting.codex_upstream, CodexUpstream::Api);
+    assert_eq!(read(&layout).unwrap().default.as_deref(), Some("lean"));
+}
+
+#[test]
+fn an_unknown_capture_key_or_upstream_is_an_error() {
+    for text in [
+        r#"{"context":{"capture":{"enable":true}}}"#,
+        r#"{"context":{"capture":{"enabled":"yes"}}}"#,
+    ] {
+        let (_guard, layout) = layout_with(Some(text));
+        let failure = read_request_capture(&layout).unwrap_err();
+        assert_eq!(failure.code, "context.local_overlay_invalid", "{text}");
+    }
+    let (_guard, layout) = layout_with(Some(
+        r#"{"context":{"capture":{"codex_upstream":"azure"}}}"#,
+    ));
+    let failure = read_request_capture(&layout).unwrap_err();
+    assert!(
+        failure.what.contains("`chatgpt` or `api`"),
+        "{}",
+        failure.what
+    );
+}
