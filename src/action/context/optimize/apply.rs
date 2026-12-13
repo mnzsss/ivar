@@ -84,11 +84,7 @@ pub struct ApplyReport {
     pub recovery: Vec<Recovery>,
 }
 
-pub(super) fn run(
-    ctx: &Ctx,
-    layout: &Layout,
-    input: &OptimizeInput,
-) -> Result<ApplyReport, Failure> {
+pub(super) fn run(ctx: &Ctx, layout: &Layout, input: &OptimizeInput) -> ApplyReport {
     let mut report = ApplyReport {
         run_from: "hall root",
         applied: Vec::new(),
@@ -138,7 +134,14 @@ pub(super) fn run(
                     });
                     continue;
                 }
-                Err(failure) => return Err(failure),
+                Err(failure) => {
+                    report.failed.push(Failed {
+                        id: id.clone(),
+                        reason: format!("the confirmation could not be asked: {}", failure.what),
+                        written: Vec::new(),
+                    });
+                    break;
+                }
             }
         }
         if matches!(planned.action, Action::Write(_)) && baseline.is_none() {
@@ -164,7 +167,7 @@ pub(super) fn run(
     {
         report.validation = validate(ctx, &before);
     }
-    Ok(report)
+    report
 }
 
 enum Action {

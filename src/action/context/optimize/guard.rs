@@ -50,11 +50,20 @@ pub(super) fn path_refusal(path: &str) -> Option<String> {
 /// outside the hall.
 pub(super) fn disk_refusal(root: &Utf8Path, path: &str) -> Option<String> {
     let abs = root.join(path);
-    let (Ok(real_root), Ok(real)) = (fs::canonicalize(root), fs::canonicalize(&abs)) else {
-        // A file that does not exist yet has nothing to resolve.
+    let Ok(real_root) = fs::canonicalize(root) else {
         return None;
     };
-    (real != real_root.join(path)).then(|| format!("`{path}` is a link, or sits behind one"))
+    // A file that does not exist yet is judged by its nearest existing
+    // ancestor: a link there would carry the write outside the hall.
+    let mut existing = abs.as_path();
+    let real = loop {
+        if let Ok(real) = fs::canonicalize(existing) {
+            break real;
+        }
+        existing = existing.parent()?;
+    };
+    let suffix = existing.strip_prefix(root).ok()?;
+    (real != real_root.join(suffix)).then(|| format!("`{path}` is a link, or sits behind one"))
 }
 
 /// Why replacing `old` with `new` in the hall file `path` is refused, or

@@ -454,10 +454,9 @@ fn guard_edit(path: &str, old: &str, new: &str) -> Option<()> {
 /// line does.
 fn drop_import(old: &str, target: &str) -> Option<String> {
     let imports = |line: &str| {
-        line.trim().strip_prefix('@').is_some_and(|p| {
-            !p.contains(char::is_whitespace)
-                && (p == target || Utf8Path::new(p).file_name() == Some(target))
-        })
+        line.trim()
+            .strip_prefix('@')
+            .is_some_and(|p| !p.contains(char::is_whitespace) && p == target)
     };
     let mut hits = old.split_inclusive('\n').filter(|l| imports(l));
     hits.next()?;

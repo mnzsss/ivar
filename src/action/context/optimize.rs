@@ -59,7 +59,7 @@ pub fn run(ctx: &Ctx, input: &OptimizeInput) -> Outcome<OptimizeReport> {
             apply: None,
         }));
     }
-    let report = apply::run(ctx, &layout, input)?;
+    let report = apply::run(ctx, &layout, input);
     let mut warnings = Vec::new();
     for refused in &report.refused {
         warnings.push(Warning::new(
