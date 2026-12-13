@@ -118,9 +118,11 @@ fn a_repeated_finding_is_kept_once() {
 fn proposal(destination: &str, kind: &str, source: Option<&str>, edit: bool) -> String {
     let source = source.map_or(String::new(), |s| format!(r#","source":"{s}""#));
     let edit = if edit {
-        r#","edit":"--- a/x\n+++ b/x\n","sources":[{"path":"x","sha256":"ab"}]"#
+        format!(
+            r#","edit":"--- a/{destination}\n+++ b/{destination}\n@@ -1 +1 @@\n-old\n+new\n","sources":[{{"path":"{destination}","sha256":"ab"}}]"#
+        )
     } else {
-        r#","sources":[]"#
+        r#","sources":[]"#.to_owned()
     };
     format!(
         r#"{{"schema_version":1,"id":"forged000000","layer":"deterministic","origin":{{"path":"AGENTS.md","source":"{A}"}},"destination":{{"path":"{destination}","kind":"{kind}","exists":true{source}}},"reason":"why","evidence":["context.conflict","{A}","a secret quote"],"applicable":true,"created_at":"x"{edit}}}"#
@@ -162,6 +164,15 @@ fn no_proposal_edits_a_policy_region_or_a_decision_page() {
         assert!(!p.applicable, "{p:?}");
         assert!(p.edit.is_none() && p.sources.is_empty());
     }
+}
+
+#[test]
+fn a_diff_that_names_another_file_than_the_destination_is_not_applicable() {
+    let forged = proposal("AGENTS.md", "instruction", Some(A), true)
+        .replace(r"+++ b/AGENTS.md", r"+++ b/docs/memory/decision/old.md");
+    let out = with_proposals(&[forged]);
+    let p = &out.proposals[0];
+    assert!(!p.applicable && p.edit.is_none() && p.sources.is_empty());
 }
 
 #[test]

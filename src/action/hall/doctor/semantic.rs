@@ -58,11 +58,19 @@ impl Env<'static> {
 
 /// How a `--semantic` run ended. Left out of the JSON when `--semantic` was
 /// not asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    Ran,
+    Cached,
+    Unavailable,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
     /// `ran`, `cached` (the findings of an earlier run on the same source
     /// hashes, with no agent call) or `unavailable`.
-    pub state: &'static str,
+    pub state: State,
     /// Why there is no analysis. Only when `unavailable`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -86,7 +94,7 @@ fn is_zero(n: &usize) -> bool {
 impl Status {
     fn unavailable(reason: impl Into<String>) -> Self {
         Self {
-            state: "unavailable",
+            state: State::Unavailable,
             reason: Some(reason.into()),
             sources: 0,
             omitted: 0,
@@ -98,12 +106,12 @@ impl Status {
     /// Whether the semantic codes were evaluated this time.
     #[must_use]
     pub fn evaluated(&self) -> bool {
-        self.state != "unavailable"
+        self.state != State::Unavailable
     }
 
     #[must_use]
     pub fn cached(&self) -> bool {
-        self.state == "cached"
+        self.state == State::Cached
     }
 
     pub(super) fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
@@ -123,7 +131,7 @@ impl Status {
         if self.omitted > 0 {
             writeln!(
                 w,
-                "  {} more sources were left out: one run sends at most 60.",
+                "  {} more sources were left out: one run sends at most 40.",
                 self.omitted
             )?;
         }
@@ -183,7 +191,7 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
     if gathered.known.is_empty() {
         return Analysis {
             findings: Vec::new(),
-            status: status("ran", 0, Vec::new()),
+            status: status(State::Ran, 0, Vec::new()),
         };
     }
     let (skill, version) = sources::skill();
@@ -193,7 +201,7 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
     {
         return Analysis {
             findings: findings_of(&accepted, &gathered.known),
-            status: status("cached", 0, Vec::new()),
+            status: status(State::Cached, 0, Vec::new()),
         };
     }
     let prompt = sources::prompt(skill, &gathered.sent);
@@ -217,7 +225,7 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
     };
     Analysis {
         findings: findings_of(&checked.findings, &gathered.known),
-        status: status("ran", checked.dropped, proposals),
+        status: status(State::Ran, checked.dropped, proposals),
     }
 }
 

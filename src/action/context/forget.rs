@@ -54,13 +54,14 @@ pub fn run(ctx: &Ctx, input: &ForgetInput) -> Outcome<ForgetReport> {
             format!("there is no snapshot `{name}`"),
         ));
     }
-    // The cache first, so `.ivar/context/` is empty once the proposals go.
-    let semantic_cache = everything && crate::store::context_semantic::forget(&layout)?;
+    // Proposals first, then the cache: the cache's removal drops
+    // `.ivar/context/` once it is empty.
     let proposals = if everything {
         crate::store::context_proposals::forget(&layout)?
     } else {
         0
     };
+    let semantic_cache = everything && crate::store::context_semantic::forget(&layout)?;
     Ok(Report::new(ForgetReport {
         snapshots,
         telemetry: sessions,

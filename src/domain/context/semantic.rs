@@ -246,6 +246,12 @@ fn one_line(text: &str, max: usize) -> String {
     cut
 }
 
+/// Paths a semantic proposal never edits: decision pages and the file that
+/// holds the policy region.
+fn protected_path(path: &str) -> bool {
+    path.starts_with(DECISION_PREFIX) || path == "HALL.md"
+}
+
 /// A proposal from the response, as the one type it must be: layer
 /// `semantic`, an id ivar computed, paths inside the hall, and no edit where
 /// an edit is never allowed.
@@ -271,9 +277,22 @@ fn normalise(mut p: Proposal, known: &BTreeMap<String, Known>, now: &str) -> Opt
         .any(|id| known.get(id).is_some_and(|k| k.policy));
     let names_decision = p.origin.path.starts_with(DECISION_PREFIX)
         || p.destination.path.starts_with(DECISION_PREFIX);
-    let editable = p.edit.is_some()
+    let targets_ok = p.edit.as_deref().is_some_and(|edit| {
+        proposal::parse_diff(edit).is_ok_and(|patches| {
+            !patches.is_empty()
+                && patches.iter().all(|patch| {
+                    patch.path == p.destination.path
+                        && is_safe_relative(&patch.path)
+                        && !protected_path(&patch.path)
+                })
+        })
+    });
+    let editable = targets_ok
         && !p.sources.is_empty()
-        && p.sources.iter().all(|s| is_safe_relative(&s.path))
+        && p.sources
+            .iter()
+            .all(|s| is_safe_relative(&s.path) && !protected_path(&s.path))
+        && !protected_path(&p.destination.path)
         && p.destination.kind != "policy"
         && !names_policy
         && !names_decision;

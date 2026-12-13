@@ -107,11 +107,15 @@ pub fn replace_deterministic(layout: &Layout, fresh: &[Proposal]) -> Result<(), 
 /// When a file cannot be removed or written.
 pub fn replace_semantic(layout: &Layout, fresh: &[Proposal]) -> Result<(), Failure> {
     let (stored, _) = list(layout)?;
-    for old in stored.iter().filter(|p| p.layer == Layer::Semantic) {
-        fs::remove_file(&path_of(layout, &old.id))?;
-    }
+    // Write the new ones first: a failed write leaves the old ones in place.
     for proposal in fresh {
         write(layout, proposal)?;
+    }
+    for old in stored
+        .iter()
+        .filter(|p| p.layer == Layer::Semantic && !fresh.iter().any(|f| f.id == p.id))
+    {
+        fs::remove_file(&path_of(layout, &old.id))?;
     }
     Ok(())
 }

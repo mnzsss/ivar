@@ -285,7 +285,7 @@ fn a_response_that_is_not_valid_is_unavailable_never_clean_and_keeps_the_exit_co
         let outcome = agent.doctor(&root, &semantic());
 
         let status = outcome.semantic.as_ref().unwrap();
-        assert_eq!(status.state, "unavailable", "{bad}");
+        assert!(!status.evaluated(), "{bad}");
         assert!(semantic_findings(&outcome).is_empty());
         let text = human(&outcome);
         assert!(text.contains("semantic analysis unavailable: "), "{text}");

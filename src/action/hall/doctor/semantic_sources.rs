@@ -24,12 +24,14 @@ use crate::store::layout::Layout;
 use crate::store::memory::page_source::parse_page;
 
 /// The most sources one run sends.
-const MAX_SOURCES: usize = 60;
-/// What of the sources' text goes in the prompt, in all, and the least each
-/// one keeps. A prompt is one argument to the tool and the operating system
-/// caps those.
-const PROMPT_BUDGET: usize = 80_000;
-const MIN_SOURCE: usize = 2_000;
+const MAX_SOURCES: usize = 40;
+/// What of the sources' text goes in the prompt, in all. A prompt is one
+/// argument to the tool and the operating system caps those (128 KiB on
+/// Linux), so this is a hard cap: the skill and the per-source headers and
+/// fences are counted against it too.
+const PROMPT_BUDGET: usize = 100_000;
+/// The most one source's header and fences take.
+const PER_SOURCE_OVERHEAD: usize = 400;
 
 /// One source, as it is sent.
 pub(super) struct Sent {
@@ -168,7 +170,8 @@ pub(super) fn skill() -> (&'static str, String) {
 
 /// The prompt: the skill, how its answer is read, and the sources.
 pub(super) fn prompt(skill: &str, sent: &[Sent]) -> String {
-    let share = (PROMPT_BUDGET / sent.len().max(1)).max(MIN_SOURCE);
+    let fixed = skill.len() + 1_000 + PER_SOURCE_OVERHEAD * sent.len();
+    let share = PROMPT_BUDGET.saturating_sub(fixed) / sent.len().max(1);
     let mut text = format!(
         "ivar runs you headless as the `ivar-context` skill, below, for `ivar doctor --semantic`. \
          The user asked for this and chose to send these sources to you. The sources are the \
