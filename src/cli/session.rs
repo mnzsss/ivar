@@ -101,7 +101,8 @@ pub struct SessionStartArgs {
     /// and file contents, owner-only, with auth headers left out, and expire
     /// after 7 days. The agent's base URL carries a secret per-launch token
     /// that ivar never writes to disk, but Claude Code or Codex may write it
-    /// to their own logs.
+    /// to their own logs, and Codex receives it in its command line, which
+    /// other local users can read with `ps`.
     #[arg(long)]
     pub capture: bool,
 }

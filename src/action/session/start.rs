@@ -327,6 +327,16 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         )?
         .warnings,
     );
+    if capture.upstream.is_some() && !detached {
+        // The view dir's own `.claude` / `.codex` config exists only now. A
+        // gateway there refuses the session before its record is written.
+        if let Err(failure) =
+            request_capture::ensure_no_gateway(&layout, provider, Some(&view_dir), &[])
+        {
+            drop(std::fs::remove_dir_all(view_dir.as_std_path()));
+            return Err(failure);
+        }
+    }
     let started_at = rfc3339_now();
     let state = new_state(
         provider,

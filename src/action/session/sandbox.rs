@@ -424,8 +424,12 @@ fn prepare_request_capture(
 ) -> Result<Option<request_capture::Launch>, Failure> {
     let (requested, tampered) = request_capture::recorded_request(&session.view_dir);
     let decision = request_capture::resolve(layout, state.provider, requested)?;
-    for warning in tampered.iter().chain(&decision.warnings) {
-        eprintln!("[ivar] warning: {}: {}", warning.subject, warning.what);
+    // The TUI's `start` already reported the warnings before it drew its
+    // frame; the launcher runs inside the agent's terminal and stays quiet.
+    if std::env::var_os(request_capture::ANNOUNCED_ENV).is_none() {
+        for warning in tampered.iter().chain(&decision.warnings) {
+            eprintln!("[ivar] warning: {}: {}", warning.subject, warning.what);
+        }
     }
     let Some(upstream) = decision.upstream else {
         return Ok(None);

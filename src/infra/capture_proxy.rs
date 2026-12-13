@@ -308,7 +308,11 @@ impl<F: Fn(Exchange) -> io::Result<()>> State<F> {
 /// The request target with the `/<token>` prefix removed, or `None` when the
 /// path does not start with it.
 fn strip_token(token: &str, uri: &ureq::http::Uri) -> Option<String> {
-    let rest = uri.path().strip_prefix('/')?.strip_prefix(token)?;
+    let path = uri.path().strip_prefix('/')?;
+    let (given, rest) = path.split_at_checked(token.len())?;
+    if !constant_time_eq(given.as_bytes(), token.as_bytes()) {
+        return None;
+    }
     let path = match rest {
         "" => "/",
         rest if rest.starts_with('/') => rest,
@@ -318,6 +322,10 @@ fn strip_token(token: &str, uri: &ureq::http::Uri) -> Option<String> {
         Some(query) => format!("{path}?{query}"),
         None => path.to_owned(),
     })
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 fn upstream_url(base: &str, prefix: &str, path: &str, target: &str) -> String {

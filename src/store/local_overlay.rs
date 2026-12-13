@@ -62,7 +62,7 @@ struct CaptureSetting {
 
 /// The Codex API that `codex_upstream` says the user's Codex talks to: their
 /// own statement of their auth mode, which ivar does not check.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CodexUpstream {
     /// ChatGPT sign-in.
@@ -70,6 +70,19 @@ pub enum CodexUpstream {
     Chatgpt,
     /// An OpenAI API key.
     Api,
+}
+
+impl<'de> Deserialize<'de> for CodexUpstream {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        match value.as_str() {
+            "chatgpt" => Ok(Self::Chatgpt),
+            "api" => Ok(Self::Api),
+            _ => Err(serde::de::Error::custom(
+                "`context.capture.codex_upstream` must be `chatgpt` or `api`",
+            )),
+        }
+    }
 }
 
 /// What `.ivar/local.json` says about capturing model requests.
@@ -96,14 +109,7 @@ fn read_overlay(layout: &Layout) -> Result<Option<Overlay>, Failure> {
             format!("Fix `{path}`, or delete it to use the hall's profiles as they are."),
         ))
     };
-    let overlay: Overlay = serde_json::from_value(raw).map_err(|e| {
-        let reason = e.to_string();
-        if reason.contains("unknown variant") && reason.contains("chatgpt") {
-            invalid("`context.capture.codex_upstream` must be `chatgpt` or `api`".to_owned())
-        } else {
-            invalid(reason)
-        }
-    })?;
+    let overlay: Overlay = serde_json::from_value(raw).map_err(|e| invalid(e.to_string()))?;
     if let Some(version) = overlay.version
         && version != VERSION
     {

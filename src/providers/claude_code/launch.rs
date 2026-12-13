@@ -50,7 +50,7 @@ pub fn prompt_args(prompt: &str) -> Vec<String> {
 /// settings file of the user's Claude config dir or of a `.claude` dir under
 /// one of `dirs`.
 pub(crate) fn base_url_conflict(dirs: &[camino::Utf8PathBuf]) -> Option<String> {
-    if std::env::var_os("ANTHROPIC_BASE_URL").is_some() {
+    if std::env::var_os("ANTHROPIC_BASE_URL").is_some_and(|url| !url.is_empty()) {
         return Some("the `ANTHROPIC_BASE_URL` environment variable".to_owned());
     }
     let mut files = Vec::new();
