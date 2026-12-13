@@ -114,6 +114,9 @@ const TABLE: &[(&str, Severity)] = &[
     ("skill.root_link_stale", Severity::Error),
     ("skill.unknown_repo", Severity::Error),
     ("context.budget", Severity::Warning),
+    ("context.conflict", Severity::Warning),
+    ("context.scope_too_broad", Severity::Warning),
+    ("context.stale_semantic", Severity::Warning),
     ("context.budget_invalid", Severity::Error),
     ("context.data_imperative", Severity::Warning),
     ("context.duplicate", Severity::Warning),
@@ -270,4 +273,16 @@ fn json_tells_severity_and_evidence_method_apart() {
     );
     assert_eq!(estimate["suppressible"], false);
     assert_eq!(estimate["fix"]["action"], "f");
+}
+
+#[test]
+fn confidence_is_left_out_of_the_json_unless_a_finding_has_one() {
+    let plain = serde_json::to_value(Finding::new("context.size", "s", "m", "f")).unwrap();
+    assert!(plain.get("confidence").is_none());
+    let semantic = Finding::new("context.conflict", "s", "m", "f").with_confidence(Confidence::Low);
+    assert!(semantic.is_hypothesis());
+    assert_eq!(
+        serde_json::to_value(&semantic).unwrap()["confidence"],
+        "low"
+    );
 }

@@ -140,7 +140,10 @@ fn a_codex_session_has_its_config_its_guard_and_its_launch() {
     // Codex reads custom prompts from `$CODEX_HOME/prompts` only, so the
     // `ivar-*` commands are not written for it.
     assert!(!root.join(".codex/prompts").exists());
-    assert!(read(&root.join("AGENTS.md")).contains("ivar:managed"));
+    // A new hall has a policy block, so `AGENTS.md` is the generated,
+    // policy-only view of `HALL.md`, which keeps the managed block.
+    assert!(read(&root.join("HALL.md")).contains("ivar:managed"));
+    assert!(read(&root.join("AGENTS.md")).contains("ivar:generated derived_from=\"HALL.md\""));
 
     // A second run changes nothing.
     let before = (

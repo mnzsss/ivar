@@ -19,6 +19,7 @@ mod cleanup;
 mod doctor;
 mod init;
 mod migrate;
+mod policy_hint;
 mod resolve;
 mod resolver;
 mod status;
@@ -30,7 +31,7 @@ pub use cleanup::cleanup;
 pub(crate) use doctor::feature_worktrees;
 pub use doctor::{
     BranchPullRequest, DoctorInput, DoctorOutcome, GhLookup, PullRequestLookup, PullRequestState,
-    diagnose_mcp_auth, doctor, doctor_with,
+    SemanticStatus, diagnose_mcp_auth, doctor, doctor_with,
 };
 pub use init::InitInput;
 pub use init::InitOutcome;

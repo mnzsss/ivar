@@ -44,6 +44,20 @@ mod scripted_confirm;
 
 pub(crate) use scripted_confirm::Scripted;
 
+/// Remove the policy section `ivar init` writes into `HALL.md`, leaving a hall
+/// without a policy block (the shape every existing hall has).
+pub(crate) fn drop_policy_section(root: &Utf8Path) {
+    let path = root.join("HALL.md");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let start = text.find("Standing rules that must always apply").unwrap();
+    std::fs::write(&path, &text[..start]).unwrap();
+    // Let the reconciler turn the generated root alias back into a symlink.
+    let layout = crate::store::layout::Layout::at(root.to_owned());
+    if let Some(manifest) = crate::store::manifest::Manifest::read(&layout).unwrap() {
+        let _ = crate::action::sync::materialise_instructions(&layout, &manifest);
+    }
+}
+
 /// `fake`'s `gh` script with its state files in the environment — what a
 /// test extends with a one-off switch such as `GH_FAKE_READY_FAIL`.
 pub(crate) fn fake_gh_command(fake: &FakeGh) -> crate::infra::proc::Command {

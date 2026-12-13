@@ -29,6 +29,10 @@ pub struct ForgetReport {
     pub telemetry: usize,
     /// Capture session directories fully deleted.
     pub captures: usize,
+    /// Optimizer proposals, with their backups.
+    pub proposals: usize,
+    /// Whether the `ivar doctor --semantic` cache was there and is deleted.
+    pub semantic_cache: bool,
 }
 
 /// With no flag, delete everything.
@@ -59,6 +63,12 @@ pub fn run(ctx: &Ctx, input: &ForgetInput) -> Outcome<ForgetReport> {
                 format!("could not fully delete captures: {error}"),
             ));
         }
+    }
+    // Captures and proposals before the cache: the cache's removal drops
+    // `.ivar/context/` once it is empty.
+    if everything {
+        report.value.proposals = crate::store::context_proposals::forget(&layout)?;
+        report.value.semantic_cache = crate::store::context_semantic::forget(&layout)?;
     }
     if let Some(name) = input.snapshot.as_deref()
         && report.value.snapshots == 0
@@ -126,6 +136,17 @@ impl WriteHuman for ForgetReport {
             w,
             "Deleted {} snapshots, telemetry for {} sessions, and {} capture session directories.",
             self.snapshots, self.telemetry, self.captures
-        )
+        )?;
+        if self.proposals > 0 {
+            writeln!(
+                w,
+                "Deleted {} optimizer proposals and their backups.",
+                self.proposals
+            )?;
+        }
+        if self.semantic_cache {
+            writeln!(w, "Deleted the `ivar doctor --semantic` cache.")?;
+        }
+        Ok(())
     }
 }

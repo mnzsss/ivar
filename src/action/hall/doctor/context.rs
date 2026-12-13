@@ -13,6 +13,7 @@ use crate::action::Ctx;
 use crate::action::context::capabilities::{self, ContextCapabilities};
 use crate::action::context::inspect::{DoctorScan, scan_for_doctor};
 use crate::domain::context::diagnosis::{self, Budget, Suppression};
+use crate::domain::context::semantic;
 use crate::domain::context::{
     ContextSource, Delivery, Entry, ObservabilityState, Part, SourceClass, Trust, counted_entries,
 };
