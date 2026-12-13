@@ -440,7 +440,12 @@ impl From<DoctorArgs> for DoctorInput {
             strict: _,
             since,
         } = args;
-        Self { github, fix, since }
+        Self {
+            github,
+            fix,
+            since,
+            no_history: false,
+        }
     }
 }
 

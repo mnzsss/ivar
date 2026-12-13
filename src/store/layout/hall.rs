@@ -203,6 +203,14 @@ impl Layout {
         self.ivar_dir().join("memory-local")
     }
 
+    /// `<hall>/.ivar/context/proposals/` — the context optimiser's proposals,
+    /// one `<id>.json` each, and `backup/<id>/` copies of the files an apply
+    /// replaced. Local and gitignored by `.ivar/*`.
+    #[must_use]
+    pub fn context_proposals_dir(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("context").join("proposals")
+    }
+
     #[must_use]
     pub fn update_pages_dir(&self) -> Utf8PathBuf {
         self.page_dir(crate::domain::memory_page::PageKind::Update)

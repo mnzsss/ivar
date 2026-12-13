@@ -29,6 +29,9 @@ pub struct DoctorInput {
     /// Report what changed since this run: a run id, a `YYYY-MM-DD` date or
     /// `last`.
     pub since: Option<String>,
+    /// Compute the findings without recording the run in the findings
+    /// history. For in-process callers that must not write.
+    pub no_history: bool,
 }
 
 /// Whether a pull request is open, merged, or closed without merging.

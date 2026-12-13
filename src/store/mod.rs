@@ -8,6 +8,7 @@
 
 pub mod agent;
 pub mod agent_secrets;
+pub mod context_proposals;
 pub mod discovery;
 pub mod feature;
 pub mod feedback;

@@ -328,12 +328,14 @@ pub fn doctor_with(
             reason: suppression.reason,
         })
         .collect();
-    history::record_and_compare(
-        &layout,
-        &mut outcome,
-        baseline.as_ref(),
-        evaluation.inventory_ran,
-    );
+    if !input.no_history {
+        history::record_and_compare(
+            &layout,
+            &mut outcome,
+            baseline.as_ref(),
+            evaluation.inventory_ran,
+        );
+    }
     let active = capabilities::current_provider(ctx);
     outcome.context_capabilities = Provider::SELECTABLE
         .into_iter()

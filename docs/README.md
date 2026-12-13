@@ -22,7 +22,7 @@ Then, by task:
   materialising them per harness.
 - **[Context inspection](guides/context-inspect.md)** ·
   [compare snapshots](guides/context-diff.md), [read session usage](guides/context-report.md),
-  [delete context records](guides/context-forget.md) and [evaluate context quality](guides/context-eval.md).
+  [reorganise context](guides/context-optimize.md), [delete context records](guides/context-forget.md) and [evaluate context quality](guides/context-eval.md).
 - **[Policy and instructions](guides/policy-block.md)** — what belongs in an
   `ivar:policy` block of `HALL.md` and what is an ordinary instruction.
 - **[Upgrading](guides/upgrading.md)** — what moves on its own, what asks you
