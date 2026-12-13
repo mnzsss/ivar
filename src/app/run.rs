@@ -302,6 +302,12 @@ pub fn run(cli: Cli) -> ExitCode {
                 &mut stdout,
                 &mut stderr,
             ),
+            crate::cli::context::ContextCommand::Optimize(args) => respond(
+                crate::action::context::optimize::run(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
             crate::cli::context::ContextCommand::Profile(args) => respond(
                 crate::action::context::profile::run(&ctx, &args.into()),
                 json,

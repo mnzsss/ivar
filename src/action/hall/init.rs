@@ -212,6 +212,7 @@ pub fn init(ctx: &Ctx, input: &InitInput) -> Outcome<InitOutcome> {
     if want_git {
         apply_git(&mut report, &root, origin.as_deref());
     }
+    write_policy_block(&layout, &mut report);
     // The canonical instructions and the first provider alias, through the
     // same reconciler `ivar sync` runs. A conflict (say, a pre-existing
     // regular CLAUDE.md) warns without rolling the hall back.
@@ -225,6 +226,35 @@ pub fn init(ctx: &Ctx, input: &InitInput) -> Outcome<InitOutcome> {
         report.warn(warning);
     }
     Ok(report)
+}
+
+/// The empty policy block and its one-line explanation, as written to a new
+/// `HALL.md`. ivar never writes inside the block after this.
+const POLICY_SECTION: &str = concat!(
+    "Standing rules that must always apply go between the policy markers below; ivar never \
+     edits, cuts or defers them.\n",
+    "<!-- ivar:policy:start -->\n",
+    "<!-- ivar:policy:end -->\n",
+);
+
+/// Create `HALL.md` with the policy block, only when there is no `HALL.md`
+/// yet. An existing file is never touched; the managed block is added by the
+/// reconciler right after, ahead of this content.
+fn write_policy_block(layout: &Layout, report: &mut Report<InitOutcome>) {
+    let path = layout.hall_instructions();
+    // `create_new_text` refuses an existing file, so nothing is overwritten.
+    if let Err(error) = fs::create_new_text(&path, POLICY_SECTION)
+        && !matches!(
+            &error,
+            fs::Error::Write { source, .. } if source.kind() == std::io::ErrorKind::AlreadyExists
+        )
+    {
+        report.warn(Warning::new(
+            "hall.policy_block_not_written",
+            path.as_str(),
+            format!("could not write the `ivar:policy` block to HALL.md: {error}"),
+        ));
+    }
 }
 
 /// Re-run of `ivar init --git/--origin` on a hall that already exists: skip

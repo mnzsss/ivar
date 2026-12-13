@@ -28,6 +28,9 @@ pub struct StatusOutcome {
     /// What a session here will load, summarised. Absent when it could not be
     /// measured.
     pub context: Option<ContextLine>,
+    /// The one-time `ivar:policy` hint. Human output only: never in JSON.
+    #[serde(skip)]
+    pub policy_hint: Option<super::policy_hint::PolicyHint>,
 }
 
 /// The one-line context summary `ivar context inspect` expands.
@@ -62,7 +65,7 @@ impl WriteHuman for StatusOutcome {
             )?;
         }
         if self.repos.is_empty() {
-            return Ok(());
+            return self.write_hint(w);
         }
         let mut table = crate::infra::table::new(&["REPO", "CLONE", "WORKTREE"]);
         for repo in &self.repos {
@@ -78,7 +81,17 @@ impl WriteHuman for StatusOutcome {
             };
             table.add_row(vec![repo.name.as_str(), bare, worktree]);
         }
-        crate::infra::table::write(w, &table)
+        crate::infra::table::write(w, &table)?;
+        self.write_hint(w)
+    }
+}
+
+impl StatusOutcome {
+    fn write_hint(&self, w: &mut impl io::Write) -> io::Result<()> {
+        match &self.policy_hint {
+            Some(hint) => hint.write_human(w),
+            None => Ok(()),
+        }
     }
 }
 
@@ -138,6 +151,7 @@ pub fn status(ctx: &Ctx) -> Outcome<StatusOutcome> {
         health: health_word(health),
         repos,
         context,
+        policy_hint: super::policy_hint::pending(&layout),
     }))
 }
 

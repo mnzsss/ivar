@@ -7,6 +7,7 @@ use std::io;
 use serde::Serialize;
 
 use crate::domain::context::diagnosis::{self, Key};
+use crate::domain::context::semantic;
 use crate::domain::finding::Finding;
 use crate::domain::session::{rfc3339_from_epoch_secs, rfc3339_now};
 use crate::error::Failure;
@@ -111,6 +112,7 @@ pub(super) fn record_and_compare(
     outcome: &mut DoctorOutcome,
     baseline: Option<&Baseline>,
     inventory_ran: bool,
+    semantic_ran: bool,
 ) {
     let path = layout.memory_db();
     if !path.exists() {
@@ -137,8 +139,14 @@ pub(super) fn record_and_compare(
         outcome.since = Some(match loaded {
             None => empty_report(),
             Some((run, before)) => {
+                // A semantic code is evaluable only in a `--semantic` run that
+                // got an answer: without one it is not resolved, just unknown.
                 let since = diagnosis::classify(&before, &keys, |code| {
-                    inventory_ran || !INVENTORY_CODES.contains(&code)
+                    if semantic::CODES.contains(&code) {
+                        semantic_ran
+                    } else {
+                        inventory_ran || !INVENTORY_CODES.contains(&code)
+                    }
                 });
                 outcome.new_warnings = outcome
                     .findings

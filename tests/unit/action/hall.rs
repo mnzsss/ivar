@@ -172,6 +172,8 @@ mod doctor_instructions;
 mod doctor_mcp;
 #[path = "hall/doctor_pages.rs"]
 mod doctor_pages;
+#[path = "hall/doctor_semantic.rs"]
+mod doctor_semantic;
 #[path = "hall/doctor_worktrees.rs"]
 mod doctor_worktrees;
 #[path = "hall/init.rs"]

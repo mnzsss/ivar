@@ -205,6 +205,14 @@ fn row_of(range: TokenRange, like: &TokenRow) -> TokenRow {
     }
 }
 
+/// The worktree of each repo the working directory's session sees.
+pub(crate) fn repo_worktrees(
+    layout: &Layout,
+    cwd: &Utf8Path,
+) -> Result<Vec<(String, Utf8PathBuf)>, Failure> {
+    resolve_target(layout, cwd).map(|(_, repos)| repos)
+}
+
 /// The session the working directory belongs to, resolved as the graph and the
 /// guard do, and the worktree of each repo that session sees.
 fn resolve_target(

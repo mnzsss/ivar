@@ -189,7 +189,7 @@ fn attempt(
 
 /// The tool the hall's default provider runs agents with, or the first
 /// available provider that has one.
-fn tool_for(manifest: &Manifest) -> Option<Tool> {
+pub(super) fn tool_for(manifest: &Manifest) -> Option<Tool> {
     let providers = manifest.providers();
     std::iter::once(providers.default_provider())
         .chain(providers.available().iter().copied())

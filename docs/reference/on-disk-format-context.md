@@ -44,6 +44,42 @@ reported: codes, subjects, severities and a hash of the evidence, never content.
 | `findings_runs` | doctor run: `id`, `at`, `manifest_hash` (of `ivar.json`), `ivar_version` |
 | `findings_history` | finding of a run: `run_id` (deleted with its run), `code`, `subject`, `evidence_hash`, `severity` |
 
+## Optimizer proposals
+
+[`ivar context optimize`](../guides/context-optimize.md) keeps one JSON file per
+proposal in `.ivar/context/proposals/<id>.json`, local to the hall and ignored
+by git. Writing them is not a workspace, memory or config change.
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | `1` |
+| `id` | first 12 hex characters of the sha256 of the canonical JSON of `origin`, `destination` and `edit` |
+| `layer` | `deterministic` (the binary) or `semantic` (the `ivar-context` skill) |
+| `origin`, `destination` | hall-relative `path` and the inventory `source` id when there is one; `destination` adds `kind` (`policy`, `instruction`, `skill`, `memory`, `automation` or `repo_file`) and `exists` |
+| `reason` | text, ending in the usage that ranks it |
+| `evidence` | finding codes and source ids, never content |
+| `edit` | a unified diff against the hashed files; absent when `applicable` is false |
+| `sources` | `[{path, sha256}]`: the full content hash of every file the edit reads or replaces |
+| `applicable` | whether `edit` can be applied |
+| `created_at` | RFC 3339 |
+
+### Semantic cache
+
+`ivar doctor --semantic` keeps `.ivar/context/semantic-cache.json`, local to the hall and ignored
+by git. It holds no text: not evidence, not excerpts, not the agent's advice.
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | `1` |
+| `key` | sha256 over the sorted source ids with their full content hashes, the version of the `ivar-context` skill and `schema_version` |
+| `findings` | `[{code, source_ids, severity, confidence}]`; severity is `warning` |
+
+A hit is reused and marked `cached` in the output. A cache with another key, an unknown code or an
+id that is not a source of the run is a miss.
+
+`backup/<id>/<path>` holds the copy of each hall file an apply replaced.
+`ivar context forget` with no flag deletes the whole directory.
+
 ## Task attempts (schema 13)
 
 Schema 13 adds which harness subagents ran a task, so [`ivar context report`](../reference/commands/context.md#ivar-context-report)

@@ -41,6 +41,7 @@ fn build_hall_with_promoted_feature() -> (tempfile::TempDir, Utf8PathBuf) {
         },
     )
     .unwrap();
+    crate::test_support::drop_policy_section(&root);
 
     let origin = seeded_repo(&root.parent().unwrap().join("origins").join("api"), "main");
     let layout = Layout::at(root.clone());

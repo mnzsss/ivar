@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// How much a finding matters. Only the exit code depends on it: the JSON
 /// keeps every finding.
@@ -29,6 +29,28 @@ impl Severity {
             Self::Error => "error",
             Self::Warning => "warning",
             Self::Info => "info",
+        }
+    }
+}
+
+/// How sure the agent that raised a semantic finding is. Only the semantic
+/// codes carry one: a deterministic finding is proved, not believed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Confidence {
+    Low,
+    Medium,
+    High,
+}
+
+impl Confidence {
+    /// The word printed beside a semantic finding and stored in JSON.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
         }
     }
 }
@@ -110,6 +132,10 @@ pub struct Finding {
     pub fix: Fix,
     /// Whether the user may silence it.
     pub suppressible: bool,
+    /// How sure the agent behind a semantic finding is. Absent for every
+    /// other finding, and then left out of the JSON.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Confidence>,
 }
 
 impl Fix {
@@ -153,6 +179,7 @@ impl Finding {
                 command: None,
             },
             suppressible: false,
+            confidence: None,
         }
     }
 
@@ -181,6 +208,19 @@ impl Finding {
     pub const fn suppressible(mut self) -> Self {
         self.suppressible = true;
         self
+    }
+
+    /// The same finding with the confidence of the agent that raised it.
+    #[must_use]
+    pub const fn with_confidence(mut self, confidence: Confidence) -> Self {
+        self.confidence = Some(confidence);
+        self
+    }
+
+    /// Whether the finding is a hypothesis of an agent, not a proven fact.
+    #[must_use]
+    pub const fn is_hypothesis(&self) -> bool {
+        self.confidence.is_some()
     }
 
     /// The same finding with the command that carries out or verifies its fix.
@@ -275,6 +315,10 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("context.pricing_stale", Severity::Info),
     ("context.generated_drift", Severity::Warning),
     ("context.suppression_unused", Severity::Warning),
+    // Semantic findings: hypotheses of the user's agent, never above a warning.
+    ("context.conflict", Severity::Warning),
+    ("context.scope_too_broad", Severity::Warning),
+    ("context.stale_semantic", Severity::Warning),
 ];
 
 /// The severity of `code`: [`NON_ERROR_CODES`] says, and anything else is an

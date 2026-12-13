@@ -9,6 +9,7 @@ pub mod diff;
 pub mod forget;
 pub(crate) mod gateway;
 pub mod inspect;
+pub mod optimize;
 pub mod profile;
 pub mod report;
 mod scan;
