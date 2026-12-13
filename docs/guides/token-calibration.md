@@ -19,7 +19,7 @@ When a session ran with request capture on ([ADR-0018](../adr/0018-request-captu
 3. **Get the embedded count.** Run each sample through the embedded encoder and record `o200k_tokens`.
 4. **Compute the ratio** `observed_tokens / o200k_tokens` for each sample. Drop samples where `o200k_tokens` is 0.
 5. **Choose the range.** Take the 5th and 95th percentile of the ratios as the candidate `min` and `max`. Round `min` down and `max` up to two decimals.
-6. **Check the target.** Estimate every sample with the candidate range. At least 90% must satisfy `min * o200k_tokens <= observed_tokens <= max * o200k_tokens`, with the range widened by 20% on each side. If not, collect more samples or split the family, for example by model generation, and repeat.
+6. **Check the target.** Estimate every sample with the candidate range. At least 90% must satisfy `min * o200k_tokens <= observed_tokens <= max * o200k_tokens`, with the range widened by 20% on each side (`min` is multiplied by 0.8 and `max` by 1.2, both ends inclusive). If not, collect more samples or split the family, for example by model generation, and repeat.
 7. **Update the table.** Edit the family's range in `src/infra/tokenize/factors.rs`, remove its "uncalibrated" mark, and bump `FACTORS_VERSION`. A bump makes every earlier estimate incomparable, which is the point.
 8. **Commit with `feat:` or `fix:`,** and describe the sample count and the share inside the target in the pull request. Do not attach the samples.
 

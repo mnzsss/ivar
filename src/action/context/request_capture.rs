@@ -195,7 +195,7 @@ fn parse(stem: &str, envelope: &Value, response: Option<&[u8]>) -> Sample {
             .iter()
             .filter_map(|key| b.get(*key).map(|v| ((*key).to_owned(), v.clone())))
             .collect();
-        Value::Object(fields).to_string()
+        canonical(&Value::Object(fields)).to_string()
     });
     let reported = if complete && status_ok {
         response
@@ -223,6 +223,25 @@ fn parse(stem: &str, envelope: &Value, response: Option<&[u8]>) -> Sample {
         tools: tools.len() as u64,
         tools_with_schema: tools.iter().filter(|t| has_full_schema(t)).count() as u64,
         tool_search: tools.iter().any(|t| is_tool_search(t)),
+    }
+}
+
+/// `value` with every object's keys sorted, so the text sampled does not
+/// depend on whether serde_json keeps insertion order.
+fn canonical(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(k, v)| (k.clone(), canonical(v)))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => Value::Array(items.iter().map(canonical).collect()),
+        other => other.clone(),
     }
 }
 
@@ -292,8 +311,10 @@ fn anthropic_input(events: &[Value]) -> Option<u64> {
         let source = match kind {
             Some("message_start") => event.pointer("/message/usage"),
             Some("message_delta") => event.get("usage"),
-            // A non-streamed response is the message itself.
-            None => event.get("usage"),
+            // A non-streamed response is one typeless message; a typeless
+            // event among streamed ones is not the message.
+            None if events.len() == 1 => event.get("usage"),
+            None => None,
             Some(_) => None,
         };
         if let Some(source) = source {
@@ -369,7 +390,7 @@ fn schemas(sample: &Sample) -> Schemas {
 /// The profile the session ran under, or `None` when that cannot be told.
 ///
 /// The session record names it while the view dir lives; once it is gone the
-/// snapshot's hash picks the one resolvable profile that hashes alike. Either
+/// snapshot's hash picks the one resolvable profile that hashes alike (none when two do). Either
 /// way the hash must match the snapshot taken at start, so a profile that
 /// changed since (or `reconnect --profile`) is never guessed.
 fn session_profile(
@@ -389,13 +410,16 @@ fn session_profile(
         hall: manifest.context_profiles(),
         local: local_overlay::read(layout).ok()?,
     };
-    std::iter::once(None)
+    let mut matches = std::iter::once(None)
         .chain(layers.names().into_iter().map(Some))
         .filter_map(|name| match name {
             None => resolved_for_view(layout, manifest, None).ok(),
             Some(name) => profile::resolve(&layers, Some(&name)).ok(),
         })
-        .find(|resolved| resolved.hash == header.profile_hash)
+        .filter(|resolved| resolved.hash == header.profile_hash);
+    let first = matches.next()?;
+    // Two profiles that hash alike cannot say which one the session ran under.
+    matches.next().is_none().then_some(first)
 }
 
 /// The tools of `tool_names` the profile's MCP selections deny, by exact name.

@@ -108,4 +108,3 @@ Turn request captures into samples for the token calibration guide. Prints, per 
 | flag | value | default | description |
 | --- | --- | --- | --- |
 | `--captures` |  |  | Use the request captures of every retained session as the samples |
-
