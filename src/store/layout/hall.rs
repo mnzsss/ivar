@@ -211,6 +211,14 @@ impl Layout {
         self.ivar_dir().join("context").join("proposals")
     }
 
+    /// `<hall>/.ivar/context/semantic-cache.json` — what `ivar doctor
+    /// --semantic` found for one set of source hashes: codes, ids, severity
+    /// and confidence, never text. Local and gitignored by `.ivar/*`.
+    #[must_use]
+    pub fn context_semantic_cache(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("context").join("semantic-cache.json")
+    }
+
     #[must_use]
     pub fn update_pages_dir(&self) -> Utf8PathBuf {
         self.page_dir(crate::domain::memory_page::PageKind::Update)

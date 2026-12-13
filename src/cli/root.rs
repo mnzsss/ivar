@@ -384,6 +384,23 @@ pub struct DoctorArgs {
     /// always do. A run is recorded in `memory.db` and kept 90 days.
     #[arg(long, value_name = "RUN|DATE|last")]
     pub since: Option<String>,
+
+    /// Ask your own agent for findings that need judgement: contradictions
+    /// (`context.conflict`), rules scoped too broadly (`context.scope_too_broad`)
+    /// and knowledge that a later decision supersedes (`context.stale_semantic`).
+    ///
+    /// Your consent to send the hall's canonical instruction files, skills and
+    /// decision, gotcha and procedure pages, with its policy regions as
+    /// read-only input, to the agent you configured, through `ivar agent run`
+    /// with the `ivar-context` skill. Nothing else leaves the machine. Its
+    /// findings are hypotheses with a confidence, never above a warning, and
+    /// nothing is changed: proposals are saved for `ivar context optimize`.
+    /// Results are cached by source hash in `.ivar/context/semantic-cache.json`.
+    /// Without a usable agent, a timeout or an invalid response it prints
+    /// `semantic analysis unavailable: <reason>` and the exit code does not
+    /// change.
+    #[arg(long)]
+    pub semantic: bool,
 }
 
 // -- args → input ------------------------------------------------------------
@@ -439,12 +456,14 @@ impl From<DoctorArgs> for DoctorInput {
             fix,
             strict: _,
             since,
+            semantic,
         } = args;
         Self {
             github,
             fix,
             since,
             no_history: false,
+            semantic,
         }
     }
 }

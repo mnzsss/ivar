@@ -50,6 +50,8 @@ mod orphans;
 mod pages;
 mod repos;
 mod scripts;
+mod semantic;
+mod semantic_sources;
 
 pub(crate) use features::feature_worktrees;
 use features::{
@@ -64,6 +66,9 @@ use harness::{
 pub use orphans::{BranchPullRequest, DoctorInput, GhLookup, PullRequestLookup, PullRequestState};
 use orphans::{OrphanScan, OrphanSite, orphan_diagnosis};
 use repos::diagnose_repos;
+
+pub(crate) use semantic::Env as SemanticEnv;
+pub use semantic::Status as SemanticStatus;
 
 /// The schema `ivar doctor --json` declares. Bumped when a field changes
 /// meaning, never for an added one.
@@ -88,6 +93,10 @@ pub struct DoctorOutcome {
     /// What changed since the run `--since` names.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub since: Option<history::SinceReport>,
+    /// How `--semantic` ended. Absent without the flag, so plain output does
+    /// not change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub semantic: Option<SemanticStatus>,
     /// Warnings absent from the `--since` baseline, which `--strict` fails on.
     #[serde(skip)]
     pub new_warnings: usize,
@@ -122,6 +131,7 @@ impl DoctorOutcome {
             suppressed: Vec::new(),
             run: None,
             since: None,
+            semantic: None,
             new_warnings: 0,
             graph_watch_leader,
             removed,
@@ -154,22 +164,44 @@ impl WriteHuman for DoctorOutcome {
             }
         }
         if self.findings.is_empty() {
-            writeln!(w, "No problems found in {}.", self.root)?;
+            if self.semantic.as_ref().is_some_and(|s| !s.evaluated()) {
+                writeln!(
+                    w,
+                    "No problems found in {} by the deterministic checks.",
+                    self.root
+                )?;
+            } else {
+                writeln!(w, "No problems found in {}.", self.root)?;
+            }
             if let Some(pid) = self.graph_watch_leader {
                 writeln!(w, "Graph watcher: leader pid {pid}.")?;
             }
             return self.write_tail(w);
         }
         writeln!(w, "Problems in {}:", self.root)?;
+        let cached = self.semantic.as_ref().is_some_and(SemanticStatus::cached);
         for finding in &self.findings {
             let origin = if finding.code.starts_with("context.") {
                 format!(" ({})", finding.subject)
             } else {
                 String::new()
             };
+            // A hypothesis says so, and how sure the agent is.
+            let hypothesis = if finding.is_hypothesis() {
+                "hypothesis: "
+            } else {
+                ""
+            };
+            let confidence = finding.confidence.map_or_else(String::new, |confidence| {
+                format!(
+                    " (confidence: {}{})",
+                    confidence.as_str(),
+                    if cached { ", cached" } else { "" }
+                )
+            });
             writeln!(
                 w,
-                "  - [{}] {}{origin} — {}",
+                "  - [{}] {hypothesis}{}{origin} — {}{confidence}",
                 finding.severity.as_str(),
                 finding.code,
                 finding.message
@@ -191,6 +223,9 @@ impl DoctorOutcome {
         }
         if let Some(since) = &self.since {
             since.write_human(w)?;
+        }
+        if let Some(semantic) = &self.semantic {
+            semantic.write_human(w)?;
         }
         if let Some(hint) = &self.policy_hint {
             hint.write_human(w)?;
@@ -227,6 +262,51 @@ fn installed_agent_timer_diagnoses(
     agent_timers::catchup_stamp_diagnoses(layout, specs, &unit_dir, &data_dir, &ivar_bin)
 }
 
+/// The scheduled agents' requirements and their installed timers.
+fn agent_diagnoses(layout: &Layout) -> Result<Vec<Finding>, Failure> {
+    let agent_files = crate::store::agent::list_files(layout)?;
+    let agent_specs: Vec<_> = agent_files
+        .iter()
+        .filter_map(|file| crate::store::agent::parse(file).ok())
+        .collect();
+    let mut findings = crate::action::agent::requirements::diagnose_agents_present(
+        &agent_specs,
+        !agent_files.is_empty(),
+        &crate::action::agent::requirements::system_probes(),
+    );
+    findings.extend(installed_agent_timer_diagnoses(layout, &agent_specs));
+    Ok(findings)
+}
+
+/// What the hall's suppressions silenced, with the reason each gave.
+fn suppressed_of(
+    silenced: Vec<(crate::domain::context::diagnosis::Suppression, Finding)>,
+) -> Vec<Suppressed> {
+    silenced
+        .into_iter()
+        .map(|(suppression, finding)| Suppressed {
+            code: finding.code,
+            subject: finding.subject,
+            scope: suppression.scope,
+            reason: suppression.reason,
+        })
+        .collect()
+}
+
+/// Ask the user's own agent for the semantic findings and add them to
+/// `findings`. Opt-in: plain `ivar doctor` never reads a source for an agent.
+fn semantic_findings(
+    ctx: &Ctx,
+    layout: &Layout,
+    manifest: &Manifest,
+    env: &SemanticEnv<'_>,
+    findings: &mut Vec<Finding>,
+) -> SemanticStatus {
+    let analysis = semantic::analyse(ctx, layout, manifest, env);
+    findings.extend(analysis.findings);
+    analysis.status
+}
+
 /// Diagnose the hall with no network and no removals: [`doctor_with`] on the
 /// default [`DoctorInput`].
 pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
@@ -244,6 +324,17 @@ pub fn doctor_with(
     ctx: &Ctx,
     input: &DoctorInput,
     prs: &impl PullRequestLookup,
+) -> Outcome<DoctorOutcome> {
+    doctor_on(ctx, input, prs, &SemanticEnv::system())
+}
+
+/// [`doctor_with`] on a machine the caller names, so a test runs the semantic
+/// agent without a real one.
+pub(crate) fn doctor_on(
+    ctx: &Ctx,
+    input: &DoctorInput,
+    prs: &impl PullRequestLookup,
+    semantic_env: &SemanticEnv<'_>,
 ) -> Outcome<DoctorOutcome> {
     let baseline = input
         .since
@@ -288,17 +379,7 @@ pub fn doctor_with(
     findings.extend(mcp::mcp_name_diagnoses(&layout, &manifest));
     findings.extend(diagnose_t3_host(&manifest, &layout));
     findings.extend(harness::diagnose_codex_trust(&manifest, &layout));
-    let agent_files = crate::store::agent::list_files(&layout)?;
-    let agent_specs: Vec<_> = agent_files
-        .iter()
-        .filter_map(|file| crate::store::agent::parse(file).ok())
-        .collect();
-    findings.extend(crate::action::agent::requirements::diagnose_agents_present(
-        &agent_specs,
-        !agent_files.is_empty(),
-        &crate::action::agent::requirements::system_probes(),
-    ));
-    findings.extend(installed_agent_timer_diagnoses(&layout, &agent_specs));
+    findings.extend(agent_diagnoses(&layout)?);
     check_legacy_working_docs(&layout, &mut findings)?;
 
     let evaluation = context::evaluate(
@@ -309,7 +390,18 @@ pub fn doctor_with(
         crate::action::memory::drain::epoch_secs_now(),
     );
     findings.extend(evaluation.findings);
-    let silenced = context::suppress(&manifest, &mut findings, evaluation.inventory_ran);
+    let semantic_status = input
+        .semantic
+        .then(|| semantic_findings(ctx, &layout, &manifest, semantic_env, &mut findings));
+    let semantic_ran = semantic_status
+        .as_ref()
+        .is_some_and(SemanticStatus::evaluated);
+    let silenced = context::suppress(
+        &manifest,
+        &mut findings,
+        evaluation.inventory_ran,
+        semantic_ran,
+    );
 
     let graph_watch_leader = crate::action::graph::watch::lease::leader_pid(&layout);
     let mut outcome = DoctorOutcome::new(
@@ -318,22 +410,16 @@ pub fn doctor_with(
         graph_watch_leader,
         orphans.removed,
     );
+    outcome.semantic = semantic_status;
     outcome.policy_hint = super::policy_hint::pending(&layout);
-    outcome.suppressed = silenced
-        .into_iter()
-        .map(|(suppression, finding)| Suppressed {
-            code: finding.code,
-            subject: finding.subject,
-            scope: suppression.scope,
-            reason: suppression.reason,
-        })
-        .collect();
+    outcome.suppressed = suppressed_of(silenced);
     if !input.no_history {
         history::record_and_compare(
             &layout,
             &mut outcome,
             baseline.as_ref(),
             evaluation.inventory_ran,
+            semantic_ran,
         );
     }
     let active = capabilities::current_provider(ctx);

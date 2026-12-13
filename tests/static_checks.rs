@@ -26,6 +26,9 @@ mod cleanup_command_text;
 #[path = "static_checks/command_text.rs"]
 mod command_text;
 
+#[path = "static_checks/context_skill_text.rs"]
+mod context_skill_text;
+
 #[path = "static_checks/cross_machine_docs.rs"]
 mod cross_machine_docs;
 

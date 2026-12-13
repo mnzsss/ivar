@@ -99,6 +99,23 @@ pub fn replace_deterministic(layout: &Layout, fresh: &[Proposal]) -> Result<(), 
     Ok(())
 }
 
+/// Replace the stored semantic proposals with `fresh`. Deterministic
+/// proposals are never touched.
+///
+/// # Errors
+///
+/// When a file cannot be removed or written.
+pub fn replace_semantic(layout: &Layout, fresh: &[Proposal]) -> Result<(), Failure> {
+    let (stored, _) = list(layout)?;
+    for old in stored.iter().filter(|p| p.layer == Layer::Semantic) {
+        fs::remove_file(&path_of(layout, &old.id))?;
+    }
+    for proposal in fresh {
+        write(layout, proposal)?;
+    }
+    Ok(())
+}
+
 /// Delete the whole proposals directory, backups included. Returns how many
 /// proposals it held.
 ///

@@ -25,6 +25,8 @@ pub struct ForgetReport {
     pub telemetry: usize,
     /// Optimizer proposals, with their backups.
     pub proposals: usize,
+    /// Whether the `ivar doctor --semantic` cache was there and is deleted.
+    pub semantic_cache: bool,
 }
 
 /// With no flag, delete everything.
@@ -52,6 +54,8 @@ pub fn run(ctx: &Ctx, input: &ForgetInput) -> Outcome<ForgetReport> {
             format!("there is no snapshot `{name}`"),
         ));
     }
+    // The cache first, so `.ivar/context/` is empty once the proposals go.
+    let semantic_cache = everything && crate::store::context_semantic::forget(&layout)?;
     let proposals = if everything {
         crate::store::context_proposals::forget(&layout)?
     } else {
@@ -61,6 +65,7 @@ pub fn run(ctx: &Ctx, input: &ForgetInput) -> Outcome<ForgetReport> {
         snapshots,
         telemetry: sessions,
         proposals,
+        semantic_cache,
     }))
 }
 
@@ -77,6 +82,9 @@ impl WriteHuman for ForgetReport {
                 "Deleted {} optimizer proposals and their backups.",
                 self.proposals
             )?;
+        }
+        if self.semantic_cache {
+            writeln!(w, "Deleted the `ivar doctor --semantic` cache.")?;
         }
         Ok(())
     }
