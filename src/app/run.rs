@@ -326,6 +326,12 @@ pub fn run(cli: Cli) -> ExitCode {
                 &mut stdout,
                 &mut stderr,
             ),
+            crate::cli::context::ContextCommand::Calibrate(_) => respond(
+                crate::action::context::calibrate::run(&ctx),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
             crate::cli::context::ContextCommand::Bind(args) => respond(
                 crate::action::context::bind::run(&ctx, &args.into()),
                 json,

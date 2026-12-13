@@ -9,9 +9,12 @@ use crate::action::session::env::SessionEnv;
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::context::TokenRange;
 use crate::domain::context::usage::Harness;
+use crate::domain::name::SessionId;
 use crate::domain::provider::Provider;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
 use crate::providers;
+use crate::store::layout::Layout;
+use crate::store::manifest::Manifest;
 use crate::store::memory::db::MemoryDb;
 use crate::store::memory::task_attempts;
 use crate::store::memory::telemetry::{self, Totals};
@@ -19,6 +22,7 @@ use crate::store::memory::telemetry::{self, Totals};
 use super::capabilities::{self, ContextCapabilities};
 use super::consumption::{self, Consumption};
 use super::gateway::{self, GatewayReport};
+use super::request_capture::{self, CapturedSession};
 use super::usage::{Imported, Roots, import};
 
 /// The schema name of `--json`.
@@ -68,6 +72,10 @@ pub struct ContextReport {
     /// hall set `context.gateway`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gateway: Option<GatewayReport>,
+    /// What request captures say about the sessions, apart from the harness
+    /// logs: absent for a session with no captures.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub captured: Vec<CapturedSession>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -229,7 +237,8 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
         None
     };
     let found = telemetry::totals(db.conn(), reference).map_err(|e| failed(&e))?;
-    if found.is_empty() && gateway.is_none() {
+    let captured = captured_sections(&layout, &manifest, db.conn(), &found, &targets, reference);
+    if found.is_empty() && gateway.is_none() && captured.is_empty() {
         if let Some(provider) = unsupported {
             capabilities::require_support(provider)?;
         }
@@ -270,7 +279,32 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
         telemetry: if enabled { "on" } else { "off" },
         sessions,
         gateway,
+        captured,
     }))
+}
+
+/// The captured section of every ivar session this report names.
+fn captured_sections(
+    layout: &Layout,
+    manifest: &Manifest,
+    conn: &rusqlite::Connection,
+    found: &[Totals],
+    targets: &[(String, String, String)],
+    reference: Option<&str>,
+) -> Vec<CapturedSession> {
+    let mut ids: Vec<String> = found
+        .iter()
+        .map(|t| t.session_id.clone())
+        .chain(targets.iter().map(|(session, _, _)| session.clone()))
+        .chain(reference.map(str::to_owned))
+        .filter(|id| !id.is_empty())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids.iter()
+        .filter_map(|id| SessionId::new(id).ok())
+        .filter_map(|id| request_capture::section(layout, manifest, conn, &id))
+        .collect()
 }
 
 fn session(
@@ -385,6 +419,9 @@ impl WriteHuman for ContextReport {
         }
         if let Some(gateway) = &self.gateway {
             gateway.write_human(w)?;
+        }
+        for captured in &self.captured {
+            captured.write_human(w)?;
         }
         Ok(())
     }
