@@ -2,10 +2,10 @@
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File};
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -73,11 +73,32 @@ pub fn create_file(layout: &Layout, id: &SessionId, name: &str) -> io::Result<Fi
             "expected a capture file name",
         ));
     }
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(create_session_dir(layout, id)?.join(name))
+    create_file_in(&open_session_dir(layout, id)?, name)
+}
+
+fn open_session_dir(layout: &Layout, id: &SessionId) -> io::Result<OwnedFd> {
+    create_session_dir(layout, id)?;
+    let root = capture_root(layout)?;
+    let dir = at::openat(&root, id.as_str(), DIRECTORY_FLAGS, Mode::empty())?;
+    for fd in [&root, &dir] {
+        if at::fstat(fd)?.st_mode & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "capture directory allows group or other access",
+            ));
+        }
+    }
+    Ok(dir)
+}
+
+fn create_file_in(dir: &OwnedFd, name: &str) -> io::Result<File> {
+    Ok(at::openat(
+        dir,
+        name,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )?
+    .into())
 }
 
 /// List the capture session directories. An absent store is empty.
@@ -362,24 +383,35 @@ fn write_exchange(
         .markdown(metadata_json.trim_end(), &exchange.response)
         .map_err(io::Error::other)?;
     let json = to_canonical_string(&envelope).map_err(io::Error::other)?;
-    let mut created = Vec::new();
-    let result = (|| {
-        for (extension, bytes) in [
+    let dir = open_session_dir(layout, session)?;
+    write_capture_files(
+        &dir,
+        [
             ("response.txt", exchange.response.as_slice()),
             ("request.json", json.as_bytes()),
             ("md", markdown.as_bytes()),
-        ] {
-            let name = format!("{base}.{extension}");
-            let mut file = create_file(layout, session, &name)?;
+        ]
+        .into_iter()
+        .map(|(extension, bytes)| (format!("{base}.{extension}"), bytes)),
+    )
+}
+
+fn write_capture_files<'a>(
+    dir: &OwnedFd,
+    files: impl IntoIterator<Item = (String, &'a [u8])>,
+) -> io::Result<()> {
+    let mut created = Vec::new();
+    let result = (|| {
+        for (name, bytes) in files {
+            let mut file = create_file_in(dir, &name)?;
             created.push(name);
             file.write_all(bytes)?;
         }
         Ok(())
     })();
     if result.is_err() {
-        let dir = layout.captures_dir().join(session.as_str());
         for name in created {
-            let _ = fs::remove_file(dir.join(name));
+            let _ = at::unlinkat(dir, name, AtFlags::empty());
         }
     }
     result

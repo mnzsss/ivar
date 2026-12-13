@@ -1,5 +1,5 @@
 //! Upstream transport for the opt-in capture proxy. The TCP connector retains
-//! a downstream socket handle so an idle upstream read can be cancelled.
+//! a downstream socket handle so a socket error can cancel an idle upstream read.
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -22,7 +22,6 @@ pub(super) fn forward(
     url: &str,
 ) -> Result<Response<ureq::Body>, ureq::Error> {
     let client = Arc::new(client.try_clone()?);
-    client.set_read_timeout(Some(Duration::from_millis(1)))?;
     let config = ureq::Agent::config_builder()
         .proxy(None)
         .http_status_as_error(false)
@@ -110,12 +109,9 @@ struct ClientTransport {
 }
 
 fn check_client(client: &TcpStream) -> io::Result<()> {
-    match client.peek(&mut [0]) {
-        Ok(0) => Err(io::ErrorKind::BrokenPipe.into()),
-        Ok(_) => Ok(()),
-        Err(error) if retry(&error) => Ok(()),
-        Err(error) => Err(error),
-    }
+    // A read EOF also occurs when the client half-closes its write side.
+    // Check for socket errors here. The response writer detects failed writes.
+    client.take_error()?.map_or(Ok(()), Err)
 }
 
 impl Transport for ClientTransport {

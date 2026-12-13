@@ -5,6 +5,9 @@ use std::net::TcpStream;
 
 use ureq::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri};
 
+pub(super) const MAX_REQUEST_BODY: u64 = 32 * 1024 * 1024;
+pub(super) const MAX_CAPTURE_RESPONSE: usize = 8 * 1024 * 1024;
+
 pub(super) fn read_request(client: &mut TcpStream) -> Result<Request<Vec<u8>>, StatusCode> {
     let mut reader = BufReader::new(client);
     let bad = StatusCode::BAD_REQUEST;
@@ -72,10 +75,15 @@ pub(super) fn read_request(client: &mut TcpStream) -> Result<Request<Vec<u8>>, S
             if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
                 return Err(bad);
             }
-            value.parse::<u64>().map_err(|_| bad)
+            value
+                .parse::<u64>()
+                .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)
         })
         .transpose()?
         .unwrap_or(0);
+    if length > MAX_REQUEST_BODY {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
     if let Some(expect) = headers.get("expect") {
         if !expect.as_bytes().eq_ignore_ascii_case(b"100-continue") {
             return Err(StatusCode::EXPECTATION_FAILED);
@@ -88,7 +96,7 @@ pub(super) fn read_request(client: &mut TcpStream) -> Result<Request<Vec<u8>>, S
 
     let mut body = Vec::new();
     if chunked {
-        read_chunks(&mut reader, &mut body).map_err(|_| bad)?;
+        read_chunks(&mut reader, &mut body)?;
     } else {
         read_bytes(&mut reader, &mut body, length).map_err(|_| bad)?;
     }
@@ -121,28 +129,29 @@ fn read_bytes(reader: &mut impl Read, body: &mut Vec<u8>, size: u64) -> io::Resu
     Ok(())
 }
 
-fn read_chunks(reader: &mut impl BufRead, body: &mut Vec<u8>) -> io::Result<()> {
+fn read_chunks(reader: &mut impl BufRead, body: &mut Vec<u8>) -> Result<(), StatusCode> {
+    let bad = StatusCode::BAD_REQUEST;
+    let mut remaining = MAX_REQUEST_BODY;
     loop {
-        let line = read_line(reader)?;
-        let size = line
-            .split(|byte| *byte == b';')
-            .next()
-            .and_then(|size| {
-                if size.is_empty() || !size.iter().all(u8::is_ascii_hexdigit) {
-                    return None;
-                }
-                u64::from_str_radix(std::str::from_utf8(size).ok()?, 16).ok()
-            })
-            .ok_or(io::ErrorKind::InvalidData)?;
+        let line = read_line(reader).map_err(|_| bad)?;
+        let size = line.split(|byte| *byte == b';').next().ok_or(bad)?;
+        if size.is_empty() || !size.iter().all(u8::is_ascii_hexdigit) {
+            return Err(bad);
+        }
+        let size = u64::from_str_radix(std::str::from_utf8(size).map_err(|_| bad)?, 16)
+            .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+        remaining = remaining
+            .checked_sub(size)
+            .ok_or(StatusCode::PAYLOAD_TOO_LARGE)?;
         if size == 0 {
-            while !read_line(reader)?.is_empty() {}
+            while !read_line(reader).map_err(|_| bad)?.is_empty() {}
             return Ok(());
         }
-        read_bytes(reader, body, size)?;
+        read_bytes(reader, body, size).map_err(|_| bad)?;
         let mut end = [0; 2];
-        reader.read_exact(&mut end)?;
+        reader.read_exact(&mut end).map_err(|_| bad)?;
         if &end != b"\r\n" {
-            return Err(io::ErrorKind::InvalidData.into());
+            return Err(bad);
         }
     }
 }
@@ -172,12 +181,13 @@ pub(super) fn reply(client: &mut TcpStream, status: StatusCode) -> io::Result<()
     )
 }
 
+/// Streams the response and returns whether the capture fit within its limit.
 pub(super) fn write_response(
     client: &mut TcpStream,
     method: &Method,
     response: &mut Response<ureq::Body>,
-    capture: Option<&mut Vec<u8>>,
-) -> io::Result<()> {
+    mut capture: Option<&mut Vec<u8>>,
+) -> io::Result<bool> {
     let status = response.status();
     let has_body = !status.is_informational()
         && !matches!(status.as_u16(), 204 | 304)
@@ -199,12 +209,12 @@ pub(super) fn write_response(
     head.extend_from_slice(b"\r\n");
     client.write_all(&head)?;
     if !has_body {
-        return Ok(());
+        return Ok(true);
     }
 
     let mut reader = response.body_mut().as_reader();
     let mut buffer = [0; 8192];
-    let mut capture = capture;
+    let mut complete = true;
     loop {
         let size = reader.read(&mut buffer)?;
         if size == 0 {
@@ -223,7 +233,11 @@ pub(super) fn write_response(
             };
             let (sent, rest) = pending.split_at(written);
             if let Some(capture) = capture.as_deref_mut() {
-                capture.extend_from_slice(sent);
+                let retained = sent
+                    .len()
+                    .min(MAX_CAPTURE_RESPONSE.saturating_sub(capture.len()));
+                capture.extend_from_slice(sent.split_at(retained).0);
+                complete &= retained == sent.len();
             }
             pending = rest;
         }
@@ -234,5 +248,5 @@ pub(super) fn write_response(
     if chunked {
         client.write_all(b"0\r\n\r\n")?;
     }
-    Ok(())
+    Ok(complete)
 }

@@ -65,6 +65,7 @@ pub struct Exchange {
     pub method: Method,
     pub path: String,
     pub status: u16,
+    /// The entire response was forwarded and retained.
     pub complete: bool,
     pub header_names: Vec<String>,
     pub encoding: Option<String>,
@@ -223,7 +224,7 @@ impl<F: Fn(Exchange) -> io::Result<()>> State<F> {
                 method,
                 path: redact_target(&target),
                 status: status.as_u16(),
-                complete: result.is_ok(),
+                complete: matches!(result, Ok(true)),
                 header_names: safe_header_names(request.headers()),
                 encoding: request_encoding(request.headers()),
                 request: request.into_body(),
@@ -233,7 +234,7 @@ impl<F: Fn(Exchange) -> io::Result<()>> State<F> {
                 anstream::eprintln!("warning: could not write model request capture");
             }
         }
-        result
+        result.map(|_| ())
     }
 }
 

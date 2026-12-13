@@ -218,3 +218,28 @@ fn anthropic_and_openai_generation_captures_are_readable_and_private() {
         assert_eq!(bases.len(), 1);
     }
 }
+
+#[test]
+fn capture_rollback_uses_the_original_session_directory() {
+    let (_hall, root) = canonical_temp_dir();
+    let layout = Layout::at(root);
+    let id = SessionId::new(uuid::Uuid::new_v4().to_string()).unwrap();
+    let dir = open_session_dir(&layout, &id).unwrap();
+    let path = layout.captures_dir().join(id.as_str());
+    let moved = layout.captures_dir().join("moved");
+    fs::write(path.join("collision.json"), b"existing").unwrap();
+
+    let files = std::iter::once(("response.txt".into(), b"original".as_slice())).chain(
+        std::iter::once_with(|| {
+            fs::rename(&path, &moved).unwrap();
+            create_session_dir(&layout, &id).unwrap();
+            fs::write(path.join("response.txt"), b"replacement").unwrap();
+            ("collision.json".into(), b"duplicate".as_slice())
+        }),
+    );
+    let error = write_capture_files(&dir, files).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert!(!moved.join("response.txt").exists());
+    assert_eq!(fs::read(moved.join("collision.json")).unwrap(), b"existing");
+    assert_eq!(fs::read(path.join("response.txt")).unwrap(), b"replacement");
+}

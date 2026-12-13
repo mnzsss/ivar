@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::Shutdown;
 use std::sync::mpsc;
 
 use super::*;
@@ -42,7 +43,7 @@ fn read_head(reader: &mut impl BufRead) -> String {
 }
 
 #[test]
-fn sse_reaches_client_before_upstream_sends_the_second_event() {
+fn half_closed_client_receives_each_sse_event_as_it_arrives() {
     let upstream = upstream();
     let (output, captures) = mpsc::channel();
     let proxy = Proxy::start_test(
@@ -51,7 +52,9 @@ fn sse_reaches_client_before_upstream_sends_the_second_event() {
         move |exchange| output.send(exchange).map_err(io::Error::other),
     )
     .unwrap();
-    let mut client = BufReader::new(request(&proxy, "/responses"));
+    let client = request(&proxy, "/responses");
+    client.shutdown(Shutdown::Write).unwrap();
+    let mut client = BufReader::new(client);
     let mut server = accept(&upstream);
     server.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\nb\r\ndata: one\n\n\r\n").unwrap();
     let head = read_head(&mut client);
@@ -74,7 +77,7 @@ fn sse_reaches_client_before_upstream_sends_the_second_event() {
 }
 
 #[test]
-fn disconnect_aborts_idle_upstream_and_saves_a_partial_capture() {
+fn reset_aborts_idle_upstream_and_saves_a_partial_capture() {
     let upstream = upstream();
     let (output, captures) = mpsc::channel();
     let proxy = Proxy::start_test(
@@ -86,15 +89,19 @@ fn disconnect_aborts_idle_upstream_and_saves_a_partial_capture() {
     let mut client = BufReader::new(request(&proxy, "/v1/messages"));
     let mut server = accept(&upstream);
     server
-        .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n")
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\nhello")
         .unwrap();
     read_head(&mut client);
-    let mut first = [0; 10];
+    let mut first = [0; 5];
     client.read_exact(&mut first).unwrap();
+    assert_eq!(&first, b"hello");
+    server.write_all(b"!").unwrap();
+    // Closing with unread TCP data sends a reset.
+    assert_eq!(client.get_ref().peek(&mut [0]).unwrap(), 1);
     drop(client);
     let exchange = captures.recv_timeout(TEST_TIMEOUT).unwrap();
     assert!(!exchange.complete);
-    assert_eq!(exchange.response, b"hello");
+    assert_eq!(exchange.response, b"hello!");
     assert_eq!(server.read(&mut [0]).unwrap(), 0);
 }
 
@@ -236,4 +243,77 @@ fn websocket_upgrade_is_refused_without_connecting_upstream() {
             .accept()
             .is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock)
     );
+}
+
+#[test]
+fn oversized_requests_are_rejected_on_an_uncaptured_route() {
+    let upstream = upstream();
+    let proxy = Proxy::start_test(Upstream::Anthropic, upstream.local_addr().unwrap(), |_| {
+        Ok(())
+    })
+    .unwrap();
+    let limit = http::MAX_REQUEST_BODY;
+    let mut client = TcpStream::connect(proxy.local_addr()).unwrap();
+    client.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
+    write!(
+        client,
+        "POST /other HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nExpect: 100-continue\r\n\r\n",
+        limit + 1
+    )
+    .unwrap();
+    assert!(read_head(&mut BufReader::new(client)).starts_with("HTTP/1.1 413 "));
+
+    let mut client = TcpStream::connect(proxy.local_addr()).unwrap();
+    client.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
+    let chunk_size = limit / 2;
+    write!(
+        client,
+        "POST /other HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n{chunk_size:x}\r\n",
+    )
+    .unwrap();
+    for next_chunk_size in [chunk_size, 1] {
+        io::copy(&mut io::repeat(b'x').take(chunk_size), &mut client).unwrap();
+        write!(client, "\r\n{next_chunk_size:x}\r\n").unwrap();
+    }
+    assert!(read_head(&mut BufReader::new(client)).starts_with("HTTP/1.1 413 "));
+    upstream.set_nonblocking(true).unwrap();
+    assert!(
+        upstream
+            .accept()
+            .is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock)
+    );
+}
+
+#[test]
+fn response_beyond_capture_limit_still_reaches_the_client() {
+    let upstream = upstream();
+    let (output, captures) = mpsc::channel();
+    let proxy = Proxy::start_test(
+        Upstream::Anthropic,
+        upstream.local_addr().unwrap(),
+        move |exchange| output.send(exchange).map_err(io::Error::other),
+    )
+    .unwrap();
+    let mut client = BufReader::new(request(&proxy, "/v1/messages"));
+    let mut server = accept(&upstream);
+    let limit = http::MAX_CAPTURE_RESPONSE;
+    let sender = thread::spawn(move || {
+        write!(
+            server,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+            limit + 1
+        )
+        .unwrap();
+        io::copy(&mut io::repeat(b'x').take(limit as u64), &mut server).unwrap();
+        server.write_all(b"!").unwrap();
+    });
+    read_head(&mut client);
+    let mut body = Vec::new();
+    client.read_to_end(&mut body).unwrap();
+    sender.join().unwrap();
+    let exchange = captures.recv_timeout(TEST_TIMEOUT).unwrap();
+    assert_eq!(body.len(), limit + 1);
+    assert_eq!(body.pop(), Some(b'!'));
+    assert_eq!(exchange.response, body);
+    assert!(!exchange.complete);
 }
