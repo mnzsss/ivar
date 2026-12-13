@@ -39,6 +39,18 @@ Compare two context snapshots: sources added, removed and changed. Name a snapsh
 | `after` | yes | The newer snapshot |
 
 
+## `ivar context optimize`
+
+Propose where context should live, show the exact edit, and apply only what you approve. Proposals come from findings, the inventory and usage, each with an origin, a destination and a reason. With no flag (or `--dry-run`) it shows the diffs and changes no hall file; it saves the proposals under `.ivar/context/proposals/`. `--apply` writes hall files only, after a backup; a repo file is never written, its proposal becomes a plan draft in `--feature`. A proposal whose sources changed is refused.
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--dry-run` |  |  | Show the proposals and their diffs and change nothing (the default) |
+| `--apply` | `<id>` |  | Apply these proposals, by id |
+| `--yes` |  |  | Apply without asking. Required when no terminal can be asked |
+| `--feature` | `<name>` |  | The existing feature a repo-file proposal becomes a plan draft in |
+
+
 ## `ivar context forget`
 
 Delete what the context module stores. With no flag, delete all of it

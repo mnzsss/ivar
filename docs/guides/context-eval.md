@@ -55,6 +55,31 @@ Run and score those sessions manually.
    non-inferior quality on all three quality metrics and a cost gain.
    Record **inconclusive** when the sample cannot decide either condition.
 
+## Scenario: `ivar context optimize`
+
+Evaluate a reorganisation as the intervention. Both variants use the same hall
+revision; the intervention is the hall after you applied the proposals you
+approved from `ivar context optimize`, and the baseline is the hall before.
+
+1. Freeze the task set and labels first. Commit the baseline hall revision.
+2. Run `ivar context optimize`, review each diff, and apply only the proposals
+   you would accept in real use with `ivar context optimize --apply <id>`.
+   Record which ids were applied, refused and recommended, and the validation
+   result the report printed.
+3. Check that no `ivar:policy` block changed (`git diff` on `HALL.md` shows
+   nothing inside the markers) and that policy compliance is scored on the
+   intervention as on the baseline.
+4. Run both variants as described above. The cost gain to look for is the
+   initial input tokens and total tokens that the moved or removed context
+   saved; the quality metrics must not regress.
+5. Report the result in the template below. Until you have run it, the result
+   for this scenario is **inconclusive**: the agent that wrote the command did
+   not run it.
+
+To return to the baseline, restore each file from
+`.ivar/context/proposals/backup/<id>/` as the apply report describes, or check
+out the baseline revision.
+
 ## Baseline report template
 
 Copy this template into a local report for your hall.

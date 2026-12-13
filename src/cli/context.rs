@@ -21,6 +21,16 @@ pub enum ContextCommand {
     /// snapshot taken when that session started. Bytes always compare; tokens
     /// counted with different methods or factors are `incomparable`.
     Diff(DiffArgs),
+    /// Propose where context should live, show the exact edit, and apply only
+    /// what you approve.
+    ///
+    /// Proposals come from findings, the inventory and usage, each with an
+    /// origin, a destination and a reason. With no flag (or `--dry-run`) it
+    /// shows the diffs and changes no hall file; it saves the proposals under
+    /// `.ivar/context/proposals/`. `--apply` writes hall files only, after a
+    /// backup; a repo file is never written, its proposal becomes a plan
+    /// draft in `--feature`. A proposal whose sources changed is refused.
+    Optimize(OptimizeArgs),
     /// Delete what the context module stores. With no flag, delete all of it.
     Forget(ForgetArgs),
     /// Report the tokens a session's requests used, as its harness logged them.
@@ -29,6 +39,42 @@ pub enum ContextCommand {
     /// was observed, cached, attributed to the inventory and what it cost.
     /// Prompts and outputs are never stored.
     Report(ReportArgs),
+}
+
+/// Options for `ivar context optimize`.
+#[derive(Debug, Args)]
+pub struct OptimizeArgs {
+    /// Show the proposals and their diffs and change nothing (the default).
+    #[arg(long, conflicts_with = "apply")]
+    pub dry_run: bool,
+
+    /// Apply these proposals, by id.
+    #[arg(long, value_name = "id", num_args = 1..)]
+    pub apply: Vec<String>,
+
+    /// Apply without asking. Required when no terminal can be asked.
+    #[arg(long, requires = "apply")]
+    pub yes: bool,
+
+    /// The existing feature a repo-file proposal becomes a plan draft in.
+    #[arg(long, value_name = "name", requires = "apply")]
+    pub feature: Option<String>,
+}
+
+impl From<OptimizeArgs> for crate::action::context::optimize::OptimizeInput {
+    fn from(args: OptimizeArgs) -> Self {
+        let OptimizeArgs {
+            dry_run: _,
+            apply,
+            yes,
+            feature,
+        } = args;
+        Self {
+            apply,
+            yes,
+            feature,
+        }
+    }
 }
 
 /// Options for `ivar context profile`.

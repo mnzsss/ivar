@@ -23,6 +23,8 @@ pub struct ForgetReport {
     pub snapshots: usize,
     /// Imported sessions.
     pub telemetry: usize,
+    /// Optimizer proposals, with their backups.
+    pub proposals: usize,
 }
 
 /// With no flag, delete everything.
@@ -50,9 +52,15 @@ pub fn run(ctx: &Ctx, input: &ForgetInput) -> Outcome<ForgetReport> {
             format!("there is no snapshot `{name}`"),
         ));
     }
+    let proposals = if everything {
+        crate::store::context_proposals::forget(&layout)?
+    } else {
+        0
+    };
     Ok(Report::new(ForgetReport {
         snapshots,
         telemetry: sessions,
+        proposals,
     }))
 }
 
@@ -62,6 +70,14 @@ impl WriteHuman for ForgetReport {
             w,
             "Deleted {} snapshots and the telemetry of {} sessions.",
             self.snapshots, self.telemetry
-        )
+        )?;
+        if self.proposals > 0 {
+            writeln!(
+                w,
+                "Deleted {} optimizer proposals and their backups.",
+                self.proposals
+            )?;
+        }
+        Ok(())
     }
 }
