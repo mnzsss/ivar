@@ -68,3 +68,29 @@ fn a_symlink_in_the_capture_path_is_never_used() {
     assert_eq!(forget(&layout).errors.len(), 1);
     assert_eq!(fs::read_dir(target).unwrap().count(), 0);
 }
+
+#[test]
+fn deletion_stays_with_the_enumerated_tree_after_an_ancestor_is_replaced() {
+    let (_hall, root) = canonical_temp_dir();
+    let (_target, target) = canonical_temp_dir();
+    let layout = Layout::at(root);
+    let id = SessionId::new(uuid::Uuid::new_v4().to_string()).unwrap();
+    let session = create_session_dir(&layout, &id).unwrap();
+    fs::create_dir(session.join("nested")).unwrap();
+    symlink(&target, session.join("nested/link")).unwrap();
+    let replacement = target.join("captures").join(id.as_str()).join("keep.md");
+    fs::create_dir_all(replacement.parent().unwrap()).unwrap();
+    fs::write(&replacement, "outside the capture tree").unwrap();
+
+    let sessions = CaptureSessions::open(&layout).unwrap().unwrap();
+    let context = layout.ivar_dir().join("context");
+    let parked = layout.ivar_dir().join("parked");
+    fs::rename(&context, &parked).unwrap();
+    symlink(&target, &context).unwrap();
+
+    let result = delete(sessions, |_, _| Ok(true));
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.deleted, 1);
+    assert!(!parked.join("captures").join(id.as_str()).exists());
+    assert!(replacement.is_file());
+}

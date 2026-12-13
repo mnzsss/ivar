@@ -41,7 +41,12 @@ git config core.hooksPath .githooks
 ```
 
 The pre-commit hook runs `cargo fmt --all` and restages the Rust files you had
-staged. It pulls in the whole file, so it does not mix with `git add -p`.
+staged. To split changes within a Rust file, stage the current unit with
+`git add -p -- <file>`, then set aside the remaining edits with
+`git stash push --keep-index -- <file>`. Check that `git diff -- <file>` is empty
+before running `git commit -s` with the hook enabled. Apply the stash after
+committing, resolve any formatting conflicts, and verify the remaining edits
+before dropping the stash.
 
 CI never uses credentials, so no test may touch the network. Fake the boundary
 instead — GitHub access goes through a trait, and the fake is what tests see.

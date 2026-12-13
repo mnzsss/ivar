@@ -409,9 +409,9 @@ const UNBOUND_MEMORY_NOTICE: &str = "The memory MCP tools of a server started be
 fn purge_captures(layout: &Layout, now: SystemTime) -> Vec<Warning> {
     let warning =
         |subject, what| Warning::new("session.capture_purge_failed", subject, what).advisory();
-    let sessions = match captures::list(layout) {
-        Ok(sessions) if sessions.is_empty() => return Vec::new(),
-        Ok(sessions) => sessions,
+    let sessions = match captures::CaptureSessions::open(layout) {
+        Ok(None) => return Vec::new(),
+        Ok(Some(sessions)) => sessions,
         Err(error) => {
             return vec![warning(
                 layout.captures_dir().into_string(),

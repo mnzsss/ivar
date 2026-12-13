@@ -1,11 +1,17 @@
 //! Local storage for request captures. Callers supply content with auth headers removed.
 
 use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
+
+use rustix::fd::OwnedFd;
+use rustix::fs::{self as at, AtFlags, Dir, FileType, Mode, OFlags};
+use rustix::io::Errno;
 
 use crate::domain::name::SessionId;
 use crate::store::layout::Layout;
@@ -78,40 +84,75 @@ pub fn create_file(layout: &Layout, id: &SessionId, name: &str) -> io::Result<Fi
 ///
 /// # Errors
 ///
-/// Returns an error if the capture tree cannot be read or an ancestor inside
-/// the hall is occupied by a symlink or other non-directory.
+/// Returns an error if the capture tree cannot be read or a path component
+/// is occupied by a symlink or other non-directory.
 pub fn list(layout: &Layout) -> io::Result<Vec<PathBuf>> {
-    let Some(root) = capture_root(layout)? else {
-        return Ok(Vec::new());
-    };
-    let mut sessions = Vec::new();
-    for entry in fs::read_dir(&root)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            sessions.push(entry.path());
-        }
-    }
-    sessions.sort();
-    Ok(sessions)
+    Ok(CaptureSessions::open(layout)?
+        .into_iter()
+        .flat_map(|sessions| {
+            sessions
+                .names
+                .into_iter()
+                .map(move |name| sessions.path.join(name))
+        })
+        .collect())
 }
 
-fn capture_root(layout: &Layout) -> io::Result<Option<camino::Utf8PathBuf>> {
+const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+
+fn capture_root(layout: &Layout) -> io::Result<OwnedFd> {
     let root = layout.captures_dir();
-    let context = layout.ivar_dir().join("context");
-    for path in [layout.ivar_dir(), context, root.clone()] {
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotADirectory,
-                    format!("{} is not a real directory", path.as_str()),
-                ));
-            }
+    let mut components = root.as_std_path().components();
+    let first = components
+        .next()
+        .map_or(OsStr::new("."), |part| part.as_os_str());
+    let mut dir = at::open(first, DIRECTORY_FLAGS, Mode::empty())?;
+    for component in components {
+        dir = at::openat(&dir, component.as_os_str(), DIRECTORY_FLAGS, Mode::empty())?;
+    }
+    Ok(dir)
+}
+
+#[derive(Debug)]
+pub(crate) struct CaptureSessions {
+    root: OwnedFd,
+    // Used for display only. Lookups below the capture root use its descriptor.
+    path: PathBuf,
+    names: Vec<OsString>,
+}
+
+impl CaptureSessions {
+    pub(crate) fn open(layout: &Layout) -> io::Result<Option<Self>> {
+        let root = match capture_root(layout) {
+            Ok(root) => root,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
+        };
+        let mut names = Vec::new();
+        for entry in Dir::read_from(&root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if matches!(name.to_bytes(), b"." | b"..") {
+                continue;
+            }
+            match at::statat(&root, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::Directory => {
+                    names.push(OsStr::from_bytes(name.to_bytes()).to_os_string());
+                }
+                Ok(_) | Err(Errno::NOENT) => {}
+                Err(error) => return Err(error.into()),
+            }
         }
+        names.sort();
+        Ok((!names.is_empty()).then_some(Self {
+            root,
+            path: layout.captures_dir().into_std_path_buf(),
+            names,
+        }))
     }
-    Ok(Some(root))
 }
 
 /// List the regular capture files in one session. An absent session is empty.
@@ -120,21 +161,27 @@ fn capture_root(layout: &Layout) -> io::Result<Option<camino::Utf8PathBuf>> {
 ///
 /// Returns an error when the capture tree cannot be read.
 pub fn list_files(layout: &Layout, id: &SessionId) -> io::Result<Vec<PathBuf>> {
-    let Some(root) = capture_root(layout)? else {
-        return Ok(Vec::new());
-    };
-    let dir = root.join(id.as_str());
-    match fs::symlink_metadata(&dir) {
-        Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => return Ok(Vec::new()),
+    let root = match capture_root(layout) {
+        Ok(root) => root,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
-    }
+    };
+    let dir = match at::openat(&root, id.as_str(), DIRECTORY_FLAGS, Mode::empty()) {
+        Ok(dir) => dir,
+        Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let path = layout.captures_dir().join(id.as_str()).into_std_path_buf();
     let mut files = Vec::new();
-    for entry in fs::read_dir(dir)? {
+    for entry in Dir::read_from(&dir)? {
         let entry = entry?;
-        if entry.file_type()?.is_file() {
-            files.push(entry.path());
+        let name = entry.file_name();
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        let stat = at::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile {
+            files.push(path.join(OsStr::from_bytes(name.to_bytes())));
         }
     }
     files.sort();
@@ -149,8 +196,9 @@ pub struct Deletion {
 
 /// Delete every capture session, counting complete removals and collecting failures.
 pub fn forget(layout: &Layout) -> Deletion {
-    match list(layout) {
-        Ok(sessions) => delete(sessions, |_| Ok(true)),
+    match CaptureSessions::open(layout) {
+        Ok(Some(sessions)) => delete(sessions, |_, _| Ok(true)),
+        Ok(None) => Deletion::default(),
         Err(error) => Deletion {
             deleted: 0,
             errors: vec![(layout.captures_dir().into_std_path_buf(), error)],
@@ -160,37 +208,60 @@ pub fn forget(layout: &Layout) -> Deletion {
 
 /// Delete inactive sessions whose newest regular capture file is past retention.
 /// A directory without regular files has no capture timestamp and is kept.
-pub(crate) fn purge(sessions: Vec<PathBuf>, active: &HashSet<String>, now: SystemTime) -> Deletion {
-    delete(sessions, |path| {
-        if path
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .is_some_and(|name| active.contains(name))
-        {
+pub(crate) fn purge(
+    sessions: CaptureSessions,
+    active: &HashSet<String>,
+    now: SystemTime,
+) -> Deletion {
+    let Some(cutoff) = now.checked_sub(RETENTION) else {
+        return Deletion::default();
+    };
+    let cutoff = match cutoff.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(duration) => duration.as_nanos().cast_signed(),
+        Err(error) => -error.duration().as_nanos().cast_signed(),
+    };
+    delete(sessions, |name, dir| {
+        if name.to_str().is_some_and(|name| active.contains(name)) {
             return Ok(false);
         }
 
-        let mut newest = None;
-        for entry in fs::read_dir(path)? {
-            let metadata = entry?.metadata()?;
-            if metadata.is_file() {
-                newest = newest.max(Some(metadata.modified()?));
+        let mut found_file = false;
+        for entry in Dir::read_from(dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if matches!(name.to_bytes(), b"." | b"..") {
+                continue;
+            }
+            let stat = at::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile {
+                found_file = true;
+                let modified =
+                    i128::from(stat.st_mtime) * 1_000_000_000 + i128::from(stat.st_mtime_nsec);
+                if modified >= cutoff {
+                    return Ok(false);
+                }
             }
         }
-        Ok(newest
-            .and_then(|modified| now.duration_since(modified).ok())
-            .is_some_and(|age| age > RETENTION))
+        Ok(found_file)
     })
 }
 
-fn delete(sessions: Vec<PathBuf>, should_delete: impl Fn(&Path) -> io::Result<bool>) -> Deletion {
+fn delete(
+    sessions: CaptureSessions,
+    should_delete: impl Fn(&OsStr, &OwnedFd) -> io::Result<bool>,
+) -> Deletion {
     let mut result = Deletion::default();
-    for path in sessions {
+    for name in sessions.names {
         let removed = (|| {
-            if !fs::symlink_metadata(&path)?.is_dir() || !should_delete(&path)? {
+            let dir = match at::openat(&sessions.root, &name, DIRECTORY_FLAGS, Mode::empty()) {
+                Ok(dir) => dir,
+                Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(false),
+                Err(error) => return Err(error.into()),
+            };
+            if !should_delete(&name, &dir)? {
                 return Ok(false);
             }
-            fs::remove_dir_all(&path)?;
+            remove_directory(&sessions.root, &name, &dir)?;
             Ok::<_, io::Error>(true)
         })();
         match removed {
@@ -198,12 +269,45 @@ fn delete(sessions: Vec<PathBuf>, should_delete: impl Fn(&Path) -> io::Result<bo
             Ok(false) => {}
             Err(error)
                 if error.kind() == io::ErrorKind::NotFound
-                    && fs::symlink_metadata(&path)
-                        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => {}
-            Err(error) => result.errors.push((path, error)),
+                    && matches!(
+                        at::statat(&sessions.root, &name, AtFlags::SYMLINK_NOFOLLOW),
+                        Err(Errno::NOENT)
+                    ) => {}
+            Err(error) => result.errors.push((sessions.path.join(name), error)),
         }
     }
     result
+}
+
+fn remove_directory(parent: &OwnedFd, name: &OsStr, dir: &OwnedFd) -> io::Result<()> {
+    for entry in Dir::read_from(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        match at::openat(dir, name, DIRECTORY_FLAGS, Mode::empty()) {
+            Ok(child) => {
+                remove_directory(dir, OsStr::from_bytes(name.to_bytes()), &child)?;
+            }
+            Err(Errno::NOTDIR | Errno::LOOP) => match at::unlinkat(dir, name, AtFlags::empty()) {
+                Ok(()) | Err(Errno::NOENT) => {}
+                Err(error) => return Err(error.into()),
+            },
+            Err(Errno::NOENT) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+
+    // A rename can replace the name while the descriptor still refers to the
+    // original directory. Check its identity before removing the parent entry.
+    let opened = at::fstat(dir)?;
+    let current = at::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino) {
+        return Err(io::Error::other("capture directory changed during removal"));
+    }
+    at::unlinkat(parent, name, AtFlags::REMOVEDIR)?;
+    Ok(())
 }
 
 #[cfg(test)]

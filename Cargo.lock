@@ -1299,6 +1299,7 @@ dependencies = [
  "regex-automata",
  "rstest",
  "rusqlite",
+ "rustix",
  "schemars",
  "serde",
  "serde-saphyr",
