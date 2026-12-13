@@ -43,6 +43,7 @@
 //! below it stays the pure/step-driven design from ARCHITECTURE.md, seam 6.
 
 use std::io;
+use std::time::SystemTime;
 
 use camino::Utf8PathBuf;
 
@@ -57,6 +58,7 @@ use crate::git;
 use crate::infra::fs;
 use crate::infra::proc::Command;
 use crate::providers;
+use crate::store::captures;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::tui;
@@ -258,6 +260,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     //    the guard-applying materialisation below.
     let mut warnings = smart_fetch_warnings(&layout, &manifest, ctx);
     warnings.extend(preflight_warning);
+    warnings.extend(purge_captures(&layout, SystemTime::now()));
 
     // 1b. The base view, also before the view dir: every repo the feature
     //     does not promote whose root feature declares an explicit base gets
@@ -402,6 +405,43 @@ fn launch_preflight(
 /// server cannot tell which feature a call belongs to. It is a notice, not a
 /// warning: nothing went wrong, and a warning would turn the exit code to 1.
 const UNBOUND_MEMORY_NOTICE: &str = "The memory MCP tools of a server started before this session are not bound to it: pass `feature` to memory_query, memory_write_page, memory_patch_page, memory_delete_page and memory_review, or confirm the review with `ivar memory review <feature> --confirm`.";
+
+fn purge_captures(layout: &Layout, now: SystemTime) -> Vec<Warning> {
+    let warning =
+        |subject, what| Warning::new("session.capture_purge_failed", subject, what).advisory();
+    let sessions = match captures::list(layout) {
+        Ok(sessions) if sessions.is_empty() => return Vec::new(),
+        Ok(sessions) => sessions,
+        Err(error) => {
+            return vec![warning(
+                layout.captures_dir().into_string(),
+                format!("could not list captures: {error}"),
+            )];
+        }
+    };
+    let active = match lookup::list_all(layout) {
+        Ok(sessions) => sessions
+            .into_iter()
+            .map(|session| session.id.to_string())
+            .collect(),
+        Err(error) => {
+            return vec![warning(
+                layout.captures_dir().into_string(),
+                format!("could not determine active sessions: {}", error.what),
+            )];
+        }
+    };
+    captures::purge(sessions, &active, now)
+        .errors
+        .into_iter()
+        .map(|(path, error)| {
+            warning(
+                path.display().to_string(),
+                format!("could not purge captures: {error}"),
+            )
+        })
+        .collect()
+}
 
 fn smart_fetch_warnings(layout: &Layout, manifest: &Manifest, ctx: &Ctx) -> Vec<Warning> {
     pull::refresh_all(&git::System, layout, manifest, ctx.progress())

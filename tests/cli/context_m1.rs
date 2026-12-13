@@ -207,3 +207,89 @@ fn existing_hall_works_without_context_settings() {
     assert_eq!(std::fs::read_to_string(manifest_path).unwrap(), manifest);
     assert_eq!(std::fs::read_to_string(hall_path).unwrap(), instructions);
 }
+
+#[test]
+fn context_forget_counts_captures_and_combines_flags() {
+    let hall = Hall::new();
+    let captures = hall.root.join(".ivar/context/captures");
+    let forget = |flags: &[&str], code| {
+        let mut args = vec!["--json", "context", "forget"];
+        args.extend_from_slice(flags);
+        serde_json::from_str::<Value>(&hall.run(&args, code)).unwrap()
+    };
+    assert_eq!(forget(&["--captures"], 0)["captures"], 0);
+    std::fs::create_dir_all(&captures).unwrap();
+    hall.run(&["context", "inspect", "--save", "kept"], 0);
+    write(&captures.join("first/x.md"), "one");
+    write(&captures.join("second/x.md"), "two");
+    let only = forget(&["--captures"], 0);
+    assert_eq!(only["captures"], 2);
+    assert_eq!(only["snapshots"], 0);
+
+    write(&captures.join("third/x.md"), "three");
+    let combined = forget(&["--snapshot", "kept", "--captures"], 0);
+    assert_eq!(combined["snapshots"], 1);
+    assert_eq!(combined["captures"], 1);
+
+    hall.run(&["context", "inspect", "--save", "also-deleted"], 0);
+    let file = captures.join("fourth/x.md");
+    write(&file, "four");
+    let all = forget(&[], 0);
+    assert_eq!(all["captures"], 1);
+    assert_eq!(all["snapshots"], 1);
+    assert!(!file.exists());
+}
+
+#[test]
+fn context_forget_reports_partial_deletion() {
+    let hall = Hall::new();
+    let captures = hall.root.join(".ivar/context/captures");
+    std::fs::create_dir_all(captures.parent().unwrap()).unwrap();
+    hall.run(&["context", "inspect", "--save", "snapshot"], 0);
+    let outside = hall.root.join("outside");
+    write(&outside.join("session/x.md"), "keep");
+    std::os::unix::fs::symlink(&outside, &captures).unwrap();
+    let report: Value =
+        serde_json::from_str(&hall.run(&["--json", "context", "forget"], 1)).unwrap();
+    assert_eq!(report["snapshots"], 1);
+    assert_eq!(report["captures"], 0);
+    assert_eq!(
+        report["warnings"][0]["code"],
+        "context.capture_delete_failed"
+    );
+    assert!(outside.join("session/x.md").is_file());
+}
+
+#[test]
+fn session_start_purges_expired_captures_and_warns_on_purge_errors() {
+    use std::fs::{self, FileTimes};
+    use std::time::SystemTime;
+
+    let hall = Hall::new();
+    write(
+        &hall.root.join("ivar.json"),
+        &MANIFEST.replace("codex", "claude-code"),
+    );
+    hall.run(&["sync"], 0);
+    let captures = hall.root.join(".ivar/context/captures");
+    let expired = captures.join("expired/x.md");
+    write(&expired, "old capture");
+    fs::File::open(&expired)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(SystemTime::UNIX_EPOCH))
+        .unwrap();
+    hall.run(&["session", "start", "--detached"], 0);
+    assert!(!expired.parent().unwrap().exists());
+
+    fs::remove_dir(&captures).unwrap();
+    fs::write(&captures, "obstructed").unwrap();
+    let result: Value =
+        serde_json::from_str(&hall.run(&["--json", "session", "start", "--detached"], 0)).unwrap();
+    assert!(
+        result["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| { warning["code"] == "session.capture_purge_failed" })
+    );
+}

@@ -479,3 +479,57 @@ mod view_links;
 
 #[path = "start_base_view.rs"]
 mod base_view;
+
+#[test]
+fn capture_purge_keeps_live_and_unexpired_sessions() {
+    use std::fs::{self, FileTimes};
+    use std::os::unix::fs::symlink;
+    use std::time::Duration;
+
+    let (_hall, root) = hall_root();
+    let layout = Layout::at(root);
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(2_000_000);
+    let cutoff = now - Duration::from_secs(7 * 24 * 60 * 60);
+    let expired = cutoff - Duration::from_secs(1);
+    let id = || SessionId::new(uuid::Uuid::new_v4().to_string()).unwrap();
+    let (old, live, fresh, boundary, empty) = (id(), id(), id(), id(), id());
+    for (session, name, time) in [
+        (&old, "old.md", expired),
+        (&live, "old.md", expired),
+        (&fresh, "old.md", expired),
+        (&fresh, "new.md", now),
+        (&boundary, "boundary.md", cutoff),
+    ] {
+        captures::create_file(&layout, session, name)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(time))
+            .unwrap();
+    }
+    captures::create_session_dir(&layout, &empty).unwrap();
+    let outside = layout.root().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("keep.md"), "keep").unwrap();
+    let root = layout.captures_dir();
+    symlink(&outside, root.join("symlink")).unwrap();
+    symlink(
+        outside.join("keep.md"),
+        root.join(old.as_str()).join("link.md"),
+    )
+    .unwrap();
+    fs::write(root.join("stray.md"), "keep").unwrap();
+    fs::create_dir_all(layout.discovery_session(&live)).unwrap();
+
+    assert!(purge_captures(&layout, now).is_empty());
+    assert!(!root.join(old.as_str()).exists());
+    for keep in [&live, &fresh, &boundary, &empty] {
+        assert!(root.join(keep.as_str()).is_dir());
+    }
+    assert!(
+        root.join("symlink")
+            .symlink_metadata()
+            .unwrap()
+            .is_symlink()
+    );
+    assert!(root.join("stray.md").is_file());
+    assert!(outside.join("keep.md").is_file());
+}

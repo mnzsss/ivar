@@ -440,6 +440,12 @@ impl Layout {
         self.ivar_dir().join("local.json")
     }
 
+    /// `<hall>/.ivar/context/captures` — local request captures, ignored by git.
+    #[must_use]
+    pub fn captures_dir(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("context").join("captures")
+    }
+
     /// `<hall>/.ivar/memory.db` — the hall memory. Only `ivar memory clean`
     /// deletes it.
     #[must_use]

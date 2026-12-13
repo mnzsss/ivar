@@ -210,6 +210,7 @@ fn an_unchanged_log_is_not_imported_again_and_forget_telemetry_deletes_it() {
     let input = ForgetInput {
         snapshot: None,
         telemetry: true,
+        captures: false,
     };
     let done = forget::run(&Ctx::new(root.clone()), &input).unwrap().value;
 

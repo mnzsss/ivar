@@ -732,6 +732,7 @@ fn forget_deletes_what_was_stored_and_refuses_an_unknown_name() {
             &ForgetInput {
                 snapshot: snapshot.map(str::to_owned),
                 telemetry,
+                captures: false,
             },
         )
     };
