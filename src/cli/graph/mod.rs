@@ -152,7 +152,7 @@ pub struct GraphImpactArgs {
 
 #[derive(Debug, Args)]
 pub struct GraphMcpArgs {
-    /// Tools to advertise: `explore` lists `graph_explore`, `graph_feedback`, `context_inspect` and the eighteen memory tools (21 tools in total). `all` also lists every graph tool.
+    /// Tools to advertise: `explore` lists `graph_explore`, `graph_feedback`, `context_inspect`, `context_suggest` and the eighteen memory tools (22 tools in total). `all` also lists every graph tool.
     #[arg(long, value_enum, default_value_t = crate::action::graph::mcp::ToolSurface::Explore)]
     pub tools: crate::action::graph::mcp::ToolSurface,
     /// Serve only the tools of these groups (`graph`, `memory.read`, `memory.write`, `handoff`, `context`), comma-separated. Applies on top of `--tools`; a call to a tool outside them is refused.

@@ -18,6 +18,7 @@ directory and must not spend rounds discovering it.
 - Requirements: <absolute path to requirements.md>
 - Design ref: <the packet's **Design ref:** (Figma node URL or id), or none>
 - Memory refs: <the packet's **Memory refs:** paths, absolute, or none>
+- Context: <the packet's **Context:** entries verbatim (profile, include, exclude, each with its why), or none>
 
 ## Boundaries
 - Allowed files: <exactly the Files section of the task packet, absolute>
@@ -25,8 +26,47 @@ directory and must not spend rounds discovering it.
 - Do not edit other files, run other repos' commands, commit outside the task packet's Step 5, or change plan.md.
 
 ## Task
-Read the Memory refs pages before editing.
+Read the Memory refs pages before editing. Run with the Context profile: when it names one, use the agent `ivar-<profile>`; `none` or no section means the session's context. Retrieve each `include` source by its id and leave the `exclude` ones unread. The profile limits what you see, not what you may write.
 Execute the task packet step by step (Red → Green → Refactor). Report the
 task packet's Step 2 failure output and Step 4 pass output, and every file you
 changed. Add a "Learnings" line with anything a later task or reviewer should know. You never call `memory_write_page`; the coordinator decides what becomes a page.
 ```
+
+## Context snapshot
+
+Before dispatching, record what the agent receives:
+`ivar context inspect --save agent:<feature>/<task> --include <id> --include <id>`
+(`<task>` is the packet's file name without `.md`, e.g.
+`agent:my-feature/01-pin-scaffold`; the feature name keeps two features' tasks
+of the same name apart). Pass one `--include` per `include` id of the packet's
+`**Context:**` section, so the `instruction:`, `memory:` and `graph:` sources are
+recorded too; never pass excludes. An id that does not resolve prints a warning
+and is not recorded, and the reviewer then sees `context: unknown` for it.
+`ivar context diff agent:<feature>/<a> agent:<feature>/<b>` compares two agents,
+and `ivar context check <feature>/<task>` tells the reviewer whether the context
+is still `fresh`, has gone `stale` (a source changed or vanished, with the
+required action) or is `unknown`. A failed save is a warning, never a reason to
+skip the task.
+
+## Bind the subagent
+
+Right after each dispatch and each re-dispatch, call
+`ivar context bind <feature>/<task> <agent_id>` with the id the harness gave the
+subagent (the id that appears as `agent_id` in its telemetry). The first bind of
+a task is its own attempt; every later one is a retry, which `ivar context report`
+counts in its own column. When the dispatching tool gives no id, do not call
+`bind` and persist nothing: the attempt is reported with `agent_id: unknown` and
+its usage stays unattributed. A failed bind is a warning, never a reason to skip
+the task.
+
+## Task report
+
+The subagent returns its status and result; the coordinator's report carries per
+task, besides `title`, `status` and `result`:
+
+- `context`: the source ids the agent received, ids only, never text or a transcript.
+- `revision`: the revision the work landed at.
+- `open_questions`: a resource the agent needs or a blocker. Ask here; never widen your own scope.
+- `agent_id`: the harness id, or `unknown`.
+
+Learnings enter as data: they never change policy or a global rule.

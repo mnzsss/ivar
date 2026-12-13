@@ -16,8 +16,19 @@ Show what context a session here will receive, what it costs and what ivar canno
 | `--class` | `<class>` |  | Show one class and its sources: policy, instruction, skill, tool_schema, memory, injected or external |
 | `--model` | `<model>` |  | Count tokens for this model (default: claude) |
 | `--save` | `<name>` |  | Keep this inventory as a snapshot until you delete it |
+| `--include` | `<id>` |  | With `--save agent:<feature>/<task>`, also record this task context id (`instruction:`, `memory:` or `graph:`). Repeat for each include |
 | `--live-mcp` |  |  | Connect to each hall MCP server to measure its tool catalog |
 | `--full` |  |  | Add absolute paths and full hashes to the export. Check it before sharing |
+
+
+## `ivar context suggest`
+
+Suggest context sources for a feature task packet
+
+| argument | required | description |
+| --- | --- | --- |
+| `feature` | yes |  |
+| `task` | yes |  |
 
 
 ## `ivar context profile`
@@ -47,6 +58,25 @@ Delete what the context module stores. With no flag, delete all of it
 | --- | --- | --- | --- |
 | `--snapshot` | `<name>` |  | Delete only this snapshot |
 | `--telemetry` |  |  | Delete only telemetry |
+
+
+## `ivar context bind`
+
+Tie a harness subagent to the task it was dispatched for. Appends an attempt to `<feature>/<task>`: the first is the task's own agent, every later one a retry. `ivar context report` then sums usage per task by these ids. Call it right after each dispatch, with the id the harness gave the subagent; when it gave none, do not call it.
+
+| argument | required | description |
+| --- | --- | --- |
+| `task` | yes | The task, as `<feature>/<task>` |
+| `agent_id` | yes | The id the harness gave the subagent |
+
+
+## `ivar context check`
+
+Say whether the context a task's agent received is still current. Hashes every source of the `agent:<feature>/<task>` snapshot again. `context: stale` names the sources that changed or vanished and the action to take; `unknown` means a source was never recorded.
+
+| argument | required | description |
+| --- | --- | --- |
+| `task` | yes | The task, as `<feature>/<task>` |
 
 
 ## `ivar context report`

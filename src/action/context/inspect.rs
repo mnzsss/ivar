@@ -48,6 +48,8 @@ pub struct InspectInput {
     pub home: Option<Utf8PathBuf>,
     /// Keep the inventory as a named snapshot in `memory.db`.
     pub save: Option<String>,
+    /// Task context ids to record with a `agent:<feature>/<task>` snapshot.
+    pub include: Vec<String>,
     /// Explicitly connect to hall MCP servers to measure their catalogs.
     pub live_mcp: bool,
     /// Add absolute paths and full hashes to the export.
@@ -474,7 +476,7 @@ fn gather(
 }
 
 /// The inventory of the target, as a snapshot keeps it.
-pub(super) fn inventory(
+pub(crate) fn inventory(
     ctx: &Ctx,
     layout: &Layout,
     input: &InspectInput,

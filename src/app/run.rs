@@ -287,6 +287,15 @@ pub fn run(cli: Cli) -> ExitCode {
             super::skill_dispatch::dispatch_feedback(cmd, &ctx, json, &mut stdout, &mut stderr)
         }
         Command::Context(cmd) => match cmd {
+            crate::cli::context::ContextCommand::Suggest { feature, task } => respond(
+                crate::action::context::suggest::suggest(
+                    &ctx,
+                    crate::action::context::suggest::SuggestInput { feature, task },
+                ),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
             crate::cli::context::ContextCommand::Inspect(args) => respond(
                 crate::action::context::inspect::inspect(&ctx, &args.into()),
                 json,
@@ -307,6 +316,18 @@ pub fn run(cli: Cli) -> ExitCode {
             ),
             crate::cli::context::ContextCommand::Report(args) => respond(
                 crate::action::context::report::run(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
+            crate::cli::context::ContextCommand::Bind(args) => respond(
+                crate::action::context::bind::run(&ctx, &args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
+            crate::cli::context::ContextCommand::Check(args) => respond(
+                crate::action::context::check::run(&ctx, &args.into()),
                 json,
                 &mut stdout,
                 &mut stderr,

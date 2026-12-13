@@ -132,7 +132,7 @@ Run graph MCP server
 
 | flag | value | default | description |
 | --- | --- | --- | --- |
-| `--tools` | `<TOOLS>` | `explore` | Tools to advertise: `explore` lists `graph_explore`, `graph_feedback`, `context_inspect` and the eighteen memory tools (21 tools in total). `all` also lists every graph tool |
+| `--tools` | `<TOOLS>` | `explore` | Tools to advertise: `explore` lists `graph_explore`, `graph_feedback`, `context_inspect`, `context_suggest` and the eighteen memory tools (22 tools in total). `all` also lists every graph tool |
 | `--groups` | `<GROUP>` |  | Serve only the tools of these groups (`graph`, `memory.read`, `memory.write`, `handoff`, `context`), comma-separated. Applies on top of `--tools`; a call to a tool outside them is refused |
 
 

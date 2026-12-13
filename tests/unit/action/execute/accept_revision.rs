@@ -78,6 +78,10 @@ fn write_report(layout: &Layout, feature: &FeatureName) -> Utf8PathBuf {
             title: "t1".to_owned(),
             status: crate::domain::feature::TaskStatus::Completed,
             result: "ok".to_owned(),
+            context: Vec::new(),
+            revision: None,
+            open_questions: Vec::new(),
+            agent_id: None,
         }],
         verification: vec![crate::domain::feature::VerificationCheck {
             command: "cargo test".to_owned(),

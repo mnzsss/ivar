@@ -8,7 +8,7 @@ use super::fingerprints;
 pub const APPLICATION_ID: i32 = 0x6976_6d31;
 
 /// The memory schema this binary migrates to.
-pub const MEMORY_SCHEMA_VERSION: i64 = 12;
+pub const MEMORY_SCHEMA_VERSION: i64 = 13;
 
 /// Every schema object a memory database up to [`MEMORY_SCHEMA_VERSION`]
 /// owns. Anything else in the file was put there by another program.
@@ -75,6 +75,8 @@ pub(crate) const MEMORY_OBJECTS: &[&str] = &[
     "findings_runs",
     "findings_history",
     "findings_history_code",
+    "context_task_attempts",
+    "context_task_attempts_agent",
 ];
 
 pub(crate) const OBSERVATIONS_TABLE: &str = "observations";
@@ -418,6 +420,21 @@ CREATE TABLE findings_history (
 CREATE INDEX findings_history_code ON findings_history (code);
 ";
 
+// Which harness subagents ran a task (ADR 0014): ids only. `task` is
+// `<feature>/<task>`; `attempt` counts from 1, so the first row is the task's
+// own agent and every later one a retry. Kept until `ivar context forget`.
+pub(crate) const MIGRATION_V13: &str = "
+CREATE TABLE context_task_attempts (
+    task     TEXT NOT NULL,
+    attempt  INTEGER NOT NULL,
+    agent_id TEXT NOT NULL,
+    bound_at TEXT NOT NULL,
+    PRIMARY KEY (task, attempt),
+    UNIQUE (task, agent_id)
+);
+CREATE INDEX context_task_attempts_agent ON context_task_attempts (agent_id);
+";
+
 pub(crate) fn migrate(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
     if from < 1 {
         tx.execute_batch(MIGRATION_V1)?;
@@ -458,6 +475,9 @@ pub(crate) fn migrate(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
     }
     if from < 12 {
         tx.execute_batch(MIGRATION_V12)?;
+    }
+    if from < 13 {
+        tx.execute_batch(MIGRATION_V13)?;
     }
     tx.execute(
         "UPDATE memory_schema SET version = ?1",
