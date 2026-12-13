@@ -522,3 +522,28 @@ fn an_invalid_since_is_refused_and_an_unknown_baseline_judges_nothing() {
         i32::from(doctor["summary"]["error"].as_u64().unwrap() > 0)
     );
 }
+
+#[test]
+fn semantic_without_an_agent_tool_says_so_sends_nothing_and_keeps_the_exit_code() {
+    let fixture = Fixture::new("codex");
+    let (plain_code, plain) = fixture.doctor(&[]);
+    assert!(plain.get("semantic").is_none(), "{plain}");
+
+    let (code, doctor) = fixture.doctor(&["--semantic"]);
+
+    assert_eq!(code, plain_code);
+    assert_eq!(doctor["semantic"]["state"], "unavailable", "{doctor}");
+    assert_eq!(doctor["findings"], plain["findings"]);
+    let human = fixture.run(&["doctor", "--semantic"]);
+    let text = String::from_utf8_lossy(&human.stdout).into_owned();
+    assert!(
+        text.contains("semantic analysis unavailable: none of the hall's providers"),
+        "{text}"
+    );
+    assert!(
+        !fixture
+            .root
+            .join(".ivar/context/semantic-cache.json")
+            .exists()
+    );
+}

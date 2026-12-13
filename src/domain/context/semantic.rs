@@ -1,0 +1,415 @@
+//! The semantic findings the user's own agent raises behind
+//! `ivar doctor --semantic`: what it may say, what ivar accepts, and what is
+//! cached.
+//!
+//! Everything here is pure. The agent's response is untrusted text: it is
+//! parsed, every id in it is checked against the sources that were sent, and
+//! what does not hold is dropped. A finding is a *hypothesis* (it always
+//! carries a confidence and is never above a warning), and no proposal built
+//! from a response can edit a policy region or a decision page.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use super::proposal::{
+    self, Destination, Layer, Origin, Proposal, SourceHash, is_safe_relative, proposal_id,
+};
+use super::source::content_hash;
+use crate::domain::finding::{Confidence, Severity};
+
+/// The version of the agent's response and of the cache file.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// The three codes a semantic run may raise.
+pub const CODES: [&str; 3] = [
+    "context.conflict",
+    "context.scope_too_broad",
+    "context.stale_semantic",
+];
+
+/// Where decision pages live. A proposal never edits or deletes one: a
+/// superseded decision stays as history.
+pub const DECISION_PREFIX: &str = "docs/memory/decision/";
+
+/// The most proposals one response may add.
+const MAX_PROPOSALS: usize = 20;
+/// The longest `reason` a stored proposal keeps, in characters.
+const MAX_REASON: usize = 400;
+
+/// What the destination of a proposal may be.
+const KINDS: [&str; 6] = [
+    "policy",
+    "instruction",
+    "skill",
+    "memory",
+    "automation",
+    "repo_file",
+];
+
+/// One source the agent was given: a candidate, or a policy region it reads
+/// and may cite but whose text no proposal may change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Known {
+    /// The full sha256 of what was sent.
+    pub hash: String,
+    pub policy: bool,
+}
+
+/// The response of the `ivar-context` skill, as the agent printed it.
+#[derive(Debug, Deserialize)]
+pub struct Response {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub findings: Vec<RawFinding>,
+    #[serde(default)]
+    pub proposals: Vec<Proposal>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawFinding {
+    pub code: String,
+    #[serde(default)]
+    pub source_ids: Vec<String>,
+    #[serde(default)]
+    pub confidence: Option<String>,
+    #[serde(default)]
+    pub action: String,
+}
+
+/// A finding that passed every check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Accepted {
+    pub code: &'static str,
+    pub source_ids: Vec<String>,
+    pub confidence: Confidence,
+    /// The agent's advice, one line. Never cached.
+    pub action: String,
+}
+
+/// What of a response ivar kept.
+#[derive(Debug, Default)]
+pub struct Validated {
+    pub findings: Vec<Accepted>,
+    pub proposals: Vec<Proposal>,
+    /// Findings and proposals dropped for failing a check.
+    pub dropped: usize,
+}
+
+/// Why a response is not usable at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Malformed {
+    NoJson,
+    Schema(u32),
+    Shape,
+}
+
+impl std::fmt::Display for Malformed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoJson => f.write_str("the response holds no JSON object"),
+            Self::Schema(found) => write!(
+                f,
+                "the response has schema_version {found}, and ivar reads {SCHEMA_VERSION}"
+            ),
+            Self::Shape => f.write_str("the response is not a schema_version 1 response"),
+        }
+    }
+}
+
+/// Read the response out of the agent's final message: the whole text, a
+/// fenced block, or the outermost braces.
+///
+/// # Errors
+///
+/// When no JSON object parses, or it is not a version 1 response.
+pub fn parse(output: &str) -> Result<Response, Malformed> {
+    let text = output.trim();
+    let mut candidates = vec![text];
+    if let Some(inner) = fenced(text) {
+        candidates.push(inner);
+    }
+    if let (Some(start), Some(end)) = (text.find('{'), text.rfind('}'))
+        && start < end
+        && let Some(slice) = text.get(start..=end)
+    {
+        candidates.push(slice);
+    }
+    let mut objects = candidates
+        .into_iter()
+        .filter_map(|c| serde_json::from_str::<serde_json::Value>(c).ok())
+        .filter(serde_json::Value::is_object);
+    let value = objects.next().ok_or(Malformed::NoJson)?;
+    let version = value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or(Malformed::Shape)?;
+    if version != u64::from(SCHEMA_VERSION) {
+        return Err(Malformed::Schema(
+            u32::try_from(version).unwrap_or(u32::MAX),
+        ));
+    }
+    serde_json::from_value(value).map_err(|_| Malformed::Shape)
+}
+
+/// The text of the first fenced block of `text`.
+fn fenced(text: &str) -> Option<&str> {
+    let start = text.find("```")?;
+    let rest = text.get(start + 3..)?;
+    let body = rest.get(rest.find('\n')? + 1..)?;
+    body.get(..body.find("```")?)
+}
+
+/// Keep what holds in `response`, given the sources that were sent.
+///
+/// `conflict` and `stale_semantic` need two distinct resolvable sources and
+/// `scope_too_broad` one that is not a policy region; the first of a
+/// `stale_semantic` is the superseded one and is never policy. A finding with
+/// no valid confidence is dropped: a hypothesis without one is a claim.
+#[must_use]
+pub fn validate(response: Response, known: &BTreeMap<String, Known>, now: &str) -> Validated {
+    let mut out = Validated::default();
+    let mut seen = BTreeSet::new();
+    for raw in response.findings {
+        match accept(raw, known) {
+            Some(found) if seen.insert((found.code, found.source_ids.clone())) => {
+                out.findings.push(found);
+            }
+            Some(_) => {}
+            None => out.dropped += 1,
+        }
+    }
+    out.findings
+        .sort_by(|a, b| (a.code, &a.source_ids).cmp(&(b.code, &b.source_ids)));
+    for candidate in response.proposals.into_iter().take(MAX_PROPOSALS) {
+        match normalise(candidate, known, now) {
+            Some(p) => out.proposals.push(p),
+            None => out.dropped += 1,
+        }
+    }
+    out.proposals.sort_by(|a, b| a.id.cmp(&b.id));
+    out.proposals.dedup_by(|a, b| a.id == b.id);
+    out
+}
+
+fn accept(raw: RawFinding, known: &BTreeMap<String, Known>) -> Option<Accepted> {
+    let code = CODES.into_iter().find(|c| *c == raw.code)?;
+    let confidence = match raw.confidence.as_deref()?.trim() {
+        "low" => Confidence::Low,
+        "medium" => Confidence::Medium,
+        "high" => Confidence::High,
+        _ => return None,
+    };
+    let mut ids: Vec<String> = Vec::new();
+    for id in raw.source_ids {
+        if known.contains_key(&id) && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    let policy = |id: &String| known.get(id).is_some_and(|k| k.policy);
+    match code {
+        "context.conflict" => {
+            if ids.len() < 2 {
+                return None;
+            }
+            ids.sort();
+        }
+        "context.stale_semantic" => {
+            if ids.len() < 2 || policy(ids.first()?) {
+                return None;
+            }
+        }
+        _ => {
+            // Only the first source is what is said to be too broad.
+            ids.truncate(1);
+            if ids.is_empty() || policy(ids.first()?) {
+                return None;
+            }
+        }
+    }
+    Some(Accepted {
+        code,
+        source_ids: ids,
+        confidence,
+        action: one_line(&raw.action, MAX_REASON),
+    })
+}
+
+/// `text` as one line of at most `max` characters.
+fn one_line(text: &str, max: usize) -> String {
+    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if joined.chars().count() <= max {
+        return joined;
+    }
+    let mut cut: String = joined.chars().take(max.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
+}
+
+/// Paths a semantic proposal never edits: decision pages and the file that
+/// holds the policy region.
+fn protected_path(path: &str) -> bool {
+    path.starts_with(DECISION_PREFIX) || path == "HALL.md"
+}
+
+/// A proposal from the response, as the one type it must be: layer
+/// `semantic`, an id ivar computed, paths inside the hall, and no edit where
+/// an edit is never allowed.
+fn normalise(mut p: Proposal, known: &BTreeMap<String, Known>, now: &str) -> Option<Proposal> {
+    if p.schema_version != proposal::SCHEMA_VERSION
+        || !KINDS.contains(&p.destination.kind.as_str())
+        || !is_safe_relative(&p.origin.path)
+        || !is_safe_relative(&p.destination.path)
+    {
+        return None;
+    }
+    for source in [&p.origin.source, &p.destination.source]
+        .into_iter()
+        .flatten()
+    {
+        if !known.contains_key(source) {
+            return None;
+        }
+    }
+    let names_policy = [&p.origin.source, &p.destination.source]
+        .into_iter()
+        .flatten()
+        .any(|id| known.get(id).is_some_and(|k| k.policy));
+    let names_decision = p.origin.path.starts_with(DECISION_PREFIX)
+        || p.destination.path.starts_with(DECISION_PREFIX);
+    let targets_ok = p.edit.as_deref().is_some_and(|edit| {
+        proposal::parse_diff(edit).is_ok_and(|patches| {
+            !patches.is_empty()
+                && patches.iter().all(|patch| {
+                    patch.path == p.destination.path
+                        && is_safe_relative(&patch.path)
+                        && !protected_path(&patch.path)
+                })
+        })
+    });
+    let editable = targets_ok
+        && !p.sources.is_empty()
+        && p.sources
+            .iter()
+            .all(|s| is_safe_relative(&s.path) && !protected_path(&s.path))
+        && !protected_path(&p.destination.path)
+        && p.destination.kind != "policy"
+        && !names_policy
+        && !names_decision;
+    if !editable {
+        p.edit = None;
+        p.sources = Vec::<SourceHash>::new();
+    }
+    p.applicable = editable;
+    p.layer = Layer::Semantic;
+    p.evidence
+        .retain(|entry| CODES.contains(&entry.as_str()) || known.contains_key(entry));
+    p.reason = one_line(&p.reason, MAX_REASON);
+    now.clone_into(&mut p.created_at);
+    p.id = proposal_id(
+        &Origin {
+            path: p.origin.path.clone(),
+            source: p.origin.source.clone(),
+        },
+        &Destination {
+            path: p.destination.path.clone(),
+            source: p.destination.source.clone(),
+            kind: p.destination.kind.clone(),
+            exists: p.destination.exists,
+        },
+        p.edit.as_deref(),
+    );
+    Some(p)
+}
+
+// ---------------------------------------------------------------------------
+// The cache
+
+/// What one cached finding keeps: code, source ids, severity and confidence.
+/// No evidence text and no excerpts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cached {
+    pub code: String,
+    pub source_ids: Vec<String>,
+    pub severity: String,
+    pub confidence: Confidence,
+}
+
+/// `.ivar/context/semantic-cache.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cache {
+    pub schema_version: u32,
+    pub key: String,
+    pub findings: Vec<Cached>,
+}
+
+impl Cache {
+    /// The cache of `accepted` under `key`.
+    #[must_use]
+    pub fn of(key: &str, accepted: &[Accepted]) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            key: key.to_owned(),
+            findings: accepted
+                .iter()
+                .map(|a| Cached {
+                    code: a.code.to_owned(),
+                    source_ids: a.source_ids.clone(),
+                    severity: Severity::Warning.as_str().to_owned(),
+                    confidence: a.confidence,
+                })
+                .collect(),
+        }
+    }
+
+    /// The findings of a cache that is current for `key` and well formed. A
+    /// code ivar does not know, or ids that are not sources of this run, make
+    /// it a miss: a hand-edited cache never reaches the output.
+    #[must_use]
+    pub fn reuse(&self, key: &str, known: &BTreeMap<String, Known>) -> Option<Vec<Accepted>> {
+        if self.schema_version != SCHEMA_VERSION || self.key != key {
+            return None;
+        }
+        self.findings
+            .iter()
+            .map(|c| {
+                let code = CODES.into_iter().find(|code| *code == c.code)?;
+                if c.severity != Severity::Warning.as_str()
+                    || c.source_ids.is_empty()
+                    || !c.source_ids.iter().all(|id| known.contains_key(id))
+                {
+                    return None;
+                }
+                Some(Accepted {
+                    code,
+                    source_ids: c.source_ids.clone(),
+                    confidence: c.confidence,
+                    action: String::new(),
+                })
+            })
+            .collect()
+    }
+}
+
+/// The cache key: sha256 over the sorted source ids with their full content
+/// hashes, the skill version and the schema version.
+#[must_use]
+pub fn cache_key(known: &BTreeMap<String, Known>, skill_version: &str) -> String {
+    let mut text = String::new();
+    for (id, source) in known {
+        text.push_str(id);
+        text.push('\t');
+        text.push_str(&source.hash);
+        text.push('\n');
+    }
+    text.push_str("skill\t");
+    text.push_str(skill_version);
+    text.push_str("\nschema\t");
+    text.push_str(&SCHEMA_VERSION.to_string());
+    text.push('\n');
+    content_hash(text.as_bytes())
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/domain/context/semantic.rs"]
+mod tests;

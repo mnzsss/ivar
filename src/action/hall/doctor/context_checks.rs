@@ -83,11 +83,13 @@ fn is_policy(finding: &Finding) -> bool {
 
 /// Silence what `suppressions` name. Pushes a finding for each entry refused
 /// and, when `inventory_ran`, for each valid one that silenced nothing. Returns
-/// the findings that were silenced.
+/// the findings that were silenced. `semantic_ran` says whether the semantic
+/// codes were evaluated.
 pub(super) fn suppress(
     manifest: &Manifest,
     findings: &mut Vec<Finding>,
     inventory_ran: bool,
+    semantic_ran: bool,
 ) -> Vec<(Suppression, Finding)> {
     let mut valid = Vec::new();
     for (index, entry) in manifest.context_suppressions().iter().enumerate() {
@@ -114,7 +116,12 @@ pub(super) fn suppress(
         }
     }
     if inventory_ran {
-        for (index, suppression) in valid.iter().filter(|(i, _)| !used.contains(i)) {
+        // A suppression of a semantic code can only match in a `--semantic`
+        // run, so it is not unused in one that never asked.
+        let unused = valid.iter().filter(|(i, s)| {
+            !used.contains(i) && (semantic_ran || !semantic::CODES.contains(&s.code.as_str()))
+        });
+        for (index, suppression) in unused {
             findings.push(Finding::new(
                 "context.suppression_unused",
                 format!("ivar.json context.suppressions[{index}]"),

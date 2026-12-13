@@ -63,5 +63,19 @@ by git. Writing them is not a workspace, memory or config change.
 | `applicable` | whether `edit` can be applied |
 | `created_at` | RFC 3339 |
 
+### Semantic cache
+
+`ivar doctor --semantic` keeps `.ivar/context/semantic-cache.json`, local to the hall and ignored
+by git. It holds no text: not evidence, not excerpts, not the agent's advice.
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | `1` |
+| `key` | sha256 over the sorted source ids with their full content hashes, the version of the `ivar-context` skill and `schema_version` |
+| `findings` | `[{code, source_ids, severity, confidence}]`; severity is `warning` |
+
+A hit is reused and marked `cached` in the output. A cache with another key, an unknown code or an
+id that is not a source of the run is a miss.
+
 `backup/<id>/<path>` holds the copy of each hall file an apply replaced.
 `ivar context forget` with no flag deletes the whole directory.

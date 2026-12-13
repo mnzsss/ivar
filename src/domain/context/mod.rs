@@ -16,6 +16,7 @@ pub mod pricing;
 pub mod profile;
 pub mod proposal;
 pub mod root_file;
+pub mod semantic;
 pub mod snapshot;
 pub mod source;
 pub mod tool_filter;

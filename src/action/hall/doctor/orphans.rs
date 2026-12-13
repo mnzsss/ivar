@@ -32,6 +32,10 @@ pub struct DoctorInput {
     /// Compute the findings without recording the run in the findings
     /// history. For in-process callers that must not write.
     pub no_history: bool,
+    /// Ask the user's own agent for the semantic findings (`conflict`,
+    /// `scope_too_broad`, `stale_semantic`). Off by default: it sends the
+    /// canonical context sources through the configured agent.
+    pub semantic: bool,
 }
 
 /// Whether a pull request is open, merged, or closed without merging.

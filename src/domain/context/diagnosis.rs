@@ -25,6 +25,9 @@ pub const SUPPRESSIBLE_CODES: &[&str] = &[
     "context.pricing_stale",
     "context.generated_drift",
     "context.reference_broken",
+    "context.conflict",
+    "context.scope_too_broad",
+    "context.stale_semantic",
 ];
 
 /// The hall's advisory budget: `context.budget` in `ivar.json`.

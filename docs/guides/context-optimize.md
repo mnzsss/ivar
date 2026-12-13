@@ -27,7 +27,7 @@ process without recording them in the findings history, and it never imports
 telemetry: missing evidence is reported, not collected. The one thing it
 writes is the proposal files, under `.ivar/context/proposals/<id>.json` (local,
 ignored by git). Listing again replaces the earlier deterministic proposals and
-keeps the semantic ones that the `ivar-context` skill saved.
+keeps the semantic ones that `ivar doctor --semantic` saved.
 
 ### What the binary proposes
 
@@ -44,6 +44,17 @@ Policy as a destination is always a recommendation. No proposal edits inside an
 `ivar:policy` block. A repeated procedure belongs in an automation: the
 `ivar-automate` skill handles it; the binary has no evidence of repetition to
 propose it from.
+
+## Semantic findings
+
+The binary proves; the `ivar-context` skill judges. `ivar doctor --semantic` runs the skill through
+your own agent over the canonical sources and reports `context.conflict`,
+`context.scope_too_broad` and `context.stale_semantic` as hypotheses with a confidence (see
+[doctor findings](../reference/doctor-findings.md#semantic-findings---semantic)). The proposals it
+returns use the format above with `layer: "semantic"`, are saved next to the deterministic ones,
+and are listed by `ivar doctor --semantic`. They go through the same apply rules: policy regions,
+generated files and repo files are never written, and a decision page is never edited or deleted:
+a superseded decision stays as history. A conflict is never resolved for you.
 
 ## Apply what you approve
 

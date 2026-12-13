@@ -122,9 +122,39 @@ the origin, such as a source id or a file.
 | `context.data_imperative` | a `data` source with lines written as commands |
 | `context.budget` | the initial context above its budget. Advisory |
 | `context.generated_drift` | the generated-file checks above (`instructions.*`, `provider.*_stale`, `provider.*_modified`, `mcp.provider_config_stale`) found drift. It summarises their findings; it does not look again |
+| `context.conflict` | semantic, `--semantic` only: two sources that may contradict each other. Unresolved until you decide; ivar changes nothing |
+| `context.scope_too_broad` | semantic, `--semantic` only: a rule that may apply more widely than it should |
+| `context.stale_semantic` | semantic, `--semantic` only: a decision that a later source may supersede. The page stays as history |
 | `context.pricing_stale` | the price table is over 90 days old |
 | `context.suppression_invalid` | a `context.suppressions` entry that cannot apply. Not suppressible |
 | `context.suppression_unused` | a valid `context.suppressions` entry that matched no finding. Not suppressible |
+
+### Semantic findings (`--semantic`)
+
+`ivar doctor --semantic` is opt-in and never part of a plain `ivar doctor`. It is your consent to
+send the hall's canonical sources to the agent you configured, through `ivar agent run` with the
+[`ivar-context` skill](../guides/context-optimize.md#semantic-findings). Those are instruction
+files, skills, and `decision`, `gotcha` and `procedure` memory pages of the hall, with the
+`ivar:policy` regions as read-only input. Derived artifacts, the user's home and files outside the
+hall and its repos are not sent.
+
+* They are **hypotheses**. Human output prefixes them with `hypothesis:` and ends them with
+  `(confidence: low|medium|high)`; `--json` adds `confidence` to the finding, which no other
+  finding has. They are never above `warning`, so only `--strict` makes them exit 1, by the same
+  `--since` rules as any warning.
+* `conflict` and `stale_semantic` name two sources ivar could resolve, or they are dropped.
+  `conflict` is unresolved: nothing picks a winner or edits a file. `stale_semantic` never edits or
+  deletes a decision page.
+* A finding that cites a policy region cannot be suppressed; the others can, like
+  `context.duplicate`.
+* The proposals the agent returns are saved in the format of
+  [`ivar context optimize`](../guides/context-optimize.md) with `layer: "semantic"`, and applied
+  only with `ivar context optimize --apply <id>`.
+* The answer is cached in `.ivar/context/semantic-cache.json` by the hashes of the sources, so
+  unchanged sources are not sent again; `--json` says `"state": "cached"` under `semantic`.
+* With no agent tool, a timeout, an agent failure or an invalid response, doctor prints
+  `semantic analysis unavailable: <reason>`. That is not a clean result, and the exit code does not
+  change. In `--since`, the semantic codes of an earlier run are `not_evaluable` then.
 
 ### Budget
 
@@ -165,7 +195,8 @@ A plain prefix with no `*` (`external:<plugin-cache>/`) matches only a subject e
 
 Suppressible codes: `context.size`, `context.duplicate`, `context.scope_overlap`,
 `context.data_imperative`, `context.budget`, `context.measurement_gap`, `context.pricing_stale`,
-`context.generated_drift` and `context.reference_broken`. `--json` marks these findings
+`context.generated_drift`, `context.reference_broken`, and the semantic `context.conflict`,
+`context.scope_too_broad` and `context.stale_semantic`. `--json` marks these findings
 `"suppressible": true`. `context.symlink_outside`, `context.budget_invalid`,
 `context.suppression_invalid`, `context.suppression_unused`, any other code, and any finding on a
 `policy` source can never be silenced.
