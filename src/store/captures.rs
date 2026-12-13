@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
@@ -313,3 +313,74 @@ fn remove_directory(parent: &OwnedFd, name: &OsStr, dir: &OwnedFd) -> io::Result
 #[cfg(test)]
 #[path = "../../tests/unit/store/captures.rs"]
 mod tests;
+
+/// Start the opt-in capture proxy using this session's capture store.
+///
+/// # Errors
+/// Returns an error if the loopback listener cannot start.
+pub fn start_proxy(
+    layout: Layout,
+    session: SessionId,
+    upstream: crate::infra::capture_proxy::Upstream,
+) -> io::Result<crate::infra::capture_proxy::Proxy> {
+    crate::infra::capture_proxy::Proxy::start(upstream, move |exchange| {
+        write_exchange(&layout, &session, &exchange)
+    })
+}
+
+fn write_exchange(
+    layout: &Layout,
+    session: &SessionId,
+    exchange: &crate::infra::capture_proxy::Exchange,
+) -> io::Result<()> {
+    use crate::domain::context::capture::{Envelope, Metadata, file_base};
+    use crate::infra::json::to_canonical_string;
+
+    let time = exchange
+        .timestamp
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    let base = file_base(
+        i64::try_from(time.as_secs()).unwrap_or(i64::MAX),
+        time.subsec_millis(),
+        exchange.sequence,
+    );
+    let meta = Metadata {
+        schema_version: 1,
+        provider: exchange.upstream.provider(),
+        upstream: exchange.upstream.base(),
+        ivar_session_id: session.as_str(),
+        method: exchange.method.as_str(),
+        path: &exchange.path,
+        status: exchange.status,
+        header_names: &exchange.header_names,
+        complete: exchange.complete,
+    };
+    let envelope = Envelope::new(meta, exchange.encoding.as_deref(), &exchange.request);
+    let metadata_json = to_canonical_string(&envelope.meta).map_err(io::Error::other)?;
+    let markdown = envelope
+        .markdown(metadata_json.trim_end(), &exchange.response)
+        .map_err(io::Error::other)?;
+    let json = to_canonical_string(&envelope).map_err(io::Error::other)?;
+    let mut created = Vec::new();
+    let result = (|| {
+        for (extension, bytes) in [
+            ("response.txt", exchange.response.as_slice()),
+            ("request.json", json.as_bytes()),
+            ("md", markdown.as_bytes()),
+        ] {
+            let name = format!("{base}.{extension}");
+            let mut file = create_file(layout, session, &name)?;
+            created.push(name);
+            file.write_all(bytes)?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let dir = layout.captures_dir().join(session.as_str());
+        for name in created {
+            let _ = fs::remove_file(dir.join(name));
+        }
+    }
+    result
+}

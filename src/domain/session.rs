@@ -220,7 +220,7 @@ fn clamp_f64_to_u32(value: f64) -> u32 {
 }
 
 #[must_use]
-fn rfc3339_from_parts(secs: i64, nanos: u32) -> String {
+pub(crate) fn rfc3339_from_parts(secs: i64, nanos: u32) -> String {
     let days = secs.div_euclid(86_400);
     let seconds_of_day = secs.rem_euclid(86_400);
     let (hours, minutes, seconds) = (
