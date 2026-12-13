@@ -209,6 +209,36 @@ pub fn list_files(layout: &Layout, id: &SessionId) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+/// The most one capture file may hold when read back: the proxy bounds what it
+/// writes, so a larger file was not written by ivar.
+const READ_LIMIT: u64 = 256 * 1024 * 1024;
+
+/// Read one capture file listed by [`list_files`]. A symlink is refused.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be opened without following a symlink,
+/// is not a regular file, is larger than the read limit, or cannot be read.
+pub fn read_file(path: &Path) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(OFlags::NOFOLLOW.bits().cast_signed())
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > READ_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not a readable capture file",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(READ_LIMIT).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 #[derive(Debug, Default)]
 pub struct Deletion {
     pub deleted: usize,

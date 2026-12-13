@@ -53,7 +53,27 @@ pub enum ContextCommand {
     /// Imports what is new in the Claude Code and Codex logs, then shows what
     /// was observed, cached, attributed to the inventory and what it cost.
     /// Prompts and outputs are never stored.
+    ///
+    /// When the session has request captures, a captured section compares the
+    /// input tokens the provider reported with ivar's approximate estimate for
+    /// the same request body, lists captured tools the session's profile
+    /// denies, and says whether tool schemas were deferred.
     Report(ReportArgs),
+    /// Turn request captures into samples for the token calibration guide.
+    ///
+    /// Prints, per model family, the sample count, the 5th and 95th percentile
+    /// of `reported_tokens / o200k_tokens` and the share of samples inside the
+    /// current and the candidate range. Numbers only; it writes nothing and
+    /// never edits the factor table.
+    Calibrate(CalibrateArgs),
+}
+
+/// Options for `ivar context calibrate`.
+#[derive(Debug, Args)]
+pub struct CalibrateArgs {
+    /// Use the request captures of every retained session as the samples.
+    #[arg(long, required = true)]
+    pub captures: bool,
 }
 
 /// Options for `ivar context optimize`.
