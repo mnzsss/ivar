@@ -233,12 +233,11 @@ a read, not a degraded run of the same command.
 - `review --read-only` attaches `graph.db` the same way. If it cannot be read, the
   broken-anchor check is skipped and the report warns about it.
 - The MCP tools `memory_status` and `memory_review` have no read-only mode.
-- `ivar doctor` reads `memory.db` the same way, so a sound database in a read-only
+- `ivar doctor` reads `memory.db` the same way, so a sound database in read-only
   `.ivar/` is not `memory.db_corrupt`. When SQLite cannot read it at all there (a `-wal`
   with content), the doctor reports `memory.db_not_checked` instead of corruption.
-- A damaged FTS5 index is `memory.fts_corrupt`: `ivar memory repair` rebuilds it under
-  `memory.lock`. Other damage is `memory.db_corrupt`; `ivar memory clean` deletes every
-  observation.
+- A damaged FTS5 index is `memory.fts_corrupt`: `ivar memory repair` rebuilds it.
+  Other damage is `memory.db_corrupt`; `ivar memory clean` wipes it.
 
 ## Handoffs and messages
 
