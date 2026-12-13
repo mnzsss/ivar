@@ -19,9 +19,9 @@ use serde_json::{Value, json};
 use crate::action::graph::freshness::ensure_session_freshness_watched;
 use crate::action::graph::provenance::index_notice;
 use crate::action::graph::session::{SessionView, resolve_session_key, resolve_session_view};
-use crate::action::mcp::context_inspect;
 use crate::action::mcp::groups::ToolGroup;
 use crate::action::mcp::output;
+use crate::action::mcp::{context_inspect, context_suggest};
 use crate::domain::graph::{UsageEvent, UsageSource, truncate_for_storage};
 use crate::store::graph::db::GraphDb;
 use crate::store::layout::Layout;
@@ -405,8 +405,8 @@ where
         name,
         args: tool_args,
     } = *call;
-    if name == context_inspect::NAME {
-        return context_tool_response(id, hall_root, cwd, tool_args);
+    if matches!(name, context_inspect::NAME | context_suggest::NAME) {
+        return context_tool_response(id, hall_root, cwd, name, tool_args);
     }
 
     if crate::action::memory::mcp::is_memory_tool(name) {
@@ -456,12 +456,18 @@ fn context_tool_response(
     id: Option<&Value>,
     hall_root: Option<&Path>,
     cwd: &camino::Utf8Path,
+    name: &str,
     args: &Value,
 ) -> Value {
     let Some(root) = hall_root.and_then(camino::Utf8Path::from_path) else {
-        return tool_error(id, "context_inspect needs a UTF-8 hall path");
+        return tool_error(id, "context tools need a UTF-8 hall path");
     };
-    match context_inspect::call(root, cwd, args) {
+    let result = if name == context_suggest::NAME {
+        context_suggest::call(root, args)
+    } else {
+        context_inspect::call(root, cwd, args)
+    };
+    match result {
         Ok(result) => json!({
             "jsonrpc": "2.0",
             "id": id,

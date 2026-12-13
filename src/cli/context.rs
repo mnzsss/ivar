@@ -8,6 +8,8 @@ pub enum ContextCommand {
     /// are always a range with the method that made them; bytes are exact.
     /// `--json` prints the `ivar.context.inspect/1` schema with every source.
     Inspect(InspectArgs),
+    /// Suggest context sources for a feature task packet.
+    Suggest { feature: String, task: String },
     /// Show the context profile a session here would use, and where each
     /// setting comes from.
     ///
@@ -33,6 +35,19 @@ pub enum ContextCommand {
     Optimize(OptimizeArgs),
     /// Delete what the context module stores. With no flag, delete all of it.
     Forget(ForgetArgs),
+    /// Tie a harness subagent to the task it was dispatched for.
+    ///
+    /// Appends an attempt to `<feature>/<task>`: the first is the task's own
+    /// agent, every later one a retry. `ivar context report` then sums usage
+    /// per task by these ids. Call it right after each dispatch, with the id the
+    /// harness gave the subagent; when it gave none, do not call it.
+    Bind(BindArgs),
+    /// Say whether the context a task's agent received is still current.
+    ///
+    /// Hashes every source of the `agent:<feature>/<task>` snapshot again.
+    /// `context: stale` names the sources that changed or vanished and the
+    /// action to take; `unknown` means a source was never recorded.
+    Check(CheckArgs),
     /// Report the tokens a session's requests used, as its harness logged them.
     ///
     /// Imports what is new in the Claude Code and Codex logs, then shows what
@@ -74,6 +89,40 @@ impl From<OptimizeArgs> for crate::action::context::optimize::OptimizeInput {
             yes,
             feature,
         }
+    }
+}
+
+/// Options for `ivar context bind`.
+#[derive(Debug, Args)]
+pub struct BindArgs {
+    /// The task, as `<feature>/<task>`.
+    #[arg(value_name = "task")]
+    pub task: String,
+
+    /// The id the harness gave the subagent.
+    #[arg(value_name = "agent_id")]
+    pub agent_id: String,
+}
+
+impl From<BindArgs> for crate::action::context::bind::BindInput {
+    fn from(args: BindArgs) -> Self {
+        let BindArgs { task, agent_id } = args;
+        Self { task, agent_id }
+    }
+}
+
+/// Options for `ivar context check`.
+#[derive(Debug, Args)]
+pub struct CheckArgs {
+    /// The task, as `<feature>/<task>`.
+    #[arg(value_name = "task")]
+    pub task: String,
+}
+
+impl From<CheckArgs> for crate::action::context::check::CheckInput {
+    fn from(args: CheckArgs) -> Self {
+        let CheckArgs { task } = args;
+        Self { task }
     }
 }
 
@@ -171,6 +220,11 @@ pub struct InspectArgs {
     #[arg(long, value_name = "name")]
     pub save: Option<String>,
 
+    /// With `--save agent:<feature>/<task>`, also record this task context id
+    /// (`instruction:`, `memory:` or `graph:`). Repeat for each include.
+    #[arg(long, value_name = "id", requires = "save")]
+    pub include: Vec<String>,
+
     /// Connect to each hall MCP server to measure its tool catalog.
     #[arg(long)]
     pub live_mcp: bool,
@@ -187,6 +241,7 @@ impl From<InspectArgs> for crate::action::context::inspect::InspectInput {
             class,
             model,
             save,
+            include,
             live_mcp,
             full,
         } = args;
@@ -195,6 +250,7 @@ impl From<InspectArgs> for crate::action::context::inspect::InspectInput {
             class,
             model,
             save,
+            include,
             live_mcp,
             full,
             home: None,

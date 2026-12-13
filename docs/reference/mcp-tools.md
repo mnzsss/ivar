@@ -8,9 +8,9 @@ for the hall. It carries the code graph, hall memory and context inventory tools
 The server is `ivar`, so a provider sees it as `<hall>-ivar`. The command is still
 `ivar graph mcp`. `serverInfo.name` is `ivar`.
 
-The default surface lists 21 tools, including `graph_explore`, `graph_feedback`,
-`context_inspect` and the eighteen `memory_*` tools below.
-`ivar graph mcp --tools all` lists 31 tools.
+The default surface lists 22 tools, including `graph_explore`, `graph_feedback`,
+`context_inspect`, `context_suggest` and the eighteen `memory_*` tools below.
+`ivar graph mcp --tools all` lists 32 tools.
 `graph_explore` and `memory_query` carry `anthropic/alwaysLoad`.
 Every answer is bounded and paginated, and tools are enabled by group: see
 [MCP output contract and tool groups](mcp-output-contract.md).
@@ -263,3 +263,13 @@ Memory tool calls are not written to `usage`.
 Capture classifies `memory_query`, `memory_read_page`, `memory_lint`, `memory_status`,
 `memory_recent`, `memory_read_session_observations`, `memory_handoff_list` and
 `memory_message_list` as reads. The other tools are writes.
+
+## Task context suggestions
+
+Call `context_suggest` with `feature` and `task` to get the same explained
+candidates as `ivar context suggest <feature> <task>`. The task can be its
+packet filename or stem. Qualify packet paths as `repo:path` when several
+checkouts could own them. Each candidate records its source, scope, status,
+required flag, byte size and estimated token range. Advisory budget excess and
+unavailable sources appear in the report. The planner chooses which entries
+to write into the packet.

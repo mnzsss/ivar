@@ -28,7 +28,8 @@ fn is_machine_verb(command: &Command) -> bool {
     is_hook_verb(command)
         || matches!(
             command,
-            Command::Upgrade(_) | Command::Context(ContextCommand::Inspect(_))
+            Command::Upgrade(_)
+                | Command::Context(ContextCommand::Inspect(_) | ContextCommand::Suggest { .. })
         )
 }
 

@@ -11,10 +11,13 @@ use std::io;
 use camino::Utf8PathBuf;
 use serde::Serialize;
 
+use crate::action::context::inspect::{DEFAULT_MODEL, InspectInput, inventory};
+use crate::domain::context::profile::Layers;
 use crate::domain::name::{FeatureName, RepoName};
 use crate::domain::plan_lint::{self, Finding, PacketSource, RepoFiles};
 use crate::error::{Failure, FixAction, Outcome, Report, Warning, WriteHuman};
 use crate::infra::fs;
+use crate::store::layout::Layout;
 
 use super::super::{discover_hall, read_manifest};
 use crate::action::Ctx;
@@ -24,6 +27,9 @@ use crate::action::Ctx;
 pub struct LintInput {
     /// The feature whose task packets to check.
     pub feature: String,
+    /// Leave user-level skills and plugins out of the context catalog, so the
+    /// check reads only the hall.
+    pub hall_only: bool,
 }
 
 /// What `ivar plan lint` checked. Each problem is a warning on the report.
@@ -63,10 +69,22 @@ struct BaseViews(Vec<(RepoName, Utf8PathBuf)>);
 
 impl RepoFiles for BaseViews {
     fn len(&self, path: &str) -> Result<Option<u64>, Failure> {
+        let qualified = path.split_once(':');
         for (repo, root) in &self.0 {
-            let rooted = path
-                .strip_prefix(repo.as_str())
-                .and_then(|rest| rest.strip_prefix('/'));
+            let (path, rooted) = match qualified {
+                Some((qualifier, relative))
+                    if qualifier == repo.as_str()
+                        && crate::action::context::task_sources::relative(relative) =>
+                {
+                    (relative, None)
+                }
+                Some(_) => continue,
+                None => (
+                    path,
+                    path.strip_prefix(repo.as_str())
+                        .and_then(|rest| rest.strip_prefix('/')),
+                ),
+            };
             for candidate in std::iter::once(path).chain(rooted) {
                 let full = root.join(candidate);
                 if let Some(meta) = fs::stat(&full)?
@@ -124,17 +142,59 @@ pub fn lint(ctx: &Ctx, input: LintInput) -> Outcome<LintOutcome> {
     let views = BaseViews(roots);
     let files: Option<&dyn RepoFiles> = (!views.0.is_empty()).then_some(&views);
 
-    let findings = plan_lint::lint(&plan, &packets, files)?;
+    let mut findings = plan_lint::lint(&plan, &packets, files)?;
+    let mut inventory_warning = None;
+    if plan_lint::declares_context(&packets) {
+        match context_catalog(ctx, &layout, &feature, &packets, input.hall_only) {
+            Ok(catalog) => findings.extend(plan_lint::lint_context(&packets, &catalog)),
+            Err(failure) => inventory_warning = Some(failure),
+        }
+    }
     let outcome = LintOutcome {
         root: layout.root().to_path_buf(),
         feature,
         packets: packets.into_iter().map(|packet| packet.file).collect(),
         problems: findings.len(),
     };
-    Ok(Report::with_warnings(
-        outcome,
-        findings.iter().map(warning).collect(),
-    ))
+    let mut warnings: Vec<Warning> = findings.iter().map(warning).collect();
+    if let Some(failure) = inventory_warning {
+        warnings.push(Warning::new(
+            "plan.lint.context_unchecked",
+            outcome.feature.to_string(),
+            format!(
+                "the Context sections were not checked: the context inventory failed: {}",
+                failure.what
+            ),
+        ));
+    }
+    Ok(Report::with_warnings(outcome, warnings))
+}
+
+/// The profiles and source ids a `**Context:**` entry may name.
+fn context_catalog(
+    ctx: &Ctx,
+    layout: &Layout,
+    feature: &FeatureName,
+    packets: &[PacketSource],
+    hall_only: bool,
+) -> Result<plan_lint::ContextCatalog, Failure> {
+    let layers = Layers {
+        hall: read_manifest(layout)?.context_profiles(),
+        local: crate::store::local_overlay::read(layout)?,
+    };
+    let input = InspectInput {
+        hall_only,
+        ..InspectInput::default()
+    };
+    let records = inventory(ctx, layout, &input, DEFAULT_MODEL)?;
+    let mut sources = crate::action::context::task_sources::static_ids(layout, feature)?;
+    sources.extend(records.into_iter().map(|record| record.id));
+    let resolved = crate::action::context::task_sources::resolve(layout, feature, packets)?;
+    Ok(plan_lint::ContextCatalog {
+        resolved,
+        profiles: layers.names().into_iter().collect(),
+        sources,
+    })
 }
 
 /// Apply the packet rules that depend only on the plan and packet text.

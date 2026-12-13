@@ -8,6 +8,7 @@ use crate::action::{Ctx, discover_hall};
 use crate::error::{Failure, Outcome, Report, WriteHuman};
 use crate::store::memory::context as store;
 use crate::store::memory::db::MemoryDb;
+use crate::store::memory::task_attempts;
 use crate::store::memory::telemetry;
 
 #[derive(Debug, Clone, Default)]
@@ -41,6 +42,12 @@ pub fn run(ctx: &Ctx, input: &ForgetInput) -> Outcome<ForgetReport> {
         if everything || input.snapshot.is_some() {
             snapshots =
                 store::forget(db.conn(), input.snapshot.as_deref()).map_err(|e| failed(&e))?;
+            // The attempts bound to a task go with its `agent:<feature>/<task>` snapshot.
+            let task = input
+                .snapshot
+                .as_deref()
+                .map(|name| name.strip_prefix("agent:").unwrap_or(name));
+            task_attempts::forget(db.conn(), task).map_err(|e| failed(&e))?;
         }
         if everything || input.telemetry {
             sessions = telemetry::forget(db.conn()).map_err(|e| failed(&e))?;

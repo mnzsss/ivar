@@ -13,9 +13,11 @@ use crate::domain::provider::Provider;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
 use crate::providers;
 use crate::store::memory::db::MemoryDb;
+use crate::store::memory::task_attempts;
 use crate::store::memory::telemetry::{self, Totals};
 
 use super::capabilities::{self, ContextCapabilities};
+use super::consumption::{self, Consumption};
 use super::gateway::{self, GatewayReport};
 use super::usage::{Imported, Roots, import};
 
@@ -94,6 +96,8 @@ pub struct Session {
     pub coverage: &'static str,
     pub parser_version: &'static str,
     pub per_request: Vec<RequestRow>,
+    /// Usage split by agent, task and retry.
+    pub consumption: Consumption,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -283,6 +287,7 @@ fn session(
         Harness::ClaudeCode
     };
     let declared = providers::usage::declaration(harness);
+    let consumption = consumption::compute(harness, &requests, &task_attempts::all(conn)?);
     let provider = if hosted || t.host.as_deref() == Some("T3 Code") {
         Provider::T3
     } else {
@@ -317,6 +322,7 @@ fn session(
         coverage: declared.coverage,
         parser_version: declared.harness_version,
         per_request: request_rows(requests, loaded),
+        consumption,
     })
 }
 
@@ -375,6 +381,7 @@ impl WriteHuman for ContextReport {
                 writeln!(w, "  a log of this session is missing")?;
             }
             writeln!(w, "  coverage: {}", s.coverage)?;
+            s.consumption.write_human(w)?;
         }
         if let Some(gateway) = &self.gateway {
             gateway.write_human(w)?;

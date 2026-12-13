@@ -79,3 +79,13 @@ id that is not a source of the run is a miss.
 
 `backup/<id>/<path>` holds the copy of each hall file an apply replaced.
 `ivar context forget` with no flag deletes the whole directory.
+
+## Task attempts (schema 13)
+
+Schema 13 adds which harness subagents ran a task, so [`ivar context report`](../reference/commands/context.md#ivar-context-report)
+can attribute usage per task. [`ivar context bind`](../reference/commands/context.md#ivar-context-bind) appends one
+row per dispatch: ids only, never content. They are kept until `ivar context forget`, like named snapshots.
+
+| Table | One row per |
+| --- | --- |
+| `context_task_attempts` | dispatch of a task: `task` (`<feature>/<task>`, the key of its `agent:<feature>/<task>` snapshot), `attempt` (from 1: the first is the task's own agent, every later one a retry), `agent_id` (the id the harness gave the subagent), `bound_at` |
