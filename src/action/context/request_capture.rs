@@ -154,10 +154,14 @@ pub(crate) struct Sample {
 /// Every parsed request capture of `id`, oldest first. Unreadable captures are
 /// skipped: they are not evidence of anything.
 pub(crate) fn samples(layout: &Layout, id: &SessionId) -> Vec<(PathBuf, Sample)> {
-    let Ok(files) = captures::list_files(layout, id) else {
-        return Vec::new();
-    };
-    files
+    sample_iter(layout, id).collect()
+}
+
+/// Like [`samples`], but parses one capture at a time, so a caller that keeps
+/// only a summary never holds more than one body.
+fn sample_iter(layout: &Layout, id: &SessionId) -> impl Iterator<Item = (PathBuf, Sample)> {
+    captures::list_files(layout, id)
+        .unwrap_or_default()
         .into_iter()
         .filter_map(|path| {
             let name = path.file_name()?.to_str()?;
@@ -167,7 +171,6 @@ pub(crate) fn samples(layout: &Layout, id: &SessionId) -> Vec<(PathBuf, Sample)>
             let response = captures::read_file(&response).ok();
             Some((path, parse(&stem, &envelope, response.as_deref())))
         })
-        .collect()
 }
 
 fn parse(stem: &str, envelope: &Value, response: Option<&[u8]>) -> Sample {
@@ -467,7 +470,17 @@ pub(crate) fn section(
     conn: &rusqlite::Connection,
     id: &SessionId,
 ) -> Option<CapturedSession> {
-    let parsed = samples(layout, id);
+    // Summarize each capture as it is parsed and drop its body.
+    let parsed: Vec<(String, Vec<String>, CapturedRequest)> = sample_iter(layout, id)
+        .map(|(path, sample)| {
+            let file = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            (file, sample.tool_names.clone(), request(&sample))
+        })
+        .collect();
     if parsed.is_empty() {
         return None;
     }
@@ -475,13 +488,9 @@ pub(crate) fn section(
     let mut findings = Vec::new();
     let mut listed = Vec::new();
     if let Some(profile) = &profile {
-        for (path, sample) in &parsed {
-            for tool in denied(profile, manifest, &sample.tool_names) {
-                let file = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or_default()
-                    .to_owned();
+        for (file, tool_names, _) in &parsed {
+            for tool in denied(profile, manifest, tool_names) {
+                let file = file.clone();
                 findings.push(
                     Finding::with_severity(
                         Severity::Warning,
@@ -519,7 +528,7 @@ pub(crate) fn section(
     Some(CapturedSession {
         session: id.as_str().to_owned(),
         approximate: true,
-        requests: parsed.iter().map(|(_, s)| request(s)).collect(),
+        requests: parsed.into_iter().map(|(_, _, r)| r).collect(),
         denied_tools,
         findings,
     })
