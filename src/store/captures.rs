@@ -2,10 +2,10 @@
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io;
+use std::fs::{self, DirBuilder, File};
+use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -73,11 +73,32 @@ pub fn create_file(layout: &Layout, id: &SessionId, name: &str) -> io::Result<Fi
             "expected a capture file name",
         ));
     }
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(create_session_dir(layout, id)?.join(name))
+    create_file_in(&open_session_dir(layout, id)?, name)
+}
+
+fn open_session_dir(layout: &Layout, id: &SessionId) -> io::Result<OwnedFd> {
+    create_session_dir(layout, id)?;
+    let root = capture_root(layout)?;
+    let dir = at::openat(&root, id.as_str(), DIRECTORY_FLAGS, Mode::empty())?;
+    for fd in [&root, &dir] {
+        if at::fstat(fd)?.st_mode & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "capture directory allows group or other access",
+            ));
+        }
+    }
+    Ok(dir)
+}
+
+fn create_file_in(dir: &OwnedFd, name: &str) -> io::Result<File> {
+    Ok(at::openat(
+        dir,
+        name,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )?
+    .into())
 }
 
 /// List the capture session directories. An absent store is empty.
@@ -313,3 +334,85 @@ fn remove_directory(parent: &OwnedFd, name: &OsStr, dir: &OwnedFd) -> io::Result
 #[cfg(test)]
 #[path = "../../tests/unit/store/captures.rs"]
 mod tests;
+
+/// Start the opt-in capture proxy using this session's capture store.
+///
+/// # Errors
+/// Returns an error if the loopback listener cannot start.
+pub fn start_proxy(
+    layout: Layout,
+    session: SessionId,
+    upstream: crate::infra::capture_proxy::Upstream,
+) -> io::Result<crate::infra::capture_proxy::Proxy> {
+    crate::infra::capture_proxy::Proxy::start(upstream, move |exchange| {
+        write_exchange(&layout, &session, &exchange)
+    })
+}
+
+fn write_exchange(
+    layout: &Layout,
+    session: &SessionId,
+    exchange: &crate::infra::capture_proxy::Exchange,
+) -> io::Result<()> {
+    use crate::domain::context::capture::{Envelope, Metadata, file_base};
+    use crate::infra::json::to_canonical_string;
+
+    let time = exchange
+        .timestamp
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    let base = file_base(
+        i64::try_from(time.as_secs()).unwrap_or(i64::MAX),
+        time.subsec_millis(),
+        exchange.sequence,
+    );
+    let meta = Metadata {
+        schema_version: 1,
+        provider: exchange.upstream.provider(),
+        upstream: exchange.upstream.base(),
+        ivar_session_id: session.as_str(),
+        method: exchange.method.as_str(),
+        path: &exchange.path,
+        status: exchange.status,
+        header_names: &exchange.header_names,
+        complete: exchange.complete,
+    };
+    let envelope = Envelope::new(meta, exchange.encoding.as_deref(), &exchange.request);
+    let metadata_json = to_canonical_string(&envelope.meta).map_err(io::Error::other)?;
+    let markdown = envelope
+        .markdown(metadata_json.trim_end(), &exchange.response)
+        .map_err(io::Error::other)?;
+    let json = to_canonical_string(&envelope).map_err(io::Error::other)?;
+    let dir = open_session_dir(layout, session)?;
+    write_capture_files(
+        &dir,
+        [
+            ("response.txt", exchange.response.as_slice()),
+            ("request.json", json.as_bytes()),
+            ("md", markdown.as_bytes()),
+        ]
+        .into_iter()
+        .map(|(extension, bytes)| (format!("{base}.{extension}"), bytes)),
+    )
+}
+
+fn write_capture_files<'a>(
+    dir: &OwnedFd,
+    files: impl IntoIterator<Item = (String, &'a [u8])>,
+) -> io::Result<()> {
+    let mut created = Vec::new();
+    let result = (|| {
+        for (name, bytes) in files {
+            let mut file = create_file_in(dir, &name)?;
+            created.push(name);
+            file.write_all(bytes)?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        for name in created {
+            let _ = at::unlinkat(dir, name, AtFlags::empty());
+        }
+    }
+    result
+}

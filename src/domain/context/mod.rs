@@ -5,6 +5,7 @@
 //! `ivar:policy` block rules the guard and `ivar sync` enforce.
 
 pub mod agent;
+pub(crate) mod capture;
 pub mod deferral;
 pub mod diagnosis;
 pub mod gateway;
