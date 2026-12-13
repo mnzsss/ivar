@@ -125,13 +125,17 @@ pub struct DiffArgs {
 /// Options for `ivar context forget`.
 #[derive(Debug, Args)]
 pub struct ForgetArgs {
-    /// Delete only this snapshot.
+    /// Delete this snapshot.
     #[arg(long, value_name = "name")]
     pub snapshot: Option<String>,
 
-    /// Delete only telemetry.
+    /// Delete imported telemetry.
     #[arg(long)]
     pub telemetry: bool,
+
+    /// Delete all request captures.
+    #[arg(long)]
+    pub captures: bool,
 }
 
 impl From<DiffArgs> for crate::action::context::diff::DiffInput {
@@ -146,10 +150,12 @@ impl From<ForgetArgs> for crate::action::context::forget::ForgetInput {
         let ForgetArgs {
             snapshot,
             telemetry,
+            captures,
         } = args;
         Self {
             snapshot,
             telemetry,
+            captures,
         }
     }
 }

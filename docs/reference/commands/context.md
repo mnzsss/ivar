@@ -56,8 +56,9 @@ Delete what the context module stores. With no flag, delete all of it
 
 | flag | value | default | description |
 | --- | --- | --- | --- |
-| `--snapshot` | `<name>` |  | Delete only this snapshot |
-| `--telemetry` |  |  | Delete only telemetry |
+| `--snapshot` | `<name>` |  | Delete this snapshot |
+| `--telemetry` |  |  | Delete imported telemetry |
+| `--captures` |  |  | Delete all request captures |
 
 
 ## `ivar context bind`
