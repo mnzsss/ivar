@@ -64,3 +64,29 @@ pub fn start_command(resume: bool) -> Command {
 pub fn prompt_args(prompt: &str) -> Vec<String> {
     vec!["--".to_owned(), prompt.to_owned()]
 }
+
+/// Where `openai_base_url` is already set: an argument, or a Codex config
+/// file in `$CODEX_HOME` (`~/.codex`) or in a `.codex` dir under one of `dirs`.
+pub(crate) fn base_url_conflict(
+    dirs: &[camino::Utf8PathBuf],
+    user_args: &[String],
+) -> Option<String> {
+    if user_args.iter().any(|arg| arg.contains("openai_base_url")) {
+        return Some("an `openai_base_url` argument".to_owned());
+    }
+    let mut files = Vec::new();
+    if let Some(home) = super::trust::codex_home() {
+        files.push(home.join("config.toml"));
+    }
+    files.extend(
+        dirs.iter()
+            .map(|dir| dir.join(".codex").join("config.toml")),
+    );
+    files.into_iter().find_map(|file| {
+        let text = crate::infra::fs::read_text(&file).ok().flatten()?;
+        let config = text.parse::<toml_edit::DocumentMut>().ok()?;
+        config
+            .contains_key("openai_base_url")
+            .then(|| format!("`openai_base_url` in `{file}`"))
+    })
+}

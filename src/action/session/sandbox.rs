@@ -3,6 +3,7 @@
 //! runtime state.
 
 use crate::action::session::guard::{WritableSet, canonicalize_lenient};
+use crate::action::session::request_capture;
 use crate::domain::feature::Feature;
 use crate::domain::name::SessionId;
 use crate::domain::provider::Provider;
@@ -118,6 +119,16 @@ impl Sandbox {
             roots: existing_canonical(roots),
             temp_root: Utf8PathBuf::new(),
         }
+    }
+
+    /// This sandbox, plus one more directory the process may write.
+    pub(crate) fn with_write_root(mut self, dir: &Utf8Path) -> Self {
+        if let Ok(canonical) = dir.canonicalize_utf8()
+            && !self.roots.contains(&canonical)
+        {
+            self.roots.push(canonical);
+        }
+        self
     }
 
     /// The one temp dir the session may write, exported to the provider as `TMPDIR`.
@@ -401,6 +412,28 @@ fn create_private_dir(dir: &Utf8Path, _hall_root: &Utf8Path) -> Result<(), Failu
     Ok(())
 }
 
+/// Decide whether this launch captures requests, and prepare it: the refusals
+/// (unsupported provider, existing gateway, no port) all come before anything
+/// is launched.
+#[allow(clippy::print_stderr)]
+fn prepare_request_capture(
+    layout: &Layout,
+    state: &crate::domain::session::SessionState,
+    session: &crate::domain::session::SessionRef,
+    user_args: &[String],
+) -> Result<Option<request_capture::Launch>, Failure> {
+    let (requested, tampered) = request_capture::recorded_request(&session.view_dir);
+    let decision = request_capture::resolve(layout, state.provider, requested)?;
+    for warning in tampered.iter().chain(&decision.warnings) {
+        eprintln!("[ivar] warning: {}: {}", warning.subject, warning.what);
+    }
+    let Some(upstream) = decision.upstream else {
+        return Ok(None);
+    };
+    request_capture::ensure_no_gateway(layout, state.provider, Some(&session.view_dir), user_args)?;
+    request_capture::Launch::prepare(layout, &session.id, upstream).map(Some)
+}
+
 /// Run the internal launcher: resolve the session from disk, rebuild its
 /// provider launch, apply the sandbox, and exec the provider.
 ///
@@ -433,12 +466,14 @@ pub fn run_launcher(
         )
     })?;
     super::launch::ensure_provider_binary(state.provider, program)?;
+    let launch = prepare_request_capture(&layout, state, &session_ref, user_args)?;
 
     let feature = match &session_ref.feature {
         Some(feat_name) => Feature::read(&layout, feat_name)?,
         None => None,
     };
 
+    let capture_url = launch.as_ref().map(request_capture::Launch::base_url);
     let command = super::launch::provider_command(
         &layout,
         &manifest,
@@ -449,6 +484,7 @@ pub fn run_launcher(
         resume,
         prompt,
         user_args,
+        capture_url.as_deref(),
     )?;
 
     let set = match &feature {
@@ -456,13 +492,17 @@ pub fn run_launcher(
         None => WritableSet::from_discovery(&layout, &session_ref.view_dir)?,
     };
 
-    let sandbox = Sandbox::from_writable_set(
+    let mut sandbox = Sandbox::from_writable_set(
         &set,
         &layout,
         feature.as_ref(),
         state.provider,
         &session_ref.id,
     )?;
+    // The proxy writes captures from this process, which Landlock restricts.
+    if let Some(launch) = &launch {
+        sandbox = sandbox.with_write_root(launch.dir());
+    }
     let command = command.env("TMPDIR", sandbox.temp_root().as_str());
     let status = sandbox.apply()?;
 
@@ -478,7 +518,29 @@ pub fn run_launcher(
         }
     }
 
-    match crate::infra::proc::exec(&command)? {
+    // Serving starts after the ruleset, so the proxy threads are confined too.
+    let proxy = match launch {
+        Some(launch) => {
+            let dir = launch.dir().to_owned();
+            let proxy = launch.serve(&layout, &session_ref.id)?;
+            // The TUI already printed the line before it drew its frame.
+            if std::env::var_os(request_capture::ANNOUNCED_ENV).is_none() {
+                eprintln!("{}", request_capture::notice(&dir));
+            }
+            Some(proxy)
+        }
+        None => None,
+    };
+
+    // `exec` replaces this process, and the proxy lives in it: with capture on
+    // the provider is a child instead, and the proxy stops when it exits.
+    let exit = if proxy.is_some() {
+        crate::infra::proc::inherit(&command)?
+    } else {
+        crate::infra::proc::exec(&command)?
+    };
+    drop(proxy);
+    match exit {
         Some(0) | None => Ok(()),
         Some(code) => Err(Failure::failed(
             "sandbox.process_failed",

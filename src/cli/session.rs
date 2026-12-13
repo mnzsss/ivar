@@ -87,6 +87,23 @@ pub struct SessionStartArgs {
     /// `ivar context profile`.
     #[arg(long, value_name = "name")]
     pub profile: Option<String>,
+    /// Write the model requests of this session to
+    /// `.ivar/context/captures/<session-id>/`, whatever `.ivar/local.json`
+    /// says; Claude Code and Codex only, other providers refuse it. The same
+    /// capture can stay on for every session with `{"context": {"capture":
+    /// {"enabled": true, "codex_upstream": "chatgpt"}}}` in `.ivar/local.json`:
+    /// `enabled` defaults to `false`, `codex_upstream` is `chatgpt` (ChatGPT
+    /// sign-in) or `api` (OpenAI API key) and defaults to `chatgpt`, and a
+    /// mismatch with the way Codex is signed in makes its requests fail;
+    /// `ivar.json` has no capture setting. The session starts a loopback proxy
+    /// and points the agent at it, or refuses to start when a base URL is
+    /// already configured or the proxy cannot bind. Captures hold real prompts
+    /// and file contents, owner-only, with auth headers left out, and expire
+    /// after 7 days. The agent's base URL carries a secret per-launch token
+    /// that ivar never writes to disk, but Claude Code or Codex may write it
+    /// to their own logs.
+    #[arg(long)]
+    pub capture: bool,
 }
 
 /// Arguments for `ivar session connect`.
@@ -168,6 +185,7 @@ impl From<SessionStartArgs> for session_start::StartInput {
             relay,
             prompt,
             profile,
+            capture,
         } = args;
         Self {
             feature,
@@ -177,6 +195,7 @@ impl From<SessionStartArgs> for session_start::StartInput {
             relay,
             prompt,
             profile,
+            capture,
         }
     }
 }

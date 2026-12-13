@@ -281,7 +281,7 @@ fn write_human_names_the_hall_root_and_provider() {
 
     assert_eq!(
         String::from_utf8(out).unwrap(),
-        "Initialised hall `acme` at /hall (provider: claude-code)\n"
+        "Initialised hall `acme` at /hall (provider: claude-code)\nTo debug what reaches the model: ivar session start --capture\n"
     );
 }
 
@@ -300,7 +300,7 @@ fn write_human_reports_the_git_repository_and_origin() {
 
     assert_eq!(
         String::from_utf8(out).unwrap(),
-        "Initialised hall `acme` at /hall (provider: claude-code)\nGit repository ready (origin: git@example.com:acme/hall.git)\n"
+        "Initialised hall `acme` at /hall (provider: claude-code)\nGit repository ready (origin: git@example.com:acme/hall.git)\nTo debug what reaches the model: ivar session start --capture\n"
     );
 }
 
@@ -549,4 +549,22 @@ fn init_warns_but_stays_valid_when_the_alias_path_is_occupied() {
     let layout = Layout::at(root.clone());
     assert!(Manifest::read(&layout).unwrap().is_some());
     assert!(fs::is_file(&root.join("HALL.md")).unwrap());
+}
+
+#[test]
+fn the_capture_hint_is_human_only_and_init_writes_no_local_json() {
+    let (_guard, root) = utf8_temp_dir();
+    let report = init(&Ctx::new(root.clone()), &fresh_input()).unwrap();
+
+    let mut human = Vec::new();
+    report.value.write_human(&mut human).unwrap();
+    let human = String::from_utf8(human).unwrap();
+    assert_eq!(
+        human.lines().last(),
+        Some("To debug what reaches the model: ivar session start --capture")
+    );
+
+    let json = serde_json::to_string(&report.value).unwrap();
+    assert!(!json.contains("capture"), "{json}");
+    assert!(!root.join(".ivar").join("local.json").exists());
 }

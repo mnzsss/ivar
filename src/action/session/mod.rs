@@ -25,6 +25,7 @@ pub(crate) mod lookup;
 pub mod prune;
 pub mod relay;
 pub(crate) mod repo_skills;
+pub(crate) mod request_capture;
 pub mod sandbox;
 pub mod start;
 pub mod stop;

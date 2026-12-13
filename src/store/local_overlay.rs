@@ -10,6 +10,14 @@
 //! ```json
 //! { "version": 1, "context": { "default_profile": "lean", "profiles": { "lean": { "skills": { "deny": ["big"] } } } } }
 //! ```
+//!
+//! It also holds the one person's choice to capture model requests
+//! (`context.capture`, ADR-0018), read by [`read_request_capture`]. The hall's
+//! `ivar.json` has no such setting: captures hold real content.
+//!
+//! ```json
+//! { "context": { "capture": { "enabled": true, "codex_upstream": "chatgpt" } } }
+//! ```
 
 use std::collections::BTreeMap;
 
@@ -39,18 +47,42 @@ struct Context {
     default_profile: Option<String>,
     #[serde(default)]
     profiles: BTreeMap<String, ProfileDef>,
+    #[serde(default)]
+    capture: Option<CaptureSetting>,
 }
 
-/// The local layer of context profiles. Absent file, empty layer.
-///
-/// # Errors
-///
-/// A blocked [`Failure`] when the file is not valid JSON, has a key this build
-/// does not know, or was written by a newer `ivar`.
-pub fn read(layout: &Layout) -> Result<Layer, Failure> {
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaptureSetting {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    codex_upstream: CodexUpstream,
+}
+
+/// The Codex API that `codex_upstream` says the user's Codex talks to: their
+/// own statement of their auth mode, which ivar does not check.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CodexUpstream {
+    /// ChatGPT sign-in.
+    #[default]
+    Chatgpt,
+    /// An OpenAI API key.
+    Api,
+}
+
+/// What `.ivar/local.json` says about capturing model requests.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RequestCaptureSetting {
+    pub enabled: bool,
+    pub codex_upstream: CodexUpstream,
+}
+
+fn read_overlay(layout: &Layout) -> Result<Option<Overlay>, Failure> {
     let path = layout.local_overlay();
     let Some(raw) = json::read::<serde_json::Value>(&path)? else {
-        return Ok(Layer::default());
+        return Ok(None);
     };
     let invalid = |reason: String| {
         Failure::blocked(
@@ -64,7 +96,14 @@ pub fn read(layout: &Layout) -> Result<Layer, Failure> {
             format!("Fix `{path}`, or delete it to use the hall's profiles as they are."),
         ))
     };
-    let overlay: Overlay = serde_json::from_value(raw).map_err(|e| invalid(e.to_string()))?;
+    let overlay: Overlay = serde_json::from_value(raw).map_err(|e| {
+        let reason = e.to_string();
+        if reason.contains("unknown variant") && reason.contains("chatgpt") {
+            invalid("`context.capture.codex_upstream` must be `chatgpt` or `api`".to_owned())
+        } else {
+            invalid(reason)
+        }
+    })?;
     if let Some(version) = overlay.version
         && version != VERSION
     {
@@ -72,10 +111,40 @@ pub fn read(layout: &Layout) -> Result<Layer, Failure> {
             "version {version}; this build reads version {VERSION}"
         )));
     }
-    let context = overlay.context.unwrap_or_default();
+    Ok(Some(overlay))
+}
+
+/// The local layer of context profiles. Absent file, empty layer.
+///
+/// # Errors
+///
+/// A blocked [`Failure`] when the file is not valid JSON, has a key this build
+/// does not know, or was written by a newer `ivar`.
+pub fn read(layout: &Layout) -> Result<Layer, Failure> {
+    let context = read_overlay(layout)?
+        .and_then(|overlay| overlay.context)
+        .unwrap_or_default();
     Ok(Layer {
         profiles: context.profiles,
         default: context.default_profile,
+    })
+}
+
+/// Whether, and against which Codex API, the user captures model requests.
+/// Absent file or key: off, `chatgpt`.
+///
+/// # Errors
+///
+/// The same blocked [`Failure`] as [`read`], including an unknown key under
+/// `context.capture` or a `codex_upstream` that is not `chatgpt` or `api`.
+pub fn read_request_capture(layout: &Layout) -> Result<RequestCaptureSetting, Failure> {
+    let capture = read_overlay(layout)?
+        .and_then(|overlay| overlay.context)
+        .and_then(|context| context.capture)
+        .unwrap_or_default();
+    Ok(RequestCaptureSetting {
+        enabled: capture.enabled,
+        codex_upstream: capture.codex_upstream,
     })
 }
 

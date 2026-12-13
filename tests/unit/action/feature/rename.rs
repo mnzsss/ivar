@@ -353,6 +353,7 @@ fn setup_test_hall(
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();

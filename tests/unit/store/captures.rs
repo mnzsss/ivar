@@ -132,7 +132,7 @@ fn anthropic_and_openai_generation_captures_are_readable_and_private() {
         client
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
-        write!(client, "POST {path}?%61pi_key=query-secret&keep=yes HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer authorization-secret\r\nX-Api-Key: anthropic-secret\r\nApi-Key: openai-secret\r\nCookie: cookie-secret\r\nChatgpt-Account-Id: account-secret\r\nX-Session-Token: other-secret\r\nX-Test: public-value\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        write!(client, "POST /test-token{path}?%61pi_key=query-secret&keep=yes HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer authorization-secret\r\nX-Api-Key: anthropic-secret\r\nApi-Key: openai-secret\r\nCookie: cookie-secret\r\nChatgpt-Account-Id: account-secret\r\nX-Session-Token: other-secret\r\nX-Test: public-value\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
 
         let mut server = accept_loopback(&listener);
         let mut reader = BufReader::new(&mut server);
@@ -177,6 +177,7 @@ fn anthropic_and_openai_generation_captures_are_readable_and_private() {
             );
             let content = fs::read_to_string(file).unwrap();
             assert!(!content.contains("-secret"));
+            assert!(!content.contains("test-token"));
             assert!(!content.contains("public-value"));
             match suffix {
                 ".md" => {

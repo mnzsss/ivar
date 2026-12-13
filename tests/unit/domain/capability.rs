@@ -50,12 +50,22 @@ fn every_selectable_provider_declares_its_capabilities() {
             context.deferred_schemas.state,
             if supported { Unknown } else { Unsupported }
         );
+        // Only the harnesses ivar launches itself can be pointed at the proxy.
+        assert_eq!(
+            context.request_capture.state,
+            match provider {
+                Provider::ClaudeCode | Provider::Codex => Partial,
+                Provider::T3 | Provider::OpenCode | Provider::Omp => Unsupported,
+            }
+        );
         assert_eq!(
             // T3 writes no agent file, whichever harness it hosts.
             context_codex.map(|c| {
                 assert_eq!(c.native_agents.state, Unsupported);
+                assert_eq!(c.request_capture.state, Unsupported);
                 ContextSupport {
                     native_agents: CODEX_CONTEXT.native_agents,
+                    request_capture: CODEX_CONTEXT.request_capture,
                     ..c
                 }
             }),

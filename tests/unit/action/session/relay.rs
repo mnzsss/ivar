@@ -91,6 +91,7 @@ fn hall_with_provider_session() -> (tempfile::TempDir, Utf8PathBuf) {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();
@@ -152,6 +153,7 @@ fn relay_and_start_relay_produce_the_same_outcome() {
             relay: true,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();
@@ -534,6 +536,7 @@ fn relay_from_claude_code_to_t3_opens_the_new_session_and_back_is_allowed() {
             relay: true,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap()
@@ -551,6 +554,7 @@ fn relay_from_claude_code_to_t3_opens_the_new_session_and_back_is_allowed() {
             relay: true,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap()
