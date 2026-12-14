@@ -154,8 +154,11 @@ hall and its repos are not sent.
   many remain; run again to cover them. A conflict between sources of different runs can be missed.
   A new version of the `ivar-context` skill starts over.
 * A source too long for its share of one prompt is sent only up to the cut. It counts as covered,
-  and the run says how many were read only in part; `--json` has `semantic.covered`,
-  `semantic.total` and `semantic.clipped` (absent when zero, and on a `cached` run).
+  and the run says how many were read only in part (policy, which coverage leaves out, is not
+  counted); `--json` has `semantic.covered`, `semantic.total` and `semantic.clipped` (absent when
+  zero, and on a `cached` run).
+* When the proposals or the cache cannot be written, the findings are still reported, coverage stays
+  what was saved before and the run says why (`semantic.reason`, with `state` still `ran`).
 * The answer is cached in `.ivar/context/semantic-cache.json` by the hashes of the sources, so once
   everything is covered and unchanged nothing is sent; `--json` says `"state": "cached"` under
   `semantic`.

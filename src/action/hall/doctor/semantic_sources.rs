@@ -185,7 +185,8 @@ pub(super) fn skill() -> (&'static str, String) {
 }
 
 /// The prompt: the skill, how its answer is read, and the sources. With it,
-/// how many sources are cut to fit.
+/// how many candidate sources are cut to fit; policy is not counted, as
+/// coverage leaves it out.
 pub(super) fn prompt(skill: &str, sent: &[Sent]) -> (String, usize) {
     let fixed = skill.len() + 1_000 + PER_SOURCE_OVERHEAD * sent.len();
     let share = PROMPT_BUDGET.saturating_sub(fixed) / sent.len().max(1);
@@ -207,7 +208,7 @@ pub(super) fn prompt(skill: &str, sent: &[Sent]) -> (String, usize) {
         let _ = write!(text, "\n## {}\nrole: {role}\n", source.id);
         text.push_str(&fenced(shown));
         if cut {
-            clipped += 1;
+            clipped += usize::from(!source.policy);
             text.push_str("(cut here: the rest of this source is not shown)\n");
         }
     }

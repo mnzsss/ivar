@@ -24,6 +24,16 @@ fn stored_proposals(root: &Utf8Path) -> usize {
         .len()
 }
 
+/// The run happened, and both outputs say what it could not keep.
+fn assert_unsaved(outcome: &DoctorOutcome, why: &str) {
+    let status = outcome.semantic.as_ref().unwrap();
+    let reason = status.reason.clone().unwrap_or_default();
+    assert!(status.evaluated() && reason.starts_with(why), "{reason}");
+    let text = human(outcome);
+    assert!(text.contains(&reason), "{text}");
+    assert!(!text.contains("unavailable"), "{text}");
+}
+
 #[test]
 fn successive_runs_send_what_is_not_covered_first_and_keep_what_earlier_runs_found() {
     let (_guard, root) = hall();
@@ -143,6 +153,7 @@ fn a_batch_whose_proposals_were_not_saved_is_sent_again() {
     assert_eq!(status.covered, 0);
     assert!(status.proposals.is_empty());
     assert_eq!(semantic_findings(&first).len(), 2);
+    assert_unsaved(&first, "proposals could not be saved: ");
 
     std::fs::remove_file(&proposals).unwrap();
     let second = agent.doctor(&root, &semantic());
@@ -167,4 +178,36 @@ fn a_source_too_long_for_one_prompt_is_reported_as_read_in_part() {
     let expected =
         format!("Covered all {total} canonical sources (1 only in part: too long for one prompt).");
     assert!(human(&outcome).contains(&expected), "{}", human(&outcome));
+}
+
+#[test]
+fn a_cache_that_cannot_be_written_leaves_the_coverage_as_it_was() {
+    let (_guard, root) = hall();
+    let cache = Layout::at(root.clone()).context_semantic_cache();
+    std::fs::create_dir_all(cache.join("in-the-way")).unwrap();
+    let agent = Agent::install(&root, &response("", ""));
+
+    let outcome = agent.doctor(&root, &semantic());
+
+    let status = outcome.semantic.as_ref().unwrap();
+    assert!(status.total > 0);
+    assert_eq!(status.covered, 0, "nothing was persisted");
+    assert_unsaved(&outcome, "coverage could not be saved: ");
+}
+
+#[test]
+fn a_cut_policy_source_is_not_counted_as_read_in_part() {
+    let (_guard, root) = hall();
+    let rules = "Never force-push.\n".repeat(10_000);
+    std::fs::write(
+        root.join("HALL.md"),
+        format!("<!-- ivar:policy:start -->\n{rules}<!-- ivar:policy:end -->\n"),
+    )
+    .unwrap();
+    let agent = Agent::install(&root, &response("", ""));
+
+    let outcome = agent.doctor(&root, &semantic());
+
+    assert!(agent.prompt().contains("(cut here"), "the policy was cut");
+    assert_eq!(outcome.semantic.as_ref().unwrap().clipped, 0);
 }

@@ -72,7 +72,8 @@ pub struct Status {
     /// `ran`, `cached` (the findings of an earlier run on the same source
     /// hashes, with no agent call) or `unavailable`.
     pub state: State,
-    /// Why there is no analysis. Only when `unavailable`.
+    /// Why there is no analysis when `unavailable`, or else what a run that
+    /// happened could not save.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// How many sources were sent, or would have been.
@@ -81,8 +82,8 @@ pub struct Status {
     pub covered: usize,
     /// How many such sources the hall has.
     pub total: usize,
-    /// Sources of this run too long for one prompt, so only the start of each
-    /// was sent. Zero when `cached`.
+    /// Candidate sources of this run too long for one prompt, so only the
+    /// start of each was sent. Zero when `cached`.
     #[serde(skip_serializing_if = "is_zero")]
     pub clipped: usize,
     /// Sources left out for being more than one run sends.
@@ -127,7 +128,7 @@ impl Status {
     }
 
     pub(super) fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        if let Some(reason) = &self.reason {
+        if let (State::Unavailable, Some(reason)) = (self.state, &self.reason) {
             return writeln!(w, "semantic analysis unavailable: {reason}");
         }
         let origin = if self.cached() {
@@ -169,6 +170,9 @@ impl Status {
                 self.proposals.join(", ")
             )?;
         }
+        if let Some(reason) = &self.reason {
+            writeln!(w, "  {reason}")?;
+        }
         Ok(())
     }
 }
@@ -209,7 +213,7 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
         Ok(gathered) => gathered,
         Err(why) => return Analysis::unavailable(why),
     };
-    let (done, total) = semantic::coverage(&covered, &gathered.all);
+    let (mut done, total) = semantic::coverage(&covered, &gathered.all);
     let status = |state, covered, dropped, proposals| Status {
         state,
         reason: None,
@@ -263,34 +267,37 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
             .collect();
         semantic::outlives(&ids, &covered, &gathered.all, &gathered.known)
     };
-    // Best effort: a cache or a proposal that cannot be written costs the
-    // next run a repeat, and the findings are still reported.
-    let saved = context_proposals::replace_semantic(layout, &checked.proposals, &keep).is_ok();
-    // Proposals that were not saved leave the batch uncovered and uncached,
-    // so the next run asks about it again.
-    let mut done = done;
-    if saved {
-        covered.retain(|id, hash| gathered.all.get(id).is_some_and(|k| k.hash == *hash));
-        covered.extend(
-            gathered
-                .known
-                .iter()
-                .map(|(id, known)| (id.clone(), known.hash.clone())),
-        );
-        done = semantic::coverage(&covered, &gathered.all).0;
-        let mut cache = Cache::of(&key, &accepted);
-        cache.covered = covered;
-        cache.skill_version = version;
-        let _ = context_semantic::write(layout, &cache);
+    // What cannot be saved costs the next run a repeat: the findings are still
+    // reported, coverage stays what is on disk and the status says why.
+    let mut reason = None;
+    let mut proposals = Vec::new();
+    match context_proposals::replace_semantic(layout, &checked.proposals, &keep) {
+        // Proposals that were not saved leave the batch uncovered and
+        // uncached, so the next run asks about it again.
+        Err(why) => reason = Some(format!("proposals could not be saved: {}", why.what)),
+        Ok(()) => {
+            proposals = checked.proposals.iter().map(|p| p.id.clone()).collect();
+            covered.retain(|id, hash| gathered.all.get(id).is_some_and(|k| k.hash == *hash));
+            covered.extend(
+                gathered
+                    .known
+                    .iter()
+                    .map(|(id, known)| (id.clone(), known.hash.clone())),
+            );
+            let now = semantic::coverage(&covered, &gathered.all).0;
+            let mut cache = Cache::of(&key, &accepted);
+            cache.covered = covered;
+            cache.skill_version = version;
+            match context_semantic::write(layout, &cache) {
+                Ok(()) => done = now,
+                Err(why) => reason = Some(format!("coverage could not be saved: {}", why.what)),
+            }
+        }
     }
-    let proposals = if saved {
-        checked.proposals.iter().map(|p| p.id.clone()).collect()
-    } else {
-        Vec::new()
-    };
     Analysis {
         findings: findings_of(&accepted, &gathered.all),
         status: Status {
+            reason,
             clipped,
             ..status(State::Ran, done, checked.dropped, proposals)
         },
