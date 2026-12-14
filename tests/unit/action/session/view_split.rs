@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use super::{materialise, materialise_tool_filters_trusting};
+use super::materialise;
+use super::tool_filters::materialise_tool_filters_trusting;
 use crate::domain::provider::Provider;
 use crate::store::graph::db::GraphDb;
 use crate::store::layout::Layout;

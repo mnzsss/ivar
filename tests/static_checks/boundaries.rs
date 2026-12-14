@@ -17,7 +17,9 @@ const CONCRETE_PROVIDER_DEBT: &[(&str, usize)] = &[
     ("src/action/mcp/auth/dispatch.rs", 2),
     ("src/action/session/connect.rs", 1),
     ("src/action/session/launch.rs", 2),
-    ("src/action/session/start.rs", 5),
+    ("src/action/session/start.rs", 2),
+    ("src/action/session/start/command.rs", 1),
+    ("src/action/session/start/gates.rs", 2),
     ("src/action/session/stop.rs", 1),
     ("tests/unit/action/session/start_base_view.rs", 1),
 ];
