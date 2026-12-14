@@ -154,8 +154,10 @@ hall and its repos are not sent.
   first, and says how many remain; run again to cover them. A conflict between sources of different
   runs can be missed. A new version of the `ivar-context` skill starts over.
 * Policy regions always have room in the prompt, however many sources wait; a very long one is cut.
-* A source too long for one prompt is read piece by piece, a piece a run, and counts as covered
-  only once all of it was sent; an edit to it starts it over. The run says how many are read only in
+* A source longer than half a prompt is read piece by piece, a piece a run, so others share the
+  prompt with it, and counts as covered only once all of it was sent; an edit to it starts it over.
+  A later run with room for it reads the next piece, and what the agent raised on a piece stays
+  until a run sends that piece again and the agent does not repeat it. The run says how many are read only in
   part. `--json` has `semantic.covered`, `semantic.total` and `semantic.clipped` (absent when zero).
 * A proposal that names no source that was sent is dropped and counted with the failed checks.
 * When the proposals or the cache cannot be written, the findings are still reported, coverage stays

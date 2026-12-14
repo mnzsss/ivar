@@ -9,6 +9,7 @@
 //! from a response can edit a policy region or a decision page.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
@@ -80,6 +81,23 @@ pub struct RawFinding {
     pub action: String,
 }
 
+/// Source id to the byte its piece starts at, for the sources of a finding or
+/// proposal raised on a later piece. One not named was read from its start.
+pub type Pieces = BTreeMap<String, usize>;
+
+/// Source id to the bytes of its text a run sends.
+pub type Batch = BTreeMap<String, Range<usize>>;
+
+/// The pieces of `ids` that `batch` reads from further than the start.
+#[must_use]
+pub fn pieces_of<'a>(ids: impl IntoIterator<Item = &'a String>, batch: &Batch) -> Pieces {
+    ids.into_iter()
+        .filter_map(|id| batch.get_key_value(id))
+        .filter(|(_, sent)| sent.start > 0)
+        .map(|(id, sent)| (id.clone(), sent.start))
+        .collect()
+}
+
 /// A finding that passed every check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Accepted {
@@ -88,6 +106,8 @@ pub struct Accepted {
     pub confidence: Confidence,
     /// The agent's advice, one line. Never cached.
     pub action: String,
+    /// Set by the caller: a response does not say where its pieces began.
+    pub pieces: Pieces,
 }
 
 /// What of a response ivar kept.
@@ -235,6 +255,7 @@ fn accept(raw: RawFinding, known: &BTreeMap<String, Known>) -> Option<Accepted> 
         source_ids: ids,
         confidence,
         action: one_line(&raw.action, MAX_REASON),
+        pieces: Pieces::new(),
     })
 }
 
@@ -334,6 +355,8 @@ pub struct Cached {
     pub source_ids: Vec<String>,
     pub severity: String,
     pub confidence: Confidence,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pieces: Pieces,
 }
 
 impl Cached {
@@ -352,6 +375,7 @@ impl Cached {
             source_ids: self.source_ids.clone(),
             confidence: self.confidence,
             action: String::new(),
+            pieces: self.pieces.clone(),
         })
     }
 }
@@ -376,23 +400,30 @@ pub fn coverage(
     (done, candidates().count())
 }
 
-/// Whether what an earlier run said about `ids` stands after a run that read
-/// `batch` whole: every one is unchanged since it was read and at least one was
-/// not looked at again.
+/// Whether what an earlier run said about `ids`, on those `pieces`, stands
+/// after a run that sends `batch`: every source is unchanged since it was read
+/// and at least one piece is not looked at again.
 #[must_use]
 pub fn outlives(
     ids: &[&String],
+    pieces: Option<&Pieces>,
     covered: &BTreeMap<String, String>,
     all: &BTreeMap<String, Known>,
-    batch: &BTreeMap<String, Known>,
+    batch: &Batch,
 ) -> bool {
+    let again = |id: &String| {
+        let at = pieces.and_then(|p| p.get(id)).copied().unwrap_or_default();
+        batch
+            .get(id)
+            .is_some_and(|sent| sent.start == at || sent.contains(&at))
+    };
     ids.iter().all(|id| {
         all.get(*id)
             .is_some_and(|source| analysed(covered, id, source))
-    }) && !ids.iter().all(|id| batch.contains_key(*id))
+    }) && !ids.iter().all(|id| again(id))
 }
 
-/// How far a source too long for one prompt has been read.
+/// How far a source read in pieces has been read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
     /// The hash of the text being read: another one starts over.
@@ -414,9 +445,13 @@ pub struct Cache {
     /// `findings`. Empty in a cache that does not say.
     #[serde(default)]
     pub skill_version: String,
-    /// The sources read only in part, which `covered` does not hold yet.
+    /// The sources read in pieces that the next run does not start over:
+    /// those `covered` does not hold yet, and those being read again.
     #[serde(default)]
     pub partial: BTreeMap<String, Progress>,
+    /// Proposal id to the [`Pieces`] it was raised on.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub proposal_pieces: BTreeMap<String, Pieces>,
 }
 
 impl Cache {
@@ -433,11 +468,13 @@ impl Cache {
                     source_ids: a.source_ids.clone(),
                     severity: Severity::Warning.as_str().to_owned(),
                     confidence: a.confidence,
+                    pieces: a.pieces.clone(),
                 })
                 .collect(),
             covered: BTreeMap::new(),
             skill_version: String::new(),
             partial: BTreeMap::new(),
+            proposal_pieces: BTreeMap::new(),
         }
     }
 
@@ -471,17 +508,13 @@ impl Cache {
 
     /// The earlier findings a run over `batch` does not replace.
     #[must_use]
-    pub fn carried(
-        &self,
-        all: &BTreeMap<String, Known>,
-        batch: &BTreeMap<String, Known>,
-    ) -> Vec<Accepted> {
+    pub fn carried(&self, all: &BTreeMap<String, Known>, batch: &Batch) -> Vec<Accepted> {
         let read = self.read_so_far();
         self.findings
             .iter()
             .filter(|c| {
                 let ids: Vec<&String> = c.source_ids.iter().collect();
-                outlives(&ids, &read, all, batch)
+                outlives(&ids, Some(&c.pieces), &read, all, batch)
             })
             .filter_map(|c| c.restore(all))
             .collect()

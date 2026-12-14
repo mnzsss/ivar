@@ -242,11 +242,8 @@ fn hashes(ids: &[&str]) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn batch(ids: &[&str]) -> BTreeMap<String, Known> {
-    known()
-        .into_iter()
-        .filter(|(id, _)| ids.contains(&id.as_str()))
-        .collect()
+fn batch(ids: &[&str]) -> Batch {
+    ids.iter().map(|id| ((*id).to_owned(), 0..10)).collect()
 }
 
 #[test]
@@ -271,6 +268,19 @@ fn an_old_finding_stays_only_while_unchanged_and_not_looked_at_again() {
 }
 
 #[test]
+fn a_finding_on_a_later_piece_is_checked_again_only_with_that_piece() {
+    let mut accepted = run(&response(&[finding("context.conflict", &[A, B], "low")])).findings;
+    let second: Batch = [(A.to_owned(), 10..20), (B.to_owned(), 0..10)].into();
+    accepted[0].pieces = pieces_of(&accepted[0].source_ids, &second);
+    assert_eq!(accepted[0].pieces, [(A.to_owned(), 10)].into());
+    let mut cache = Cache::of("k", &accepted);
+    cache.covered = hashes(&[A, B]);
+    let stored: Cache = serde_json::from_value(serde_json::to_value(&cache).unwrap()).unwrap();
+    assert_eq!(stored.carried(&known(), &batch(&[A, B])).len(), 1);
+    assert!(stored.carried(&known(), &second).is_empty());
+}
+
+#[test]
 fn a_finding_on_a_source_read_in_part_stays_until_the_source_changes() {
     let accepted = run(&response(&[finding("context.conflict", &[A, B], "low")])).findings;
     let mut cache = Cache::of("k", &accepted);
@@ -279,7 +289,7 @@ fn a_finding_on_a_source_read_in_part_stays_until_the_source_changes() {
     cache
         .partial
         .insert(A.to_owned(), Progress { hash, offset: 1 });
-    // B was sent again and A only in part.
+    // B was sent again and A was not.
     assert_eq!(cache.carried(&known(), &batch(&[B])).len(), 1);
     let mut changed = known();
     changed.get_mut(A).unwrap().hash = "other".into();

@@ -22,7 +22,7 @@ fn write_pages(root: &Utf8Path) {
     }
 }
 
-/// A page of numbered lines, too long for one prompt.
+/// A page of numbered lines, longer than one piece.
 fn long_page(lines: usize) -> String {
     (0..lines).map(|n| format!("rule {n:05}.\n")).collect()
 }
@@ -181,20 +181,20 @@ fn a_batch_whose_proposals_were_not_saved_is_sent_again() {
 #[test]
 fn a_source_too_long_for_one_prompt_is_read_across_runs() {
     let (_guard, root) = hall();
-    std::fs::write(root.join(page(0)), long_page(12_000)).unwrap();
+    std::fs::write(root.join(page(0)), long_page(8_000)).unwrap();
     let agent = Agent::install(&root, &stale_long_page());
 
     let first = agent.doctor(&root, &semantic());
 
     assert!(agent.prompt().contains("rule 00000."));
-    assert!(!agent.prompt().contains("rule 11999."));
+    assert!(!agent.prompt().contains("rule 07999."));
     let json = serde_json::to_value(&first).unwrap();
     assert_eq!(json["semantic"]["clipped"], 1, "{}", json["semantic"]);
     let status = first.semantic.as_ref().unwrap();
     let (covered, total) = (status.covered, status.total);
     assert_eq!(covered, total - 1, "a source read in part is not covered");
     let expected = format!(
-        "Covered {covered} of {total} canonical sources (1 of the rest read in part: too long for one prompt); run again to cover the remaining 1."
+        "Covered {covered} of {total} canonical sources (1 of the rest read in part: too long to send whole); run again to cover the remaining 1."
     );
     assert!(human(&first).contains(&expected), "{}", human(&first));
 
@@ -202,7 +202,7 @@ fn a_source_too_long_for_one_prompt_is_read_across_runs() {
     let second = agent.doctor(&root, &semantic());
 
     assert!(!agent.prompt().contains("rule 00000."), "not read twice");
-    assert!(agent.prompt().contains("rule 11999."), "the rest is sent");
+    assert!(agent.prompt().contains("rule 07999."), "the rest is sent");
     let status = second.semantic.as_ref().unwrap();
     assert_eq!((status.covered, status.clipped), (status.total, 0));
     assert_eq!(
@@ -214,6 +214,68 @@ fn a_source_too_long_for_one_prompt_is_read_across_runs() {
     let third = agent.doctor(&root, &semantic());
     assert!(third.semantic.as_ref().unwrap().cached());
     assert_eq!(agent.runs(), 2);
+}
+
+#[test]
+fn a_piece_read_again_keeps_only_what_is_raised_again() {
+    let (_guard, root) = hall();
+    std::fs::write(root.join(page(0)), long_page(8_000)).unwrap();
+    let agent = Agent::install(&root, &response("", ""));
+    agent.doctor(&root, &semantic());
+    // Raised, with a proposal, on the last piece.
+    let proposal = format!(
+        r#"{{"schema_version":1,"id":"x","layer":"semantic","origin":{{"path":"{path}","source":"{source}"}},"destination":{{"path":"{path}","source":"{source}","kind":"memory","exists":true}},"reason":"why","evidence":[],"sources":[],"applicable":false,"created_at":"x"}}"#,
+        path = page(0),
+        source = id(0)
+    );
+    let raised = response(
+        &format!(
+            r#"{{"code":"context.scope_too_broad","source_ids":["{}"],"confidence":"high","action":""}}"#,
+            id(0)
+        ),
+        &proposal,
+    );
+    let mut runs = 1;
+    while !agent.prompt().contains("rule 07999.") {
+        agent.respond(&raised);
+        agent.doctor(&root, &semantic());
+        runs += 1;
+        assert!(runs < 6);
+    }
+    assert_eq!(stored_proposals(&root), 1);
+
+    // Any change to the hall starts another run, and each one reads on.
+    agent.respond(&response("", ""));
+    for n in 0..runs {
+        std::fs::write(root.join(OLD), format!("{OLD_BODY}{n}\n")).unwrap();
+        let outcome = agent.doctor(&root, &semantic());
+        let status = outcome.semantic.as_ref().unwrap();
+        assert_eq!((status.covered, status.clipped), (status.total, 0));
+        let stands = !agent.prompt().contains("rule 07999.");
+        if !stands {
+            assert!(semantic_findings(&outcome).is_empty(), "not raised again");
+            assert_eq!(stored_proposals(&root), 0);
+            return;
+        }
+        assert_eq!(semantic_findings(&outcome).len(), 1, "another piece");
+        assert_eq!(stored_proposals(&root), 1);
+    }
+    panic!("the last piece was never read again");
+}
+
+#[test]
+fn a_later_piece_shares_the_prompt_with_other_sources() {
+    let (_guard, root) = hall();
+    std::fs::write(root.join(page(0)), long_page(24_000)).unwrap();
+    let agent = Agent::install(&root, &response("", ""));
+    agent.doctor(&root, &semantic());
+
+    agent.doctor(&root, &semantic());
+
+    let prompt = agent.prompt();
+    assert!(!prompt.contains("rule 00000."), "a later piece");
+    assert!(prompt.contains(&format!("## {OLD_ID}\n")));
+    assert!(prompt.contains(&format!("## {NEW_ID}\n")));
 }
 
 fn stale_long_page() -> String {
@@ -229,11 +291,11 @@ fn stale_long_page() -> String {
 #[test]
 fn an_edit_to_a_source_read_in_part_starts_it_over() {
     let (_guard, root) = hall();
-    std::fs::write(root.join(page(0)), long_page(12_000)).unwrap();
+    std::fs::write(root.join(page(0)), long_page(8_000)).unwrap();
     let agent = Agent::install(&root, &stale_long_page());
     agent.doctor(&root, &semantic());
 
-    std::fs::write(root.join(page(0)), format!("new\n{}", long_page(12_000))).unwrap();
+    std::fs::write(root.join(page(0)), format!("new\n{}", long_page(8_000))).unwrap();
     agent.respond(&response("", ""));
     let outcome = agent.doctor(&root, &semantic());
 

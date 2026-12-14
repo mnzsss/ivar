@@ -25,7 +25,7 @@ use crate::action::agent::run::{HostDeps, run_spec};
 use crate::domain::agent::receipt::{AgentRunOutcome, Trigger};
 use crate::domain::agent::spec::{AgentFrontmatter, AgentSpec, Runtime};
 use crate::domain::context::proposal::Proposal;
-use crate::domain::context::semantic::{self, Accepted, Cache, Known};
+use crate::domain::context::semantic::{self, Accepted, Cache, Known, Pieces};
 use crate::domain::finding::{Evidence, EvidenceMethod, Finding};
 use crate::domain::session::rfc3339_now;
 use crate::error::Failure;
@@ -82,8 +82,8 @@ pub struct Status {
     pub covered: usize,
     /// How many such sources the hall has.
     pub total: usize,
-    /// Candidate sources too long for one prompt that are only read in part:
-    /// each run sends the next piece, and only then are they covered.
+    /// Candidate sources read in pieces and not yet to the end: each run with
+    /// room sends the next piece, and only then are they covered.
     #[serde(skip_serializing_if = "is_zero")]
     pub clipped: usize,
     /// Sources this run had no room for.
@@ -143,7 +143,7 @@ impl Status {
         )?;
         let part = match self.clipped {
             0 => String::new(),
-            n => format!(" ({n} of the rest read in part: too long for one prompt)"),
+            n => format!(" ({n} of the rest read in part: too long to send whole)"),
         };
         if self.total > self.covered {
             writeln!(
@@ -251,37 +251,32 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
         Ok(response) => response,
         Err(malformed) => return Analysis::unavailable(malformed.to_string()),
     };
-    let checked = semantic::validate(response, &gathered.known, &rfc3339_now());
+    let mut checked = semantic::validate(response, &gathered.known, &rfc3339_now());
+    for found in &mut checked.findings {
+        found.pieces = semantic::pieces_of(&found.source_ids, &gathered.batch);
+    }
     let accepted = merge(previous.as_ref(), &gathered, checked.findings);
-    // A saved proposal stays under the same rule as a finding.
-    let read = previous
-        .as_ref()
-        .map(Cache::read_so_far)
-        .unwrap_or_default();
-    let keep = |p: &Proposal| {
-        let ids: Vec<&String> = [&p.origin.source, &p.destination.source]
-            .into_iter()
-            .flatten()
-            .collect();
-        semantic::outlives(&ids, &read, &gathered.all, &gathered.whole)
-    };
     let (next_covered, next_partial) = sources::advance(&gathered, &covered, &partial);
-    let clipped = next_partial.len();
+    let clipped = next_partial
+        .keys()
+        .filter(|id| !next_covered.contains_key(*id))
+        .count();
     // What cannot be saved costs the next run a repeat: the findings are still
     // reported, coverage stays what is on disk and the status says why.
     let mut reason = None;
     let mut proposals = Vec::new();
-    match context_proposals::replace_semantic(layout, &checked.proposals, &keep) {
+    match replace_proposals(layout, previous.as_ref(), &gathered, &checked.proposals) {
         // Proposals that were not saved leave the batch uncovered and
         // uncached, so the next run asks about it again.
         Err(why) => reason = Some(format!("proposals could not be saved: {}", why.what)),
-        Ok(()) => {
+        Ok(proposal_pieces) => {
             proposals = checked.proposals.iter().map(|p| p.id.clone()).collect();
             let now = semantic::coverage(&next_covered, &gathered.all).0;
             let mut cache = Cache::of(&key, &accepted);
             cache.covered = next_covered;
             cache.partial = next_partial;
             cache.skill_version = version;
+            cache.proposal_pieces = proposal_pieces;
             match context_semantic::write(layout, &cache) {
                 Ok(()) => done = now,
                 Err(why) => reason = Some(format!("coverage could not be saved: {}", why.what)),
@@ -298,6 +293,41 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
     }
 }
 
+/// Save the `fresh` proposals of this run and drop the saved ones it looked at
+/// again, under the same rule as a finding. Returns the pieces of those kept.
+fn replace_proposals(
+    layout: &Layout,
+    previous: Option<&Cache>,
+    gathered: &sources::Gathered,
+    fresh: &[Proposal],
+) -> Result<BTreeMap<String, Pieces>, Failure> {
+    let read = previous.map(Cache::read_so_far).unwrap_or_default();
+    let mut pieces = previous
+        .map(|cache| cache.proposal_pieces.clone())
+        .unwrap_or_default();
+    let keep = |p: &Proposal| {
+        let (ids, at) = (sources_of(p), pieces.get(&p.id));
+        semantic::outlives(&ids, at, &read, &gathered.all, &gathered.batch)
+    };
+    context_proposals::replace_semantic(layout, fresh, &keep)?;
+    for p in fresh {
+        let at = semantic::pieces_of(sources_of(p), &gathered.batch);
+        pieces.insert(p.id.clone(), at);
+    }
+    pieces.retain(|id, at| {
+        !at.is_empty() && matches!(context_proposals::read(layout, id), Ok(Some(_)))
+    });
+    Ok(pieces)
+}
+
+/// The source ids `p` names.
+fn sources_of(p: &Proposal) -> Vec<&String> {
+    [&p.origin.source, &p.destination.source]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
 /// What this run `found`, with what earlier runs found and this one did not
 /// look at again.
 fn merge(
@@ -306,7 +336,7 @@ fn merge(
     found: Vec<Accepted>,
 ) -> Vec<Accepted> {
     let mut accepted = previous
-        .map(|cache| cache.carried(&gathered.all, &gathered.whole))
+        .map(|cache| cache.carried(&gathered.all, &gathered.batch))
         .unwrap_or_default();
     // A source read in part can raise again what an earlier piece raised.
     accepted.retain(|old| {

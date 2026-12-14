@@ -7,8 +7,10 @@
 //! may cite. Derived artifacts, imports and anything outside the hall and its
 //! repos are left out, and so is the user's home.
 //!
-//! A run takes as many sources as one prompt holds. A candidate too long for
-//! any prompt is read piece by piece, one piece a run.
+//! A run takes as many sources as one prompt holds. A candidate longer than
+//! [`PIECE`] is read piece by piece, one piece a run, so others share the
+//! prompt with it. Its pieces are cut from its text alone: unchanged, it is
+//! cut the same way again, and what a piece raised can be checked against it.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -19,7 +21,7 @@ use crate::action::Ctx;
 use crate::action::context::inspect::{repo_worktrees, scan_for_doctor};
 use crate::action::memory::reindex::walk_pages;
 use crate::domain::context::deferral::lines;
-use crate::domain::context::semantic::{self, Known, Progress};
+use crate::domain::context::semantic::{self, Batch, Known, Progress};
 use crate::domain::context::{SourceClass, SourceId, content_hash};
 use crate::domain::memory_page::{DURABLE_ROOT, PageKind};
 use crate::infra::fs;
@@ -35,8 +37,8 @@ const PROMPT_BUDGET: usize = 100_000;
 const PER_SOURCE_OVERHEAD: usize = 400;
 /// What of the budget candidates leave to policy, however many of them wait.
 const POLICY_RESERVE: usize = 10_000;
-/// The smallest first piece worth sending of a source too long for one prompt.
-const MIN_PIECE: usize = 4_000;
+/// The most of one candidate a run sends.
+const PIECE: usize = PROMPT_BUDGET / 2;
 
 /// One source and the piece of it this run sends, `text[start..end]`.
 pub(super) struct Sent {
@@ -57,19 +59,13 @@ impl Sent {
             end: 0,
         }
     }
-
-    /// Whether this run looks at all there is to look at. Policy is only ever
-    /// read from its start, so sending it at all does.
-    fn whole(&self) -> bool {
-        self.policy || (self.start == 0 && self.end == self.text.len())
-    }
 }
 
 pub(super) struct Gathered {
     /// Every source sent, by id, with the hash of its full text.
     pub known: BTreeMap<String, Known>,
-    /// Those of `known` this run looks at from start to end.
-    pub whole: BTreeMap<String, Known>,
+    /// What of each of `known` this run sends.
+    pub batch: Batch,
     pub sent: Vec<Sent>,
     /// Every canonical source there is, sent or not.
     pub all: BTreeMap<String, Known>,
@@ -158,16 +154,18 @@ pub(super) fn gather(
         covered,
         partial,
     );
-    let of = |whole_only: bool| -> BTreeMap<String, Known> {
-        sent.iter()
-            .filter(|s| !whole_only || s.whole())
-            .filter_map(|s| all.get_key_value(&s.id))
-            .map(|(id, known)| (id.clone(), known.clone()))
-            .collect()
-    };
+    let known = sent
+        .iter()
+        .filter_map(|s| all.get_key_value(&s.id))
+        .map(|(id, known)| (id.clone(), known.clone()))
+        .collect();
+    let batch = sent
+        .iter()
+        .map(|s| (s.id.clone(), s.start..s.end))
+        .collect();
     Ok(Gathered {
-        known: of(false),
-        whole: of(true),
+        known,
+        batch,
         omitted: total - sent.len(),
         sent,
         all,
@@ -176,7 +174,7 @@ pub(super) fn gather(
 
 /// The pieces that fill `capacity`: candidates not analysed at their current
 /// text first, then the others, each in the order given (id order) with those
-/// too long for any prompt last, so they take only what is left; then policy,
+/// read in pieces last, so they take only what is left; then policy,
 /// which has [`POLICY_RESERVE`] and whatever the candidates did not use.
 fn batch(
     sources: Vec<Sent>,
@@ -198,27 +196,27 @@ fn batch(
             let done = all
                 .get(&s.id)
                 .is_some_and(|known| semantic::analysed(covered, &s.id, known));
-            let too_long = s.text.len() + PER_SOURCE_OVERHEAD > empty;
-            (done, too_long, s)
+            (done, s.text.len() > PIECE, s)
         })
         .collect();
-    candidates.sort_by_key(|(done, too_long, ..)| (*done, *too_long));
+    candidates.sort_by_key(|(done, long, _)| (*done, *long));
     let mut left = empty;
     let mut sent = Vec::new();
-    for (done, too_long, mut source) in candidates {
+    for (_, long, mut source) in candidates {
         let hash = all.get(&source.id).map(|known| &known.hash);
         let room = left.saturating_sub(PER_SOURCE_OVERHEAD);
         source.start = partial
             .get(&source.id)
-            .filter(|p| !done && Some(&p.hash) == hash)
+            .filter(|p| Some(&p.hash) == hash)
             .filter(|p| source.text.is_char_boundary(p.offset))
             .map_or(0, |p| p.offset);
         let rest = source.text.get(source.start..).unwrap_or_default();
-        // Only what no prompt holds whole is cut; the rest waits for its turn.
-        if rest.len() > room && !(too_long && room >= MIN_PIECE) {
+        // A piece is never cut to fit what is left: it waits for its turn.
+        let len = if long { cut(rest, PIECE) } else { rest.len() };
+        if len > room {
             continue;
         }
-        source.end = source.start + cut(rest, room);
+        source.end = source.start + len;
         left = left.saturating_sub(source.end - source.start + PER_SOURCE_OVERHEAD);
         sent.push(source);
     }
@@ -242,7 +240,7 @@ fn batch(
 }
 
 /// What is read once `gathered` has been sent: the sources covered and, of
-/// those still only read in part, how far.
+/// those read in pieces, where the next run takes up.
 pub(super) fn advance(
     gathered: &Gathered,
     covered: &BTreeMap<String, String>,
@@ -261,7 +259,7 @@ pub(super) fn advance(
         if source.policy || source.end == source.text.len() {
             partial.remove(&source.id);
             covered.insert(source.id.clone(), known.hash.clone());
-        } else if !semantic::analysed(&covered, &source.id, known) {
+        } else {
             let progress = Progress {
                 hash: known.hash.clone(),
                 offset: source.end,
