@@ -1,4 +1,5 @@
 struct Inventory<'a> {
+    scan: &'a DoctorScan,
     entries: Vec<&'a Entry>,
     sources: Vec<&'a ContextSource>,
     bytes: BTreeMap<String, u64>,
@@ -18,6 +19,7 @@ impl<'a> Inventory<'a> {
             *bytes.entry(entry.source.id.to_string()).or_default() += entry.bytes;
         }
         Self {
+            scan,
             entries: counted_entries(&scan.entries),
             sources,
             bytes,
@@ -279,63 +281,32 @@ impl<'a> Inventory<'a> {
             return Vec::new();
         };
         let cutoff = cutoff_before(now_epoch_secs, SESSION_RETENTION_DAYS);
-        let Ok((sessions, oldest)) = observations::tool_sessions(&conn, &cutoff) else {
+        let usage = UsageIndex::new(self.scan, &self.sources, hall, servers);
+        let mut sessions = BTreeSet::new();
+        let mut oldest = String::new();
+        let mut used = BTreeSet::new();
+        if observations::visit_retained_tools(&conn, &cutoff, |session, at, body| {
+            if !sessions.contains(session) {
+                sessions.insert(session.to_owned());
+            }
+            if oldest.is_empty() || at < oldest.as_str() {
+                at.clone_into(&mut oldest);
+            }
+            usage.record(body, &mut used);
+        })
+        .is_err()
+        {
             return Vec::new();
-        };
+        }
+        let sessions = sessions.len() as u64;
         if sessions < UNUSED_MIN_SESSIONS {
             return Vec::new();
         }
-        let since = oldest.as_deref().map_or("", |at| at.get(..10).unwrap_or(at));
-        // Each candidate has the source ids it covers and the alternative
-        // sets of needles that indicate use.
-        type Candidate = (Vec<String>, Vec<Vec<String>>);
-        let mut candidates: BTreeMap<String, Candidate> = BTreeMap::new();
-        // Doctor scans measured files. Build MCP ids from the manifest using
-        // the same class and canonical server name as the context catalog.
-        for server in servers {
-            let id = SourceId::new(SourceClass::ToolSchema, &server.name).to_string();
-            let claude = format!("mcp__{}__", claude_name(&server.materialised_name(hall)));
-            let codex = claude.replace('-', "_");
-            candidates.insert(id.clone(), (vec![id], vec![vec![claude], vec![codex]]));
-        }
-        for source in self
-            .sources
-            .iter()
-            .filter(|s| matches!(s.class, SourceClass::Skill | SourceClass::External))
-        {
-            let Some(name) = source
-                .origin
-                .strip_suffix("/SKILL.md")
-                .and_then(|dir| dir.rsplit('/').next())
-            else {
-                continue;
-            };
-            candidates
-                .entry(format!("skill name {name}"))
-                .or_insert_with(|| {
-                    (
-                        Vec::new(),
-                        vec![
-                            vec![format!(r#""skill":"{name}""#)],
-                            vec![r#""skill":""#.to_owned(), format!(r#":{name}""#)],
-                            vec![format!("/{name}/SKILL.md")],
-                        ],
-                    )
-                })
-                .0
-                .push(source.id.to_string());
-        }
-        let used = |needles: &[Vec<String>]| {
-            needles.iter().any(|all_of| {
-                let all_of: Vec<&str> = all_of.iter().map(String::as_str).collect();
-                // Treat a failed read as evidence of use to avoid a false finding.
-                observations::any_tool_body_contains(&conn, &all_of, &cutoff).unwrap_or(true)
-            })
-        };
-        candidates
-            .into_values()
-            .filter(|(_, needles)| !used(needles))
-            .filter_map(|(mut ids, _)| {
+        let since = oldest.get(..10).unwrap_or(&oldest);
+        usage.candidates
+            .into_iter()
+            .filter(|(id, _)| !used.contains(id))
+            .filter_map(|(_, mut ids)| {
                 ids.sort();
                 ids.dedup();
                 let subject = ids.first()?.clone();

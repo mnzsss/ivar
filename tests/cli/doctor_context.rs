@@ -598,7 +598,7 @@ fn unused_subjects(doctor: &Value) -> Vec<String> {
 #[test]
 fn loaded_servers_and_skills_no_observed_session_used_are_unused() {
     let fixture = Fixture::new("claude-code");
-    for server in ["used", "idle"] {
+    for server in ["used", "codex-only", "idle"] {
         let added = fixture.run(&["mcp", "add", server, "--command", "npx"]);
         assert!(added.status.success(), "{added:?}");
     }
@@ -611,7 +611,7 @@ fn loaded_servers_and_skills_no_observed_session_used_are_unused() {
     fixture.run(&["sync"]);
     let hall = hall_name(&fixture);
     let claude = format!("mcp__{hall}-used__search");
-    let codex = claude.replace('-', "_");
+    let codex = format!("mcp__{hall}-codex-only__search").replace('-', "_");
     observe(
         &fixture,
         0,
@@ -631,11 +631,12 @@ fn loaded_servers_and_skills_no_observed_session_used_are_unused() {
         "9 sessions say nothing: {doctor}"
     );
 
+    // A capture truncated after its tool field still identifies the call.
     observe(
         &fixture,
         9,
         1,
-        &json!({"tool": codex, "input": {}}).to_string(),
+        &format!(r#"{{"tool":"{codex}","input":{{"large":"…"#),
     );
     let (_, doctor) = fixture.doctor(&[]);
 
@@ -646,6 +647,10 @@ fn loaded_servers_and_skills_no_observed_session_used_are_unused() {
     );
     assert!(
         !subjects.contains(&"tool_schema:used".to_owned()),
+        "{doctor}"
+    );
+    assert!(
+        !subjects.contains(&"tool_schema:codex-only".to_owned()),
         "{doctor}"
     );
     assert!(
@@ -700,44 +705,154 @@ fn sessions_past_retention_neither_count_nor_hide_a_source() {
     assert_eq!(idle["evidence"]["numbers"]["sessions"], 10);
 }
 
-#[test]
-fn a_skill_read_by_path_or_invoked_through_a_plugin_is_used() {
-    let fixture = Fixture::new("claude-code");
-    // `never-used` is the positive control.
-    for skill in ["read-me", "plugged", "never-used"] {
-        fixture.write(
-            &fixture.root.join(format!(".ivar/skills/{skill}/SKILL.md")),
-            &format!("---\nname: {skill}\ndescription: hall skill\n---\nbody\n"),
-        );
-    }
-    fixture.run(&["sync"]);
-    // A truncated body is not valid JSON and still counts.
-    observe(
-        &fixture,
-        0,
-        5,
-        "{\"input\":{\"command\":\"cat .ivar/skills/read-me/SKILL.md",
+fn capture_tool(fixture: &Fixture, session: usize, tool: &str, input: &Value) {
+    fixture
+        .command(&["memory", "capture", "--provider", "claude-code"])
+        .env("IVAR_HALL", &fixture.root)
+        .write_stdin(
+            json!({
+                "hook_event_name": "PostToolUse",
+                "session_id": format!("hook-{session}"),
+                "cwd": fixture.root,
+                "tool_name": tool,
+                "tool_input": input,
+                "tool_response": {},
+            })
+            .to_string(),
+        )
+        .assert()
+        .success();
+    fixture.command(&["memory", "status"]).assert().success();
+}
+
+fn enable_review_plugins(fixture: &Fixture) -> [Utf8PathBuf; 2] {
+    let mut enabled = serde_json::Map::new();
+    let mut installed = serde_json::Map::new();
+    let paths = ["first", "second"].map(|name| {
+        let id = format!("{name}@marketplace");
+        let root = fixture.home.join(format!("plugins/{name}/1.0"));
+        let skill = root.join("skills/review/SKILL.md");
+        fixture.write(&skill, SKILL);
+        enabled.insert(id.clone(), json!(true));
+        installed.insert(id, json!([{ "installPath": root }]));
+        skill
+    });
+    fixture.write(
+        &fixture.home.join(".claude/settings.json"),
+        &json!({ "enabledPlugins": enabled }).to_string(),
     );
-    observe(
+    fixture.write(
+        &fixture.home.join(".claude/plugins/installed_plugins.json"),
+        &json!({ "plugins": installed }).to_string(),
+    );
+    paths
+}
+
+#[test]
+fn a_plain_bash_cat_read_is_seen_by_doctor() {
+    let fixture = Fixture::new("claude-code");
+    let [first, _] = enable_review_plugins(&fixture);
+    observe(&fixture, 0, 9, r#"{"tool":"Read"}"#);
+    capture_tool(
         &fixture,
-        5,
-        5,
-        &json!({"tool": "Skill", "input": {"skill": "kit:plugged"}}).to_string(),
+        9,
+        "Bash",
+        &json!({ "command": format!("cat '{first}'") }),
     );
 
     let (_, doctor) = fixture.doctor(&[]);
+    let subjects = unused_subjects(&doctor);
+    assert!(!subjects.iter().any(|s| s.contains("/first/")), "{doctor}");
+    assert!(subjects.iter().any(|s| s.contains("/second/")), "{doctor}");
 
+    observe(
+        &fixture,
+        10,
+        1,
+        r#"{"tool":"Read","path":"~/plugins/second/1.0/skills/review/SKILL.md"}"#,
+    );
+    let (_, doctor) = fixture.doctor(&[]);
+    assert!(
+        !unused_subjects(&doctor)
+            .iter()
+            .any(|s| s.contains("/second/")),
+        "{doctor}"
+    );
+}
+
+#[test]
+fn a_qualified_skill_call_marks_only_the_named_plugin() {
+    let fixture = Fixture::new("claude-code");
+    enable_review_plugins(&fixture);
+    observe(&fixture, 0, 9, r#"{"tool":"Read"}"#);
+    capture_tool(&fixture, 9, "Skill", &json!({ "skill": "first:review" }));
+
+    let (_, doctor) = fixture.doctor(&[]);
+    let subjects = unused_subjects(&doctor);
+    assert!(!subjects.iter().any(|s| s.contains("/first/")), "{doctor}");
+    assert!(subjects.iter().any(|s| s.contains("/second/")), "{doctor}");
+}
+
+#[test]
+fn unrelated_tool_arguments_and_results_do_not_count_as_calls() {
+    let fixture = Fixture::new("claude-code");
+    fixture
+        .command(&["mcp", "add", "idle", "--command", "npx"])
+        .assert()
+        .success();
+    fixture.write(&fixture.root.join(".ivar/skills/idle/SKILL.md"), SKILL);
+    fixture.run(&["sync"]);
+    let mcp = format!("mcp__{}-idle__search", hall_name(&fixture));
+    observe(
+        &fixture,
+        0,
+        10,
+        &json!({
+            "tool": "Unrelated",
+            "input": { "skill": "idle", "tool": mcp },
+            "result": mcp,
+        })
+        .to_string(),
+    );
+
+    let (_, doctor) = fixture.doctor(&[]);
     let subjects = unused_subjects(&doctor);
     assert!(
-        !subjects.iter().any(|s| s.contains("/read-me/")),
+        subjects.contains(&"tool_schema:idle".to_owned()),
         "{doctor}"
     );
     assert!(
-        !subjects.iter().any(|s| s.contains("/plugged/")),
+        subjects.iter().any(|s| s.contains("/idle/SKILL.md")),
         "{doctor}"
     );
+}
+
+#[test]
+fn a_read_of_one_known_copy_marks_both_copies_used() {
+    let fixture = Fixture::new("claude-code");
+    install_twice(&fixture);
+    observe(&fixture, 0, 10, r#"{"tool":"Read"}"#);
+    let (_, doctor) = fixture.doctor(&[]);
+    assert_eq!(
+        unused_subjects(&doctor)
+            .iter()
+            .filter(|s| s.contains("/shared/SKILL.md"))
+            .count(),
+        1,
+        "{doctor}"
+    );
+
+    capture_tool(
+        &fixture,
+        10,
+        "Read",
+        &json!({ "file_path": fixture.home.join(".codex/skills/shared/SKILL.md") }),
+    );
+
+    let (_, doctor) = fixture.doctor(&[]);
+    let subjects = unused_subjects(&doctor);
     assert!(
-        subjects.iter().any(|s| s.contains("/never-used/SKILL.md")),
+        !subjects.iter().any(|s| s.contains("/shared/SKILL.md")),
         "{doctor}"
     );
 }

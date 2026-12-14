@@ -8,20 +8,24 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value;
 
 use super::{Walker, Why, logical};
-use crate::domain::context::{Owner, Scope, SourceClass};
+use crate::domain::context::{Owner, Scope, SourceClass, SourceId};
 use crate::infra::fs;
 
 impl Walker {
-    pub(super) fn plugin_roots(&mut self, hall: &Utf8Path, home: &Utf8Path) -> Vec<Utf8PathBuf> {
+    pub(super) fn plugin_roots(
+        &mut self,
+        hall: &Utf8Path,
+        home: &Utf8Path,
+    ) -> Vec<(Utf8PathBuf, String)> {
         let enabled = self.enabled_plugins(hall, home);
         let mut roots = self.installed(home, &enabled);
         roots.extend(self.synced(home, &enabled));
         roots.sort();
-        roots.dedup();
+        roots.dedup_by(|a, b| a.0 == b.0);
         roots
     }
 
-    pub(super) fn plugin_skills(&mut self, plugin: &Utf8Path, home: &Utf8Path) {
+    pub(super) fn plugin_skills(&mut self, plugin: &Utf8Path, home: &Utf8Path, name: &str) {
         let Ok(root) = fs::canonicalize(plugin) else {
             return;
         };
@@ -30,11 +34,29 @@ impl Walker {
             return;
         }
 
+        let manifest_path = plugin.join(".claude-plugin/plugin.json");
+        let manifest = match fs::canonicalize(&manifest_path) {
+            Ok(path) if path.starts_with(&root) => self.json(&path),
+            Ok(_) => {
+                self.exclude(manifest_path.as_str(), Why::OutsideRoots);
+                None
+            }
+            Err(_) => None,
+        };
+        let name = manifest
+            .as_ref()
+            .and_then(|m| m.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or(name);
         let mut pending = vec![(plugin.join("skills"), false)];
-        pending.extend(self.declared_skills(plugin, &root).into_iter().map(|path| {
-            let is_skill = path.file_name() == Some("SKILL.md");
-            (path, is_skill)
-        }));
+        pending.extend(
+            Self::declared_skills(plugin, &root, manifest.as_ref())
+                .into_iter()
+                .map(|path| {
+                    let is_skill = path.file_name() == Some("SKILL.md");
+                    (path, is_skill)
+                }),
+        );
         pending.reverse();
         let mut visited = HashSet::new();
         while let Some((path, is_skill)) = pending.pop() {
@@ -54,6 +76,12 @@ impl Walker {
             if is_skill {
                 let shown = format!("~/{}", logical(home, &path));
                 if let Some(text) = self.read_skill(&real, &shown) {
+                    if let Some(skill) = path.parent().and_then(Utf8Path::file_name) {
+                        let id = SourceId::new(SourceClass::External, &shown);
+                        self.scan
+                            .plugin_skills
+                            .insert(id, format!("{name}:{skill}"));
+                    }
                     self.record_skill(
                         &path,
                         &shown,
@@ -79,16 +107,12 @@ impl Walker {
         }
     }
 
-    fn declared_skills(&mut self, plugin: &Utf8Path, root: &Utf8Path) -> Vec<Utf8PathBuf> {
-        let manifest = plugin.join(".claude-plugin/plugin.json");
-        let Ok(real) = fs::canonicalize(&manifest) else {
-            return Vec::new();
-        };
-        if !real.starts_with(root) {
-            self.exclude(manifest.as_str(), Why::OutsideRoots);
-            return Vec::new();
-        }
-        let Some(manifest) = self.json(&real) else {
+    fn declared_skills(
+        plugin: &Utf8Path,
+        root: &Utf8Path,
+        manifest: Option<&Value>,
+    ) -> Vec<Utf8PathBuf> {
+        let Some(manifest) = manifest else {
             return Vec::new();
         };
         let paths = match manifest.get("skills") {
@@ -140,7 +164,11 @@ impl Walker {
     }
 
     /// `installed_plugins.json` entries whose id `enabledPlugins` turns on.
-    fn installed(&mut self, home: &Utf8Path, enabled: &HashMap<String, Value>) -> Vec<Utf8PathBuf> {
+    fn installed(
+        &mut self,
+        home: &Utf8Path,
+        enabled: &HashMap<String, Value>,
+    ) -> Vec<(Utf8PathBuf, String)> {
         let Some(record) = self.json(&home.join(".claude/plugins/installed_plugins.json")) else {
             return Vec::new();
         };
@@ -150,14 +178,26 @@ impl Walker {
         plugins
             .iter()
             .filter(|(id, _)| enabled.get(*id) == Some(&Value::Bool(true)))
-            .flat_map(|(_, installs)| installs.as_array().into_iter().flatten())
-            .filter_map(|install| install.get("installPath").and_then(Value::as_str))
-            .map(Utf8PathBuf::from)
+            .flat_map(|(id, installs)| {
+                let name = id.split_once('@').map_or(id.as_str(), |(name, _)| name);
+                installs
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(move |install| {
+                        let path = install.get("installPath")?.as_str()?;
+                        Some((Utf8PathBuf::from(path), name.to_owned()))
+                    })
+            })
             .collect()
     }
 
     /// The current generation of each plugin a sync manifest lists.
-    fn synced(&mut self, home: &Utf8Path, enabled: &HashMap<String, Value>) -> Vec<Utf8PathBuf> {
+    fn synced(
+        &mut self,
+        home: &Utf8Path,
+        enabled: &HashMap<String, Value>,
+    ) -> Vec<(Utf8PathBuf, String)> {
         let Ok(buckets) = fs::read_dir(&home.join(".claude/plugins/synced")) else {
             return Vec::new();
         };
@@ -180,10 +220,11 @@ impl Walker {
                 }
                 let generation = plugin.get("generation").and_then(Value::as_u64);
                 let versioned = generation.map(|g| bucket.join(format!("{name}~g{g}")));
-                roots.push(match versioned {
+                let path = match versioned {
                     Some(dir) if matches!(fs::is_dir(&dir), Ok(true)) => dir,
                     _ => bucket.join(name),
-                });
+                };
+                roots.push((path, name.to_owned()));
             }
         }
         roots

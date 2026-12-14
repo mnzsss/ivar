@@ -188,53 +188,30 @@ pub fn session_tool_bodies(conn: &Connection, session: &str) -> rusqlite::Result
     .collect()
 }
 
-/// Counts distinct sessions with retained tool observations and returns the
-/// timestamp of the oldest such observation. Uses the native session id when
-/// available and the ivar session id otherwise.
+/// Visits each retained tool observation with its session key, timestamp and body.
 ///
 /// # Errors
 ///
 /// Returns the SQLite error when the query fails.
-pub fn tool_sessions(
+pub fn visit_retained_tools(
     conn: &Connection,
     retention_cutoff: &str,
-) -> rusqlite::Result<(u64, Option<String>)> {
+    mut visit: impl FnMut(&str, &str, &str),
+) -> rusqlite::Result<()> {
     let retained = retained_sql("?1");
-    conn.query_row(
-        &format!(
-            "SELECT COUNT(DISTINCT COALESCE(NULLIF(o.native_session_id, ''), o.session_id)),
-                    MIN(o.occurred_at)
-               FROM observations o WHERE o.source_event = 'session.tool' AND {retained}"
-        ),
-        [retention_cutoff],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
-}
-
-/// Checks whether one retained tool observation contains every needle.
-/// Literal substring matching also works with truncated bodies.
-///
-/// # Errors
-///
-/// Returns the SQLite error when the query fails.
-pub fn any_tool_body_contains(
-    conn: &Connection,
-    all_of: &[&str],
-    retention_cutoff: &str,
-) -> rusqlite::Result<bool> {
-    use std::fmt::Write as _;
-
-    let mut sql = format!(
-        "SELECT EXISTS (SELECT 1 FROM observations o
-           WHERE o.source_event = 'session.tool' AND {}",
-        retained_sql("?1")
-    );
-    for n in 2..=all_of.len() + 1 {
-        let _ = write!(sql, " AND instr(o.body, ?{n}) > 0");
+    let mut stmt = conn.prepare(&format!(
+        "SELECT COALESCE(NULLIF(o.native_session_id, ''), o.session_id), o.occurred_at, o.body
+           FROM observations o WHERE o.source_event = 'session.tool' AND {retained}"
+    ))?;
+    let mut rows = stmt.query([retention_cutoff])?;
+    while let Some(row) = rows.next()? {
+        visit(
+            &row.get::<_, String>(0)?,
+            &row.get::<_, String>(1)?,
+            &row.get::<_, String>(2)?,
+        );
     }
-    sql.push(')');
-    let params = std::iter::once(retention_cutoff).chain(all_of.iter().copied());
-    conn.query_row(&sql, rusqlite::params_from_iter(params), |row| row.get(0))
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
