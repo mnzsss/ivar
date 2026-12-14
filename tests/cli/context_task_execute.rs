@@ -152,6 +152,29 @@ fn a_task_snapshot_records_the_feature_worktrees_wherever_ivar_runs() {
 }
 
 #[test]
+fn a_resume_warns_and_continues_over_a_store_it_cannot_read() {
+    let (_guard, root) = approved_hall(&[("01-thing", "")]);
+    json(&root, &START, 0);
+    // A schema from a newer ivar, which this one must neither read nor replace.
+    let db = rusqlite::Connection::open(root.join(".ivar/memory.db")).unwrap();
+    db.execute_batch("UPDATE memory_schema SET version = 999;")
+        .unwrap();
+
+    let mut resume = START.to_vec();
+    resume.push("--resume");
+    let resumed = json(&root, &resume, 1);
+
+    assert_eq!(resumed["receipt"]["status"], "active");
+    let warning = &resumed["warnings"][0];
+    assert_eq!(warning["code"], "execute.task_snapshot_failed", "{resumed}");
+    assert_eq!(warning["subject"], "agent:checkout/01-thing");
+    let version: i64 = db
+        .query_row("SELECT version FROM memory_schema", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 999);
+}
+
+#[test]
 fn an_include_that_does_not_resolve_warns_and_the_run_still_starts() {
     let missing = including("memory:decision/missing");
     let (_guard, root) = approved_hall(&[("01-thing", &missing)]);
@@ -173,15 +196,20 @@ fn a_resume_keeps_the_snapshot_of_a_database_an_upgrade_left_outdated() {
         &root.join("docs/memory/decision/alpha.md"),
         "# Alpha, edited\n",
     );
-    // Schema 12, before the migration that only added this table. A newer
-    // migration has to be undone here too.
-    rusqlite::Connection::open(root.join(".ivar/memory.db"))
-        .unwrap()
-        .execute_batch(
-            "DROP TABLE context_task_attempts;
-             UPDATE memory_schema SET version = 12;",
-        )
+    let db = rusqlite::Connection::open(root.join(".ivar/memory.db")).unwrap();
+    let version: i64 = db
+        .query_row("SELECT version FROM memory_schema", [], |row| row.get(0))
         .unwrap();
+    assert_eq!(
+        version, 13,
+        "the schema moved: undo its new migrations below"
+    );
+    // Schema 12, before the migration that only added this table.
+    db.execute_batch(
+        "DROP TABLE context_task_attempts;
+         UPDATE memory_schema SET version = 12;",
+    )
+    .unwrap();
 
     let mut resume = START.to_vec();
     resume.push("--resume");
