@@ -24,8 +24,9 @@ that did not start through `ivar` has none.
 
 ## Consumption per agent
 
-Each session also reports `consumption`: the total, one row per agent, the
-retries and the independent tasks. `ivar-execute` ties each subagent to its task
+Each session also reports `consumption`, including the session total. For
+Claude Code, the report includes one row per agent, retries and independent
+tasks. `ivar-execute` ties each subagent to its task
 with `ivar context bind <feature>/<task> <agent_id>`; a task's usage is the sum
 over its bound agent ids, and the second and later agents of a task are its
 retries, in their own column. An `agent_id` with no bound task stays
@@ -34,10 +35,10 @@ deduplicated by `requestId`.
 
 A Codex session's total includes usage from its subagents' rollouts at any
 depth. ivar follows the parent thread ID in each subagent rollout's
-`session_meta`. Per-agent, per-task, and task retry usage remain `unknown`
-(`codex: no agent_id in rollout`). ivar needs an `agent_id` from
-`ivar context bind` that matches the rollout to a task, and it never guesses
-by time. Request retries are `unknown` for both Codex and the gateway.
+`session_meta`. The report lists Codex usage under `unattributed` as `unknown`
+(`codex: no agent_id in rollout`), with no per-agent rows and `unknown` for
+task and retry usage. Request retries are `unknown` for both Codex and the
+gateway.
 
 ## Is the task's context stale?
 
