@@ -38,6 +38,18 @@ fn other_statuses_get_a_generic_failure_with_no_fix() {
     assert_eq!(failure.actual.as_deref(), Some("server error"));
 }
 
+// -- a 2xx that does not parse ---------------------------------------------
+
+#[test]
+fn an_unreadable_registration_never_quotes_the_response() {
+    let body = r#"{"client_secret":"figma-very-secret","client_id":7}"#;
+
+    let failure = parse_registration(body).unwrap_err();
+
+    let rendered = format!("{failure:?}");
+    assert!(!rendered.contains("figma-very-secret"), "{rendered}");
+}
+
 // -- real 403, over the network --------------------------------------------
 //
 // Everything above tests pure helpers and cannot catch a regression in which

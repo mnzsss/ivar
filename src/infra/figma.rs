@@ -33,7 +33,7 @@
 //! job, not this module's.
 
 use crate::error::Failure;
-use crate::infra::mcp_oauth::{ClientInfo, read_body};
+use crate::infra::mcp_oauth::{ClientInfo, parse_registration_response, read_body};
 
 /// The one host that needs a pre-registered client today.
 const PREREGISTRATION_HOSTS: &[&str] = &["mcp.figma.com"];
@@ -120,14 +120,11 @@ fn register_client_as(redirect_uri: &str, client_name: &str) -> Result<ClientInf
         return Err(registration_failure(status.as_u16(), body));
     }
 
-    let mut info: ClientInfo = serde_json::from_str(&body).map_err(|e| {
-        Failure::failed(
-            "figma.register_client_parse",
-            format!("could not parse registration response: {e}"),
-        )
-        .expected("a JSON object with client_id")
-        .actual(body)
-    })?;
+    parse_registration(&body)
+}
+
+fn parse_registration(body: &str) -> Result<ClientInfo, Failure> {
+    let mut info = parse_registration_response(body)?;
 
     // Figma registration might not return the auth method. Default to None.
     if info.token_endpoint_auth_method.is_none() {
