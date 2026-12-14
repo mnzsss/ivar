@@ -420,3 +420,27 @@ fn a_local_server_with_an_oauth_block_is_not_proxied() {
 
     assert!(!def.is_proxied());
 }
+
+// -- proxy entry ----------------------------------------------------------
+
+#[test]
+fn a_proxy_entry_is_a_valid_local_definition_under_the_same_name() {
+    let server = McpServerDef::new("team docs", "http")
+        .url("https://mcp.example.com/mcp")
+        .auth(McpAuth::Oauth)
+        .oauth(McpOauth::public("cid"));
+
+    let entry = server.proxy_entry();
+
+    assert_eq!(
+        entry,
+        McpServerDef::new("team docs", "local")
+            .command("ivar")
+            .args(vec![
+                "mcp".to_owned(),
+                "proxy".to_owned(),
+                "team docs".to_owned(),
+            ])
+    );
+    entry.validate().unwrap();
+}

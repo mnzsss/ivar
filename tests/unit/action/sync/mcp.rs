@@ -308,3 +308,142 @@ fn sync_keeps_unrelated_keys_in_the_legacy_root_mcp_json() {
         serde_json::from_str(&fs::read_text(&root.join("mcp.json")).unwrap().unwrap()).unwrap();
     assert_eq!(parsed, serde_json::json!({ "custom": true }));
 }
+
+// -- proxied servers --------------------------------------------------------
+
+fn declare(layout: &Layout, servers: Vec<McpServerDef>) {
+    let manifest = Manifest::read(layout).unwrap().unwrap();
+    Manifest::write(layout, &manifest.with_mcp_servers(servers).unwrap()).unwrap();
+}
+
+fn linear_token(server_url: &str) -> crate::store::mcp_tokens::McpToken {
+    crate::store::mcp_tokens::McpToken {
+        server_url: server_url.to_owned(),
+        token_endpoint: "https://mcp.linear.app/token".to_owned(),
+        resource: None,
+        client_id: "cid".to_owned(),
+        client_secret: None,
+        auth_mode: crate::infra::oauth::AuthMode::None,
+        access_token: "access".to_owned(),
+        refresh_token: Some("refresh".to_owned()),
+        expires_at: None,
+    }
+}
+
+/// A hall from before the proxy: its configs hold the HTTP entry of a server
+/// that now carries an `oauth` block, and the hall holds no token for it.
+#[test]
+fn sync_moves_a_proxied_server_to_the_proxy_and_warns_until_it_has_a_token() {
+    let (_guard, root) = hall_with_all_providers();
+    let layout = Layout::at(root.clone());
+    let linear = McpServerDef::new("linear", "http").url("https://mcp.linear.app/mcp");
+    let sentry = McpServerDef::new("sentry", "http")
+        .url("https://mcp.sentry.dev/mcp")
+        .auth(crate::domain::mcp::McpAuth::Oauth);
+    let ctx = Ctx::new(root.clone());
+    declare(&layout, vec![linear.clone(), sentry.clone()]);
+    assert!(sync(&ctx, &SyncInput::default()).unwrap().is_clean());
+
+    let linear = linear.oauth(crate::domain::mcp::McpOauth::public("cid"));
+    declare(&layout, vec![linear, sentry]);
+    let report = sync(&ctx, &SyncInput::default()).unwrap();
+
+    // One warning for the server, not one per provider, and none for the
+    // `auth: "oauth"` server with no client.
+    let warned: Vec<(&str, &str)> = report
+        .warnings
+        .iter()
+        .map(|w| (w.code, w.subject.as_str()))
+        .collect();
+    assert_eq!(warned, [("sync.mcp_login_needed", "linear")]);
+    assert!(
+        report.warnings[0].what.contains("ivar mcp auth linear"),
+        "{}",
+        report.warnings[0].what
+    );
+    assert_eq!(
+        entry(&report.value, "codex", ".codex/config.toml MCP config").change,
+        Change::Updated
+    );
+    let claude: serde_json::Value =
+        serde_json::from_str(&fs::read_text(&root.join(".mcp.json")).unwrap().unwrap()).unwrap();
+    assert_eq!(
+        claude["mcpServers"]["acme-linear"],
+        serde_json::json!({
+            "type": "stdio",
+            "command": "ivar",
+            "args": ["mcp", "proxy", "linear"],
+        })
+    );
+    let codex = fs::read_text(&root.join(".codex/config.toml"))
+        .unwrap()
+        .unwrap();
+    assert!(!codex.contains("https://mcp.linear.app/mcp"), "{codex}");
+    let settings = fs::read_text(&root.join(".claude/settings.json"))
+        .unwrap()
+        .unwrap();
+    assert!(settings.contains("\"acme-linear\""), "{settings}");
+
+    crate::store::mcp_tokens::write(
+        &layout,
+        "linear",
+        &linear_token("https://mcp.linear.app/mcp"),
+    )
+    .unwrap();
+    assert!(sync(&ctx, &SyncInput::default()).unwrap().is_clean());
+}
+
+/// `ivar.json` is shared through git: a token stored for the old URL is not a
+/// login for the new one.
+#[test]
+fn sync_warns_for_a_token_stored_for_another_url() {
+    let (_guard, root) = hall_with(&[]);
+    let layout = Layout::at(root.clone());
+    declare(
+        &layout,
+        vec![
+            McpServerDef::new("linear", "http")
+                .url("https://mcp.linear.app/mcp")
+                .oauth(crate::domain::mcp::McpOauth::public("cid")),
+        ],
+    );
+    crate::store::mcp_tokens::write(
+        &layout,
+        "linear",
+        &linear_token("https://old.linear.app/mcp"),
+    )
+    .unwrap();
+
+    let report = sync(&Ctx::new(root.clone()), &SyncInput::default()).unwrap();
+
+    let warned: Vec<(&str, &str)> = report
+        .warnings
+        .iter()
+        .map(|w| (w.code, w.subject.as_str()))
+        .collect();
+    assert_eq!(warned, [("sync.mcp_login_needed", "linear")]);
+}
+
+#[test]
+fn sync_reports_a_token_file_it_cannot_read() {
+    let (_guard, root) = hall_with(&[]);
+    let layout = Layout::at(root.clone());
+    declare(
+        &layout,
+        vec![
+            McpServerDef::new("linear", "http")
+                .url("https://mcp.linear.app/mcp")
+                .oauth(crate::domain::mcp::McpOauth::public("cid")),
+        ],
+    );
+    fs::write_sensitive_atomic(&layout.mcp_tokens_dir().join("linear.json"), b"not json").unwrap();
+
+    let report = sync(&Ctx::new(root.clone()), &SyncInput::default()).unwrap();
+
+    let warned: Vec<(&str, &str)> = report
+        .warnings
+        .iter()
+        .map(|w| (w.code, w.subject.as_str()))
+        .collect();
+    assert_eq!(warned, [("mcp_tokens.unreadable", "linear")]);
+}

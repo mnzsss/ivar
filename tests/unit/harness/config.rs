@@ -10,7 +10,6 @@ use crate::domain::mcp::McpServerDef;
 use crate::domain::name::HallName;
 use crate::domain::provider::Provider;
 use crate::infra::fs;
-use crate::infra::http_callback::OAUTH_REDIRECT_URI;
 use crate::test_support::utf8_temp_dir;
 
 /// The neutral fixture hall these tests materialise servers under.
@@ -144,42 +143,6 @@ fn opencode_translates_a_stdio_definition_into_its_own_spelling() {
                 "type": "local",
                 "command": ["npx", "-y", "@acme/docs-mcp"],
                 "environment": { "TOKEN": "{env:TOKEN}" },
-            }
-        }
-    }))
-    .unwrap();
-    assert_eq!(fs::read_text(&path).unwrap().unwrap(), expected);
-}
-
-/// A server carrying `oauth` gets an `oauth` object with `clientId` literal,
-/// `clientSecret` as the `{env:NAME}` reference the manifest names — never a
-/// value — and the derived `redirectUri`.
-#[test]
-fn opencode_emits_the_oauth_block_for_a_server_that_carries_one() {
-    let (_guard, dir) = utf8_temp_dir();
-    let path = dir.join("opencode.json");
-    let servers = vec![
-        McpServerDef::new("figma", "http")
-            .url("https://mcp.figma.com/mcp")
-            .oauth(crate::domain::mcp::McpOauth::new(
-                "client-123",
-                "IVAR_MCP_ACME_FIGMA_SECRET",
-            )),
-    ];
-
-    materialise_mcp(&path, Provider::OpenCode, &servers, &hall()).unwrap();
-
-    let expected = json::to_canonical_string(&serde_json::json!({
-        "$schema": "https://opencode.ai/config.json",
-        "mcp": {
-            "acme-figma": {
-                "type": "remote",
-                "url": "https://mcp.figma.com/mcp",
-                "oauth": {
-                    "clientId": "client-123",
-                    "clientSecret": "{env:IVAR_MCP_ACME_FIGMA_SECRET}",
-                    "redirectUri": OAUTH_REDIRECT_URI,
-                },
             }
         }
     }))
@@ -481,3 +444,8 @@ fn omp_writes_local_and_http_servers_to_the_omp_mcp_document() {
         "https://mcp.figma.com/mcp"
     );
 }
+
+// -- proxied servers --------------------------------------------------------
+
+#[path = "config/proxy.rs"]
+mod proxy;

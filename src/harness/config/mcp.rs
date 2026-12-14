@@ -7,26 +7,15 @@
 //! the user wrote survives. The Claude/OpenCode spelling translation lives
 //! here.
 //!
-//! # `oauth`: OpenCode only, and never a secret value
+//! # Proxied servers
 //!
-//! A server whose manifest entry carries `McpServerDef.oauth` gets an
-//! `oauth` object in its OpenCode entry: `clientId` and `redirectUri`
-//! literal, `clientSecret` as the `{env:NAME}` reference the manifest names
-//! — never the secret itself, since `McpOauth` has no field that could hold
-//! one. That client is a registration or ivar's client metadata document. Claude
-//! Code's branch never renders the manifest's `oauth`: Claude Code
-//! is on the remote hosts' allowlists and needs no pre-registration. Its one
-//! `oauth` block is Slack's partner client, which `providers::claude_code::mcp`
-//! adds from the server's URL alone.
+//! A server ivar holds the tokens of (`McpServerDef::is_proxied`: a `url` with
+//! an `oauth` block) is written, for every provider, as the stdio entry of
+//! `McpServerDef::proxy_entry` under its usual `<hall>-<name>`; its URL and
+//! client stay out of the provider's file. The one `oauth` block written here
+//! is Slack's partner client, which `providers::claude_code::mcp` adds to a
+//! Slack server with no `oauth` block of its own, from the URL alone.
 
-/// Materialise `provider`'s MCP config at `path` from `servers`.
-///
-/// This is the JSON half of the instruction-file block: idempotent by
-/// comparison (nothing is written when the bytes already match), and respectful
-/// of the user's own bytes — for a provider whose config file carries more than
-/// MCP (OpenCode's `opencode.json`), only the provider's `mcp` key is replaced.
-/// A file that exists but cannot be parsed as a JSON object is refused, never
-/// clobbered.
 use camino::Utf8Path;
 
 use crate::domain::mcp::McpServerDef;
@@ -39,6 +28,14 @@ use crate::providers;
 use super::doc;
 use super::{Change, Error};
 
+/// Materialise `provider`'s MCP config at `path` from `servers`.
+///
+/// This is the JSON half of the instruction-file block: idempotent by
+/// comparison (nothing is written when the bytes already match), and respectful
+/// of the user's own bytes — for a provider whose config file carries more than
+/// MCP (OpenCode's `opencode.json`), only the provider's `mcp` key is replaced.
+/// A file that exists but cannot be parsed as a JSON object is refused, never
+/// clobbered.
 ///
 /// # Errors
 ///
@@ -191,6 +188,8 @@ fn servers_doc(
 ) -> Result<serde_json::Value, Error> {
     let mut map = serde_json::Map::new();
     for server in servers {
+        let proxy = server.is_proxied().then(|| server.proxy_entry());
+        let server = proxy.as_ref().unwrap_or(server);
         let transport = server
             .transport()
             .map_err(|transport| Error::InvalidMcpTransport {

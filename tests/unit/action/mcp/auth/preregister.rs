@@ -425,13 +425,16 @@ fn a_server_that_accepts_metadata_documents_gets_the_ivar_document_as_a_public_c
     let omp_config: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(layout.mcp_config(&Provider::Omp)).unwrap())
             .unwrap();
-    let servers = omp_config["mcpServers"].as_object().unwrap();
-    assert_eq!(servers.len(), 1);
-    let auth = servers.values().next().unwrap()["auth"]
-        .as_object()
-        .unwrap();
-    assert_eq!(auth["clientId"], CIMD_CLIENT_ID);
-    assert!(!auth.contains_key("clientSecret"));
+    assert_eq!(
+        omp_config["mcpServers"],
+        serde_json::json!({
+            "acme-prisda": {
+                "type": "stdio",
+                "command": "ivar",
+                "args": ["mcp", "proxy", "prisda"],
+            }
+        })
+    );
 }
 
 #[test]

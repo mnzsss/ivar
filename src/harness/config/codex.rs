@@ -291,6 +291,8 @@ pub(super) fn materialise_mcp(
 
     let marker = owner_marker(hall);
     for server in servers {
+        let proxy = server.is_proxied().then(|| server.proxy_entry());
+        let server = proxy.as_ref().unwrap_or(server);
         let transport = server
             .transport()
             .map_err(|transport| Error::InvalidMcpTransport {

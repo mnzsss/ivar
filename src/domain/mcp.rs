@@ -371,6 +371,19 @@ impl McpServerDef {
     pub fn is_proxied(&self) -> bool {
         self.transport() == Ok(McpTransport::Http) && self.oauth.is_some()
     }
+
+    /// The stdio definition every provider gets for a proxied server. The
+    /// name stays, so the materialised `<hall>-<name>` does too.
+    #[must_use]
+    pub fn proxy_entry(&self) -> McpServerDef {
+        McpServerDef::new(&self.name, "local")
+            .command("ivar")
+            .args(vec![
+                "mcp".to_owned(),
+                "proxy".to_owned(),
+                self.name.clone(),
+            ])
+    }
 }
 
 /// The hall-qualified names of `servers`, sorted and deduplicated: the
