@@ -189,3 +189,27 @@ fn a_registration_is_reported_without_naming_figma() {
     assert!(rendered.contains("registered an OAuth client (`abc`) for `linear`"));
     assert!(!rendered.contains("Figma"));
 }
+
+#[test]
+fn a_server_needing_no_login_is_never_reported_as_authenticated() {
+    let runs: Vec<ProviderRun> = [Provider::ClaudeCode, Provider::OpenCode]
+        .into_iter()
+        .map(|provider| ProviderRun {
+            preregistration: Preregistration::NoAuthRequired,
+            auth_method: AuthMethod::InternalOAuthFlow,
+            ..ok_run(provider)
+        })
+        .collect();
+
+    let mut rendered = Vec::new();
+    all_providers_report("docs", runs)
+        .value
+        .write_human(&mut rendered)
+        .unwrap();
+
+    assert_eq!(
+        String::from_utf8(rendered).unwrap(),
+        "[claude-code] `docs` needs no login — it publishes no OAuth metadata.\n\
+         [opencode] `docs` needs no login — it publishes no OAuth metadata.\n"
+    );
+}

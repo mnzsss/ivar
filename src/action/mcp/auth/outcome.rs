@@ -102,7 +102,11 @@ impl WriteHuman for AuthOutcome {
         // A summary line only earns its place once there is more than one
         // leg to summarise — the single-provider form already said
         // everything worth saying above.
-        if self.runs.len() > 1 {
+        let no_login = self
+            .runs
+            .iter()
+            .all(|run| matches!(run.preregistration, Preregistration::NoAuthRequired));
+        if self.runs.len() > 1 && !no_login {
             let succeeded: Vec<&str> = self
                 .runs
                 .iter()
@@ -157,11 +161,13 @@ impl ProviderRun {
                 "[{provider}] `{server}` accepts a client metadata document — ivar identifies \
                  itself as `{client_id}`; nothing was registered."
             )?,
-            Preregistration::NoAuthRequired => writeln!(
-                w,
-                "[{provider}] `{server}` needs no authentication — it answers without a \
-                 challenge."
-            )?,
+            // No login ran, so nothing below applies.
+            Preregistration::NoAuthRequired => {
+                return writeln!(
+                    w,
+                    "[{provider}] `{server}` needs no login — it publishes no OAuth metadata."
+                );
+            }
         }
 
         if self.authenticated {
