@@ -30,9 +30,14 @@ with `ivar context bind <feature>/<task> <agent_id>`; a task's usage is the sum
 over its bound agent ids, and the second and later agents of a task are its
 retries, in their own column. An `agent_id` with no bound task stays
 `unattributed` (`no agent_id at dispatch`). Claude Code requests are
-deduplicated by `requestId`. Codex rollouts carry no `agent_id`, so Codex usage
-is `unattributed` (`codex: no agent_id in rollout`) and its task and retry
-columns read `unknown`; retries of Codex and the gateway are `unknown` too.
+deduplicated by `requestId`.
+
+A Codex session's total includes usage from its subagents' rollouts at any
+depth. ivar follows the parent thread ID in each subagent rollout's
+`session_meta`. Per-agent, per-task, and task retry usage remain `unknown`
+(`codex: no agent_id in rollout`). ivar needs an `agent_id` from
+`ivar context bind` that matches the rollout to a task, and it never guesses
+by time. Request retries are `unknown` for both Codex and the gateway.
 
 ## Is the task's context stale?
 
