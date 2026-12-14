@@ -32,11 +32,21 @@ fn path_is_decoded_for_routing() {
 // -- bind tests ----------------------------------------------------------
 
 #[test]
-fn bind_port_binds_the_given_loopback_port() {
+fn bind_port_zero_assigns_an_ephemeral_loopback_port() {
     // Port 0 lets the OS choose, so the test never races another listener.
     let server = CallbackServer::bind_port("test-state", Duration::from_secs(10), 0).unwrap();
     assert_eq!(server.addr().ip(), std::net::Ipv4Addr::LOCALHOST);
     assert!(server.addr().port() > 0);
+}
+
+#[test]
+fn bind_port_rejects_an_occupied_loopback_port() {
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    let err = CallbackServer::bind_port("test-state", Duration::from_secs(10), port)
+        .expect_err("the live listener should prevent binding the requested port");
+    assert_eq!(err.code, "callback.bind_failed");
 }
 
 #[test]
