@@ -306,12 +306,14 @@ pub fn duplicates(sources: &[&ContextSource]) -> Vec<Vec<SourceId>> {
 /// Scopes and classes holding two or more authored instruction files that load
 /// together: at session start, or when the agent enters their repo. A file
 /// split into regions (`HALL.md`) counts once.
+/// Import-only files are left out: they add no text of their own.
 #[must_use]
 pub fn scope_overlaps(sources: &[&ContextSource]) -> Vec<(Scope, SourceClass, Vec<String>)> {
     let mut groups: BTreeMap<(Scope, SourceClass), BTreeSet<String>> = BTreeMap::new();
     for source in sources.iter().filter(|s| {
         matches!(s.delivery, Delivery::Always | Delivery::PathScoped)
             && s.owner != Owner::Ivar
+            && !s.import_only
             && matches!(s.class, SourceClass::Instruction | SourceClass::Policy)
     }) {
         groups
