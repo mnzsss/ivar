@@ -214,6 +214,7 @@ pub fn exchange_code(
             "oauth.exchange_code",
             "oauth.exchange_code_http",
             "oauth.exchange_code_http",
+            "oauth.exchange_code_parse",
         ),
         token_endpoint,
         params,
@@ -248,6 +249,7 @@ pub fn refresh_tokens(
             "oauth.refresh_tokens",
             "oauth.refresh_tokens_http",
             REFRESH_REJECTED,
+            "oauth.refresh_tokens_parse",
         ),
         token_endpoint,
         refresh_params(refresh_token, client_id, resource),
@@ -301,10 +303,15 @@ fn client_authentication(
 /// hold it forever.
 const TOKEN_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// `codes` are the failure codes for no response, for an HTTP error, and for
-/// the HTTP errors 400 and 401.
+/// `codes` are the failure codes for no response, for an HTTP error, for the
+/// HTTP errors 400 and 401, and for a response that does not parse.
 fn request_tokens(
-    (code, http_code, refused_code): (&'static str, &'static str, &'static str),
+    (code, http_code, refused_code, parse_code): (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+    ),
     token_endpoint: &str,
     mut params: Vec<(&'static str, String)>,
     client_id: &str,
@@ -379,7 +386,10 @@ fn request_tokens(
             )));
     }
 
-    tokens_from_json(&body, now_unix())
+    tokens_from_json(&body, now_unix()).map_err(|mut failure| {
+        failure.code = parse_code;
+        failure
+    })
 }
 
 #[derive(Debug)]
@@ -467,10 +477,15 @@ fn classify_content_type(ct: &str) -> &'static str {
 /// relative `expires_in` seconds into an absolute `expiresAt` using `now_unix`.
 /// Pure and testable without a network round-trip.
 fn tokens_from_json(body: &str, now_unix: f64) -> Result<Tokens, Failure> {
+    // The serde message quotes the offending value, so only the position goes out.
     let raw: TokenResponse = serde_json::from_str(body).map_err(|e| {
         Failure::failed(
             "oauth.exchange_code_parse",
-            format!("could not parse token response: {e}"),
+            format!(
+                "could not parse token response at line {} column {}",
+                e.line(),
+                e.column()
+            ),
         )
         .expected("a JSON object with an access_token")
         .actual("invalid JSON token response".to_owned())

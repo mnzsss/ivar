@@ -86,6 +86,7 @@ fn a_token_endpoint_that_never_answers_fails_within_the_timeout() {
                 "oauth.refresh_tokens",
                 "oauth.refresh_tokens_http",
                 REFRESH_REJECTED,
+                "oauth.refresh_tokens_parse",
             ),
             &endpoint,
             refresh_params("r1", "client", None),
@@ -104,8 +105,10 @@ fn a_token_endpoint_that_never_answers_fails_within_the_timeout() {
     assert_eq!(failure.code, "oauth.refresh_tokens");
 }
 
-/// A token endpoint that answers one request with `status`.
-fn answering(status: &'static str) -> String {
+const INVALID_GRANT: &str = r#"{"error":"invalid_grant"}"#;
+
+/// A token endpoint that answers one request with `status` and `body`.
+fn answering(status: &'static str, body: &'static str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/token", listener.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -120,7 +123,6 @@ fn answering(status: &'static str) -> String {
             line.clear();
         }
         request.read_exact(&mut vec![0; length]).unwrap();
-        let body = r#"{"error":"invalid_grant"}"#;
         write!(
             request.get_mut(),
             "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -139,7 +141,7 @@ fn only_a_400_or_a_401_says_the_grant_is_refused() {
         ("429 Too Many Requests", "oauth.refresh_tokens_http"),
         ("503 Service Unavailable", "oauth.refresh_tokens_http"),
     ] {
-        let endpoint = answering(status);
+        let endpoint = answering(status, INVALID_GRANT);
 
         let failure =
             refresh_tokens(&endpoint, "r1", "client", None, AuthMode::None, None).unwrap_err();
@@ -161,4 +163,21 @@ fn a_long_error_message_is_cut_on_a_character_boundary() {
         detail.contains(&format!("{}é…", "a".repeat(199))),
         "{detail}"
     );
+}
+
+#[test]
+fn a_malformed_refresh_response_is_coded_as_a_refresh_and_quotes_no_value() {
+    // A value of the wrong type: serde's message would quote it.
+    let endpoint = answering(
+        "200 OK",
+        r#"{"access_token":"at","expires_in":"sk-secret-value"}"#,
+    );
+
+    let failure =
+        refresh_tokens(&endpoint, "r1", "client", None, AuthMode::None, None).unwrap_err();
+
+    assert_eq!(failure.code, "oauth.refresh_tokens_parse");
+    let rendered = format!("{failure:?}");
+    assert!(!rendered.contains("sk-secret-value"), "{rendered}");
+    assert!(rendered.contains("line 1 column"), "{rendered}");
 }

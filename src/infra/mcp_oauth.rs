@@ -459,13 +459,17 @@ pub fn register_client(
 /// Parse an RFC 7591 registration response. Pure: no network, so the
 /// public/confidential decision is unit-testable offline.
 pub(crate) fn parse_registration_response(body: &str) -> Result<ClientInfo, Failure> {
+    // The body and the serde message can both quote a client secret.
     serde_json::from_str(body).map_err(|e| {
         Failure::failed(
             "mcp_oauth.register_client_parse",
-            format!("could not parse registration response: {e}"),
+            format!(
+                "could not parse registration response at line {} column {}",
+                e.line(),
+                e.column()
+            ),
         )
         .expected("a JSON object with client_id")
-        .actual(body.to_owned())
     })
 }
 

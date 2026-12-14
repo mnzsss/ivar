@@ -457,3 +457,12 @@ fn a_server_publishing_no_metadata_anywhere_fails_and_names_the_step() {
         "the header's URL, then all three: {asked:?}"
     );
 }
+
+#[test]
+fn a_malformed_registration_response_quotes_no_value() {
+    let failure =
+        parse_registration_response(r#"{"client_secret":"sk-secret-value"}"#).unwrap_err();
+
+    let rendered = format!("{failure:?}");
+    assert!(!rendered.contains("sk-secret-value"), "{rendered}");
+}
