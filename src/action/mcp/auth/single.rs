@@ -21,8 +21,8 @@ use super::dispatch::skipped_run;
 use super::flow::FlowFailure;
 use super::outcome::all_providers_report;
 use super::{
-    AuthInput, AuthMethod, AuthOutcome, Preregistration, ProviderRun, can_skip, flow,
-    provider_order, skip_states,
+    AuthInput, AuthMethod, AuthOutcome, Preregistration, ProviderRun, can_skip, provider_order,
+    rematerialise_mcp, skip_states,
 };
 
 /// What the single login came to.
@@ -93,7 +93,7 @@ pub(super) fn log_in(
         })
         .collect();
 
-    render(layout, &listed)?;
+    rematerialise_mcp(layout, listed)?;
 
     // One warning per failed run, none when the login worked.
     let mut report = all_providers_report(&server.name, runs);
@@ -141,15 +141,6 @@ fn failed_run(provider: Provider, error: String) -> ProviderRun {
         authenticated: false,
         error: Some(error),
     }
-}
-
-/// Write every listed provider's MCP config again. The flow may have just
-/// written the `oauth` block, so each render reads the manifest from disk.
-fn render(layout: &Layout, providers: &[Provider]) -> Result<(), Failure> {
-    for &provider in providers {
-        flow::rematerialise_mcp(layout, provider)?;
-    }
-    Ok(())
 }
 
 /// Whether `ivar.json` as it is now gives the server an `oauth` block: the

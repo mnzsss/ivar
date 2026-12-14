@@ -85,7 +85,8 @@
 use crate::action::Ctx;
 use crate::domain::mcp::{CredentialState, McpServerDef};
 use crate::domain::provider::Provider;
-use crate::error::Outcome;
+use crate::error::{Failure, Outcome};
+use crate::harness::config;
 use crate::providers;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
@@ -135,6 +136,26 @@ pub(super) fn provider_order(available: &[Provider]) -> Vec<Provider> {
         }
     }
     order
+}
+
+/// Write the MCP config of each of `providers` from `ivar.json` as it is on
+/// disk, where a login may have just written an `oauth` block.
+fn rematerialise_mcp(
+    layout: &Layout,
+    providers: impl IntoIterator<Item = Provider>,
+) -> Result<(), Failure> {
+    let Some(manifest) = Manifest::read(layout)? else {
+        return Ok(());
+    };
+    for provider in providers {
+        config::materialise_mcp(
+            &layout.mcp_config(&provider),
+            provider,
+            manifest.mcp_servers(),
+            manifest.name(),
+        )?;
+    }
+    Ok(())
 }
 
 /// Authenticate `input.server`: once for every provider when ivar can log in

@@ -32,7 +32,6 @@ use std::io::{self, Write};
 use std::time::Duration;
 
 use crate::domain::mcp::McpServerDef;
-use crate::domain::provider::Provider;
 use crate::error::Failure;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
@@ -89,19 +88,6 @@ struct RealFlowOps {
     layout: Layout,
     manifest: Manifest,
     provider: crate::domain::provider::Provider,
-}
-
-pub(super) fn rematerialise_mcp(layout: &Layout, provider: Provider) -> Result<(), Failure> {
-    let Some(manifest) = Manifest::read(layout)? else {
-        return Ok(());
-    };
-    crate::harness::config::materialise_mcp(
-        &layout.mcp_config(&provider),
-        provider,
-        manifest.mcp_servers(),
-        manifest.name(),
-    )?;
-    Ok(())
 }
 
 impl FlowOps for RealFlowOps {

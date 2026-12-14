@@ -282,7 +282,7 @@ fn omp_config_is_rerendered_from_the_manifest_on_disk() {
     )
     .unwrap();
 
-    flow::rematerialise_mcp(&layout, Provider::Omp).unwrap();
+    crate::action::mcp::auth::rematerialise_mcp(&layout, [Provider::Omp]).unwrap();
 
     let rendered: serde_json::Value = serde_json::from_str(
         &crate::infra::fs::read_text(&layout.mcp_config(&Provider::Omp))

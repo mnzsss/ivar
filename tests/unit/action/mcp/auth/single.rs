@@ -11,7 +11,7 @@ use std::time::Duration;
 use camino::Utf8PathBuf;
 use tempfile::TempDir;
 
-use super::super::flow::FlowOps;
+use super::super::flow::{self, FlowOps};
 use super::super::preregister::{Preregistered, preregister_if_needed};
 use super::super::{AuthMethod, auth_with, prior_states};
 use super::*;

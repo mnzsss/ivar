@@ -134,7 +134,7 @@ fn a_fallback_leg_for_a_figma_host_registers_no_client() {
     let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
     declare_server(&root, server.clone());
     let config = layout.mcp_config(&Provider::ClaudeCode);
-    crate::action::mcp::auth::flow::rematerialise_mcp(&layout, Provider::ClaudeCode).unwrap();
+    crate::action::mcp::auth::rematerialise_mcp(&layout, [Provider::ClaudeCode]).unwrap();
     let before = crate::infra::fs::read_text(&config).unwrap().unwrap();
     let refusal = Failure::failed("mcp_oauth.discover_unexpected_status", "503");
 

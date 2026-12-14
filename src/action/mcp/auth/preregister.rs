@@ -3,12 +3,11 @@
 //! module doc comment for how this fits into the login and the
 //! secret-handoff contract (`R-SECRET-HANDOFF`).
 
-use super::Preregistration;
 use super::flow::FlowFailure;
+use super::{Preregistration, rematerialise_mcp};
 use crate::domain::mcp::{McpOauth, McpServerDef};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
-use crate::harness::config;
 use crate::infra::figma;
 use crate::infra::http_callback::{CIMD_CLIENT_ID, OAUTH_REDIRECT_URI};
 use crate::infra::oauth::AuthMode;
@@ -182,15 +181,7 @@ fn persist_oauth(
     // ends must not leave the others on the HTTP entry. `provider` is chained
     // for a caller whose provider the hall does not list.
     let listed = updated_manifest.providers().config_owners();
-    for owner in listed.chain([provider]) {
-        config::materialise_mcp(
-            &layout.mcp_config(&owner),
-            owner,
-            updated_manifest.mcp_servers(),
-            updated_manifest.name(),
-        )?;
-    }
-    Ok(())
+    rematerialise_mcp(layout, listed.chain([provider]))
 }
 
 /// The `McpOauth` a fresh registration writes to `ivar.json`.
