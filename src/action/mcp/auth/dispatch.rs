@@ -19,7 +19,7 @@ use crate::store::layout::Layout;
 use super::preregister::host_of;
 use super::{AuthMethod, Preregistration, ProviderRun};
 
-/// Steps 2 and 3 for one provider, run exactly once. Both
+/// Pre-registration and login for one provider, run exactly once. Both
 /// [`try_run_provider`] (the single-provider path, which propagates a
 /// failure immediately) and [`run_provider`] (`--all-providers`, which never
 /// propagate) are thin wrappers over this - the only difference between the

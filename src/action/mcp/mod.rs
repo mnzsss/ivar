@@ -19,13 +19,13 @@ use crate::domain::mcp::{
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
 use crate::harness::config;
+use crate::infra::clock;
 use crate::infra::proc::Command;
 use crate::providers;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::mcp_secrets::McpSecrets;
 use crate::store::mcp_tokens;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) fn resolve_server<'a>(
     manifest: &'a Manifest,
@@ -160,10 +160,7 @@ pub(crate) fn server_credential_state(
             server.url.as_deref().unwrap_or_default(),
         );
     }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64();
+    let now = clock::now_epoch_secs() as f64;
     match mcp_tokens::read(layout, &server.name) {
         Ok(token) => mcp_tokens::state(
             token.as_ref(),

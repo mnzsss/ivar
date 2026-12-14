@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::domain::provider::Provider;
 use crate::error::{Report, Warning, WriteHuman};
 
-/// Whether step 2 (pre-registration) ran, and what it found.
+/// Whether pre-registration ran, and what it found.
 ///
 /// Never conflated with authentication — see the module doc comment's
 /// `R-HONEST` section. [`WriteHuman`] gives each variant its own sentence so a
@@ -48,19 +48,19 @@ pub enum Preregistration {
 pub struct ProviderRun {
     /// The provider this leg ran against.
     pub provider: Provider,
-    /// What step 2 (pre-registration) did for this provider, if anything.
+    /// What pre-registration did for this provider, if anything.
     pub preregistration: Preregistration,
     /// How authentication was performed.
     pub auth_method: AuthMethod,
     /// The harness's own command that ran for this provider — the whole of
-    /// step 3, rendered exactly as
+    /// its login, rendered exactly as
     /// [`proc::Command::display`](crate::infra::proc::Command::display) would
-    /// show it in an error. Empty when step 2 itself failed and step 3 never ran.
+    /// show it in an error. Empty when pre-registration failed and the login never ran.
     /// For [`AuthMethod::InternalOAuthFlow`], contains a descriptive label
     /// instead of a command line.
     pub command: String,
     /// Whether this provider's harness reported success (exit 0). `false`
-    /// means this leg failed — at pre-registration or at dispatch — and
+    /// means this leg failed — at pre-registration or at login — and
     /// [`Self::error`] says what.
     pub authenticated: bool,
     /// What went wrong, when `authenticated` is `false`. Absent otherwise.
