@@ -10,6 +10,7 @@
 //! | `context.size` | recommendation: move detail into a skill |
 //! | `context.scope_overlap` | recommendation: merge the files |
 //! | `context.data_imperative` | recommendation: standing rules belong in policy, which is never an edit |
+//! | `context.unused` | recommendation: remove the server from `ivar.json` (kind `config`) or the skill |
 //!
 //! Telemetry usage only ranks and words the reason. It never makes an edit.
 
@@ -128,7 +129,8 @@ fn no_proposal_reason(code: &str) -> &'static str {
         | "context.duplicate"
         | "context.size"
         | "context.scope_overlap"
-        | "context.data_imperative" => "no hall or repo file, or no listed source, to name",
+        | "context.data_imperative"
+        | "context.unused" => "no hall or repo file, or no listed source, to name",
         _ => "optimize has no rule for this code",
     }
 }
@@ -239,6 +241,7 @@ impl Ground<'_> {
             "context.size" => self.size(finding, evidence),
             "context.scope_overlap" => self.overlap(finding, &ids, evidence),
             "context.data_imperative" => self.imperative(finding, evidence),
+            "context.unused" => self.unused(finding, &ids, evidence),
             _ => Vec::new(),
         }
     }
@@ -436,6 +439,55 @@ impl Ground<'_> {
             },
             &format!(
                 "{}; a standing rule belongs in an `ivar:policy` block, which ivar never edits",
+                finding.message
+            ),
+            evidence,
+        )]
+    }
+
+    /// An unused server or skill: remove it or narrow where it loads. Always a
+    /// recommendation; a hall MCP server lives in `ivar.json`.
+    fn unused(
+        &self,
+        finding: &Finding,
+        ids: &[String],
+        mut evidence: Vec<String>,
+    ) -> Vec<Proposal> {
+        evidence.extend(ids.iter().cloned());
+        // A hall MCP server is never in `self.sources`: `scan_for_doctor` returns
+        // measured files only, and `tool_schema` sources come from
+        // `catalog::collect`. Doctor builds its subject from `ivar.json`
+        // (`SourceId::new(SourceClass::ToolSchema, &server.name)`), so resolve it
+        // by that prefix, before the `self.sources` lookup that skills use.
+        let tool_schema = format!("{}:", SourceClass::ToolSchema.as_str());
+        if finding.subject.starts_with(&tool_schema) {
+            let id = Some(finding.subject.clone());
+            return vec![recommendation(
+                Origin {
+                    path: "ivar.json".into(),
+                    source: id.clone(),
+                },
+                Destination {
+                    path: "ivar.json".into(),
+                    source: id,
+                    kind: "config".into(),
+                    exists: self.exists("ivar.json"),
+                },
+                &format!(
+                    "{}; remove the server from `ivar.json`, or deny its tools in a context profile",
+                    finding.message
+                ),
+                evidence,
+            )];
+        }
+        let Some(source) = self.sources.get(&finding.subject) else {
+            return Vec::new();
+        };
+        vec![recommendation(
+            self.origin_of(source),
+            self.destination_of(source),
+            &format!(
+                "{}; remove the skill, or keep it out of this hall's sessions",
                 finding.message
             ),
             evidence,

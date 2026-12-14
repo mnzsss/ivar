@@ -45,8 +45,8 @@ pub struct Destination {
     /// The inventory source id, when the inventory has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
-    /// The layer: `policy`, `instruction`, `skill`, `memory`, `automation`
-    /// or `repo_file`.
+    /// The layer: `policy`, `instruction`, `skill`, `memory`, `automation`,
+    /// `config` (`ivar.json`) or `repo_file`.
     pub kind: String,
     /// Whether the destination file exists now.
     pub exists: bool,
