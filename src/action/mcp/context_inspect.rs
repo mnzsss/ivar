@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 use crate::action::context::inspect::{DeferredSources, SourceRow, deferred_sources};
 use crate::action::context::profile::recorded_deferrals;
 use crate::action::{Ctx, read_manifest};
-use crate::domain::context::deferral;
 use crate::domain::context::profile::Deferral;
+use crate::domain::context::{ContextSource, SourceClass, deferral};
 use crate::infra::fs;
 use crate::store::layout::Layout;
 
@@ -30,7 +30,9 @@ pub(crate) fn definition() -> Value {
                     "type": "array",
                     "items": { "enum": ["origin", "scope", "cost", "evidence"] },
                     "description": "Include these fields. Cost and evidence require source_id. Opening a stub includes all fields by default."
-                }
+                },
+                "sort": { "enum": ["id", "bytes"], "default": "id", "description": "Order of the listed stubs: by id, or largest first with each stub's bytes." },
+                "class": { "type": "string", "description": "List only this class: policy, instruction, skill, tool_schema, memory, injected or external." }
             }
         }
     })
@@ -45,6 +47,14 @@ enum Field {
     Evidence,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Sort {
+    #[default]
+    Id,
+    Bytes,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Args {
@@ -52,6 +62,9 @@ struct Args {
     cursor: Option<String>,
     limit: Option<usize>,
     fields: Option<Vec<Field>>,
+    #[serde(default)]
+    sort: Sort,
+    class: Option<String>,
 }
 
 pub(crate) fn call(root: &Utf8Path, cwd: &Utf8Path, args: &Value) -> Result<Value, &'static str> {
@@ -65,6 +78,19 @@ pub(crate) fn call(root: &Utf8Path, cwd: &Utf8Path, args: &Value) -> Result<Valu
     if opening && args.limit.is_some() {
         return Err("limit applies only when listing stubs");
     }
+    if opening && (args.class.is_some() || args.sort != Sort::Id) {
+        return Err("sort and class apply only when listing stubs");
+    }
+    let class = args
+        .class
+        .as_deref()
+        .map(|name| {
+            SourceClass::ALL
+                .into_iter()
+                .find(|class| class.as_str() == name)
+                .ok_or("unknown context class")
+        })
+        .transpose()?;
     let fields = args.fields.unwrap_or_else(|| {
         if opening {
             vec![Field::Origin, Field::Scope, Field::Cost, Field::Evidence]
@@ -81,63 +107,15 @@ pub(crate) fn call(root: &Utf8Path, cwd: &Utf8Path, args: &Value) -> Result<Valu
     let sources = deferred_sources(&ctx, &layout, args.source_id.as_deref())
         .map_err(|_| "could not read the hall context inventory")?;
     match sources {
-        DeferredSources::Stubs(mut sources) => {
-            sources.sort_by(|a, b| a.id.cmp(&b.id));
-            sources.dedup_by(|a, b| a.id == b.id);
-            let mut page = sources
-                .iter()
-                .filter(|source| {
-                    args.cursor
-                        .as_deref()
-                        .is_none_or(|last| source.id.as_str() > last)
-                })
-                .take(limit + 1)
-                .collect::<Vec<_>>();
-            let truncated = page.len() > limit;
-            page.truncate(limit);
-            let next = page
-                .last()
-                .filter(|_| truncated)
-                .map(|source| source.id.as_str());
-            // Listing never depends on the profiles: an unreadable layer
-            // means no source is shown as deferred.
-            let deferred = if page.is_empty() {
-                Vec::new()
-            } else {
-                recorded(&layout).unwrap_or_default()
-            };
-            let hall = if deferred.is_empty() {
-                None
-            } else {
-                hall_text(&layout).ok()
-            };
-            let stubs: Vec<_> = page
-                .iter()
-                .map(|source| {
-                    let mut stub = Map::from_iter([
-                        ("id".to_owned(), json!(source.id.as_str())),
-                        ("class".to_owned(), json!(source.class.as_str())),
-                    ]);
-                    if fields.contains(&Field::Origin) {
-                        stub.insert("origin".to_owned(), json!(source.origin));
-                    }
-                    if fields.contains(&Field::Scope) {
-                        stub.insert("scope".to_owned(), json!(source.scope.to_string()));
-                    }
-                    let decision = hall.as_deref().and_then(|text| {
-                        deferred.iter().find(|d| {
-                            d.source == source.id.as_str() && is_current(d, text, &d.source)
-                        })
-                    });
-                    if let Some(d) = decision {
-                        stub.insert("deferred".to_owned(), json!(true));
-                        stub.insert("reason".to_owned(), json!(d.reason));
-                    }
-                    stub
-                })
-                .collect();
-            Ok(json!({ "sources": stubs, "truncated": truncated, "next_cursor": next }))
-        }
+        DeferredSources::Stubs(sources) => Ok(list(
+            &layout,
+            sources,
+            class,
+            args.sort,
+            args.cursor.as_deref(),
+            limit,
+            &fields,
+        )),
         DeferredSources::Evidence(rows) if rows.is_empty() => Err("unknown context source_id"),
         DeferredSources::Evidence(rows) => {
             let sources: Vec<_> = rows.iter().map(|row| project(row, &fields)).collect();
@@ -158,6 +136,84 @@ pub(crate) fn call(root: &Utf8Path, cwd: &Utf8Path, args: &Value) -> Result<Valu
             }))
         }
     }
+}
+
+/// One page of stubs.
+fn list(
+    layout: &Layout,
+    mut sources: Vec<(ContextSource, Option<u64>)>,
+    class: Option<SourceClass>,
+    sort: Sort,
+    cursor: Option<&str>,
+    limit: usize,
+    fields: &[Field],
+) -> Value {
+    sources.sort_by(|(a, _), (b, _)| a.id.cmp(&b.id));
+    sources.dedup_by(|(a, _), (b, _)| a.id == b.id);
+    sources.retain(|(source, _)| class.is_none_or(|class| source.class == class));
+    if sort == Sort::Bytes {
+        // Stable: equal sizes stay in id order, unmeasured ones come last.
+        sources.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+    }
+    let after = cursor.map_or(0, |last| match sort {
+        Sort::Id => sources.partition_point(|(source, _)| source.id.as_str() <= last),
+        Sort::Bytes => sources
+            .iter()
+            .position(|(source, _)| source.id.as_str() == last)
+            .map_or(0, |at| at + 1),
+    });
+    let mut page = sources
+        .iter()
+        .skip(after)
+        .take(limit + 1)
+        .collect::<Vec<_>>();
+    let truncated = page.len() > limit;
+    page.truncate(limit);
+    let next = page
+        .last()
+        .filter(|_| truncated)
+        .map(|(source, _)| source.id.as_str());
+    // Listing never depends on the profiles: an unreadable layer
+    // means no source is shown as deferred.
+    let deferred = if page.is_empty() {
+        Vec::new()
+    } else {
+        recorded(layout).unwrap_or_default()
+    };
+    let hall = if deferred.is_empty() {
+        None
+    } else {
+        hall_text(layout).ok()
+    };
+    let stubs: Vec<_> = page
+        .iter()
+        .map(|(source, bytes)| {
+            let mut stub = Map::from_iter([
+                ("id".to_owned(), json!(source.id.as_str())),
+                ("class".to_owned(), json!(source.class.as_str())),
+            ]);
+            if sort == Sort::Bytes {
+                stub.insert("bytes".to_owned(), json!(bytes));
+            }
+            if fields.contains(&Field::Origin) {
+                stub.insert("origin".to_owned(), json!(source.origin));
+            }
+            if fields.contains(&Field::Scope) {
+                stub.insert("scope".to_owned(), json!(source.scope.to_string()));
+            }
+            let decision = hall.as_deref().and_then(|text| {
+                deferred
+                    .iter()
+                    .find(|d| d.source == source.id.as_str() && is_current(d, text, &d.source))
+            });
+            if let Some(d) = decision {
+                stub.insert("deferred".to_owned(), json!(true));
+                stub.insert("reason".to_owned(), json!(d.reason));
+            }
+            stub
+        })
+        .collect();
+    json!({ "sources": stubs, "truncated": truncated, "next_cursor": next })
 }
 
 /// The most content one answer carries.
@@ -262,3 +318,7 @@ fn project(row: &SourceRow, fields: &[Field]) -> Value {
     }
     Value::Object(source)
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/mcp/context_inspect.rs"]
+mod tests;

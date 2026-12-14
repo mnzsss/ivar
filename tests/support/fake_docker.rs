@@ -39,12 +39,7 @@ impl FakeDocker {
         let dir = root.parent().unwrap().join("fake-bin-docker");
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("docker");
-        std::fs::write(&script, FAKE_DOCKER).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        super::shared::write_executable(&script, FAKE_DOCKER);
         let log = dir.join("log");
         std::fs::write(&log, "").unwrap();
         Self { dir, log }

@@ -25,6 +25,8 @@ use super::gateway::{self, GatewayReport};
 use super::request_capture::{self, CapturedSession};
 use super::usage::{Imported, Roots, import};
 
+pub mod list;
+
 /// The schema name of `--json`.
 pub const SCHEMA: &str = "ivar.context.report/1";
 
@@ -32,6 +34,8 @@ pub const SCHEMA: &str = "ivar.context.report/1";
 pub struct ReportInput {
     /// An `ivar` or harness session id. `None` reports the last one imported.
     pub session: Option<String>,
+    /// Report every imported session on one line each, with a total.
+    pub list: bool,
 }
 
 /// A count, or `unknown`. Never zero for something that was not observed.
@@ -68,6 +72,9 @@ pub struct ContextReport {
     /// `off` when the hall disabled `context.telemetry`.
     pub telemetry: &'static str,
     pub sessions: Vec<Session>,
+    /// Only with `--list`, which leaves `sessions` empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list: Option<list::SessionList>,
     /// The opt-in gateway source, apart from the sessions: absent unless the
     /// hall set `context.gateway`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -95,6 +102,8 @@ pub struct Session {
     /// What the inventory explains of one request of the main agent; `None`
     /// when the session has no inventory.
     pub attributed: Option<Range>,
+    /// What `attributed` was estimated from; `None` without it.
+    pub attributed_basis: Option<&'static str>,
     pub cost_usd: Option<f64>,
     pub cost_source: String,
     pub pricing_version: String,
@@ -229,6 +238,17 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
             missing |= done == Imported::Missing;
         }
     }
+    if input.list {
+        let list = list::read(db.conn()).map_err(|e| failed(&e))?;
+        return Ok(Report::new(ContextReport {
+            schema: SCHEMA,
+            telemetry: if enabled { "on" } else { "off" },
+            sessions: Vec::new(),
+            list: Some(list),
+            gateway: None,
+            captured: Vec::new(),
+        }));
+    }
     let gateway = if gateway_on {
         let path = gateway::configured_path(&manifest, roots);
         let status = gateway::import(db.conn_mut(), path.as_deref()).map_err(|e| failed(&e))?;
@@ -254,10 +274,27 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
             format!("there is no usage to report: {why}"),
         ));
     }
-    let sessions = found
+    let sessions = sessions_of(db.conn(), found, missing).map_err(|e| failed(&e))?;
+    Ok(Report::new(ContextReport {
+        schema: SCHEMA,
+        telemetry: if enabled { "on" } else { "off" },
+        sessions,
+        list: None,
+        gateway,
+        captured,
+    }))
+}
+
+/// Each stored total as a report section.
+fn sessions_of(
+    conn: &rusqlite::Connection,
+    found: Vec<Totals>,
+    missing: bool,
+) -> rusqlite::Result<Vec<Session>> {
+    found
         .into_iter()
         .map(|t| {
-            let hosted = db.conn().query_row(
+            let hosted = conn.query_row(
                 "SELECT EXISTS (
                      SELECT 1 FROM observations
                      WHERE session_id = ?1 AND native_session_id = ?2
@@ -270,17 +307,9 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
                 ],
                 |row| row.get(0),
             )?;
-            session(db.conn(), t, missing, hosted)
+            session(conn, t, missing, hosted)
         })
-        .collect::<rusqlite::Result<_>>()
-        .map_err(|e| failed(&e))?;
-    Ok(Report::new(ContextReport {
-        schema: SCHEMA,
-        telemetry: if enabled { "on" } else { "off" },
-        sessions,
-        gateway,
-        captured,
-    }))
+        .collect()
 }
 
 /// The captured section of every ivar session this report names.
@@ -347,6 +376,7 @@ fn session(
             min: r.min,
             max: r.max,
         }),
+        attributed_basis: loaded.map(|_| "start_snapshot"),
         cost_usd: t.cost_usd,
         cost_source: t.cost_source,
         pricing_version: t.pricing_version,
@@ -364,6 +394,9 @@ impl WriteHuman for ContextReport {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
         if self.telemetry == "off" {
             writeln!(w, "Telemetry is off: showing what was imported before.")?;
+        }
+        if let Some(list) = &self.list {
+            return list.write_human(w);
         }
         for s in &self.sessions {
             writeln!(
@@ -393,12 +426,12 @@ impl WriteHuman for ContextReport {
                 match r.attributed {
                     Some(a) => writeln!(
                         w,
-                        "  first request: {} observed, {}-{} attributed, {}-{} unattributed",
+                        "  first request: {} observed, {}-{} attributed (estimated from the session's start snapshot), {}-{} unattributed",
                         r.observed, a.min, a.max, r.unattributed.min, r.unattributed.max
                     )?,
                     None => writeln!(
                         w,
-                        "  first request: {} observed, none attributed (no inventory for this session)",
+                        "  first request: {} observed, none attributed (no start snapshot: the session did not start through `ivar`)",
                         r.observed
                     )?,
                 }

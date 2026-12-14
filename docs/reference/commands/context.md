@@ -23,7 +23,7 @@ Show what context a session here will receive, what it costs and what ivar canno
 
 ## `ivar context suggest`
 
-Suggest context sources for a feature task packet
+Suggest context sources for a feature task packet. A skill in the task's scope is `available`, costed by its catalog entry, until the packet's `**Context:** include` names it.
 
 | argument | required | description |
 | --- | --- | --- |
@@ -99,6 +99,10 @@ Report the tokens a session's requests used, as its harness logged them. Imports
 | argument | required | description |
 | --- | --- | --- |
 | `session` | no | An ivar or harness session id (default: the last one imported) |
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--list` |  |  | List every imported session on one line each, with a total |
 
 
 ## `ivar context calibrate`

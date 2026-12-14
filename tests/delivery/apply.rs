@@ -1,4 +1,4 @@
-use crate::common::{FakeGh, git, hall_root, ivar, seeded_repo};
+use crate::common::{FakeGh, git, hall_root, ivar, seeded_repo, write_executable};
 use crate::support::{
     approve_through_plan, as_github_remotes, deliver_on_github_expecting_warnings,
     preview_fingerprint, setup_two_repo_hall,
@@ -69,8 +69,6 @@ fn the_whole_path_from_an_empty_directory_to_a_pushed_branch_runs_on_cli_verbs_o
 
 #[test]
 fn a_repo_whose_push_failed_gets_no_pull_request() {
-    use std::os::unix::fs::PermissionsExt;
-
     let (_guard, root) = hall_root();
     setup_two_repo_hall(&root);
     approve_through_plan(&root, "checkout");
@@ -80,8 +78,7 @@ fn a_repo_whose_push_failed_gets_no_pull_request() {
         .parent()
         .unwrap()
         .join("origins/web/.git/hooks/pre-receive");
-    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&hook, "#!/bin/sh\nexit 1\n");
 
     let applied = deliver_on_github_expecting_warnings(&root, &fake, &rewrites, "checkout");
 

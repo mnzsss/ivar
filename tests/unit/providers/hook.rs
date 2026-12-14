@@ -227,9 +227,8 @@ fn captured_stdin(contents: &str, driver: &str) -> serde_json::Value {
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
-    let fake = bin.join("ivar");
-    std::fs::write(&fake, "#!/bin/sh\ncat > \"$CAPTURED\"\n").unwrap();
-    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let fake = Utf8PathBuf::from_path_buf(bin.join("ivar")).unwrap();
+    crate::test_support::write_executable(&fake, "#!/bin/sh\ncat > \"$CAPTURED\"\n");
     std::fs::write(tmp.path().join("hook.mjs"), contents).unwrap();
     std::fs::write(tmp.path().join("driver.mjs"), driver).unwrap();
     let captured = tmp.path().join("captured.json");

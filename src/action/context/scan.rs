@@ -21,6 +21,7 @@ use crate::domain::provider::Provider;
 use crate::infra::fs;
 use crate::store::layout::Layout;
 
+mod instructions;
 mod plugins;
 
 /// Files above this size are never tokenized.
@@ -29,6 +30,9 @@ pub(super) const MAX_FILE_BYTES: u64 = 1024 * 1024;
 pub(super) const MAX_IMPORT_DEPTH: usize = 4;
 /// How deep the plugin tree is searched for skills.
 const MAX_PLUGIN_DEPTH: usize = 6;
+/// Allowed for user files only, beside the hall, repo and home roots:
+/// home-manager links them into it.
+const NIX_STORE: &str = "/nix/store";
 
 /// Why something was left out of the inventory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +116,43 @@ struct Walker {
     visited: HashSet<Utf8PathBuf>,
     /// The instruction files whose imports are being followed.
     importing: Vec<Utf8PathBuf>,
+    home: Option<Utf8PathBuf>,
+}
+
+/// Where an instruction file sits and how the harness delivers it.
+struct Placement {
+    class: SourceClass,
+    owner: Owner,
+    scope: Scope,
+    delivery: Delivery,
+    part: Part,
+    observability: ObservabilityState,
+}
+
+impl Placement {
+    fn repo(name: &str) -> Self {
+        Self {
+            class: SourceClass::Instruction,
+            owner: Owner::Project,
+            scope: Scope::Repo(name.to_owned()),
+            delivery: Delivery::PathScoped,
+            part: Part::Body,
+            observability: ObservabilityState::Known(Observability::Inferred),
+        }
+    }
+
+    fn user() -> Self {
+        Self {
+            class: SourceClass::External,
+            owner: Owner::User,
+            scope: Scope::User,
+            delivery: Delivery::Always,
+            part: Part::Whole,
+            observability: ObservabilityState::Unknown {
+                reason: "user-level: delivery depends on the harness".to_owned(),
+            },
+        }
+    }
 }
 
 /// Walk every root the hall's sessions draw context from.
@@ -119,6 +160,16 @@ pub(super) fn walk(
     layout: &Layout,
     repos: &[(String, Utf8PathBuf)],
     home: Option<&Utf8Path>,
+) -> Scan {
+    walk_with_store(layout, repos, home, Utf8Path::new(NIX_STORE))
+}
+
+/// [`walk`] with the store root as a parameter: tests cannot write to the real one.
+fn walk_with_store(
+    layout: &Layout,
+    repos: &[(String, Utf8PathBuf)],
+    home: Option<&Utf8Path>,
+    store: &Utf8Path,
 ) -> Scan {
     let mut roots = vec![canon(layout.root())];
     roots.extend(repos.iter().map(|(_, wt)| canon(wt)));
@@ -130,11 +181,15 @@ pub(super) fn walk(
         scan: Scan::default(),
         visited: HashSet::new(),
         importing: Vec::new(),
+        home: home.map(Utf8Path::to_owned),
     };
     w.hall(layout);
     for (name, worktree) in repos {
         w.repo(name, worktree);
     }
+    // Added once the hall and repo files were read: only the user's files, the
+    // directories above the hall and the home, may link into the store.
+    w.roots.push(canon(store));
     w.parents(layout.root());
     if let Some(home) = home {
         w.user(layout.root(), home);
@@ -149,21 +204,6 @@ fn canon(path: &Utf8Path) -> Utf8PathBuf {
 fn logical(root: &Utf8Path, path: &Utf8Path) -> String {
     path.strip_prefix(root)
         .map_or_else(|_| path.as_str().to_owned(), |p| p.as_str().to_owned())
-}
-
-fn import_path(line: &str) -> Option<&str> {
-    line.trim()
-        .strip_prefix('@')
-        .filter(|path| !path.is_empty() && !path.contains(char::is_whitespace))
-}
-
-fn non_blank_lines(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().filter(|line| !line.trim().is_empty())
-}
-
-fn is_import_only(text: &str) -> bool {
-    let mut lines = non_blank_lines(text).peekable();
-    lines.peek().is_some() && lines.all(|line| import_path(line).is_some())
 }
 
 impl Walker {
@@ -310,18 +350,12 @@ impl Walker {
     }
 
     fn repo(&mut self, name: &str, worktree: &Utf8Path) {
+        let placement = Placement::repo(name);
         for file in ["AGENTS.md", "CLAUDE.md"] {
             let path = worktree.join(file);
             let shown = format!("{name}/{file}");
             if let Some(text) = self.read(&path, &shown) {
-                self.instruction(
-                    &shown,
-                    &Scope::Repo(name.to_owned()),
-                    Owner::Project,
-                    &path,
-                    text,
-                    0,
-                );
+                self.instruction(&shown, &placement, &path, text, 0);
             }
         }
         let first = self.scan.items.len();
@@ -357,101 +391,14 @@ impl Walker {
         }
     }
 
-    /// An instruction file, then the files it `@import`s, up to
-    /// [`MAX_IMPORT_DEPTH`] levels.
-    fn instruction(
-        &mut self,
-        origin: &str,
-        scope: &Scope,
-        owner: Owner,
-        path: &Utf8Path,
-        text: String,
-        depth: usize,
-    ) {
-        let real = canon(path);
-        if self.importing.contains(&real) {
-            self.exclude(origin, Why::Cycle);
-            return;
-        }
-        // Already a source: `CLAUDE.md` importing `AGENTS.md` leaves nothing out.
-        if !self.visited.insert(real.clone()) {
-            return;
-        }
-        let imports: Vec<String> = text
-            .lines()
-            .filter_map(import_path)
-            .map(str::to_owned)
-            .collect();
-        let mut source = ContextSource::new(
-            SourceClass::Instruction,
-            origin,
-            scope.clone(),
-            owner,
-            Delivery::Always,
-            ObservabilityState::Known(Observability::Inferred),
-            text.as_bytes(),
-        );
-        source.import_only = !imports.is_empty() && imports.len() == non_blank_lines(&text).count();
-        self.push(source, path, vec![(Part::Whole, text)]);
-        let dir = path.parent().map(Utf8Path::to_owned).unwrap_or_default();
-        self.importing.push(real);
-        for import in imports {
-            let target = dir.join(&import);
-            // An id never carries an absolute path.
-            let named = match Utf8Path::new(&import) {
-                p if p.is_absolute() => p.file_name().unwrap_or_default(),
-                p => p.as_str(),
-            };
-            let shown = format!("{origin}@{named}");
-            if depth + 1 > MAX_IMPORT_DEPTH {
-                self.exclude(&shown, Why::ImportDepth);
-                continue;
-            }
-            if let Some(t) = self.read(&target, &shown) {
-                self.instruction(&shown, scope, owner, &target, t, depth + 1);
-            } else if matches!(fs::exists(&target), Ok(false)) {
-                self.scan.broken_imports.push(BrokenImport {
-                    origin: origin.to_owned(),
-                    target: named.to_owned(),
-                });
-            }
-        }
-        self.importing.pop();
-    }
-
-    /// Instruction files in the directories above the hall: they are loaded by
-    /// the harness, but are not the hall's.
-    fn parents(&mut self, hall: &Utf8Path) {
-        let mut dir = hall.parent();
-        let mut up = String::new();
-        while let Some(d) = dir {
-            up.push_str("../");
-            for file in ["AGENTS.md", "CLAUDE.md"] {
-                let path = d.join(file);
-                // Relative to the hall: an id never carries an absolute path.
-                let shown = format!("{up}{file}");
-                let in_place = canon(d).join(file);
-                if let Some(text) = self.read_allowing(&path, &shown, Some(&in_place)) {
-                    let mut source = ContextSource::new(
-                        SourceClass::External,
-                        &shown,
-                        Scope::User,
-                        Owner::User,
-                        Delivery::Always,
-                        ObservabilityState::Unknown {
-                            reason: "outside the hall: delivery depends on the harness".to_owned(),
-                        },
-                        text.as_bytes(),
-                    );
-                    source.import_only = is_import_only(&text);
-                    self.push(source, &path, vec![(Part::Whole, text)]);
-                }
-            }
-            dir = d.parent();
-        }
-    }
-
     fn user(&mut self, hall: &Utf8Path, home: &Utf8Path) {
+        let placement = Placement::user();
+        for rel in [".claude/CLAUDE.md", ".codex/AGENTS.md"] {
+            let path = home.join(rel);
+            if let Some(text) = self.read(&path, rel) {
+                self.instruction(rel, &placement, &path, text, 0);
+            }
+        }
         let first = self.scan.items.len();
         for rel in [".claude/skills", ".agents/skills", ".codex/skills"] {
             self.skills(

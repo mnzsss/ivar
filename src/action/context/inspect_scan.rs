@@ -221,6 +221,44 @@ fn save_snapshot(
     Ok(warnings)
 }
 
+/// Keep the `agent:<feature>/<task>` snapshot of one packet, as
+/// `ivar context inspect --save <name> --include <id>` does, and return what
+/// the save warned about. With `keep_existing`, a saved snapshot keeps every
+/// hash and only gains the includes it lacks, unless an agent is bound to the
+/// task: that one never received them.
+pub(crate) fn save_task_snapshot(
+    ctx: &Ctx,
+    layout: &Layout,
+    name: &str,
+    includes: &[String],
+    keep_existing: bool,
+) -> Result<Vec<Warning>, Failure> {
+    if keep_existing && let Some(warnings) = add_includes(layout, name, includes)? {
+        return Ok(warnings);
+    }
+    let input = InspectInput {
+        save: Some(name.to_owned()),
+        include: includes.to_vec(),
+        // Unit tests start many runs and must not walk the developer's home.
+        hall_only: cfg!(test),
+        ..InspectInput::default()
+    };
+    // ponytail: one walk per packet; share it if plans grow to many packets.
+    let Gathered { scan, measured, .. } =
+        gather(ctx, layout, &input, DEFAULT_MODEL).map_err(safe_config_error)?;
+    let catalogs = catalog::collect(layout, DEFAULT_MODEL, false, catalog::connect)
+        .map_err(safe_config_error)?;
+    save_snapshot(
+        layout,
+        name,
+        DEFAULT_MODEL,
+        &input,
+        &scan,
+        &measured,
+        &catalogs,
+    )
+}
+
 pub(super) fn inspect_with(
     ctx: &Ctx,
     input: &InspectInput,
@@ -450,6 +488,21 @@ pub(crate) fn deferred_sources(
     };
     let (_, mut scan) = scan_target(ctx, layout, &input)?;
     let catalogs = catalog::collect(layout, DEFAULT_MODEL, false, catalog::connect)?;
+    let Some(requested) = requested else {
+        let stubs = scan
+            .items
+            .iter()
+            .map(|item| {
+                let bytes = item.parts.iter().map(|(_, text)| text.len() as u64).sum();
+                (item.source.clone(), Some(bytes))
+            })
+            .chain(catalogs.iter().map(|catalog| {
+                let bytes = catalog.tokens.as_ref().map(|tokens| tokens.bytes);
+                (catalog.source.clone(), bytes)
+            }))
+            .collect();
+        return Ok(DeferredSources::Stubs(stubs));
+    };
     let sources: Vec<_> = scan
         .items
         .iter()
@@ -457,9 +510,6 @@ pub(crate) fn deferred_sources(
         .chain(catalogs.iter().map(|catalog| &catalog.source))
         .cloned()
         .collect();
-    let Some(requested) = requested else {
-        return Ok(DeferredSources::Stubs(sources));
-    };
     let counted_ids = crate::domain::context::source::counted(&sources)
         .into_iter()
         .map(|source| source.id.clone())
@@ -486,6 +536,7 @@ pub(crate) fn deferred_sources(
 
 #[derive(Debug)]
 pub(crate) enum DeferredSources {
-    Stubs(Vec<crate::domain::context::ContextSource>),
+    /// Each source with its size; `None` when it was not measured.
+    Stubs(Vec<(crate::domain::context::ContextSource, Option<u64>)>),
     Evidence(Vec<SourceRow>),
 }

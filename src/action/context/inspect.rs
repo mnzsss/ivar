@@ -27,6 +27,7 @@ use super::capabilities::{self, ContextCapabilities};
 use super::catalog;
 use super::scan::{self, Scan};
 use super::snapshot;
+use super::task_records::{add_includes, feature_roots, split_name};
 use crate::action::graph::session::{SessionView, resolve_session_view};
 use crate::action::memory::brief::brief_for;
 use crate::action::{Ctx, discover_hall};
@@ -46,7 +47,9 @@ pub struct InspectInput {
     pub model: Option<String>,
     /// The user's home, for user-level skills and plugins. `None` reads `HOME`.
     pub home: Option<Utf8PathBuf>,
-    /// Keep the inventory as a named snapshot in `memory.db`.
+    /// Keep the inventory as a named snapshot in `memory.db`. A task's
+    /// `agent:<feature>/<task>` name also reads that feature's worktrees,
+    /// not the working directory's.
     pub save: Option<String>,
     /// Task context ids to record with a `agent:<feature>/<task>` snapshot.
     pub include: Vec<String>,
@@ -246,6 +249,16 @@ fn resolve_target(
         .map(|r| (r.repo_name, r.worktree_path))
         .collect();
     Ok((target, repos))
+}
+
+/// The home `ivar doctor` and `optimize` read. Unit tests must not walk the
+/// developer's.
+pub(crate) fn doctor_home() -> Option<Utf8PathBuf> {
+    if cfg!(test) {
+        None
+    } else {
+        std::env::var("HOME").ok().map(Utf8PathBuf::from)
+    }
 }
 
 fn home_of(input: &InspectInput) -> Option<Utf8PathBuf> {
@@ -455,7 +468,14 @@ fn scan_target(
     layout: &Layout,
     input: &InspectInput,
 ) -> Result<(Target, Scan), Failure> {
-    let (target, repos) = resolve_target(layout, &ctx.cwd)?;
+    let (mut target, mut repos) = resolve_target(layout, &ctx.cwd)?;
+    if let Some((feature, _)) = input.save.as_deref().and_then(split_name) {
+        let roots = feature_roots(layout, feature)?;
+        if !roots.is_empty() {
+            (target.kind, target.name) = ("feature", Some(feature.to_owned()));
+            repos = roots.into_iter().collect();
+        }
+    }
     let home = home_of(input);
     let mut scan = scan::walk(layout, &repos, home.as_deref());
     scan.push_brief(brief_for(

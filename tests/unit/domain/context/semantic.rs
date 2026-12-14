@@ -234,3 +234,82 @@ fn a_cache_is_reused_only_for_its_key_and_known_sources() {
     forged.findings[0].code = "context.size".into();
     assert!(forged.reuse("k", &known()).is_none());
 }
+
+fn hashes(ids: &[&str]) -> BTreeMap<String, String> {
+    let known = known();
+    ids.iter()
+        .map(|id| ((*id).to_owned(), known[*id].hash.clone()))
+        .collect()
+}
+
+fn batch(ids: &[&str]) -> Batch {
+    ids.iter().map(|id| ((*id).to_owned(), 0..10)).collect()
+}
+
+#[test]
+fn coverage_counts_candidates_analysed_at_their_current_text() {
+    assert_eq!(coverage(&BTreeMap::new(), &known()), (0, 3));
+    let mut covered = hashes(&[A, B, POLICY]);
+    assert_eq!(coverage(&covered, &known()), (2, 3));
+    covered.insert(A.to_owned(), "older text".to_owned());
+    assert_eq!(coverage(&covered, &known()), (1, 3));
+}
+
+#[test]
+fn an_old_finding_stays_only_while_unchanged_and_not_looked_at_again() {
+    let accepted = run(&response(&[finding("context.conflict", &[A, B], "low")])).findings;
+    let mut cache = Cache::of("k", &accepted);
+    cache.covered = hashes(&[A, B]);
+    assert_eq!(cache.carried(&known(), &batch(&[A])).len(), 1);
+    assert!(cache.carried(&known(), &batch(&[A, B])).is_empty());
+    let mut changed = known();
+    changed.get_mut(B).unwrap().hash = "other".into();
+    assert!(cache.carried(&changed, &batch(&[DECISION])).is_empty());
+}
+
+#[test]
+fn a_finding_on_a_later_piece_is_checked_again_only_with_that_piece() {
+    let mut accepted = run(&response(&[finding("context.conflict", &[A, B], "low")])).findings;
+    let second: Batch = [(A.to_owned(), 10..20), (B.to_owned(), 0..10)].into();
+    accepted[0].pieces = pieces_of(&accepted[0].source_ids, &second);
+    assert_eq!(accepted[0].pieces, [(A.to_owned(), 10)].into());
+    let mut cache = Cache::of("k", &accepted);
+    cache.covered = hashes(&[A, B]);
+    let stored: Cache = serde_json::from_value(serde_json::to_value(&cache).unwrap()).unwrap();
+    assert_eq!(stored.carried(&known(), &batch(&[A, B])).len(), 1);
+    assert!(stored.carried(&known(), &second).is_empty());
+}
+
+#[test]
+fn a_finding_on_a_source_read_in_part_stays_until_the_source_changes() {
+    let accepted = run(&response(&[finding("context.conflict", &[A, B], "low")])).findings;
+    let mut cache = Cache::of("k", &accepted);
+    cache.covered = hashes(&[B]);
+    let hash = known()[A].hash.clone();
+    cache
+        .partial
+        .insert(A.to_owned(), Progress { hash, offset: 1 });
+    // B was sent again and A was not.
+    assert_eq!(cache.carried(&known(), &batch(&[B])).len(), 1);
+    let mut changed = known();
+    changed.get_mut(A).unwrap().hash = "other".into();
+    assert!(cache.carried(&changed, &batch(&[B])).is_empty());
+}
+
+#[test]
+fn a_cache_of_an_older_version_counts_as_empty() {
+    assert!(Cache::of("k", &[]).current().is_some());
+    let old: Cache =
+        serde_json::from_str(r#"{"schema_version":1,"key":"k","findings":[]}"#).unwrap();
+    assert!(old.covered.is_empty());
+    // Nothing of an older cache is reused, and with nothing covered every
+    // candidate counts as uncovered, so rotation restarts from the beginning.
+    assert!(old.reuse("k", &known()).is_none());
+    assert_eq!(coverage(&old.covered, &known()).0, 0);
+    assert!(old.current().is_none());
+    // One that does not say which skill wrote it loads, as another version.
+    let unversioned: Cache =
+        serde_json::from_str(r#"{"schema_version":2,"key":"k","findings":[]}"#).unwrap();
+    assert!(unversioned.skill_version.is_empty() && unversioned.partial.is_empty());
+    assert_eq!(unversioned.turns, Turns::default());
+}

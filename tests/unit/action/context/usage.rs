@@ -41,6 +41,7 @@ fn claude_log(base: &Utf8Path, id: &str, input: u64) {
 fn report(root: &Utf8Path, base: &Utf8Path, id: &str) -> ContextReport {
     let input = ReportInput {
         session: Some(id.to_owned()),
+        list: false,
     };
     report::run_with(&Ctx::new(root.to_owned()), &input, &roots(base))
         .unwrap()
@@ -134,6 +135,7 @@ fn a_codex_rollout_hosted_by_t3_imports_with_its_host() {
             &Ctx::new(root.clone()),
             &ReportInput {
                 session: Some(id.to_string()),
+                list: false,
             },
             &roots(&logs),
         )
@@ -172,6 +174,7 @@ fn a_missing_log_is_said_and_a_broken_one_counts_its_losses() {
         &ctx,
         &ReportInput {
             session: Some("nothing".to_owned()),
+            list: false,
         },
         &roots(&logs),
     )
@@ -237,6 +240,7 @@ fn a_hall_that_disabled_telemetry_imports_nothing() {
 
     let input = ReportInput {
         session: Some("native-1".to_owned()),
+        list: false,
     };
     let refused = report::run_with(&Ctx::new(root), &input, &roots(&logs)).unwrap_err();
 
@@ -265,4 +269,97 @@ fn a_log_rewritten_to_the_same_size_is_imported_again() {
         .unwrap();
 
     assert_eq!(run(&mut db), Imported::Yes);
+}
+
+#[test]
+fn list_reports_every_imported_session_newest_first_with_a_total() {
+    use crate::error::WriteHuman;
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    let mut db = MemoryDb::open(root.join(".ivar/memory.db").as_std_path()).unwrap();
+    for (id, input) in [("native-old", 1000), ("native-new", 500), ("native-gw", 7)] {
+        claude_log(&logs, id, input);
+        import(db.conn_mut(), &roots(&logs), "", id).unwrap();
+    }
+    db.conn()
+        .execute_batch(
+            "UPDATE context_session_totals SET imported_at = '2026-01-01T00:00:00Z'
+               WHERE native_session_id = 'native-old';
+             UPDATE context_session_totals SET imported_at = '2026-01-02T00:00:00Z'
+               WHERE native_session_id = 'native-new';
+             UPDATE context_session_totals SET harness = 'omnirouter'
+               WHERE native_session_id = 'native-gw';",
+        )
+        .unwrap();
+    drop(db);
+
+    let input = ReportInput {
+        session: None,
+        list: true,
+    };
+    let found = report::run_with(&Ctx::new(root.clone()), &input, &roots(&logs))
+        .unwrap()
+        .value;
+
+    let json = serde_json::to_value(&found).unwrap();
+    let list = &json["list"];
+    assert_eq!(list["sessions"].as_array().unwrap().len(), 2);
+    assert_eq!(list["sessions"][0]["native_session"], "native-new");
+    assert_eq!(list["sessions"][1]["harness"], "claude-code");
+    assert_eq!(list["sessions"][1]["session"], "");
+    assert_eq!(list["sessions"][1]["imported_at"], "2026-01-01T00:00:00Z");
+    assert_eq!(list["total"]["requests"], 2);
+    assert_eq!(list["total"]["observed_input"], 1500);
+    assert_eq!(list["total"]["output"], 6);
+    // No log reported cache reads: the total is unknown, not zero.
+    assert_eq!(list["total"]["cached"], "unknown");
+    assert!(list["total"]["cost_usd"].as_f64().unwrap() > 0.0);
+    assert_eq!(json["sessions"], serde_json::json!([]));
+    let mut text = Vec::new();
+    found.write_human(&mut text).unwrap();
+    let text = String::from_utf8(text).unwrap();
+    assert!(text.contains("total of 2 sessions"), "{text}");
+}
+
+#[test]
+fn attributed_is_labelled_as_an_estimate_from_the_start_snapshot() {
+    use crate::error::WriteHuman;
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    write(&root.join("HALL.md"), "Hall rules for everyone.\n");
+    assert!(
+        crate::action::context::snapshot::on_session_start(
+            &root,
+            "ivar-a",
+            Provider::ClaudeCode,
+            "x"
+        )
+        .is_none()
+    );
+    claude_log(&logs, "native-a", 5000);
+    claude_log(&logs, "native-b", 5000);
+    let mut db = MemoryDb::open(root.join(".ivar/memory.db").as_std_path()).unwrap();
+    import(db.conn_mut(), &roots(&logs), "ivar-a", "native-a").unwrap();
+    import(db.conn_mut(), &roots(&logs), "", "native-b").unwrap();
+    drop(db);
+    let rendered = |id: &str| {
+        let found = report(&root, &logs, id);
+        let mut text = Vec::new();
+        found.write_human(&mut text).unwrap();
+        (
+            serde_json::to_value(&found).unwrap(),
+            String::from_utf8(text).unwrap(),
+        )
+    };
+
+    let (json, text) = rendered("native-a");
+    assert_eq!(json["sessions"][0]["attributed_basis"], "start_snapshot");
+    assert!(
+        text.contains("attributed (estimated from the session's start snapshot)"),
+        "{text}"
+    );
+
+    let (json, text) = rendered("native-b");
+    assert!(json["sessions"][0]["attributed_basis"].is_null());
+    assert!(text.contains("did not start through `ivar`"), "{text}");
 }

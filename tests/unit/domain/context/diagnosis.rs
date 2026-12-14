@@ -214,3 +214,24 @@ fn two_always_loaded_instruction_files_in_one_scope_overlap() {
     assert_eq!(overlaps[0].2, ["A.md", "B.md"]);
     assert!(scope_overlaps(&[&a]).is_empty());
 }
+
+#[test]
+fn an_import_only_instruction_file_does_not_overlap_what_it_imports() {
+    let mut agents = source(
+        SourceClass::Instruction,
+        "api/AGENTS.md",
+        Owner::Project,
+        b"Rules.\n",
+    );
+    let mut claude = source(
+        SourceClass::Instruction,
+        "api/CLAUDE.md",
+        Owner::Project,
+        b"@AGENTS.md\n",
+    );
+    agents.delivery = Delivery::PathScoped;
+    claude.delivery = Delivery::PathScoped;
+    claude.import_only = true;
+
+    assert!(scope_overlaps(&[&agents, &claude]).is_empty());
+}

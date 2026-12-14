@@ -34,7 +34,7 @@ impl<'a> Inventory<'a> {
         for entry in &self.entries {
             let source = &entry.source;
             if matches!(source.class, SourceClass::Instruction | SourceClass::Policy)
-                && source.delivery == Delivery::Always
+                && matches!(source.delivery, Delivery::Always | Delivery::PathScoped)
             {
                 *files.entry(source.origin.as_str()).or_default() += entry.bytes;
             }
@@ -151,7 +151,7 @@ impl<'a> Inventory<'a> {
                     "context.scope_overlap",
                     format!("{scope}/{}", class.as_str()),
                     format!(
-                        "{} always-loaded {} files share the {scope} scope, so they can repeat or contradict one another",
+                        "{} {} files share the {scope} scope and load together, so they can repeat or contradict one another",
                         origins.len(),
                         class.as_str()
                     ),
@@ -196,7 +196,7 @@ impl<'a> Inventory<'a> {
                     "context.symlink_outside",
                     path.clone(),
                     format!(
-                        "{path} resolves outside the hall, its repos and the home directory, so ivar did not read it and a harness may load a file ivar cannot account for"
+                        "{path} resolves outside the hall, its repos and the home directory (only a user file may link into /nix/store), so ivar did not read it and a harness may load a file ivar cannot account for"
                     ),
                     "Replace the link with a file inside the hall, or remove it.",
                 )

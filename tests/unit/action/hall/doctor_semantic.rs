@@ -1,13 +1,15 @@
 //! `ivar doctor --semantic` against a fake agent: hypotheses with a
 //! confidence, the cache, the unavailable paths and what is never touched.
 
-use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use super::*;
 use crate::action::agent::run::{HostDeps, ToolCheck};
 use crate::action::hall::doctor::{SemanticEnv, doctor_on};
 use crate::domain::finding::{Confidence, Finding, Severity};
+
+#[path = "doctor_semantic_rotation.rs"]
+mod rotation;
 
 const OLD: &str = "docs/memory/decision/use-sqlite.md";
 const NEW: &str = "docs/memory/decision/use-postgres.md";
@@ -28,9 +30,7 @@ impl Agent {
         let bin = dir.join("agent-bin");
         std::fs::create_dir_all(&bin).unwrap();
         let script = |name: &str, text: String| {
-            let path = bin.join(name);
-            std::fs::write(&path, text).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_support::write_executable(&bin.join(name), &text);
         };
         script(
             "sandbox",
@@ -196,6 +196,22 @@ fn a_proposal_for_a_superseded_decision_is_saved_as_a_recommendation() {
         outcome.semantic.as_ref().unwrap().proposals,
         vec![proposal.id.clone()]
     );
+}
+
+#[test]
+fn a_proposal_that_names_no_source_is_dropped_and_counted() {
+    let (_guard, root) = hall();
+    let proposal = format!(
+        r#"{{"schema_version":1,"id":"x","layer":"semantic","origin":{{"path":"{OLD}"}},"destination":{{"path":"{OLD}","kind":"memory","exists":true}},"reason":"why","evidence":[],"sources":[],"applicable":false,"created_at":"x"}}"#
+    );
+    let agent = Agent::install(&root, &response("", &proposal));
+
+    let outcome = agent.doctor(&root, &semantic());
+
+    let status = outcome.semantic.as_ref().unwrap();
+    assert_eq!((status.proposals.len(), status.dropped), (0, 1));
+    let (stored, _) = crate::store::context_proposals::list(&Layout::at(root)).unwrap();
+    assert!(stored.is_empty(), "{stored:?}");
 }
 
 #[test]

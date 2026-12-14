@@ -44,11 +44,17 @@ pub fn accept_revision(ctx: &Ctx, input: AcceptRevisionInput) -> Outcome<AcceptR
     receipt.accept_revision(identity.fingerprint, session_id, provider, rfc3339_now())?;
     receipt.plan_path = plan;
     receipt.write(&layout)?;
-    Ok(Report::new(AcceptRevisionOutcome {
-        receipt_path: run::current_path(&layout, &feature),
-        feature,
-        receipt,
-    }))
+    // The revision may bring new packets or includes; `true` keeps what the
+    // earlier agents received.
+    let warnings = super::start::save_task_snapshots(ctx, &layout, &receipt, true);
+    Ok(Report::with_warnings(
+        AcceptRevisionOutcome {
+            receipt_path: run::current_path(&layout, &feature),
+            feature,
+            receipt,
+        },
+        warnings,
+    ))
 }
 
 #[cfg(test)]

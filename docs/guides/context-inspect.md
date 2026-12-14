@@ -27,12 +27,12 @@ Every source belongs to one class.
 | Class | What lands there |
 | --- | --- |
 | `policy` | `ivar:policy` blocks in `HALL.md`. Never cut. |
-| `instruction` | the rest of `HALL.md`, the provider aliases, repo `AGENTS.md`/`CLAUDE.md` and what they `@import` |
+| `instruction` | the rest of `HALL.md`, the provider aliases, repo `AGENTS.md`/`CLAUDE.md` and what they `@import`. Repo files are loaded on use, not at session start. |
 | `skill` | hall and repo skills, as two parts: the catalog entry that is always loaded and the body loaded on use |
 | `tool_schema` | One source per MCP server declared in `ivar.json`. Catalog cost is `unknown` by default. |
 | `memory` | the memory brief injected at session start |
 | `injected` | harness hooks and settings |
-| `external` | user-level skills, plugin skills and instruction files in directories above the hall |
+| `external` | user-level instruction files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`) and what they `@import`, user-level skills, plugin skills and instruction files in directories above the hall |
 
 A provider alias that is a copy of `HALL.md` is listed as its own source with
 `derived_from`. It is not counted twice, and the possible double delivery stays

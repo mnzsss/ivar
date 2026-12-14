@@ -21,6 +21,9 @@ mod context_m1;
 #[path = "cli/context_optimize.rs"]
 mod context_optimize;
 
+#[path = "cli/context_repo_size.rs"]
+mod context_repo_size;
+
 #[path = "cli/context_task.rs"]
 mod context_task;
 

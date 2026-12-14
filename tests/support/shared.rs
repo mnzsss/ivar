@@ -25,6 +25,32 @@
 use camino::{Utf8Path, Utf8PathBuf};
 use tempfile::TempDir;
 
+/// Write an executable a test will spawn.
+///
+/// A `sh` child does the writing. If the test process opens the file for write,
+/// a child another thread forks at that moment inherits the handle, and spawning
+/// the file fails with `Text file busy` until that child execs. Renaming the
+/// file into place does not help: the handle follows the inode.
+pub(crate) fn write_executable(path: &Utf8Path, contents: &str) {
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        let mut sh = std::process::Command::new("/bin/sh")
+            .args(["-c", "cat > \"$0\" && chmod 755 \"$0\"", path.as_str()])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        sh.stdin
+            .take()
+            .unwrap()
+            .write_all(contents.as_bytes())
+            .unwrap();
+        assert!(sh.wait().unwrap().success(), "writing {path}");
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, contents).unwrap();
+}
+
 /// A scratch directory and its UTF-8 path.
 ///
 /// The `TempDir` is returned so the caller can bind it — dropping it deletes the

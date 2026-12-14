@@ -21,6 +21,7 @@ use crate::store::memory::db::{ReadOnlyOpen, open_current_read_only};
 
 use super::bind::valid_task;
 use super::inspect::{InspectInput, inventory};
+use super::snapshot::outdated_store;
 use super::task_records::{feature_roots, split_name};
 use super::task_sources::{current_text, dynamic_class};
 
@@ -81,7 +82,9 @@ pub fn run(ctx: &Ctx, input: &CheckInput) -> Outcome<CheckReport> {
     let saved = if path.exists() {
         match open_current_read_only(path.as_std_path()).map_err(|e| failed(&e))? {
             ReadOnlyOpen::Current(conn) => store::load(&conn, &name).map_err(|e| failed(&e))?,
-            ReadOnlyOpen::Outdated { .. } => None,
+            ReadOnlyOpen::Outdated { found, current } => {
+                return Err(outdated_store(found, current));
+            }
         }
     } else {
         None
@@ -104,6 +107,8 @@ pub fn run(ctx: &Ctx, input: &CheckInput) -> Outcome<CheckReport> {
     let user_scope = Scope::User.to_string();
     let inventory_input = InspectInput {
         hall_only: !before.iter().any(|r| r.scope == user_scope),
+        // Not saved here: it only picks the feature's worktrees.
+        save: Some(name.clone()),
         ..InspectInput::default()
     };
     let now = inventory(ctx, &layout, &inventory_input, &header.model)?;
@@ -182,7 +187,7 @@ fn compare(
             current_text(layout, roots, &record.id).map(|text| content_hash(text.as_bytes()))
         } else {
             current
-                .get(&(record.id.as_str(), record.part.as_str()))
+                .get(&(record.id.as_str(), record.current_part()))
                 .map(|r| r.hash.clone())
         };
         let why = match hash {
@@ -231,3 +236,7 @@ impl WriteHuman for CheckReport {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/context/check.rs"]
+mod tests;

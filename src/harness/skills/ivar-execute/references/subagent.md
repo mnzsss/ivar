@@ -34,19 +34,20 @@ changed. Add a "Learnings" line with anything a later task or reviewer should kn
 
 ## Context snapshot
 
-Before dispatching, record what the agent receives:
-`ivar context inspect --save agent:<feature>/<task> --include <id> --include <id>`
+`ivar feature execute start` saves what each packet's agent receives, with the
+`include` ids of its `**Context:**` section, as `agent:<feature>/<task>`
 (`<task>` is the packet's file name without `.md`, e.g.
 `agent:my-feature/01-pin-scaffold`; the feature name keeps two features' tasks
-of the same name apart). Pass one `--include` per `include` id of the packet's
-`**Context:**` section, so the `instruction:`, `memory:` and `graph:` sources are
-recorded too; never pass excludes. An id that does not resolve prints a warning
-and is not recorded, and the reviewer then sees `context: unknown` for it.
+of the same name apart). `--resume` and `accept-revision` save the packets that
+have no snapshot yet. A saved snapshot keeps what it recorded, so it keeps
+showing what changed since; it only gains a new include while no agent is bound
+to the task. You do not save it yourself. An id that does not resolve comes back as an
+`execute.task_snapshot_failed` warning, and the reviewer then sees
+`context: unknown` for it.
 `ivar context diff agent:<feature>/<a> agent:<feature>/<b>` compares two agents,
 and `ivar context check <feature>/<task>` tells the reviewer whether the context
 is still `fresh`, has gone `stale` (a source changed or vanished, with the
-required action) or is `unknown`. A failed save is a warning, never a reason to
-skip the task.
+required action) or is `unknown`. A warning is never a reason to skip the task.
 
 ## Bind the subagent
 

@@ -7,11 +7,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use camino::Utf8PathBuf;
-
 use crate::action::Ctx;
 use crate::action::context::capabilities::{self, ContextCapabilities};
-use crate::action::context::inspect::{DoctorScan, scan_for_doctor};
+use crate::action::context::inspect::{DoctorScan, doctor_home, scan_for_doctor};
 use crate::domain::context::diagnosis::{self, Budget, Suppression};
 use crate::domain::context::semantic;
 use crate::domain::context::{

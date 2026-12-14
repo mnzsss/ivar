@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use super::measurement::TokenRange;
+use super::measurement::{Part, TokenRange};
+use super::source::SourceClass;
 
 /// One measured part of a source, as a snapshot keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +22,22 @@ pub struct Record {
     pub basis: String,
     /// False for a copy whose canonical source is also listed.
     pub counted: bool,
+}
+
+impl Record {
+    /// The part to compare a saved record as: repo instruction files were
+    /// recorded `whole` before they were measured as `body`.
+    #[must_use]
+    pub fn current_part(&self) -> &str {
+        let renamed = self.part == Part::Whole.as_str()
+            && self.class == SourceClass::Instruction.as_str()
+            && self.scope.starts_with("repo:");
+        if renamed {
+            Part::Body.as_str()
+        } else {
+            &self.part
+        }
+    }
 }
 
 /// A source present on both sides that differs.
@@ -53,14 +70,15 @@ fn keyed(records: &[Record]) -> BTreeMap<(String, usize, String), Record> {
             None => (r.id.as_str(), 0, r),
         })
         .collect();
-    ordered.sort_by(|a, b| (a.0, &a.2.part, a.1).cmp(&(b.0, &b.2.part, b.1)));
+    ordered.sort_by(|a, b| (a.0, a.2.current_part(), a.1).cmp(&(b.0, b.2.current_part(), b.1)));
     let mut seen: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     ordered
         .into_iter()
         .map(|(file, _, r)| {
-            let nth = seen.entry((file, r.part.as_str())).or_default();
+            let part = r.current_part();
+            let nth = seen.entry((file, part)).or_default();
             *nth += 1;
-            ((file.to_owned(), *nth, r.part.clone()), r.clone())
+            ((file.to_owned(), *nth, part.to_owned()), r.clone())
         })
         .collect()
 }

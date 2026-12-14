@@ -9,6 +9,17 @@ inventory snapshot and the unattributed remainder. Costs come from the harness
 where available or from ivar's price table for supported models. Missing
 measurements appear as `unknown`.
 
+## Every imported session
+
+`ivar context report --list` prints one line per imported session (harness,
+session ids, import time, requests, observed input, cached, output and cost)
+and a total. A total is unknown when any session did not report that value.
+`--list` takes no session id.
+
+The attributed input is an estimate from the snapshot `ivar` took when the
+session started (`attributed_basis: "start_snapshot"` in `--json`). A session
+that did not start through `ivar` has none.
+
 ## Consumption per agent
 
 Each session also reports `consumption`: the total, one row per agent, the
@@ -24,9 +35,15 @@ columns read `unknown`; retries of Codex and the gateway are `unknown` too.
 ## Is the task's context stale?
 
 `ivar context check <feature>/<task>` hashes every source of the task's
-`agent:<feature>/<task>` snapshot again. It prints `context: fresh`, `stale`
-(a source changed or no longer resolves; a changed policy names the action:
-re-dispatch the task) or `unknown` (an include the snapshot never recorded).
+`agent:<feature>/<task>` snapshot again. `ivar feature execute start` saves that
+snapshot for every packet of the plan, with the packet's `include` ids, read
+from the feature's worktrees wherever you run it. `--resume` and
+`accept-revision` save it for packets that have none, and add a new `include`
+to a saved snapshot while no agent is bound to the task. `check` prints
+`context: fresh`, `stale` (a source changed or no longer resolves; a changed
+policy names the action: re-dispatch the task) or `unknown` (an include the
+snapshot never recorded). On a `memory.db` an older ivar wrote, `check` and
+`diff` are blocked and name `ivar memory status`, which migrates it.
 
 [Command reference](../reference/commands/context.md#ivar-context-report) ·
 [Session usage and gateway coverage](context-inspect.md#session-usage)

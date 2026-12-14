@@ -70,12 +70,23 @@ by git. It holds no text: not evidence, not excerpts, not the agent's advice.
 
 | Field | Meaning |
 | --- | --- |
-| `schema_version` | `1` |
-| `key` | sha256 over the sorted source ids with their full content hashes, the version of the `ivar-context` skill and `schema_version` |
-| `findings` | `[{code, source_ids, severity, confidence}]`; severity is `warning` |
+| `schema_version` | `2`; a cache with another one counts as empty |
+| `key` | sha256 over the sorted ids of the hall's canonical sources with their full content hashes, the version of the `ivar-context` skill and `schema_version` |
+| `findings` | `[{code, source_ids, severity, confidence, pieces}]`; severity is `warning`. `pieces` maps a source id to the byte where the piece the finding was raised on starts; absent means the start of the source |
+| `covered` | source id to the hash of the text it had when it was last analysed |
+| `partial` | source id to `{hash, offset}` for a source read in pieces that the next run does not start over: the hash of the text being read and the byte the next run reads from |
+| `proposal_pieces` | proposal id to the `pieces` of a saved proposal raised on a later piece; absent when there is none |
+| `turns` | `{last_sent, beside}`; absent counts as never sent. `last_sent` maps a candidate source id to the number of the run that last sent it, the order in which covered sources are sent again. `beside` maps a source id, then the byte its piece starts at, to the id of the last source that piece took in turn beside it |
+| `skill_version` | version of the `ivar-context` skill that wrote the cache; with another one, or none, `covered`, `partial`, `findings`, `proposal_pieces` and `turns` are not used |
 
-A hit is reused and marked `cached` in the output. A cache with another key, an unknown code or an
-id that is not a source of the run is a miss.
+One run sends as many sources as one prompt holds, the ones `covered` does not hold at their current
+hash first, then the others, least recently sent first. Beside a piece of a long source, the short
+ones go in id order after the one `turns.beside` names. The cached findings are reused and marked `cached` in the output once nothing is left to
+cover and `key` matches. A finding of an earlier run stays while its sources are unchanged and at
+least one was not sent again. For a source read in pieces, that means the piece the finding was
+raised on. A cache with another key, an unknown code or an id that is not a
+source of the hall is not reused. A run whose proposals cannot be saved does not write the cache, so the next one asks
+again.
 
 `backup/<id>/<path>` holds the copy of each hall file an apply replaced.
 `ivar context forget` with no flag deletes the whole directory.

@@ -78,6 +78,7 @@ fn report_for(root: &Utf8Path, id: &str) -> ContextReport {
     };
     let input = ReportInput {
         session: Some(id.to_owned()),
+        list: false,
     };
     report::run_with(&Ctx::new(root.to_owned()), &input, &roots)
         .unwrap()

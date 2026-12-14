@@ -116,9 +116,9 @@ the origin, such as a source id or a file.
 | `context.size` | a file against the instruction limit its provider declares (Codex: `project_doc_max_bytes`, 32 KiB) |
 | `context.measurement_gap` | ivar cannot measure something: a provider that declares no limit, or a file above the hall a harness may or may not load. It never invents a limit |
 | `context.duplicate` | the same content, or copies of one source, in several places. Instruction files containing only imports and blank lines are excluded from comparison |
-| `context.scope_overlap` | two always-loaded instruction files in one scope |
+| `context.scope_overlap` | two instruction files in one scope that load together. A file that only imports another (an import-only `CLAUDE.md`) is left out |
 | `context.reference_broken` | an `@import` of a missing file, or a broken memory link or citation (read from `ivar memory lint`) |
-| `context.symlink_outside` | a link resolving outside the hall, its repos and the home directory. Not suppressible |
+| `context.symlink_outside` | a link resolving outside the hall, its repos and the home directory. A user file may also link into `/nix/store` (where home-manager links from); a hall or repo file may not. Not suppressible |
 | `context.data_imperative` | a `data` source with lines written as commands |
 | `context.budget` | the initial context above its budget. Advisory |
 | `context.generated_drift` | the generated-file checks above (`instructions.*`, `provider.*_stale`, `provider.*_modified`, `mcp.provider_config_stale`) found drift. It summarises their findings; it does not look again |
@@ -150,8 +150,31 @@ hall and its repos are not sent.
 * The proposals the agent returns are saved in the format of
   [`ivar context optimize`](../guides/context-optimize.md) with `layer: "semantic"`, and applied
   only with `ivar context optimize --apply <id>`.
-* The answer is cached in `.ivar/context/semantic-cache.json` by the hashes of the sources, so
-  unchanged sources are not sent again; `--json` says `"state": "cached"` under `semantic`.
+* One run sends as many sources as one prompt holds, those not yet analysed at their current text
+  first, and says how many remain; run again to cover them. A conflict between sources of different
+  runs can be missed. A new version of the `ivar-context` skill starts over.
+* The room left goes to sources already analysed, those sent longest ago first. Once all are
+  covered, ivar sends each source again within as many runs as the hall has candidate sources, and
+  each piece of a long one within that number times its pieces. The bound counts runs that reach the
+  agent with room left after what changed: under 30,000 bytes of changes, any source still fits.
+* Policy regions always have room in the prompt, however many sources wait; a very long one is cut.
+* A source longer than half a prompt is read piece by piece, a piece a run, so others share the
+  prompt with it, and counts as covered only once all of it was sent; an edit to it starts it over.
+  A later run with room for it reads the next piece, ahead of other analysed sources but the one
+  sent longest ago, and what the agent raised on a piece stays until a run sends that piece again
+  and the agent does not repeat it. The run says how many are read only in
+  part. `--json` has `semantic.covered`, `semantic.total` and `semantic.clipped` (absent when zero).
+* The short sources beside a piece take turns: each send of that piece starts, in id order, after
+  the last one it took. Within as many sends of a piece as the hall has short sources, every source
+  that fits beside it has gone with it, counting sends with room for the next in turn. A source too
+  long for that room (about 35,000 bytes beside a full piece) does not go with it, and two long
+  sources seldom share a prompt, so a conflict with either can be missed.
+* A proposal that names no source that was sent is dropped and counted with the failed checks.
+* When the proposals or the cache cannot be written, the findings are still reported, coverage stays
+  what was saved before and the run says why (`semantic.reason`, with `state` still `ran`).
+* The answer is cached in `.ivar/context/semantic-cache.json` by the hashes of the sources, so once
+  everything is covered and unchanged nothing is sent; `--json` says `"state": "cached"` under
+  `semantic`.
 * With no agent tool, a timeout, an agent failure or an invalid response, doctor prints
   `semantic analysis unavailable: <reason>`. That is not a clean result, and the exit code does not
   change. In `--since`, the semantic codes of an earlier run are `not_evaluable` then.

@@ -18,12 +18,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::Ctx;
-use crate::action::context::inspect::{repo_worktrees, scan_for_doctor};
+use crate::action::context::inspect::{doctor_home, repo_worktrees, scan_for_doctor};
 use crate::action::hall::{DoctorInput, GhLookup, doctor_with};
 use crate::domain::context::proposal::{
     Destination, Layer, Origin, Proposal, SCHEMA_VERSION, SourceHash, proposal_id, unified_diff,
 };
-use crate::domain::context::{ContextSource, SourceClass, SourceId, content_hash};
+use crate::domain::context::{ContextSource, Scope, SourceClass, SourceId, content_hash};
 use crate::domain::finding::Finding;
 use crate::error::Failure;
 use crate::infra::fs;
@@ -46,7 +46,9 @@ pub(super) fn propose(ctx: &Ctx, layout: &Layout) -> Result<Built, Failure> {
     };
     let findings = doctor_with(ctx, &input, &GhLookup)?.value.findings;
     let mut missing_evidence = Vec::new();
-    let sources: BTreeMap<String, ContextSource> = match scan_for_doctor(ctx, layout, None) {
+    // The sources the doctor reads.
+    let sources: BTreeMap<String, ContextSource> = match scan_for_doctor(ctx, layout, doctor_home())
+    {
         Ok(scan) => scan
             .entries
             .into_iter()
@@ -73,7 +75,16 @@ pub(super) fn propose(ctx: &Ctx, layout: &Layout) -> Result<Built, Failure> {
     };
     let mut proposals: BTreeMap<String, (Proposal, Option<u64>)> = BTreeMap::new();
     for finding in &findings {
-        for mut proposal in ground.from(finding) {
+        let grounded = ground.from(finding);
+        if grounded.is_empty() && finding.code.starts_with("context.") {
+            missing_evidence.push(format!(
+                "no proposal for {} on {}: {}",
+                finding.code,
+                finding.subject,
+                no_proposal_reason(finding.code)
+            ));
+        }
+        for mut proposal in grounded {
             let loaded = proposal
                 .origin
                 .source
@@ -82,10 +93,7 @@ pub(super) fn propose(ctx: &Ctx, layout: &Layout) -> Result<Built, Failure> {
             proposal.reason = format!(
                 "{}; usage: {}",
                 proposal.reason,
-                match loaded {
-                    Some(n) => format!("loaded in {n} of {} imported sessions", usage.sessions),
-                    None => "unknown".to_owned(),
-                }
+                usage_note(loaded, usage.sessions)
             );
             proposals.insert(proposal.id.clone(), (proposal, loaded));
         }
@@ -101,6 +109,28 @@ pub(super) fn propose(ctx: &Ctx, layout: &Layout) -> Result<Built, Failure> {
         proposals: ranked.into_iter().map(|(p, _)| p).collect(),
         missing_evidence,
     })
+}
+
+/// A load comes from a session's start snapshot, not from a read of the file.
+fn usage_note(loaded: Option<u64>, sessions: u64) -> String {
+    match loaded {
+        Some(n) => {
+            format!("in the start snapshot of {n} of {sessions} imported sessions (inferred)")
+        }
+        None => "unknown".to_owned(),
+    }
+}
+
+/// Why a finding became no proposal.
+fn no_proposal_reason(code: &str) -> &'static str {
+    match code {
+        "context.reference_broken"
+        | "context.duplicate"
+        | "context.size"
+        | "context.scope_overlap"
+        | "context.data_imperative" => "no hall or repo file, or no listed source, to name",
+        _ => "optimize has no rule for this code",
+    }
 }
 
 /// How many imported sessions loaded each source. Read-only.
@@ -160,7 +190,13 @@ impl Ground<'_> {
     /// The hall-relative path of an inventory origin, when it is a file the
     /// hall or one of its repos holds.
     fn resolve(&self, origin: &str) -> Option<String> {
-        if origin.contains('@') || origin.starts_with("../") || origin.contains(' ') {
+        // A user-level source is in the home, whatever the hall holds at that path.
+        let in_home = SourceId::new(SourceClass::External, origin).to_string();
+        if origin.contains('@')
+            || origin.starts_with("../")
+            || origin.contains(' ')
+            || self.sources.contains_key(&in_home)
+        {
             return None;
         }
         if let Some((name, rest)) = origin.split_once('/')
@@ -387,12 +423,9 @@ impl Ground<'_> {
         let Some(source) = self.sources.get(&finding.subject) else {
             return Vec::new();
         };
-        let path = self
-            .resolve(&source.origin)
-            .unwrap_or_else(|| source.origin.clone());
         vec![recommendation(
             Origin {
-                path,
+                path: self.path_of(source),
                 source: Some(source.id.to_string()),
             },
             Destination {
@@ -409,19 +442,31 @@ impl Ground<'_> {
         )]
     }
 
+    /// The path a proposal shows for `source`. A file of the home gets `~/`,
+    /// so it never reads as a hall file.
+    fn path_of(&self, source: &ContextSource) -> String {
+        self.resolve(&source.origin).unwrap_or_else(|| {
+            let origin = &source.origin;
+            let in_home = source.class == SourceClass::External
+                && source.scope == Scope::User
+                && !["~/", "../", "/"].iter().any(|p| origin.starts_with(p));
+            if in_home {
+                format!("~/{origin}")
+            } else {
+                origin.clone()
+            }
+        })
+    }
+
     fn origin_of(&self, source: &ContextSource) -> Origin {
         Origin {
-            path: self
-                .resolve(&source.origin)
-                .unwrap_or_else(|| source.origin.clone()),
+            path: self.path_of(source),
             source: Some(source.id.to_string()),
         }
     }
 
     fn destination_of(&self, source: &ContextSource) -> Destination {
-        let path = self
-            .resolve(&source.origin)
-            .unwrap_or_else(|| source.origin.clone());
+        let path = self.path_of(source);
         let kind = match source.class {
             SourceClass::Policy => "policy",
             SourceClass::Skill => "skill",
@@ -430,7 +475,7 @@ impl Ground<'_> {
             _ => "instruction",
         };
         Destination {
-            exists: self.exists(&path),
+            exists: source.class == SourceClass::External || self.exists(&path),
             path,
             source: Some(source.id.to_string()),
             kind: kind.into(),
@@ -509,3 +554,7 @@ fn make(
         created_at: crate::domain::session::rfc3339_now(),
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/context/optimize/build.rs"]
+mod tests;

@@ -10,13 +10,11 @@
 //! `ivar` first on `PATH`, so the tests observe what OpenCode's `shell.env`
 //! hook does when `ivar session env` succeeds or fails.
 
-use std::os::unix::fs::PermissionsExt;
-
 use serde_json::{Value, json};
 
 use crate::domain::provider::Provider;
 use crate::providers;
-use crate::test_support::utf8_temp_dir;
+use crate::test_support::{utf8_temp_dir, write_executable};
 
 const HARNESS: &str = r#"
 import { pathToFileURL } from "node:url";
@@ -54,12 +52,10 @@ fn run_shell_env(stdout: &str, stderr: &str, status: i32) -> Value {
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let ivar = bin.join("ivar");
-    std::fs::write(
+    write_executable(
         &ivar,
-        format!("#!/bin/sh\nprintf '%s' '{stdout}'\nprintf '%s' '{stderr}' >&2\nexit {status}\n"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&ivar, std::fs::Permissions::from_mode(0o755)).unwrap();
+        &format!("#!/bin/sh\nprintf '%s' '{stdout}'\nprintf '%s' '{stderr}' >&2\nexit {status}\n"),
+    );
 
     let path = format!(
         "{bin}:{}",

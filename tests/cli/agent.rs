@@ -98,7 +98,7 @@ fn the_host_sandbox_lets_a_command_write_only_inside_its_roots() {
 #[cfg(target_os = "linux")]
 #[expect(clippy::print_stderr, reason = "a Landlock-less kernel skips visibly")]
 fn a_host_run_writes_its_private_state_dir_and_scratch_but_not_home() {
-    use std::os::unix::fs::PermissionsExt;
+    use crate::common::write_executable;
     let (_guard, root) = hall_root();
     ivar().current_dir(&root).arg("init").assert().success();
     let home = root.parent().unwrap().join("home");
@@ -106,8 +106,8 @@ fn a_host_run_writes_its_private_state_dir_and_scratch_but_not_home() {
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     std::fs::write(home.join(".claude/.credentials.json"), "{\"token\":\"x\"}").unwrap();
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(
-        bin.join("claude"),
+    write_executable(
+        &bin.join("claude"),
         "#!/bin/sh\n\
          [ \"$1\" = --version ] && { echo 2.0.0; exit 0; }\n\
          printf x > \"$CLAUDE_CONFIG_DIR/.tmp\" && mv \"$CLAUDE_CONFIG_DIR/.tmp\" \"$CLAUDE_CONFIG_DIR/state\" && echo state-ok\n\
@@ -116,9 +116,7 @@ fn a_host_run_writes_its_private_state_dir_and_scratch_but_not_home() {
          printf x > \"$(mktemp)\" && echo mktemp-ok\n\
          (printf x > \"$HOME/x\") 2>/dev/null && echo home-WRITTEN || echo home-denied\n\
          (printf x > \"$HOME/.claude/settings.json\") 2>/dev/null && echo config-WRITTEN || echo config-denied\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     std::fs::create_dir_all(root.join("agents")).unwrap();
     std::fs::write(
         root.join("agents/nightly.md"),
@@ -161,7 +159,7 @@ fn a_host_run_writes_its_private_state_dir_and_scratch_but_not_home() {
 #[test]
 #[cfg(target_os = "linux")]
 fn a_manual_run_returns_before_the_agent_ends_and_still_writes_its_receipt() {
-    use std::os::unix::fs::PermissionsExt;
+    use crate::common::write_executable;
     use std::time::{Duration, Instant};
     let (_guard, root) = hall_root();
     ivar().current_dir(&root).arg("init").assert().success();
@@ -170,12 +168,10 @@ fn a_manual_run_returns_before_the_agent_ends_and_still_writes_its_receipt() {
     let go = root.parent().unwrap().join("go");
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(
-        bin.join("claude"),
-        format!("#!/bin/sh\nwhile [ ! -e {go} ]; do sleep 0.1; done\necho done\n"),
-    )
-    .unwrap();
-    std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(
+        &bin.join("claude"),
+        &format!("#!/bin/sh\nwhile [ ! -e {go} ]; do sleep 0.1; done\necho done\n"),
+    );
     std::fs::create_dir_all(root.join("agents")).unwrap();
     std::fs::write(
         root.join("agents/nightly.md"),

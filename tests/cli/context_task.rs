@@ -257,3 +257,68 @@ fn a_policy_change_after_dispatch_is_flagged_with_the_required_action() {
             .contains("policy")
     );
 }
+
+#[test]
+fn context_report_list_is_empty_in_a_new_hall_and_refuses_a_session_id() {
+    let (_guard, root) = hall_with_features(&[]);
+
+    let report = json(&root, &["context", "report", "--list"], 0);
+
+    assert_eq!(report["list"]["sessions"], serde_json::json!([]));
+    assert_eq!(report["list"]["total"]["requests"], 0);
+    assert_eq!(report["list"]["total"]["cost_usd"], 0.0);
+    ivar_in(&root, &["context", "report", "some-session", "--list"])
+        .assert()
+        .code(2);
+}
+
+#[test]
+fn context_suggest_includes_a_skill_only_when_the_packet_names_it() {
+    const ID: &str = "skill:.ivar/skills/ledger/SKILL.md";
+    let (_guard, root) = hall_with_features(&[("checkout", &[])]);
+    write(
+        &root.join(".ivar/skills/ledger/SKILL.md"),
+        &format!(
+            "---\nname: ledger\ndescription: Keep a ledger\n---\n{}\n",
+            "Record each transfer. ".repeat(200)
+        ),
+    );
+    let task = root.join(".ivar/features/checkout/tasks/01-thing.md");
+    let ledger = || {
+        json(&root, &["context", "suggest", "checkout", "01-thing"], 0)["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == ID)
+            .cloned()
+            .unwrap()
+    };
+
+    let required = || {
+        json(&root, &["context", "suggest", "checkout", "01-thing"], 0)["required_tokens"].clone()
+    };
+
+    let available = ledger();
+    assert_eq!(available["status"], "available");
+    assert!(available["bytes"].as_u64().unwrap() < 100, "{available}");
+    let required_without = required();
+
+    write(&task, &packet(&[ID]));
+    let included = ledger();
+    assert_eq!(included["status"], "included");
+    assert!(included["bytes"].as_u64().unwrap() > 4000, "{included}");
+    // A skill is never required, so including it leaves the required cost as it was.
+    assert_eq!(required(), required_without);
+
+    write(
+        &task,
+        &packet(&[]).replace(
+            "- profile: none — no profile\n",
+            &format!("- profile: none — no profile\n- exclude: {ID} — not needed\n"),
+        ),
+    );
+    assert_eq!(ledger()["status"], "excluded");
+}
+
+#[path = "context_task_execute.rs"]
+mod execute;

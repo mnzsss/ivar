@@ -9,6 +9,9 @@ pub enum ContextCommand {
     /// `--json` prints the `ivar.context.inspect/1` schema with every source.
     Inspect(InspectArgs),
     /// Suggest context sources for a feature task packet.
+    ///
+    /// A skill in the task's scope is `available`, costed by its catalog
+    /// entry, until the packet's `**Context:** include` names it.
     Suggest { feature: String, task: String },
     /// Show the context profile a session here would use, and where each
     /// setting comes from.
@@ -167,12 +170,16 @@ pub struct ReportArgs {
     /// An ivar or harness session id (default: the last one imported).
     #[arg(value_name = "session")]
     pub session: Option<String>,
+
+    /// List every imported session on one line each, with a total.
+    #[arg(long, conflicts_with = "session")]
+    pub list: bool,
 }
 
 impl From<ReportArgs> for crate::action::context::report::ReportInput {
     fn from(args: ReportArgs) -> Self {
-        let ReportArgs { session } = args;
-        Self { session }
+        let ReportArgs { session, list } = args;
+        Self { session, list }
     }
 }
 

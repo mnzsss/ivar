@@ -5,7 +5,9 @@
 fn the_memory_mcp_documents_fit_the_commit_hook_limit() {
     for rel in [
         "docs/reference/mcp-tools.md",
+        "docs/reference/mcp-tools-memory.md",
         "docs/reference/limitations-memory.md",
+        "docs/reference/limitations-capture.md",
         "docs/adr/0011-one-mcp-server-for-graph-and-memory.md",
         "docs/architecture/seams.md",
         "README.md",
@@ -25,10 +27,10 @@ fn doc(rel: &str) -> String {
 
 #[test]
 fn the_docs_describe_the_memory_review_gate() {
-    let tools = doc("docs/reference/mcp-tools.md");
-    assert!(tools.contains("| `memory_review` |"));
-    assert!(tools.contains("The default surface lists 22 tools"));
-    assert!(tools.contains("all tools on the server"));
+    assert!(doc("docs/reference/mcp-tools-memory.md").contains("| `memory_review` |"));
+    let server = doc("docs/reference/mcp-tools.md");
+    assert!(server.contains("The default surface lists 22 tools"));
+    assert!(server.contains("all tools on the server"));
     assert!(doc("docs/reference/limitations-memory.md").contains("## The memory review"));
     assert!(doc("docs/reference/limitations-delivery.md").contains("--skip-memory-review"));
     assert!(doc("docs/guides/day-to-day.md").contains("`deliver.memory_not_reviewed`"));
@@ -41,7 +43,7 @@ fn the_docs_describe_the_memory_review_gate() {
 
 #[test]
 fn the_docs_describe_handoffs_and_messages() {
-    let tools = doc("docs/reference/mcp-tools.md");
+    let tools = doc("docs/reference/mcp-tools-memory.md");
     for tool in [
         "memory_handoff_begin",
         "memory_handoff_list",
@@ -54,7 +56,7 @@ fn the_docs_describe_handoffs_and_messages() {
     ] {
         assert!(
             tools.contains(&format!("| `{tool}` |")),
-            "{tool} missing from mcp-tools.md"
+            "{tool} missing from mcp-tools-memory.md"
         );
     }
     assert!(tools.contains("### Handoffs and messages"));

@@ -9,11 +9,9 @@
     clippy::indexing_slicing
 )]
 
-use std::os::unix::fs::PermissionsExt;
-
 use camino::Utf8PathBuf;
 
-use crate::common::git;
+use crate::common::{git, write_executable};
 use crate::feature_remote::{json, ok, remote_ref};
 use crate::hall_sync::hall_with_remote;
 
@@ -55,15 +53,13 @@ fn feature_rename_snapshot_warns_when_the_renamed_snapshot_push_is_refused() {
     let hooks = remote.join("hooks");
     std::fs::create_dir_all(&hooks).unwrap();
     let hook = hooks.join("pre-receive");
-    std::fs::write(
+    write_executable(
         &hook,
         "#!/bin/sh\nwhile read old new ref; do\n  \
          if [ \"$ref\" = refs/ivar/features/billing ] && \
          [ \"$old\" != 0000000000000000000000000000000000000000 ]; then\n    \
          echo \"refusing $ref\" >&2; exit 1\n  fi\ndone\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     git(&remote, &["config", "core.hooksPath", hooks.as_str()]);
 
     let renamed = json(&root, RENAME, 1);

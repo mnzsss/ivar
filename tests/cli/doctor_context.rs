@@ -281,7 +281,7 @@ fn a_link_outside_the_roots_is_an_error_and_no_suppression_silences_it() {
     let (_, doctor) = fixture.doctor(&[]);
     let found = findings(&doctor, "context.symlink_outside");
     // `elsewhere` is beside the hall: the walk only allows the hall, its
-    // repos and the home directory.
+    // repos and the home directory, and /nix/store for user files.
     assert_eq!(found.len(), 1, "{doctor}");
     assert_eq!(found[0]["severity"], "error");
     assert_eq!(found[0]["suppressible"], false);

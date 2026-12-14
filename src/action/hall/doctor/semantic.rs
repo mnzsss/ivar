@@ -24,7 +24,8 @@ use crate::action::Ctx;
 use crate::action::agent::run::{HostDeps, run_spec};
 use crate::domain::agent::receipt::{AgentRunOutcome, Trigger};
 use crate::domain::agent::spec::{AgentFrontmatter, AgentSpec, Runtime};
-use crate::domain::context::semantic::{self, Accepted, Cache, Known};
+use crate::domain::context::proposal::Proposal;
+use crate::domain::context::semantic::{self, Accepted, Cache, Known, Pieces};
 use crate::domain::finding::{Evidence, EvidenceMethod, Finding};
 use crate::domain::session::rfc3339_now;
 use crate::error::Failure;
@@ -71,12 +72,21 @@ pub struct Status {
     /// `ran`, `cached` (the findings of an earlier run on the same source
     /// hashes, with no agent call) or `unavailable`.
     pub state: State,
-    /// Why there is no analysis. Only when `unavailable`.
+    /// Why there is no analysis when `unavailable`, or else what a run that
+    /// happened could not save.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// How many sources were sent, or would have been.
     pub sources: usize,
-    /// Sources left out for being more than one run sends.
+    /// Sources a finding can be about that were analysed at their current text.
+    pub covered: usize,
+    /// How many such sources the hall has.
+    pub total: usize,
+    /// Candidate sources read in pieces and not yet to the end: each run with
+    /// room sends the next piece, and only then are they covered.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub clipped: usize,
+    /// Sources this run had no room for.
     #[serde(skip_serializing_if = "is_zero")]
     pub omitted: usize,
     /// Findings and proposals of the response that failed a check.
@@ -97,6 +107,9 @@ impl Status {
             state: State::Unavailable,
             reason: Some(reason.into()),
             sources: 0,
+            covered: 0,
+            total: 0,
+            clipped: 0,
             omitted: 0,
             dropped: 0,
             proposals: Vec::new(),
@@ -115,7 +128,7 @@ impl Status {
     }
 
     pub(super) fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        if let Some(reason) = &self.reason {
+        if let (State::Unavailable, Some(reason)) = (self.state, &self.reason) {
             return writeln!(w, "semantic analysis unavailable: {reason}");
         }
         let origin = if self.cached() {
@@ -128,12 +141,20 @@ impl Status {
             "Semantic analysis of {} sources, {origin}. Its findings are hypotheses, not facts; nothing was changed.",
             self.sources
         )?;
-        if self.omitted > 0 {
+        let part = match self.clipped {
+            0 => String::new(),
+            n => format!(" ({n} of the rest read in part: too long to send whole)"),
+        };
+        if self.total > self.covered {
             writeln!(
                 w,
-                "  {} more sources were left out: one run sends at most 40.",
-                self.omitted
+                "  Covered {} of {} canonical sources{part}; run again to cover the remaining {}.",
+                self.covered,
+                self.total,
+                self.total - self.covered
             )?;
+        } else if self.total > 0 {
+            writeln!(w, "  Covered all {} canonical sources{part}.", self.total)?;
         }
         if self.dropped > 0 {
             writeln!(
@@ -148,6 +169,9 @@ impl Status {
                 "  Proposals saved: {}. Review and apply with `ivar context optimize --apply <id>`.",
                 self.proposals.join(", ")
             )?;
+        }
+        if let Some(reason) = &self.reason {
+            writeln!(w, "  {reason}")?;
         }
         Ok(())
     }
@@ -176,14 +200,27 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
             "none of the hall's providers has an agent tool to run it with",
         );
     };
-    let gathered = match sources::gather(ctx, layout) {
+    let (skill, version) = sources::skill();
+    // What another version of the skill read or found does not count.
+    let previous = context_semantic::read(layout)
+        .and_then(Cache::current)
+        .filter(|cache| cache.skill_version == version);
+    let (covered, partial, turns) = previous
+        .as_ref()
+        .map(|c| (c.covered.clone(), c.partial.clone(), c.turns.clone()))
+        .unwrap_or_default();
+    let gathered = match sources::gather(ctx, layout, &covered, &partial, &turns, skill) {
         Ok(gathered) => gathered,
         Err(why) => return Analysis::unavailable(why),
     };
-    let status = |state, dropped, proposals| Status {
+    let (mut done, total) = semantic::coverage(&covered, &gathered.all);
+    let status = |state, covered, dropped, proposals| Status {
         state,
         reason: None,
         sources: gathered.known.len(),
+        covered,
+        total,
+        clipped: 0,
         omitted: gathered.omitted,
         dropped,
         proposals,
@@ -191,17 +228,18 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
     if gathered.known.is_empty() {
         return Analysis {
             findings: Vec::new(),
-            status: status(State::Ran, 0, Vec::new()),
+            status: status(State::Ran, done, 0, Vec::new()),
         };
     }
-    let (skill, version) = sources::skill();
-    let key = semantic::cache_key(&gathered.known, &version);
-    if let Some(accepted) =
-        context_semantic::read(layout).and_then(|cache| cache.reuse(&key, &gathered.known))
+    let key = semantic::cache_key(&gathered.all, &version);
+    if done == total
+        && let Some(accepted) = previous
+            .as_ref()
+            .and_then(|cache| cache.reuse(&key, &gathered.all))
     {
         return Analysis {
-            findings: findings_of(&accepted, &gathered.known),
-            status: status(State::Cached, 0, Vec::new()),
+            findings: findings_of(&accepted, &gathered.all),
+            status: status(State::Cached, done, 0, Vec::new()),
         };
     }
     let prompt = sources::prompt(skill, &gathered.sent);
@@ -213,20 +251,103 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
         Ok(response) => response,
         Err(malformed) => return Analysis::unavailable(malformed.to_string()),
     };
-    let checked = semantic::validate(response, &gathered.known, &rfc3339_now());
-    // Best effort: a cache or a proposal that cannot be written costs the
-    // next run a repeat, and the findings are still reported.
-    let _ = context_semantic::write(layout, &Cache::of(&key, &checked.findings));
-    let saved = context_proposals::replace_semantic(layout, &checked.proposals).is_ok();
-    let proposals = if saved {
-        checked.proposals.iter().map(|p| p.id.clone()).collect()
-    } else {
-        Vec::new()
-    };
-    Analysis {
-        findings: findings_of(&checked.findings, &gathered.known),
-        status: status(State::Ran, checked.dropped, proposals),
+    let mut checked = semantic::validate(response, &gathered.known, &rfc3339_now());
+    for found in &mut checked.findings {
+        found.pieces = semantic::pieces_of(&found.source_ids, &gathered.batch);
     }
+    let accepted = merge(previous.as_ref(), &gathered, checked.findings);
+    let (next_covered, next_partial) = sources::advance(&gathered, &covered, &partial);
+    let clipped = next_partial
+        .keys()
+        .filter(|id| !next_covered.contains_key(*id))
+        .count();
+    // What cannot be saved costs the next run a repeat: the findings are still
+    // reported, coverage stays what is on disk and the status says why.
+    let mut reason = None;
+    let mut proposals = Vec::new();
+    match replace_proposals(layout, previous.as_ref(), &gathered, &checked.proposals) {
+        // Proposals that were not saved leave the batch uncovered and
+        // uncached, so the next run asks about it again.
+        Err(why) => reason = Some(format!("proposals could not be saved: {}", why.what)),
+        Ok(proposal_pieces) => {
+            proposals = checked.proposals.iter().map(|p| p.id.clone()).collect();
+            let now = semantic::coverage(&next_covered, &gathered.all).0;
+            let mut cache = Cache::of(&key, &accepted);
+            cache.covered = next_covered;
+            cache.partial = next_partial;
+            cache.skill_version = version;
+            cache.proposal_pieces = proposal_pieces;
+            cache.turns = sources::took_turns(&gathered, turns);
+            match context_semantic::write(layout, &cache) {
+                Ok(()) => done = now,
+                Err(why) => reason = Some(format!("coverage could not be saved: {}", why.what)),
+            }
+        }
+    }
+    Analysis {
+        findings: findings_of(&accepted, &gathered.all),
+        status: Status {
+            reason,
+            clipped,
+            ..status(State::Ran, done, checked.dropped, proposals)
+        },
+    }
+}
+
+/// Save the `fresh` proposals of this run and drop the saved ones it looked at
+/// again, under the same rule as a finding. Returns the pieces of those kept.
+fn replace_proposals(
+    layout: &Layout,
+    previous: Option<&Cache>,
+    gathered: &sources::Gathered,
+    fresh: &[Proposal],
+) -> Result<BTreeMap<String, Pieces>, Failure> {
+    let read = previous.map(Cache::read_so_far).unwrap_or_default();
+    let mut pieces = previous
+        .map(|cache| cache.proposal_pieces.clone())
+        .unwrap_or_default();
+    let keep = |p: &Proposal| {
+        let (ids, at) = (sources_of(p), pieces.get(&p.id));
+        semantic::outlives(&ids, at, &read, &gathered.all, &gathered.batch)
+    };
+    context_proposals::replace_semantic(layout, fresh, &keep)?;
+    for p in fresh {
+        let at = semantic::pieces_of(sources_of(p), &gathered.batch);
+        pieces.insert(p.id.clone(), at);
+    }
+    pieces.retain(|id, at| {
+        !at.is_empty() && matches!(context_proposals::read(layout, id), Ok(Some(_)))
+    });
+    Ok(pieces)
+}
+
+/// The source ids `p` names.
+fn sources_of(p: &Proposal) -> Vec<&String> {
+    [&p.origin.source, &p.destination.source]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// What this run `found`, with what earlier runs found and this one did not
+/// look at again.
+fn merge(
+    previous: Option<&Cache>,
+    gathered: &sources::Gathered,
+    found: Vec<Accepted>,
+) -> Vec<Accepted> {
+    let mut accepted = previous
+        .map(|cache| cache.carried(&gathered.all, &gathered.batch))
+        .unwrap_or_default();
+    // A source read in part can raise again what an earlier piece raised.
+    accepted.retain(|old| {
+        !found
+            .iter()
+            .any(|new| (new.code, &new.source_ids) == (old.code, &old.source_ids))
+    });
+    accepted.extend(found);
+    accepted.sort_by(|a, b| (a.code, &a.source_ids).cmp(&(b.code, &b.source_ids)));
+    accepted
 }
 
 /// Run the agent on `prompt` and return its final message.

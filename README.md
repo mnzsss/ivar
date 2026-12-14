@@ -196,7 +196,7 @@ and T3 records its session end when a thread is closed (archived), not when a tu
 finishes. The binary also records delivery events (push, pull request, rebase, integrate,
 merge, cleanup, close, delete) into the same database. Session events are deleted 30 days
 after the session's last observation; delivery events are kept. See the
-[limitations of session capture](docs/reference/limitations-memory.md).
+[limitations of session capture](docs/reference/limitations-capture.md).
 
 `ivar memory query <text>` searches the markdown pages under `docs/memory/` (`product`,
 `update`, `decision`, `gotcha`, `procedure`, `concept`), with `--kind`, `--tier` and
@@ -213,7 +213,7 @@ The same server that serves the code graph serves the memory to your agent. It l
 delete, lint and review pages, read captured observations, and hand work between sessions.
 `ivar feature deliver`
 requires the review (`memory_review`) before it applies. The tools never commit. See the
-[MCP tools](docs/reference/mcp-tools.md).
+[MCP memory tools](docs/reference/mcp-tools-memory.md).
 Pages cite code as anchors: `memory_query` lists them, and `graph_explore` names the pages anchored to what it returns. The routine reindex re-resolves the anchors of a page when the graph no longer has one of them.
 
 A session can leave a handoff for the next one: a summary, pending tasks, open decisions

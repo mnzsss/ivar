@@ -503,3 +503,24 @@ fn env_clear_keeps_only_the_variables_set_on_the_command() {
     let output = capture(&Command::new("/usr/bin/env").env_clear().env("ONLY", "this")).unwrap();
     assert_eq!(output.stdout, "ONLY=this");
 }
+
+/// A test must be able to spawn a script it wrote while other threads spawn
+/// too: see [`crate::test_support::write_executable`].
+#[cfg(unix)]
+#[test]
+fn a_written_executable_spawns_while_other_threads_fork() {
+    let (_guard, dir) = utf8_temp_dir();
+    std::thread::scope(|scope| {
+        for thread in 0..8 {
+            let dir = &dir;
+            scope.spawn(move || {
+                for run in 0..50 {
+                    let script = dir.join(format!("fake-{thread}-{run}"));
+                    crate::test_support::write_executable(&script, "#!/bin/sh\n");
+                    let status = std::process::Command::new(&script).status();
+                    assert!(status.as_ref().is_ok_and(|s| s.success()), "{status:?}");
+                }
+            });
+        }
+    });
+}

@@ -11,6 +11,7 @@ use crate::store::memory::context::{self as store, Header};
 use crate::store::memory::db::{ReadOnlyOpen, open_current_read_only};
 
 use super::inspect::short;
+use super::snapshot::outdated_store;
 
 /// The schema name of `--json`.
 pub const SCHEMA: &str = "ivar.context.diff/1";
@@ -116,7 +117,7 @@ pub fn run(ctx: &Ctx, input: &DiffInput) -> Outcome<DiffReport> {
         |e: &dyn std::fmt::Display| Failure::failed("context.snapshot_failed", e.to_string());
     let conn = match open_current_read_only(path.as_std_path()).map_err(|e| failed(&e))? {
         ReadOnlyOpen::Current(conn) => conn,
-        ReadOnlyOpen::Outdated { .. } => return Err(unknown(&input.before)),
+        ReadOnlyOpen::Outdated { found, current } => return Err(outdated_store(found, current)),
     };
     let load = |name: &str| {
         store::load(&conn, name)
