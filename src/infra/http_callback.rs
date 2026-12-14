@@ -2,7 +2,7 @@
 //!
 //! Figma's authorization-code flow redirects the browser to a local URL
 //! carrying the `code` and `state` query parameters. This module owns that
-//! transient listener: it binds `127.0.0.1:19876`, accepts exactly one
+//! transient listener. It binds `127.0.0.1:19876` by default, accepts exactly one
 //! `GET /callback`, validates `state`, and yields the authorization code.
 //!
 //! # Design
@@ -35,8 +35,8 @@ use crate::error::Failure;
 /// Default loopback address for the OAuth callback.
 const LOCALHOST: &str = "127.0.0.1";
 
-/// Default port for the OAuth callback listener.
-const DEFAULT_PORT: u16 = 19876;
+/// Default OAuth callback port used by [`OAUTH_REDIRECT_URI`].
+pub const OAUTH_CALLBACK_PORT: u16 = 19876;
 
 /// The redirect URI the listener above answers on — the one address a
 /// provider config or a client registration must name for the exchange to
@@ -46,7 +46,7 @@ const DEFAULT_PORT: u16 = 19876;
 /// own default (`/mcp/oauth/callback`) — Figma's registration endpoint
 /// returns `400 invalid_redirect_uri` for anything else (measured
 /// 2026-08-26; see `plans/ivar-mcp-auth/analysis.md`). The port is
-/// [`DEFAULT_PORT`], which is also OpenCode's own default callback port;
+/// [`OAUTH_CALLBACK_PORT`], which is also OpenCode's own default callback port;
 /// setting `oauth.redirectUri` overrides both OpenCode's callback server and
 /// its authorize request, so one shared constant is what reconciles them
 /// rather than leaving three copies to disagree.
@@ -103,7 +103,16 @@ impl CallbackServer {
     ///
     /// Returns [`Failure`] if the port is already in use.
     pub fn bind(expected_state: &str, timeout: Duration) -> Result<Self, Failure> {
-        let addr = format!("{LOCALHOST}:{DEFAULT_PORT}");
+        Self::bind_port(expected_state, timeout, OAUTH_CALLBACK_PORT)
+    }
+
+    /// Bind to `127.0.0.1:<port>` for a client with a specific loopback port.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Failure`] if the listener cannot be bound or initialized.
+    pub fn bind_port(expected_state: &str, timeout: Duration, port: u16) -> Result<Self, Failure> {
+        let addr = format!("{LOCALHOST}:{port}");
         Self::bind_inner(expected_state, timeout, &addr)
     }
 
