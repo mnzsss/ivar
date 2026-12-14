@@ -18,7 +18,7 @@ pub fn lock_exclusive(path: &Utf8Path) -> Result<std::fs::File, Error> {
         path: path.to_path_buf(),
         source,
     };
-    let file = std::fs::File::create(path.as_std_path()).map_err(write_error)?;
+    let file = open_lock(path).map_err(write_error)?;
     file.lock().map_err(write_error)?;
     Ok(file)
 }
@@ -38,7 +38,7 @@ pub fn try_lock_exclusive(path: &Utf8Path) -> Result<Option<std::fs::File>, Erro
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent.as_std_path()).map_err(write_error)?;
     }
-    let file = std::fs::File::create(path.as_std_path()).map_err(write_error)?;
+    let file = open_lock(path).map_err(write_error)?;
     let deadline = Instant::now() + TRY_LOCK_GRACE;
     loop {
         match file.try_lock() {
@@ -50,6 +50,19 @@ pub fn try_lock_exclusive(path: &Utf8Path) -> Result<Option<std::fs::File>, Erro
             Err(std::fs::TryLockError::Error(source)) => return Err(write_error(source)),
         }
     }
+}
+
+/// Open the lock file, creating it if needed, without touching its content. A
+/// symlink is refused: a sandboxed session can write some lock directories.
+fn open_lock(path: &Utf8Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed());
+    }
+    options.open(path.as_std_path())
 }
 
 /// A child forked by another thread holds a copy of a just-released lock fd
