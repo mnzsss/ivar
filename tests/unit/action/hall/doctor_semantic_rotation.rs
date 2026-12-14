@@ -340,6 +340,38 @@ fn a_piece_is_read_beside_other_sources_each_time() {
     assert_eq!(met.len(), COMPANIONS, "{beside:?}");
 }
 
+/// Four sources of which two fit beside a piece: sent least recently first
+/// and nothing else, the same two go with it every time.
+#[test]
+fn every_source_takes_a_turn_beside_each_piece() {
+    let (_guard, root) = hall();
+    for n in 1..=4 {
+        let body = format!("# Page {n}\n{}\n", "x".repeat(20_000));
+        std::fs::write(root.join(page(n)), body).unwrap();
+    }
+    std::fs::write(root.join(page(0)), long_page(8_000)).unwrap();
+    let agent = Agent::install(&root, &response("", ""));
+    cover(&agent, &root);
+
+    let mut beside = [vec![], vec![]];
+    for n in 0..24 {
+        std::fs::write(root.join(OLD), format!("{OLD_BODY}{n}\n")).unwrap();
+        agent.doctor(&root, &semantic());
+        let pages: Vec<usize> = (1..=4).filter(|n| sent(&agent, *n)).collect();
+        for (piece, marker) in ["rule 00000.", "rule 07999."].iter().enumerate() {
+            if agent.prompt().contains(marker) {
+                beside[piece].push(pages.clone());
+            }
+        }
+    }
+
+    for sends in &beside {
+        let met: std::collections::BTreeSet<usize> =
+            sends.iter().take(4).flatten().copied().collect();
+        assert_eq!(met.len(), 4, "within as many sends as sources: {beside:?}");
+    }
+}
+
 fn stale_long_page() -> String {
     response(
         &format!(

@@ -311,5 +311,5 @@ fn a_cache_of_an_older_version_counts_as_empty() {
     let unversioned: Cache =
         serde_json::from_str(r#"{"schema_version":2,"key":"k","findings":[]}"#).unwrap();
     assert!(unversioned.skill_version.is_empty() && unversioned.partial.is_empty());
-    assert!(unversioned.turns.last_sent.is_empty());
+    assert_eq!(unversioned.turns, Turns::default());
 }

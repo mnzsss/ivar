@@ -71,7 +71,13 @@ pub(super) struct Gathered {
     pub all: BTreeMap<String, Known>,
     /// Sources this run has no room for.
     pub omitted: usize,
+    /// The companions this run gave a piece.
+    pub beside: Beside,
 }
+
+/// A source id, the byte its piece starts at and the last id the piece took in
+/// turn beside it.
+type Beside = Option<(String, usize, String)>;
 
 /// Read the sources a semantic run covers and pick those this one sends, given
 /// what earlier runs read and the length of the `skill` that goes with them.
@@ -148,7 +154,7 @@ pub(super) fn gather(
         .collect();
     let total = found.len();
     let capacity = PROMPT_BUDGET.saturating_sub(skill.len() + 1_000);
-    let sent = batch(
+    let (sent, beside) = batch(
         found.into_values().collect(),
         capacity,
         &all,
@@ -171,17 +177,15 @@ pub(super) fn gather(
         omitted: total - sent.len(),
         sent,
         all,
+        beside,
     })
 }
 
-/// The pieces that fill `capacity`: candidates not analysed at their current
-/// text first, then the others, each least recently sent first (never sent
-/// before any) and, among those, in the order given (id order) with those read
-/// in pieces last; then policy, which has [`POLICY_RESERVE`] and whatever the
-/// candidates did not use.
-///
-/// What was sent longest ago is placed first among the covered ones, so it
-/// keeps its turn however large it is.
+/// The pieces that fill `capacity`, in the order [`fill`] takes them:
+/// candidates not analysed at their current text first, then the others, each
+/// least recently sent first (never sent before any) and, among those, in the
+/// order given (id order) with those read in pieces last; then policy, which
+/// has [`POLICY_RESERVE`] and whatever the candidates did not use.
 fn batch(
     sources: Vec<Sent>,
     capacity: usize,
@@ -189,7 +193,7 @@ fn batch(
     covered: &BTreeMap<String, String>,
     partial: &BTreeMap<String, Progress>,
     turns: &Turns,
-) -> Vec<Sent> {
+) -> (Vec<Sent>, Beside) {
     let (mut policy, mut candidates): (Vec<_>, Vec<_>) =
         sources.into_iter().partition(|s| s.policy);
     let reserve = policy
@@ -197,20 +201,8 @@ fn batch(
         .map(|s| s.text.len() + PER_SOURCE_OVERHEAD)
         .sum::<usize>()
         .min(POLICY_RESERVE);
-    let empty = capacity.saturating_sub(reserve);
-    candidates.sort_by_key(|s| {
-        let done = all
-            .get(&s.id)
-            .is_some_and(|known| semantic::analysed(covered, &s.id, known));
-        let last = turns.last_sent.get(&s.id).copied().unwrap_or_default();
-        (done, last, s.text.len() > PIECE)
-    });
-    let mut left = empty;
-    let mut sent = Vec::new();
-    for mut source in candidates {
-        let long = source.text.len() > PIECE;
+    for source in &mut candidates {
         let hash = all.get(&source.id).map(|known| &known.hash);
-        let room = left.saturating_sub(PER_SOURCE_OVERHEAD);
         source.start = partial
             .get(&source.id)
             .filter(|p| Some(&p.hash) == hash)
@@ -218,14 +210,29 @@ fn batch(
             .map_or(0, |p| p.offset);
         let rest = source.text.get(source.start..).unwrap_or_default();
         // A piece is never cut to fit what is left: it waits for its turn.
-        let len = if long { cut(rest, PIECE) } else { rest.len() };
-        if len > room {
-            continue;
-        }
-        source.end = source.start + len;
-        left = left.saturating_sub(source.end - source.start + PER_SOURCE_OVERHEAD);
-        sent.push(source);
+        source.end = source.start
+            + if source.text.len() > PIECE {
+                cut(rest, PIECE)
+            } else {
+                rest.len()
+            };
     }
+    let done = |s: &Sent| {
+        all.get(&s.id)
+            .is_some_and(|known| semantic::analysed(covered, &s.id, known))
+    };
+    candidates.sort_by_key(|s| {
+        let last = turns.last_sent.get(&s.id).copied().unwrap_or_default();
+        (done(s), last, s.text.len() > PIECE)
+    });
+    let uncovered = candidates.partition_point(|s| !done(s));
+    let empty = capacity.saturating_sub(reserve);
+    let (taken, mut left, beside) = fill(&candidates, uncovered, empty, turns);
+    let mut sent: Vec<Sent> = candidates
+        .into_iter()
+        .zip(taken)
+        .filter_map(|(source, taken)| taken.then_some(source))
+        .collect();
     left += reserve;
     // Shortest first, so what a short one leaves goes to the longer ones.
     policy.sort_by_key(|s| s.text.len());
@@ -242,7 +249,71 @@ fn batch(
         }
     }
     sent.sort_by(|a, b| a.id.cmp(&b.id));
-    sent
+    (sent, beside)
+}
+
+/// Which `candidates`, given in turn with the `uncovered` ones first, go in
+/// `empty` bytes, and what is left of them.
+///
+/// The covered source sent longest ago follows the uncovered ones, so it keeps
+/// its turn however large it is. Beside a piece of a long source the short ones
+/// then go in id order from where the last send of that piece stopped: taken
+/// least recently sent first, the same ones could go with it every time.
+fn fill(
+    candidates: &[Sent],
+    uncovered: usize,
+    empty: usize,
+    turns: &Turns,
+) -> (Vec<bool>, usize, Beside) {
+    let size = |s: &Sent| s.end - s.start + PER_SOURCE_OVERHEAD;
+    let long = |s: &Sent| s.text.len() > PIECE;
+    let mut left = empty;
+    let mut taken = vec![false; candidates.len()];
+    let mut take = |i: usize, s: &Sent| {
+        let Some(taken) = taken.get_mut(i) else {
+            return false;
+        };
+        if !*taken && size(s) <= left {
+            *taken = true;
+            left -= size(s);
+        }
+        *taken
+    };
+    // All that is uncovered, and then the covered one that is due.
+    for (i, source) in candidates.iter().enumerate().take(uncovered + 1) {
+        take(i, source);
+    }
+    let piece = candidates
+        .iter()
+        .enumerate()
+        .find(|&(i, s)| long(s) && take(i, s))
+        .map(|(_, s)| s);
+    let mut short: Vec<(usize, &Sent)> = candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !long(s))
+        .collect();
+    let after = piece
+        .and_then(|p| turns.beside.get(&p.id)?.get(&p.start))
+        .map_or("", String::as_str);
+    if piece.is_some() {
+        short.sort_by_key(|(_, s)| (s.id.as_str() <= after, &s.id));
+    }
+    let (mut last, mut waits) = (None, false);
+    for (i, source) in short {
+        if take(i, source) {
+            if !waits {
+                last = Some(&source.id);
+            }
+        } else {
+            // One that fits beside the piece is where its next send starts.
+            waits |= piece.is_some_and(|p| size(source) + size(p) <= empty);
+        }
+    }
+    let beside = piece
+        .zip(last)
+        .map(|(p, last)| (p.id.clone(), p.start, last.clone()));
+    (taken, left, beside)
 }
 
 /// What is read once `gathered` has been sent: the sources covered and, of
@@ -284,6 +355,10 @@ pub(super) fn took_turns(gathered: &Gathered, mut turns: Turns) -> Turns {
         .retain(|id, _| gathered.all.contains_key(id));
     for source in gathered.sent.iter().filter(|s| !s.policy) {
         turns.last_sent.insert(source.id.clone(), run);
+    }
+    turns.beside.retain(|id, _| gathered.all.contains_key(id));
+    if let Some((id, start, last)) = gathered.beside.clone() {
+        turns.beside.entry(id).or_default().insert(start, last);
     }
     turns
 }

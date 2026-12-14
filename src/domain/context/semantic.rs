@@ -438,6 +438,10 @@ pub struct Turns {
     /// Candidate id to the number of the run that last sent it.
     #[serde(default)]
     pub last_sent: BTreeMap<String, u64>,
+    /// Source id, then the byte its piece starts at, to the last id that piece
+    /// took in turn beside it.
+    #[serde(default)]
+    pub beside: BTreeMap<String, BTreeMap<usize, String>>,
 }
 
 /// `.ivar/context/semantic-cache.json`.

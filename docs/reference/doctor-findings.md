@@ -160,9 +160,15 @@ hall and its repos are not sent.
 * Policy regions always have room in the prompt, however many sources wait; a very long one is cut.
 * A source longer than half a prompt is read piece by piece, a piece a run, so others share the
   prompt with it, and counts as covered only once all of it was sent; an edit to it starts it over.
-  A later run with room for it reads the next piece, and what the agent raised on a piece stays
-  until a run sends that piece again and the agent does not repeat it. The run says how many are read only in
+  A later run with room for it reads the next piece, ahead of other analysed sources but the one
+  sent longest ago, and what the agent raised on a piece stays until a run sends that piece again
+  and the agent does not repeat it. The run says how many are read only in
   part. `--json` has `semantic.covered`, `semantic.total` and `semantic.clipped` (absent when zero).
+* The short sources beside a piece take turns: each send of that piece starts, in id order, after
+  the last one it took. Within as many sends of a piece as the hall has short sources, every source
+  that fits beside it has gone with it, counting sends with room for the next in turn. A source too
+  long for that room (about 35,000 bytes beside a full piece) does not go with it, and two long
+  sources seldom share a prompt, so a conflict with either can be missed.
 * A proposal that names no source that was sent is dropped and counted with the failed checks.
 * When the proposals or the cache cannot be written, the findings are still reported, coverage stays
   what was saved before and the run says why (`semantic.reason`, with `state` still `ran`).
