@@ -40,8 +40,10 @@ pub enum McpCommand {
     /// MCP config again; each provider then reaches the server through ivar's
     /// proxy with that one token. A server that serves `initialize` with no
     /// challenge is logged in from the metadata at its well-known locations;
-    /// with none there, one with no `oauth` block needs no authentication and
-    /// one with a block fails (`flow.no_login_challenge`). The client is the
+    /// with none there (no 200), one with no `oauth` block needs no
+    /// authentication and one with a block fails (`flow.no_login_challenge`).
+    /// A 429, a 5xx or a 200 that is not OAuth metadata is metadata ivar
+    /// cannot read, never a sign that no login is needed. The client is the
     /// `oauth` block already in `ivar.json`, else Figma's registrar, ivar's
     /// client metadata document or dynamic registration; a client secret is
     /// stored with the token. A stored token that is still valid or can be

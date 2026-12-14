@@ -288,7 +288,9 @@ pub(super) fn run_internal_flow_pipeline(
             Err(cause) if server.is_proxied() => {
                 return Err(no_login_found(&server.name, &cause).into());
             }
-            Err(cause) if publishes_no_metadata(&cause) => {
+            // Only an absent document says so: a 200 that is something else
+            // is metadata ivar could not read.
+            Err(cause) if cause.code == "mcp_oauth.discover_resource_metadata" => {
                 return Ok(ProviderRun {
                     provider,
                     preregistration: Preregistration::NoAuthRequired,
@@ -390,18 +392,6 @@ pub(super) fn run_internal_flow_pipeline(
         authenticated: true,
         error: None,
     })
-}
-
-/// Whether discovery found nothing that describes the resource: no 200, or a
-/// 200 that is not resource metadata, as a catch-all route answers. Any other
-/// failure is metadata ivar could not reach or read.
-fn publishes_no_metadata(cause: &Failure) -> bool {
-    matches!(
-        cause.code,
-        "mcp_oauth.discover_resource_metadata"
-            | "mcp_oauth.resource_metadata_parse"
-            | "mcp_oauth.resource_metadata_no_authorization_server"
-    )
 }
 
 fn no_login_found(server: &str, cause: &Failure) -> Failure {

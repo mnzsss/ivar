@@ -61,3 +61,16 @@ fn a_server_error_or_rate_limit_on_the_metadata_is_not_no_login() {
         assert!(failure.what.contains(&status[..3]), "{}", failure.what);
     }
 }
+
+#[test]
+fn a_200_that_is_not_oauth_metadata_is_not_no_login() {
+    for body in ["<html></html>", "{}", r#"{"authorization_servers":[]}"#] {
+        let failure = refusal_when_metadata_answers("200 OK", body);
+
+        assert!(
+            failure.code.starts_with("mcp_oauth.resource_metadata"),
+            "{body}: {}",
+            failure.code
+        );
+    }
+}
