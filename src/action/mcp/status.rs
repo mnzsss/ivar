@@ -1,12 +1,13 @@
+use camino::Utf8Path;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io;
 
-use super::{resolve_provider, resolve_server};
+use super::{resolve_provider, resolve_server, server_credential_state};
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::mcp::{AuthRequirement, CredentialState, McpServerDef};
 use crate::domain::provider::Provider;
-use crate::error::{Outcome, Report, Warning, WriteHuman};
+use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::providers;
 
 #[derive(Debug, Clone)]
@@ -60,7 +61,7 @@ pub(crate) fn local_rows(
     hall: &str,
     servers: &[&McpServerDef],
     providers: &[Provider],
-    state_of: &dyn Fn(Provider, &str, &str) -> CredentialState,
+    state_of: &dyn Fn(&McpServerDef, Provider, &str) -> CredentialState,
 ) -> Vec<StatusRow> {
     let mut rows = Vec::new();
     for server in servers {
@@ -70,10 +71,7 @@ pub(crate) fn local_rows(
             let state = match req {
                 AuthRequirement::NotApplicable => CredentialState::NotApplicable,
                 AuthRequirement::NotRequired => CredentialState::NotRequired,
-                AuthRequirement::Required => {
-                    let url = server.url.as_deref().unwrap_or("");
-                    state_of(provider, &materialised, url)
-                }
+                AuthRequirement::Required => state_of(server, provider, &materialised),
             };
             rows.push(StatusRow {
                 server: server.name.clone(),
@@ -87,15 +85,29 @@ pub(crate) fn local_rows(
     rows
 }
 
+/// Whether `row` is of a server ivar holds the token of.
+fn is_proxied_row(row: &StatusRow, servers: &[&McpServerDef]) -> bool {
+    servers
+        .iter()
+        .any(|server| server.name == row.server && server.is_proxied())
+}
+
+/// Whether a harness has anything to say about `row`. A proxied server's entry
+/// is a stdio command, so a harness would only report that the proxy started.
+fn probeable(row: &StatusRow, servers: &[&McpServerDef]) -> bool {
+    !matches!(
+        row.state,
+        CredentialState::NotApplicable | CredentialState::NotRequired
+    ) && !is_proxied_row(row, servers)
+}
+
 pub(crate) fn apply_live(
     rows: &mut [StatusRow],
     live: &BTreeMap<Provider, BTreeMap<String, CredentialState>>,
+    servers: &[&McpServerDef],
 ) {
     for row in rows.iter_mut() {
-        if matches!(
-            row.state,
-            CredentialState::NotApplicable | CredentialState::NotRequired
-        ) {
+        if !probeable(row, servers) {
             continue;
         }
         if let Some(provider_entries) = live.get(&row.provider) {
@@ -108,15 +120,33 @@ pub(crate) fn apply_live(
     }
 }
 
-pub(crate) fn status_report(rows: Vec<StatusRow>) -> Report<StatusOutcome> {
-    let mut warnings = Vec::new();
+pub(crate) fn status_report(
+    rows: Vec<StatusRow>,
+    servers: &[&McpServerDef],
+) -> Report<StatusOutcome> {
+    let mut warnings: Vec<Warning> = Vec::new();
     for row in &rows {
-        if row.state.needs_attention() {
-            let (server, provider) = (&row.server, row.provider.id());
+        if !row.state.needs_attention() {
+            continue;
+        }
+        let (server, provider, state) = (&row.server, row.provider.id(), row.state.as_str());
+        let (subject, what) = if is_proxied_row(row, servers) {
+            // One hall token serves every provider, so one warning per server.
+            if warnings.iter().any(|warning| warning.subject == *server) {
+                continue;
+            }
+            let what = if row.state == CredentialState::Unknown {
+                format!(
+                    "`{server}`'s token in `.ivar/secrets/mcp-tokens/` could not be read; run `ivar mcp auth {server}` to replace it"
+                )
+            } else {
+                format!("`{server}` is {state} in the hall; run `ivar mcp auth {server}`")
+            };
+            (server.clone(), what)
+        } else {
             let what = if row.state != CredentialState::Unknown {
                 format!(
-                    "`{server}` is {} for {provider}; run `ivar mcp auth {server} --provider {provider}`",
-                    row.state.as_str()
+                    "`{server}` is {state} for {provider}; run `ivar mcp auth {server} --provider {provider}`"
                 )
             } else if row.provider.has_live_status() && row.source != StateSource::Live {
                 format!(
@@ -125,17 +155,26 @@ pub(crate) fn status_report(rows: Vec<StatusRow>) -> Report<StatusOutcome> {
             } else {
                 format!("`{server}` could not be inspected for {provider}")
             };
-            warnings.push(Warning::new(
-                "mcp.auth_needs_attention",
-                format!("{}/{}", row.server, row.provider.id()),
-                what,
-            ));
-        }
+            (format!("{server}/{provider}"), what)
+        };
+        warnings.push(Warning::new("mcp.auth_needs_attention", subject, what));
     }
     Report::with_warnings(StatusOutcome { rows }, warnings)
 }
 
+/// What one harness CLI reports, by materialised server name; `None` for a
+/// harness with no such command.
+pub(crate) type LiveStates = Option<Result<BTreeMap<String, CredentialState>, Failure>>;
+
 pub fn status(ctx: &Ctx, input: &StatusInput) -> Outcome<StatusOutcome> {
+    status_with(ctx, input, &providers::live_states)
+}
+
+pub(crate) fn status_with(
+    ctx: &Ctx,
+    input: &StatusInput,
+    live_states: &dyn Fn(Provider, &Utf8Path) -> LiveStates,
+) -> Outcome<StatusOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
 
@@ -154,24 +193,21 @@ pub fn status(ctx: &Ctx, input: &StatusInput) -> Outcome<StatusOutcome> {
         manifest.name().as_str(),
         &servers,
         &providers,
-        &providers::credential_state,
+        &|server, provider, materialised| {
+            server_credential_state(&layout, server, provider, materialised)
+        },
     );
 
     if input.live {
         let mut live_map = BTreeMap::new();
         let needed_providers: std::collections::BTreeSet<Provider> = rows
             .iter()
-            .filter(|r| {
-                !matches!(
-                    r.state,
-                    CredentialState::NotApplicable | CredentialState::NotRequired
-                )
-            })
+            .filter(|r| probeable(r, &servers))
             .map(|r| r.provider)
             .collect();
 
         for provider in needed_providers {
-            if let Some(result) = providers::live_states(provider, layout.root()) {
+            if let Some(result) = live_states(provider, layout.root()) {
                 match result {
                     Ok(map) => {
                         live_map.insert(provider, map);
@@ -187,10 +223,10 @@ pub fn status(ctx: &Ctx, input: &StatusInput) -> Outcome<StatusOutcome> {
                 }
             }
         }
-        apply_live(&mut rows, &live_map);
+        apply_live(&mut rows, &live_map, &servers);
     }
 
-    Ok(status_report(rows))
+    Ok(status_report(rows, &servers))
 }
 
 #[cfg(test)]

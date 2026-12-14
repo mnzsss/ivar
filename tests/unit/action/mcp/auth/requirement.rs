@@ -103,11 +103,14 @@ fn a_login_that_left_a_credential_marks_a_cimd_server_as_requiring_auth() {
 
     // `status` reads the server through the same credential store, and now
     // reports its token rather than `not-required`.
+    let harness = claude_state_under(&creds);
     let state = crate::action::mcp::status::local_rows(
         "acme",
         &[&saved],
         &[Provider::ClaudeCode],
-        &claude_state_under(&creds),
+        &|server: &McpServerDef, provider: Provider, name: &str| {
+            harness(provider, name, server.url.as_deref().unwrap_or(""))
+        },
     );
     assert_eq!(state[0].state, CredentialState::Authenticated);
 }
@@ -117,11 +120,14 @@ fn a_status_row_for_a_marked_server_with_no_token_reads_missing_not_required() {
     let (_creds, creds) = claude_credentials(None);
     let marked = cimd_server().auth(McpAuth::Oauth);
 
+    let harness = claude_state_under(&creds);
     let rows = crate::action::mcp::status::local_rows(
         "acme",
         &[&marked],
         &[Provider::ClaudeCode],
-        &claude_state_under(&creds),
+        &|server: &McpServerDef, provider: Provider, name: &str| {
+            harness(provider, name, server.url.as_deref().unwrap_or(""))
+        },
     );
 
     assert_eq!(rows[0].state, CredentialState::Missing);

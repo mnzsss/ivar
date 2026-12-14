@@ -9,6 +9,7 @@ use crate::domain::mcp::McpServerDef;
 use crate::error::{Outcome, Report, WriteHuman};
 use crate::store::manifest::Manifest;
 use crate::store::mcp_secrets::{Change, McpSecrets};
+use crate::store::mcp_tokens;
 
 /// Input arguments for removing an MCP server.
 #[derive(Debug, Clone)]
@@ -24,6 +25,8 @@ pub struct McpRemoved {
     /// The env var name whose stored value was deleted — never the value.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secret_removed: Option<String>,
+    /// Whether the token ivar stored for the server was deleted.
+    pub token_removed: bool,
     pub providers: Vec<String>,
 }
 
@@ -37,6 +40,9 @@ impl WriteHuman for McpRemoved {
         )?;
         if let Some(var) = &self.secret_removed {
             writeln!(w, "Deleted its client secret `{var}`.")?;
+        }
+        if self.token_removed {
+            writeln!(w, "Deleted the token ivar stored for it.")?;
         }
         writeln!(
             w,
@@ -59,6 +65,10 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<McpRemoved> {
         .collect();
     let orphan = super::orphan_secret(removed, &servers, &secrets);
     let updated = manifest.with_mcp_servers(servers)?;
+    // Before the manifest write: once the server is undeclared, `remove` cannot
+    // be run again, and a later server of the same name and URL would be sent
+    // the token.
+    let token_removed = mcp_tokens::remove(&layout, &input.name)?;
     Manifest::write(&layout, &updated)?;
     let providers = super::materialise_all(&layout, &updated)?;
     let secret_removed = match orphan {
@@ -68,6 +78,7 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<McpRemoved> {
     Ok(Report::new(McpRemoved {
         name: input.name.clone(),
         secret_removed,
+        token_removed,
         providers,
     }))
 }

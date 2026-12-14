@@ -276,6 +276,32 @@ pub(crate) fn seeded_hall() -> (TempDir, Utf8PathBuf) {
     (guard, root)
 }
 
+/// Writes a token for `server` into the hall at `root`, as `ivar mcp auth` would
+/// for a server declared at `https://<server>.test/mcp`.
+pub(crate) fn store_mcp_token(
+    root: &Utf8Path,
+    server: &str,
+    refresh_token: Option<&str>,
+    expires_at: Option<f64>,
+) {
+    crate::store::mcp_tokens::write(
+        &crate::store::layout::Layout::at(root.to_path_buf()),
+        server,
+        &crate::store::mcp_tokens::McpToken {
+            server_url: format!("https://{server}.test/mcp"),
+            token_endpoint: format!("https://{server}.test/token"),
+            resource: None,
+            client_id: "cid".to_owned(),
+            client_secret: None,
+            auth_mode: crate::infra::oauth::AuthMode::None,
+            access_token: "access".to_owned(),
+            refresh_token: refresh_token.map(str::to_owned),
+            expires_at,
+        },
+    )
+    .unwrap();
+}
+
 /// Creates the hall's graph database and a live discovery session, returning
 /// the session's view dir, so app-layer tests can drive graph commands
 /// without importing `store`.

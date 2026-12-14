@@ -23,7 +23,7 @@ Declare an MCP server in `ivar.json` — HTTP (`--url`, or a known name: `figma`
 
 ## `ivar mcp edit`
 
-Replace a declared MCP server's definition — its HTTP URL or its stdio command — and rewrite every provider's MCP config. Changing the URL or the transport drops the server's OAuth registration and recorded `auth`, so run `ivar mcp auth` again; an identical definition changes nothing
+Replace a declared MCP server's definition — its HTTP URL or its stdio command — and rewrite every provider's MCP config. Changing the URL or the transport drops the server's OAuth registration and recorded `auth` and deletes the token ivar stored for it in the hall, so run `ivar mcp auth` again; an identical definition changes nothing and deletes nothing
 
 | argument | required | description |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ Replace a declared MCP server's definition — its HTTP URL or its stdio command
 
 ## `ivar mcp remove`
 
-Remove a declared MCP server from `ivar.json` and from every provider's MCP config, and delete its client secret from `.ivar/secrets/mcp.env` unless another server still uses it. Tokens a provider stored in its own credential store are left there
+Remove a declared MCP server from `ivar.json` and from every provider's MCP config, delete the token ivar stored for it in the hall, and delete its client secret from `.ivar/secrets/mcp.env` unless another server still uses it. Tokens a provider stored in its own credential store are left there
 
 | argument | required | description |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ Authenticate one MCP server. A server declared with a URL takes one login, whate
 
 ## `ivar mcp status`
 
-Report credential status across declared MCP servers and available providers
+Report credential status across declared MCP servers and available providers. For a server with an `oauth` block in `ivar.json`, which every provider reaches through `ivar mcp proxy`, each provider's row carries the state of the token ivar stores in the hall, with or without `--live`. For any other server it is the state in the provider's own credential store or, with `--live`, what the provider's CLI reports
 
 | argument | required | description |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ Report credential status across declared MCP servers and available providers
 | flag | value | default | description |
 | --- | --- | --- | --- |
 | `--provider` | `<PROVIDER>` |  | The provider to inspect. Defaults to checking all available providers in the hall |
-| `--live` |  |  | Query live harness status via provider CLI rather than inspecting local credential stores only |
+| `--live` |  |  | Query live harness status via provider CLI rather than inspecting local credential stores only. Changes nothing for a server ivar proxies |
 
 
 ## `ivar mcp proxy`

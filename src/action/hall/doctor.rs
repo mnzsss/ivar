@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::action::context::capabilities::{self, ContextCapabilities};
 use crate::domain::feature::{Feature, RunReceipt, RunStatus, WorktreeState};
 use crate::domain::finding::{Finding, Summary};
-use crate::domain::mcp::{AuthRequirement, CredentialState};
+use crate::domain::mcp::{AuthRequirement, CredentialState, McpServerDef};
 use crate::domain::name::{FeatureName, RepoName};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
@@ -375,8 +375,11 @@ pub(crate) fn doctor_on(
     let orphans = diagnose_orphan_worktrees(&layout, &manifest, &git, &scan);
     findings.extend(orphans.findings);
     findings.extend(diagnose_feature_state(&layout, &git));
-    findings.extend(diagnose_mcp_auth(&manifest, &providers::credential_state));
+    findings.extend(diagnose_mcp_auth(&manifest, &|server, provider, name| {
+        crate::action::mcp::server_credential_state(&layout, server, provider, name)
+    }));
     findings.extend(mcp::mcp_name_diagnoses(&layout, &manifest));
+    findings.extend(mcp::mcp_token_diagnoses(&layout, &manifest));
     findings.extend(diagnose_t3_host(&manifest, &layout));
     findings.extend(harness::diagnose_codex_trust(&manifest, &layout));
     findings.extend(agent_diagnoses(&layout)?);

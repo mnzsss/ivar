@@ -20,13 +20,16 @@ pub enum McpCommand {
     Add(McpAddArgs),
     /// Replace a declared MCP server's definition — its HTTP URL or its stdio
     /// command — and rewrite every provider's MCP config. Changing the URL or
-    /// the transport drops the server's OAuth registration and recorded `auth`, so run
-    /// `ivar mcp auth` again; an identical definition changes nothing.
+    /// the transport drops the server's OAuth registration and recorded `auth`
+    /// and deletes the token ivar stored for it in the hall, so run
+    /// `ivar mcp auth` again; an identical definition changes nothing and
+    /// deletes nothing.
     Edit(McpEditArgs),
     /// Remove a declared MCP server from `ivar.json` and from every provider's
-    /// MCP config, and delete its client secret from `.ivar/secrets/mcp.env`
-    /// unless another server still uses it. Tokens a provider stored in its own
-    /// credential store are left there.
+    /// MCP config, delete the token ivar stored for it in the hall, and delete
+    /// its client secret from `.ivar/secrets/mcp.env` unless another server
+    /// still uses it. Tokens a provider stored in its own credential store are
+    /// left there.
     Remove(McpRemoveArgs),
     /// Authenticate one MCP server.
     ///
@@ -57,7 +60,12 @@ pub enum McpCommand {
     /// that fails after the browser opened, or any failure for a server with
     /// an `oauth` block is a failure.
     Auth(McpAuthArgs),
-    /// Report credential status across declared MCP servers and available providers.
+    /// Report credential status across declared MCP servers and available
+    /// providers. For a server with an `oauth` block in `ivar.json`, which every
+    /// provider reaches through `ivar mcp proxy`, each provider's row carries
+    /// the state of the token ivar stores in the hall, with or without
+    /// `--live`. For any other server it is the state in the provider's own
+    /// credential store or, with `--live`, what the provider's CLI reports.
     Status(McpStatusArgs),
     /// Serve one proxied MCP server over stdio: the command ivar writes into a
     /// provider's MCP config. Forwards newline-delimited JSON-RPC from stdin over
@@ -205,7 +213,7 @@ pub struct McpStatusArgs {
     /// The provider to inspect. Defaults to checking all available providers in the hall.
     #[arg(long)]
     pub provider: Option<String>,
-    /// Query live harness status via provider CLI rather than inspecting local credential stores only.
+    /// Query live harness status via provider CLI rather than inspecting local credential stores only. Changes nothing for a server ivar proxies.
     #[arg(long)]
     pub live: bool,
 }
