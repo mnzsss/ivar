@@ -4,10 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use camino::Utf8Path;
 use serde::Deserialize;
 
 use super::source::{ContextSource, Delivery, Owner, Scope, SourceClass, SourceId};
 use crate::domain::finding::Finding;
+use crate::domain::provider::Provider;
 
 /// The share of the model's context window the initial context may take before
 /// `context.budget` is raised, when the hall declares no other.
@@ -269,38 +271,63 @@ pub fn imperative_lines(text: &str) -> u64 {
 /// Groups of sources that carry the same content: the same hash, or copies of
 /// one canonical source. A copy ivar generates itself (`Owner::Ivar`) is never
 /// reported: `context.generated_drift` covers it. Import-only instruction files
-/// are also excluded.
+/// are also excluded. At least one available provider must load two members.
 #[must_use]
-pub fn duplicates(sources: &[&ContextSource]) -> Vec<Vec<SourceId>> {
+pub fn duplicates(sources: &[&ContextSource], providers: &[Provider]) -> Vec<Vec<SourceId>> {
     let mut groups: BTreeMap<String, BTreeSet<SourceId>> = BTreeMap::new();
-    let mut by_id: BTreeMap<&SourceId, &str> = BTreeMap::new();
+    let mut by_id = BTreeMap::new();
     let comparable = sources
         .iter()
         .filter(|s| s.owner != Owner::Ivar && !s.import_only);
     for source in comparable.clone() {
-        by_id.insert(&source.id, &source.version);
+        by_id.insert(&source.id, *source);
     }
     for source in comparable {
         let key = source
             .derived_from
             .as_ref()
             .and_then(|from| by_id.get(from))
-            .map_or_else(|| source.version.clone(), |v| (*v).to_owned());
+            .unwrap_or(source)
+            .version
+            .clone();
         groups.entry(key).or_default().insert(source.id.clone());
         if let Some(from) = &source.derived_from
-            && let Some(version) = by_id.get(from)
+            && let Some(original) = by_id.get(from)
         {
             groups
-                .entry((*version).to_owned())
+                .entry(original.version.clone())
                 .or_default()
                 .insert(from.clone());
         }
     }
     groups
         .into_values()
-        .filter(|ids| ids.len() > 1)
+        .filter(|ids| {
+            ids.len() > 1
+                && providers.iter().any(|provider| {
+                    ids.iter()
+                        .filter_map(|id| by_id.get(id))
+                        .filter(|source| loaders(&source.origin).contains(provider))
+                        .nth(1)
+                        .is_some()
+                })
+        })
         .map(|ids| ids.into_iter().collect())
         .collect()
+}
+
+fn loaders(origin: &str) -> &'static [Provider] {
+    use Provider::{ClaudeCode, Codex, Omp, OpenCode, T3};
+
+    let components = Utf8Path::new(origin).iter();
+    for pair in components.clone().zip(components.skip(1)) {
+        match pair {
+            (".claude", "skills" | "plugins") => return &[ClaudeCode, T3, OpenCode, Omp],
+            (".agents" | ".codex", "skills") => return &[Codex, OpenCode, Omp],
+            _ => {}
+        }
+    }
+    &Provider::SELECTABLE
 }
 
 /// Scopes and classes holding two or more authored instruction files that load

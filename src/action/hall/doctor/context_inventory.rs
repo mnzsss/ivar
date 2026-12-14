@@ -115,8 +115,8 @@ impl<'a> Inventory<'a> {
         findings
     }
 
-    fn duplicates(&self) -> Vec<Finding> {
-        diagnosis::duplicates(&self.sources)
+    fn duplicates(&self, providers: &[Provider]) -> Vec<Finding> {
+        diagnosis::duplicates(&self.sources, providers)
             .into_iter()
             .filter_map(|ids| {
                 let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();

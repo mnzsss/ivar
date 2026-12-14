@@ -175,7 +175,7 @@ fn identical_sources_are_duplicates_but_generated_copies_are_not() {
     let other = source(SourceClass::Skill, "c/SKILL.md", Owner::User, b"other");
     let generated = source(SourceClass::Instruction, "AGENTS.md", Owner::Ivar, b"same");
 
-    let groups = duplicates(&[&a, &b, &other, &generated]);
+    let groups = duplicates(&[&a, &b, &other, &generated], &[Provider::T3]);
 
     assert_eq!(groups, [vec![a.id.clone(), b.id.clone()]]);
 }
@@ -197,7 +197,7 @@ fn import_only_instruction_files_are_excluded_from_duplicates() {
     a.import_only = true;
     b.import_only = true;
 
-    assert!(duplicates(&[&a, &b]).is_empty());
+    assert!(duplicates(&[&a, &b], &Provider::SELECTABLE).is_empty());
 }
 
 #[test]
