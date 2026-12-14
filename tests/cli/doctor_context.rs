@@ -547,3 +547,197 @@ fn semantic_without_an_agent_tool_says_so_sends_nothing_and_keeps_the_exit_code(
             .exists()
     );
 }
+
+/// One `session.tool` observation per session, sessions `from..from + count`,
+/// each with `body`, recorded now.
+fn observe(fixture: &Fixture, from: usize, count: usize, body: &str) {
+    observe_at(
+        fixture,
+        from,
+        count,
+        body,
+        &ivar::domain::session::rfc3339_now(),
+    );
+}
+
+fn observe_at(fixture: &Fixture, from: usize, count: usize, body: &str, at: &str) {
+    let db =
+        ivar::store::memory::db::MemoryDb::open(fixture.root.join(".ivar/memory.db").as_std_path())
+            .unwrap();
+    for n in from..from + count {
+        db.conn()
+            .execute(
+                "INSERT INTO observations
+                   (event_id, source_event, occurred_at, session_id, native_session_id, provider,
+                    ivar_version, feature, parent_feature, repo, origin, importance, attempt_id, body)
+                 VALUES (?1, 'session.tool', ?2, '', ?3, 'claude-code', '', '', '', '', 'harness', 1, '', ?4)",
+                rusqlite::params![
+                    format!("unused-{n}-{}-{at}", body.len()),
+                    at,
+                    format!("native-{n}"),
+                    body
+                ],
+            )
+            .unwrap();
+    }
+}
+
+fn hall_name(fixture: &Fixture) -> String {
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(fixture.root.join("ivar.json")).unwrap()).unwrap();
+    manifest["name"].as_str().unwrap().to_owned()
+}
+
+fn unused_subjects(doctor: &Value) -> Vec<String> {
+    findings(doctor, "context.unused")
+        .iter()
+        .map(|f| f["subject"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn loaded_servers_and_skills_no_observed_session_used_are_unused() {
+    let fixture = Fixture::new("claude-code");
+    for server in ["used", "idle"] {
+        let added = fixture.run(&["mcp", "add", server, "--command", "npx"]);
+        assert!(added.status.success(), "{added:?}");
+    }
+    for skill in ["mine", "idle-skill"] {
+        fixture.write(
+            &fixture.root.join(format!(".ivar/skills/{skill}/SKILL.md")),
+            &format!("---\nname: {skill}\ndescription: hall skill\n---\nbody\n"),
+        );
+    }
+    fixture.run(&["sync"]);
+    let hall = hall_name(&fixture);
+    let claude = format!("mcp__{hall}-used__search");
+    let codex = claude.replace('-', "_");
+    observe(
+        &fixture,
+        0,
+        5,
+        &json!({"tool": claude, "input": {}}).to_string(),
+    );
+    observe(
+        &fixture,
+        5,
+        4,
+        &json!({"tool": "Skill", "input": {"skill": "mine"}}).to_string(),
+    );
+
+    let (_, doctor) = fixture.doctor(&[]);
+    assert!(
+        unused_subjects(&doctor).is_empty(),
+        "9 sessions say nothing: {doctor}"
+    );
+
+    observe(
+        &fixture,
+        9,
+        1,
+        &json!({"tool": codex, "input": {}}).to_string(),
+    );
+    let (_, doctor) = fixture.doctor(&[]);
+
+    let subjects = unused_subjects(&doctor);
+    assert!(
+        subjects.contains(&"tool_schema:idle".to_owned()),
+        "{doctor}"
+    );
+    assert!(
+        !subjects.contains(&"tool_schema:used".to_owned()),
+        "{doctor}"
+    );
+    assert!(
+        subjects.iter().any(|s| s.contains("/idle-skill/SKILL.md")),
+        "{doctor}"
+    );
+    assert!(
+        !subjects.iter().any(|s| s.contains("/mine/SKILL.md")),
+        "{doctor}"
+    );
+    for finding in findings(&doctor, "context.unused") {
+        assert_eq!(finding["severity"], "info");
+        assert_eq!(finding["evidence"]["numbers"]["sessions"], 10);
+        assert_eq!(finding["evidence"]["numbers"]["calls"], 0);
+        assert_eq!(finding["suppressible"], true);
+    }
+}
+
+#[test]
+fn sessions_past_retention_neither_count_nor_hide_a_source() {
+    let fixture = Fixture::new("claude-code");
+    let added = fixture.run(&["mcp", "add", "idle", "--command", "npx"]);
+    assert!(added.status.success(), "{added:?}");
+    fixture.run(&["sync"]);
+    let hall = hall_name(&fixture);
+    let call = json!({"tool": format!("mcp__{hall}-idle__search"), "input": {}}).to_string();
+    // Expired sessions that called the server: they neither reach the
+    // threshold nor mark it used.
+    observe_at(&fixture, 0, 10, &call, "2000-01-01T00:00:00Z");
+
+    let (_, doctor) = fixture.doctor(&[]);
+    assert!(
+        unused_subjects(&doctor).is_empty(),
+        "expired only: {doctor}"
+    );
+
+    observe(
+        &fixture,
+        10,
+        10,
+        &json!({"tool": "Read", "input": {}}).to_string(),
+    );
+    let (_, doctor) = fixture.doctor(&[]);
+    assert!(
+        unused_subjects(&doctor).contains(&"tool_schema:idle".to_owned()),
+        "{doctor}"
+    );
+    let idle = findings(&doctor, "context.unused")
+        .into_iter()
+        .find(|f| f["subject"] == "tool_schema:idle")
+        .unwrap();
+    assert_eq!(idle["evidence"]["numbers"]["sessions"], 10);
+}
+
+#[test]
+fn a_skill_read_by_path_or_invoked_through_a_plugin_is_used() {
+    let fixture = Fixture::new("claude-code");
+    // `never-used` is the positive control.
+    for skill in ["read-me", "plugged", "never-used"] {
+        fixture.write(
+            &fixture.root.join(format!(".ivar/skills/{skill}/SKILL.md")),
+            &format!("---\nname: {skill}\ndescription: hall skill\n---\nbody\n"),
+        );
+    }
+    fixture.run(&["sync"]);
+    // A truncated body is not valid JSON and still counts.
+    observe(
+        &fixture,
+        0,
+        5,
+        "{\"input\":{\"command\":\"cat .ivar/skills/read-me/SKILL.md",
+    );
+    observe(
+        &fixture,
+        5,
+        5,
+        &json!({"tool": "Skill", "input": {"skill": "kit:plugged"}}).to_string(),
+    );
+
+    let (_, doctor) = fixture.doctor(&[]);
+
+    let subjects = unused_subjects(&doctor);
+    assert!(
+        !subjects.iter().any(|s| s.contains("/read-me/")),
+        "{doctor}"
+    );
+    assert!(
+        !subjects.iter().any(|s| s.contains("/plugged/")),
+        "{doctor}"
+    );
+    assert!(
+        subjects.iter().any(|s| s.contains("/never-used/SKILL.md")),
+        "{doctor}"
+    );
+}

@@ -12,19 +12,28 @@ use crate::action::context::capabilities::{self, ContextCapabilities};
 use crate::action::context::inspect::{DoctorScan, doctor_home, scan_for_doctor};
 use crate::domain::context::diagnosis::{self, Budget, Suppression};
 use crate::domain::context::semantic;
+use crate::domain::context::tool_filter::claude_name;
 use crate::domain::context::{
-    ContextSource, Delivery, Entry, ObservabilityState, Part, SourceClass, Trust, counted_entries,
+    ContextSource, Delivery, Entry, ObservabilityState, Part, SourceClass, SourceId, Trust,
+    counted_entries,
 };
 use crate::domain::finding::{Evidence, EvidenceMethod, Finding, Severity};
+use crate::domain::mcp::McpServerDef;
+use crate::domain::name::HallName;
 use crate::domain::provider::Provider;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::memory::db::{ReadOnlyOpen, open_current_read_only};
+use crate::store::memory::observations;
+use crate::store::memory::retention::{SESSION_RETENTION_DAYS, cutoff_before};
 use crate::store::memory::telemetry;
 
 /// The share of a provider's instruction limit from which a file is flagged
 /// before it is truncated.
 const NEAR_LIMIT_PERCENT: u64 = 80;
+
+/// Minimum number of retained sessions with tool calls for `context.unused`.
+const UNUSED_MIN_SESSIONS: u64 = 10;
 
 /// Codes of the checks that generate files from `ivar.json`: when one of them
 /// reports, a session reads context that does not match the hall.

@@ -263,6 +263,102 @@ impl<'a> Inventory<'a> {
             .collect()
     }
 
+    /// Reports inventory sources with no observed use after the session threshold.
+    fn unused(
+        &self,
+        layout: &Layout,
+        hall: &HallName,
+        servers: &[McpServerDef],
+        now_epoch_secs: u64,
+    ) -> Vec<Finding> {
+        let path = layout.memory_db();
+        if !path.exists() {
+            return Vec::new();
+        }
+        let Ok(ReadOnlyOpen::Current(conn)) = open_current_read_only(path.as_std_path()) else {
+            return Vec::new();
+        };
+        let cutoff = cutoff_before(now_epoch_secs, SESSION_RETENTION_DAYS);
+        let Ok((sessions, oldest)) = observations::tool_sessions(&conn, &cutoff) else {
+            return Vec::new();
+        };
+        if sessions < UNUSED_MIN_SESSIONS {
+            return Vec::new();
+        }
+        let since = oldest.as_deref().map_or("", |at| at.get(..10).unwrap_or(at));
+        // Each candidate has the source ids it covers and the alternative
+        // sets of needles that indicate use.
+        type Candidate = (Vec<String>, Vec<Vec<String>>);
+        let mut candidates: BTreeMap<String, Candidate> = BTreeMap::new();
+        // Doctor scans measured files. Build MCP ids from the manifest using
+        // the same class and canonical server name as the context catalog.
+        for server in servers {
+            let id = SourceId::new(SourceClass::ToolSchema, &server.name).to_string();
+            let claude = format!("mcp__{}__", claude_name(&server.materialised_name(hall)));
+            let codex = claude.replace('-', "_");
+            candidates.insert(id.clone(), (vec![id], vec![vec![claude], vec![codex]]));
+        }
+        for source in self
+            .sources
+            .iter()
+            .filter(|s| matches!(s.class, SourceClass::Skill | SourceClass::External))
+        {
+            let Some(name) = source
+                .origin
+                .strip_suffix("/SKILL.md")
+                .and_then(|dir| dir.rsplit('/').next())
+            else {
+                continue;
+            };
+            candidates
+                .entry(format!("skill name {name}"))
+                .or_insert_with(|| {
+                    (
+                        Vec::new(),
+                        vec![
+                            vec![format!(r#""skill":"{name}""#)],
+                            vec![r#""skill":""#.to_owned(), format!(r#":{name}""#)],
+                            vec![format!("/{name}/SKILL.md")],
+                        ],
+                    )
+                })
+                .0
+                .push(source.id.to_string());
+        }
+        let used = |needles: &[Vec<String>]| {
+            needles.iter().any(|all_of| {
+                let all_of: Vec<&str> = all_of.iter().map(String::as_str).collect();
+                // Treat a failed read as evidence of use to avoid a false finding.
+                observations::any_tool_body_contains(&conn, &all_of, &cutoff).unwrap_or(true)
+            })
+        };
+        candidates
+            .into_values()
+            .filter(|(_, needles)| !used(needles))
+            .filter_map(|(mut ids, _)| {
+                ids.sort();
+                ids.dedup();
+                let subject = ids.first()?.clone();
+                Some(
+                    Finding::new(
+                        "context.unused",
+                        subject.clone(),
+                        format!(
+                            "{subject} is loaded, but none of the {sessions} sessions observed since {since} used it, so it costs context for nothing"
+                        ),
+                        "Remove it or keep it out of this hall's sessions. Suppress the finding if you keep it on purpose.",
+                    )
+                    .with_command("ivar context optimize")
+                    .with_evidence(Evidence::new(
+                        EvidenceMethod::Estimate,
+                        [("sessions", sessions), ("calls", 0)],
+                        ids,
+                    )),
+                )
+            })
+            .collect()
+    }
+
     /// `context.budget`, advisory. The initial context is what loads before
     /// the first prompt; a skill's body loads only on use.
     fn budget(&self, budget: &Budget, reported_window: Option<u64>) -> Vec<Finding> {

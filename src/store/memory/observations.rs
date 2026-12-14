@@ -4,6 +4,7 @@ use rusqlite::Connection;
 
 use super::db::MemoryDb;
 use super::fingerprints;
+use super::retention::retained_sql;
 use crate::domain::observation::Observation;
 use crate::domain::sanitize::Sanitized;
 
@@ -185,6 +186,55 @@ pub fn session_tool_bodies(conn: &Connection, session: &str) -> rusqlite::Result
     )?
     .query_map([session], |row| row.get(0))?
     .collect()
+}
+
+/// Counts distinct sessions with retained tool observations and returns the
+/// timestamp of the oldest such observation. Uses the native session id when
+/// available and the ivar session id otherwise.
+///
+/// # Errors
+///
+/// Returns the SQLite error when the query fails.
+pub fn tool_sessions(
+    conn: &Connection,
+    retention_cutoff: &str,
+) -> rusqlite::Result<(u64, Option<String>)> {
+    let retained = retained_sql("?1");
+    conn.query_row(
+        &format!(
+            "SELECT COUNT(DISTINCT COALESCE(NULLIF(o.native_session_id, ''), o.session_id)),
+                    MIN(o.occurred_at)
+               FROM observations o WHERE o.source_event = 'session.tool' AND {retained}"
+        ),
+        [retention_cutoff],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}
+
+/// Checks whether one retained tool observation contains every needle.
+/// Literal substring matching also works with truncated bodies.
+///
+/// # Errors
+///
+/// Returns the SQLite error when the query fails.
+pub fn any_tool_body_contains(
+    conn: &Connection,
+    all_of: &[&str],
+    retention_cutoff: &str,
+) -> rusqlite::Result<bool> {
+    use std::fmt::Write as _;
+
+    let mut sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM observations o
+           WHERE o.source_event = 'session.tool' AND {}",
+        retained_sql("?1")
+    );
+    for n in 2..=all_of.len() + 1 {
+        let _ = write!(sql, " AND instr(o.body, ?{n}) > 0");
+    }
+    sql.push(')');
+    let params = std::iter::once(retention_cutoff).chain(all_of.iter().copied());
+    conn.query_row(&sql, rusqlite::params_from_iter(params), |row| row.get(0))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
