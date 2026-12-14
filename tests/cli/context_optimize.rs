@@ -496,3 +496,32 @@ fn apply_flags_need_apply() {
         assert_eq!(fixture.run(&args).status.code(), Some(2));
     }
 }
+
+#[test]
+fn a_duplicate_in_the_home_is_proposed_and_a_finding_without_one_is_listed() {
+    let fixture = Fixture::new();
+    for dir in [".claude/skills", ".agents/skills"] {
+        let path = fixture.home.join(dir).join("x/SKILL.md");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "---\nname: x\n---\nBody\n").unwrap();
+    }
+
+    let (code, report) = fixture.json(&["context", "optimize"]);
+
+    assert_eq!(code, 0, "{report}");
+    let proposal = report["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["evidence"][0] == "context.duplicate")
+        .unwrap_or_else(|| panic!("no duplicate proposal: {report}"));
+    assert_eq!(proposal["origin"]["path"], ".agents/skills/x/SKILL.md");
+    assert_eq!(proposal["destination"]["path"], ".claude/skills/x/SKILL.md");
+    assert_eq!(proposal["destination"]["exists"], true);
+    assert!(
+        report["missing_evidence"]
+            .to_string()
+            .contains("no proposal for context.measurement_gap on provider:claude-code"),
+        "{report}"
+    );
+}
