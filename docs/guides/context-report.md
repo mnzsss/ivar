@@ -36,8 +36,10 @@ columns read `unknown`; retries of Codex and the gateway are `unknown` too.
 
 `ivar context check <feature>/<task>` hashes every source of the task's
 `agent:<feature>/<task>` snapshot again. `ivar feature execute start` saves that
-snapshot for every packet of the plan, with the packet's `include` ids;
-`--resume` saves it only for packets that have none. `check` prints
+snapshot for every packet of the plan, with the packet's `include` ids, read
+from the feature's worktrees wherever you run it. `--resume` and
+`accept-revision` save it for packets that have none, and add a new `include`
+to a saved snapshot while no agent is bound to the task. `check` prints
 `context: fresh`, `stale` (a source changed or no longer resolves; a changed
 policy names the action: re-dispatch the task) or `unknown` (an include the
 snapshot never recorded). On a `memory.db` an older ivar wrote, `check` and

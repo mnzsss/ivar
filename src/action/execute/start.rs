@@ -144,7 +144,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     Ok(started(ctx, &layout, receipt, false))
 }
 
-/// `resuming` keeps the snapshot of a packet that already has one: its agent
+/// `resuming` keeps what the snapshot of a packet already records: its agent
 /// may have run, and overwriting would hide a change it never saw. A new run
 /// (including `--restart`) saves every packet again.
 fn started(
@@ -166,7 +166,7 @@ fn started(
 
 /// Keep each packet's `agent:<feature>/<task>` snapshot, so `ivar context
 /// check` can answer. Nothing here stops the run.
-fn save_task_snapshots(
+pub(super) fn save_task_snapshots(
     ctx: &Ctx,
     layout: &Layout,
     receipt: &RunReceipt,

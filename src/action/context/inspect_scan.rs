@@ -223,7 +223,9 @@ fn save_snapshot(
 
 /// Keep the `agent:<feature>/<task>` snapshot of one packet, as
 /// `ivar context inspect --save <name> --include <id>` does, and return what
-/// the save warned about.
+/// the save warned about. With `keep_existing`, a saved snapshot keeps every
+/// hash and only gains the includes it lacks, unless an agent is bound to the
+/// task: that one never received them.
 pub(crate) fn save_task_snapshot(
     ctx: &Ctx,
     layout: &Layout,
@@ -231,10 +233,11 @@ pub(crate) fn save_task_snapshot(
     includes: &[String],
     keep_existing: bool,
 ) -> Result<Vec<Warning>, Failure> {
-    if keep_existing && task_snapshot_exists(layout, name)? {
-        return Ok(Vec::new());
+    if keep_existing && let Some(warnings) = add_includes(layout, name, includes)? {
+        return Ok(warnings);
     }
     let input = InspectInput {
+        save: Some(name.to_owned()),
         include: includes.to_vec(),
         // Unit tests start many runs and must not walk the developer's home.
         hall_only: cfg!(test),
@@ -254,23 +257,6 @@ pub(crate) fn save_task_snapshot(
         &measured,
         &catalogs,
     )
-}
-
-/// Whether `name` is already kept. An outdated store is migrated first, as the
-/// save would, so an upgrade between a start and its resume hides nothing. A
-/// store that cannot be read is an error, so nothing in it is replaced.
-fn task_snapshot_exists(layout: &Layout, name: &str) -> Result<bool, Failure> {
-    use crate::store::memory::context as snapshots;
-    use crate::store::memory::db::MemoryDb;
-    let path = layout.memory_db();
-    if !path.exists() {
-        return Ok(false);
-    }
-    let failed =
-        |e: &dyn std::fmt::Display| Failure::failed("context.snapshot_failed", e.to_string());
-    let db = MemoryDb::open(path.as_std_path()).map_err(|e| failed(&e))?;
-    let saved = snapshots::load(db.conn(), name).map_err(|e| failed(&e))?;
-    Ok(saved.is_some())
 }
 
 pub(super) fn inspect_with(

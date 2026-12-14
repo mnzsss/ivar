@@ -38,9 +38,10 @@ changed. Add a "Learnings" line with anything a later task or reviewer should kn
 `include` ids of its `**Context:**` section, as `agent:<feature>/<task>`
 (`<task>` is the packet's file name without `.md`, e.g.
 `agent:my-feature/01-pin-scaffold`; the feature name keeps two features' tasks
-of the same name apart). `--resume` saves only the packets that have no
-snapshot yet, so an earlier agent's snapshot keeps showing what changed since.
-You do not save it yourself. An id that does not resolve comes back as an
+of the same name apart). `--resume` and `accept-revision` save the packets that
+have no snapshot yet. A saved snapshot keeps what it recorded, so it keeps
+showing what changed since; it only gains a new include while no agent is bound
+to the task. You do not save it yourself. An id that does not resolve comes back as an
 `execute.task_snapshot_failed` warning, and the reviewer then sees
 `context: unknown` for it.
 `ivar context diff agent:<feature>/<a> agent:<feature>/<b>` compares two agents,

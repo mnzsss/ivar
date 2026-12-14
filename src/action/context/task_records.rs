@@ -11,7 +11,11 @@ use crate::domain::name::FeatureName;
 use crate::error::{Failure, Warning};
 use crate::infra::tokenize;
 use crate::store::layout::Layout;
+use crate::store::memory::context as snapshots;
+use crate::store::memory::db::MemoryDb;
+use crate::store::memory::task_attempts;
 
+use super::snapshot;
 use super::task_sources::{current_text, dynamic_class, roots};
 
 /// Scope of a record kept for one task.
@@ -95,4 +99,39 @@ pub(super) fn records(
         });
     }
     Ok((out, warnings))
+}
+
+/// Add the includes it lacks to the snapshot kept under `name`, unless an agent
+/// is bound to the task: that one never received them. Every hash already kept
+/// stays. `None` when nothing is kept yet.
+///
+/// An outdated store is migrated first, as a save would, so an upgrade between a
+/// start and its resume hides nothing. A store that cannot be read is an error,
+/// so nothing in it is replaced.
+pub(super) fn add_includes(
+    layout: &Layout,
+    name: &str,
+    includes: &[String],
+) -> Result<Option<Vec<Warning>>, Failure> {
+    let path = layout.memory_db();
+    if !path.exists() {
+        return Ok(None);
+    }
+    let failed =
+        |e: &dyn std::fmt::Display| Failure::failed("context.snapshot_failed", e.to_string());
+    let db = MemoryDb::open(path.as_std_path()).map_err(|e| failed(&e))?;
+    let Some((header, mut kept)) = snapshots::load(db.conn(), name).map_err(|e| failed(&e))? else {
+        return Ok(None);
+    };
+    let task = name.strip_prefix("agent:").unwrap_or(name);
+    let attempts = task_attempts::all(db.conn()).map_err(|e| failed(&e))?;
+    if attempts.iter().any(|attempt| attempt.task == task) {
+        return Ok(Some(Vec::new()));
+    }
+    let (added, warnings) = records(layout, name, &header.model, includes, &kept)?;
+    if !added.is_empty() {
+        kept.extend(added);
+        snapshot::save_named(layout, name, &header.model, &kept)?;
+    }
+    Ok(Some(warnings))
 }
