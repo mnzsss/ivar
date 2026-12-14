@@ -378,8 +378,8 @@ pub fn coverage(
     (done, candidates().count())
 }
 
-/// Whether what an earlier run said about `ids` stands after a run over
-/// `batch`: every one is unchanged since it was analysed and at least one was
+/// Whether what an earlier run said about `ids` stands after a run that read
+/// `batch` whole: every one is unchanged since it was read and at least one was
 /// not looked at again.
 #[must_use]
 pub fn outlives(
@@ -392,6 +392,15 @@ pub fn outlives(
         all.get(*id)
             .is_some_and(|source| analysed(covered, id, source))
     }) && !ids.iter().all(|id| batch.contains_key(*id))
+}
+
+/// How far a source too long for one prompt has been read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    /// The hash of the text being read: another one starts over.
+    pub hash: String,
+    /// The byte the next run reads from.
+    pub offset: usize,
 }
 
 /// `.ivar/context/semantic-cache.json`.
@@ -407,6 +416,9 @@ pub struct Cache {
     /// `findings`. Empty in a cache that does not say.
     #[serde(default)]
     pub skill_version: String,
+    /// The sources read only in part, which `covered` does not hold yet.
+    #[serde(default)]
+    pub partial: BTreeMap<String, Progress>,
 }
 
 impl Cache {
@@ -427,6 +439,7 @@ impl Cache {
                 .collect(),
             covered: BTreeMap::new(),
             skill_version: String::new(),
+            partial: BTreeMap::new(),
         }
     }
 
@@ -447,6 +460,17 @@ impl Cache {
         self.findings.iter().map(|c| c.restore(known)).collect()
     }
 
+    /// Source id to the hash of the text read, whole or so far.
+    #[must_use]
+    pub fn read_so_far(&self) -> BTreeMap<String, String> {
+        let partial = self.partial.iter().map(|(id, p)| (id, &p.hash));
+        self.covered
+            .iter()
+            .chain(partial)
+            .map(|(id, hash)| (id.clone(), hash.clone()))
+            .collect()
+    }
+
     /// The earlier findings a run over `batch` does not replace.
     #[must_use]
     pub fn carried(
@@ -454,11 +478,12 @@ impl Cache {
         all: &BTreeMap<String, Known>,
         batch: &BTreeMap<String, Known>,
     ) -> Vec<Accepted> {
+        let read = self.read_so_far();
         self.findings
             .iter()
             .filter(|c| {
                 let ids: Vec<&String> = c.source_ids.iter().collect();
-                outlives(&ids, &self.covered, all, batch)
+                outlives(&ids, &read, all, batch)
             })
             .filter_map(|c| c.restore(all))
             .collect()

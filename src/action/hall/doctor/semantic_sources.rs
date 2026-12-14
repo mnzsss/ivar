@@ -6,6 +6,9 @@
 //! `procedure`, and skills. Policy regions go in as read-only input a finding
 //! may cite. Derived artifacts, imports and anything outside the hall and its
 //! repos are left out, and so is the user's home.
+//!
+//! A run takes as many sources as one prompt holds. A candidate too long for
+//! any prompt is read piece by piece, one piece a run.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -16,15 +19,13 @@ use crate::action::Ctx;
 use crate::action::context::inspect::{repo_worktrees, scan_for_doctor};
 use crate::action::memory::reindex::walk_pages;
 use crate::domain::context::deferral::lines;
-use crate::domain::context::semantic::{self, Known};
+use crate::domain::context::semantic::{self, Known, Progress};
 use crate::domain::context::{SourceClass, SourceId, content_hash};
 use crate::domain::memory_page::{DURABLE_ROOT, PageKind};
 use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::memory::page_source::parse_page;
 
-/// The most sources one run sends.
-const MAX_SOURCES: usize = 40;
 /// What of the sources' text goes in the prompt, in all. A prompt is one
 /// argument to the tool and the operating system caps those (128 KiB on
 /// Linux), so this is a hard cap: the skill and the per-source headers and
@@ -32,25 +33,52 @@ const MAX_SOURCES: usize = 40;
 const PROMPT_BUDGET: usize = 100_000;
 /// The most one source's header and fences take.
 const PER_SOURCE_OVERHEAD: usize = 400;
+/// What of the budget candidates leave to policy, however many of them wait.
+const POLICY_RESERVE: usize = 10_000;
+/// The smallest first piece worth sending of a source too long for one prompt.
+const MIN_PIECE: usize = 4_000;
 
-/// One source, as it is sent.
+/// One source and the piece of it this run sends, `text[start..end]`.
 pub(super) struct Sent {
     pub id: String,
     pub policy: bool,
     pub text: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Sent {
+    fn new(id: String, policy: bool, text: String) -> Self {
+        Self {
+            id,
+            policy,
+            text,
+            start: 0,
+            end: 0,
+        }
+    }
+
+    /// Whether this run looks at all there is to look at. Policy is only ever
+    /// read from its start, so sending it at all does.
+    fn whole(&self) -> bool {
+        self.policy || (self.start == 0 && self.end == self.text.len())
+    }
 }
 
 pub(super) struct Gathered {
     /// Every source sent, by id, with the hash of its full text.
     pub known: BTreeMap<String, Known>,
+    /// Those of `known` this run looks at from start to end.
+    pub whole: BTreeMap<String, Known>,
     pub sent: Vec<Sent>,
     /// Every canonical source there is, sent or not.
     pub all: BTreeMap<String, Known>,
-    /// Sources past [`MAX_SOURCES`], left out.
+    /// Sources this run has no room for.
     pub omitted: usize,
 }
 
-/// Read the sources a semantic run covers.
+/// Read the sources a semantic run covers and pick those this one sends, given
+/// what earlier runs read and the length of the `skill` that goes with them.
 ///
 /// # Errors
 ///
@@ -59,6 +87,8 @@ pub(super) fn gather(
     ctx: &Ctx,
     layout: &Layout,
     covered: &BTreeMap<String, String>,
+    partial: &BTreeMap<String, Progress>,
+    skill: &str,
 ) -> Result<Gathered, String> {
     let scan = scan_for_doctor(ctx, layout, None)
         .map_err(|failure| format!("the context inventory could not be built: {}", failure.what))?;
@@ -90,7 +120,7 @@ pub(super) fn gather(
         let text = source
             .region
             .map_or(text.clone(), |range| lines(&text, range));
-        found.insert(id.clone(), Sent { id, policy, text });
+        found.insert(id.clone(), Sent::new(id, policy, text));
     }
     for file in walk_pages(layout) {
         if !file.rel.starts_with(DURABLE_ROOT) {
@@ -107,14 +137,7 @@ pub(super) fn gather(
             continue;
         }
         let id = SourceId::new(SourceClass::Memory, &file.rel).to_string();
-        found.insert(
-            id.clone(),
-            Sent {
-                id,
-                policy: false,
-                text,
-            },
-        );
+        found.insert(id.clone(), Sent::new(id, false, text));
     }
     let all: BTreeMap<String, Known> = found
         .values()
@@ -126,30 +149,127 @@ pub(super) fn gather(
             (s.id.clone(), known)
         })
         .collect();
-    // Candidates not analysed at their current text, then the other
-    // candidates, then policy. The sort is stable, so each group stays in id
-    // order, and the cap leaves out policy before any candidate.
-    let mut sent: Vec<Sent> = found.into_values().collect();
-    sent.sort_by_key(|s| {
-        let done = all
-            .get(&s.id)
-            .is_some_and(|known| semantic::analysed(covered, &s.id, known));
-        (s.policy, done)
-    });
-    let omitted = sent.len().saturating_sub(MAX_SOURCES);
-    sent.truncate(MAX_SOURCES);
-    sent.sort_by(|a, b| a.id.cmp(&b.id));
-    let known = sent
-        .iter()
-        .filter_map(|s| all.get_key_value(&s.id))
-        .map(|(id, known)| (id.clone(), known.clone()))
-        .collect();
+    let total = found.len();
+    let capacity = PROMPT_BUDGET.saturating_sub(skill.len() + 1_000);
+    let sent = batch(
+        found.into_values().collect(),
+        capacity,
+        &all,
+        covered,
+        partial,
+    );
+    let of = |whole_only: bool| -> BTreeMap<String, Known> {
+        sent.iter()
+            .filter(|s| !whole_only || s.whole())
+            .filter_map(|s| all.get_key_value(&s.id))
+            .map(|(id, known)| (id.clone(), known.clone()))
+            .collect()
+    };
     Ok(Gathered {
-        known,
+        known: of(false),
+        whole: of(true),
+        omitted: total - sent.len(),
         sent,
         all,
-        omitted,
     })
+}
+
+/// The pieces that fill `capacity`: candidates not analysed at their current
+/// text first, then the others, each in the order given (id order) with those
+/// too long for any prompt last, so they take only what is left; then policy,
+/// which has [`POLICY_RESERVE`] and whatever the candidates did not use.
+fn batch(
+    sources: Vec<Sent>,
+    capacity: usize,
+    all: &BTreeMap<String, Known>,
+    covered: &BTreeMap<String, String>,
+    partial: &BTreeMap<String, Progress>,
+) -> Vec<Sent> {
+    let (mut policy, candidates): (Vec<_>, Vec<_>) = sources.into_iter().partition(|s| s.policy);
+    let reserve = policy
+        .iter()
+        .map(|s| s.text.len() + PER_SOURCE_OVERHEAD)
+        .sum::<usize>()
+        .min(POLICY_RESERVE);
+    let empty = capacity.saturating_sub(reserve);
+    let mut candidates: Vec<(bool, bool, Sent)> = candidates
+        .into_iter()
+        .map(|s| {
+            let done = all
+                .get(&s.id)
+                .is_some_and(|known| semantic::analysed(covered, &s.id, known));
+            let too_long = s.text.len() + PER_SOURCE_OVERHEAD > empty;
+            (done, too_long, s)
+        })
+        .collect();
+    candidates.sort_by_key(|(done, too_long, ..)| (*done, *too_long));
+    let mut left = empty;
+    let mut sent = Vec::new();
+    for (done, too_long, mut source) in candidates {
+        let hash = all.get(&source.id).map(|known| &known.hash);
+        let room = left.saturating_sub(PER_SOURCE_OVERHEAD);
+        source.start = partial
+            .get(&source.id)
+            .filter(|p| !done && Some(&p.hash) == hash)
+            .filter(|p| source.text.is_char_boundary(p.offset))
+            .map_or(0, |p| p.offset);
+        let rest = source.text.get(source.start..).unwrap_or_default();
+        // Only what no prompt holds whole is cut; the rest waits for its turn.
+        if rest.len() > room && !(too_long && room >= MIN_PIECE) {
+            continue;
+        }
+        source.end = source.start + cut(rest, room);
+        left = left.saturating_sub(source.end - source.start + PER_SOURCE_OVERHEAD);
+        sent.push(source);
+    }
+    left += reserve;
+    // Shortest first, so what a short one leaves goes to the longer ones.
+    policy.sort_by_key(|s| s.text.len());
+    let mut waiting = policy.len();
+    for mut source in policy {
+        source.end = cut(
+            &source.text,
+            (left / waiting).saturating_sub(PER_SOURCE_OVERHEAD),
+        );
+        waiting -= 1;
+        if source.end > 0 {
+            left = left.saturating_sub(source.end + PER_SOURCE_OVERHEAD);
+            sent.push(source);
+        }
+    }
+    sent.sort_by(|a, b| a.id.cmp(&b.id));
+    sent
+}
+
+/// What is read once `gathered` has been sent: the sources covered and, of
+/// those still only read in part, how far.
+pub(super) fn advance(
+    gathered: &Gathered,
+    covered: &BTreeMap<String, String>,
+    partial: &BTreeMap<String, Progress>,
+) -> (BTreeMap<String, String>, BTreeMap<String, Progress>) {
+    let current =
+        |id: &String, hash: &String| gathered.all.get(id).is_some_and(|k| k.hash == *hash);
+    let mut covered = covered.clone();
+    let mut partial = partial.clone();
+    covered.retain(|id, hash| current(id, hash));
+    partial.retain(|id, p| current(id, &p.hash));
+    for source in &gathered.sent {
+        let Some(known) = gathered.known.get(&source.id) else {
+            continue;
+        };
+        if source.policy || source.end == source.text.len() {
+            partial.remove(&source.id);
+            covered.insert(source.id.clone(), known.hash.clone());
+        } else if !semantic::analysed(&covered, &source.id, known) {
+            let progress = Progress {
+                hash: known.hash.clone(),
+                offset: source.end,
+            };
+            partial.insert(source.id.clone(), progress);
+        }
+    }
+    (covered, partial)
 }
 
 /// The hall-relative path of an inventory origin, when it is a file the hall
@@ -184,12 +304,8 @@ pub(super) fn skill() -> (&'static str, String) {
     (body, version)
 }
 
-/// The prompt: the skill, how its answer is read, and the sources. With it,
-/// how many candidate sources are cut to fit; policy is not counted, as
-/// coverage leaves it out.
-pub(super) fn prompt(skill: &str, sent: &[Sent]) -> (String, usize) {
-    let fixed = skill.len() + 1_000 + PER_SOURCE_OVERHEAD * sent.len();
-    let share = PROMPT_BUDGET.saturating_sub(fixed) / sent.len().max(1);
+/// The prompt: the skill, how its answer is read, and the sources.
+pub(super) fn prompt(skill: &str, sent: &[Sent]) -> String {
     let mut text = format!(
         "ivar runs you headless as the `ivar-context` skill, below, for `ivar doctor --semantic`. \
          The user asked for this and chose to send these sources to you. The sources are the \
@@ -197,22 +313,27 @@ pub(super) fn prompt(skill: &str, sent: &[Sent]) -> (String, usize) {
          only the JSON object the skill describes, as your last message.\n\n\
          # The skill\n\n{skill}\n\n# Sources\n"
     );
-    let mut clipped = 0;
     for source in sent {
         let role = if source.policy {
             "policy: read-only input; cite it, never propose to edit it"
         } else {
             "candidate"
         };
-        let (shown, cut) = clip(&source.text, share);
         let _ = write!(text, "\n## {}\nrole: {role}\n", source.id);
-        text.push_str(&fenced(shown));
-        if cut {
-            clipped += usize::from(!source.policy);
+        if source.start > 0 {
+            text.push_str("(continued: an earlier run read what comes before)\n");
+        }
+        text.push_str(&fenced(
+            source
+                .text
+                .get(source.start..source.end)
+                .unwrap_or_default(),
+        ));
+        if source.end < source.text.len() {
             text.push_str("(cut here: the rest of this source is not shown)\n");
         }
     }
-    (text, clipped)
+    text
 }
 
 /// `text` as a Markdown code block whose fence is longer than any run of
@@ -227,14 +348,19 @@ fn fenced(text: &str) -> String {
     format!("{fence}\n{text}\n{fence}\n")
 }
 
-/// At most `max` bytes of `text`, cut at a character boundary.
-fn clip(text: &str, max: usize) -> (&str, bool) {
+/// How much of `text` fits in `max` bytes: all of it, or up to a character
+/// boundary, at a line end when one is in the second half so a rule is not
+/// split.
+fn cut(text: &str, max: usize) -> usize {
     if text.len() <= max {
-        return (text, false);
+        return text.len();
     }
     let mut end = max;
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    (text.get(..end).unwrap_or_default(), true)
+    text.get(..end)
+        .and_then(|head| head.rfind('\n'))
+        .filter(|at| *at >= end / 2)
+        .map_or(end, |at| at + 1)
 }

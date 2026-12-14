@@ -150,13 +150,13 @@ hall and its repos are not sent.
 * The proposals the agent returns are saved in the format of
   [`ivar context optimize`](../guides/context-optimize.md) with `layer: "semantic"`, and applied
   only with `ivar context optimize --apply <id>`.
-* One run sends at most 40 sources, those not yet analysed at their current text first, and says how
-  many remain; run again to cover them. A conflict between sources of different runs can be missed.
-  A new version of the `ivar-context` skill starts over.
-* A source too long for its share of one prompt is sent only up to the cut. It counts as covered,
-  and the run says how many were read only in part (policy, which coverage leaves out, is not
-  counted); `--json` has `semantic.covered`, `semantic.total` and `semantic.clipped` (absent when
-  zero, and on a `cached` run).
+* One run sends as many sources as one prompt holds, those not yet analysed at their current text
+  first, and says how many remain; run again to cover them. A conflict between sources of different
+  runs can be missed. A new version of the `ivar-context` skill starts over.
+* Policy regions always have room in the prompt, however many sources wait; a very long one is cut.
+* A source too long for one prompt is read piece by piece, a piece a run, and counts as covered
+  only once all of it was sent; an edit to it starts it over. The run says how many are read only in
+  part. `--json` has `semantic.covered`, `semantic.total` and `semantic.clipped` (absent when zero).
 * When the proposals or the cache cannot be written, the findings are still reported, coverage stays
   what was saved before and the run says why (`semantic.reason`, with `state` still `ran`).
 * The answer is cached in `.ivar/context/semantic-cache.json` by the hashes of the sources, so once

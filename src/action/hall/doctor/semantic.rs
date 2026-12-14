@@ -82,11 +82,11 @@ pub struct Status {
     pub covered: usize,
     /// How many such sources the hall has.
     pub total: usize,
-    /// Candidate sources of this run too long for one prompt, so only the
-    /// start of each was sent. Zero when `cached`.
+    /// Candidate sources too long for one prompt that are only read in part:
+    /// each run sends the next piece, and only then are they covered.
     #[serde(skip_serializing_if = "is_zero")]
     pub clipped: usize,
-    /// Sources left out for being more than one run sends.
+    /// Sources this run had no room for.
     #[serde(skip_serializing_if = "is_zero")]
     pub omitted: usize,
     /// Findings and proposals of the response that failed a check.
@@ -143,7 +143,7 @@ impl Status {
         )?;
         let part = match self.clipped {
             0 => String::new(),
-            n => format!(" ({n} only in part: too long for one prompt)"),
+            n => format!(" ({n} of the rest read in part: too long for one prompt)"),
         };
         if self.total > self.covered {
             writeln!(
@@ -205,11 +205,11 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
     let previous = context_semantic::read(layout)
         .and_then(Cache::current)
         .filter(|cache| cache.skill_version == version);
-    let mut covered = previous
+    let (covered, partial) = previous
         .as_ref()
-        .map(|cache| cache.covered.clone())
+        .map(|cache| (cache.covered.clone(), cache.partial.clone()))
         .unwrap_or_default();
-    let gathered = match sources::gather(ctx, layout, &covered) {
+    let gathered = match sources::gather(ctx, layout, &covered, &partial, skill) {
         Ok(gathered) => gathered,
         Err(why) => return Analysis::unavailable(why),
     };
@@ -242,7 +242,7 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
             status: status(State::Cached, done, 0, Vec::new()),
         };
     }
-    let (prompt, clipped) = sources::prompt(skill, &gathered.sent);
+    let prompt = sources::prompt(skill, &gathered.sent);
     let output = match run(layout, tool, env, &prompt) {
         Ok(output) => output,
         Err(why) => return Analysis::unavailable(why),
@@ -252,21 +252,21 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
         Err(malformed) => return Analysis::unavailable(malformed.to_string()),
     };
     let checked = semantic::validate(response, &gathered.known, &rfc3339_now());
-    // What earlier runs found and this one did not look at again.
-    let mut accepted = previous
-        .as_ref()
-        .map(|cache| cache.carried(&gathered.all, &gathered.known))
-        .unwrap_or_default();
-    accepted.extend(checked.findings);
-    accepted.sort_by(|a, b| (a.code, &a.source_ids).cmp(&(b.code, &b.source_ids)));
+    let accepted = merge(previous.as_ref(), &gathered, checked.findings);
     // A saved proposal stays under the same rule as a finding.
+    let read = previous
+        .as_ref()
+        .map(Cache::read_so_far)
+        .unwrap_or_default();
     let keep = |p: &Proposal| {
         let ids: Vec<&String> = [&p.origin.source, &p.destination.source]
             .into_iter()
             .flatten()
             .collect();
-        semantic::outlives(&ids, &covered, &gathered.all, &gathered.known)
+        semantic::outlives(&ids, &read, &gathered.all, &gathered.whole)
     };
+    let (next_covered, next_partial) = sources::advance(&gathered, &covered, &partial);
+    let clipped = next_partial.len();
     // What cannot be saved costs the next run a repeat: the findings are still
     // reported, coverage stays what is on disk and the status says why.
     let mut reason = None;
@@ -277,16 +277,10 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
         Err(why) => reason = Some(format!("proposals could not be saved: {}", why.what)),
         Ok(()) => {
             proposals = checked.proposals.iter().map(|p| p.id.clone()).collect();
-            covered.retain(|id, hash| gathered.all.get(id).is_some_and(|k| k.hash == *hash));
-            covered.extend(
-                gathered
-                    .known
-                    .iter()
-                    .map(|(id, known)| (id.clone(), known.hash.clone())),
-            );
-            let now = semantic::coverage(&covered, &gathered.all).0;
+            let now = semantic::coverage(&next_covered, &gathered.all).0;
             let mut cache = Cache::of(&key, &accepted);
-            cache.covered = covered;
+            cache.covered = next_covered;
+            cache.partial = next_partial;
             cache.skill_version = version;
             match context_semantic::write(layout, &cache) {
                 Ok(()) => done = now,
@@ -302,6 +296,27 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
             ..status(State::Ran, done, checked.dropped, proposals)
         },
     }
+}
+
+/// What this run `found`, with what earlier runs found and this one did not
+/// look at again.
+fn merge(
+    previous: Option<&Cache>,
+    gathered: &sources::Gathered,
+    found: Vec<Accepted>,
+) -> Vec<Accepted> {
+    let mut accepted = previous
+        .map(|cache| cache.carried(&gathered.all, &gathered.whole))
+        .unwrap_or_default();
+    // A source read in part can raise again what an earlier piece raised.
+    accepted.retain(|old| {
+        !found
+            .iter()
+            .any(|new| (new.code, &new.source_ids) == (old.code, &old.source_ids))
+    });
+    accepted.extend(found);
+    accepted.sort_by(|a, b| (a.code, &a.source_ids).cmp(&(b.code, &b.source_ids)));
+    accepted
 }
 
 /// Run the agent on `prompt` and return its final message.

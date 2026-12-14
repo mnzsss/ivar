@@ -271,6 +271,22 @@ fn an_old_finding_stays_only_while_unchanged_and_not_looked_at_again() {
 }
 
 #[test]
+fn a_finding_on_a_source_read_in_part_stays_until_the_source_changes() {
+    let accepted = run(&response(&[finding("context.conflict", &[A, B], "low")])).findings;
+    let mut cache = Cache::of("k", &accepted);
+    cache.covered = hashes(&[B]);
+    let hash = known()[A].hash.clone();
+    cache
+        .partial
+        .insert(A.to_owned(), Progress { hash, offset: 1 });
+    // B was sent again and A only in part.
+    assert_eq!(cache.carried(&known(), &batch(&[B])).len(), 1);
+    let mut changed = known();
+    changed.get_mut(A).unwrap().hash = "other".into();
+    assert!(cache.carried(&changed, &batch(&[B])).is_empty());
+}
+
+#[test]
 fn a_cache_of_an_older_version_counts_as_empty() {
     assert!(Cache::of("k", &[]).current().is_some());
     let old: Cache =
@@ -284,5 +300,5 @@ fn a_cache_of_an_older_version_counts_as_empty() {
     // One that does not say which skill wrote it loads, as another version.
     let unversioned: Cache =
         serde_json::from_str(r#"{"schema_version":2,"key":"k","findings":[]}"#).unwrap();
-    assert!(unversioned.skill_version.is_empty());
+    assert!(unversioned.skill_version.is_empty() && unversioned.partial.is_empty());
 }

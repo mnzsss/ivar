@@ -4,6 +4,8 @@
 use super::*;
 
 const PAGES: usize = 70;
+/// Makes a page big enough that one prompt holds only some of [`PAGES`].
+const PADDING: usize = 2_000;
 
 fn page(n: usize) -> String {
     format!("docs/memory/decision/page-{n:02}.md")
@@ -11,6 +13,18 @@ fn page(n: usize) -> String {
 
 fn id(n: usize) -> String {
     format!("memory:{}", page(n))
+}
+
+fn write_pages(root: &Utf8Path) {
+    for n in 0..PAGES {
+        let body = format!("# Page {n}\n{}\n", "x".repeat(PADDING));
+        std::fs::write(root.join(page(n)), body).unwrap();
+    }
+}
+
+/// A page of numbered lines, too long for one prompt.
+fn long_page(lines: usize) -> String {
+    (0..lines).map(|n| format!("rule {n:05}.\n")).collect()
 }
 
 fn sent(agent: &Agent, n: usize) -> bool {
@@ -37,9 +51,7 @@ fn assert_unsaved(outcome: &DoctorOutcome, why: &str) {
 #[test]
 fn successive_runs_send_what_is_not_covered_first_and_keep_what_earlier_runs_found() {
     let (_guard, root) = hall();
-    for n in 0..PAGES {
-        std::fs::write(root.join(page(n)), format!("# Page {n}\n")).unwrap();
-    }
+    write_pages(&root);
     // Pages 30 and 31 are in the first batch and not among the covered
     // sources that fill up the second.
     let finding = format!(
@@ -58,12 +70,13 @@ fn successive_runs_send_what_is_not_covered_first_and_keep_what_earlier_runs_fou
 
     let status = first.semantic.as_ref().unwrap();
     let total = status.total;
-    assert_eq!(status.covered, 40);
+    let covered = status.covered;
+    assert!((35..60).contains(&covered), "{covered}");
     assert!((PAGES + 2..=80).contains(&total), "{total}");
     let text = human(&first);
     let expected = format!(
-        "Covered 40 of {total} canonical sources (1 only in part: too long for one prompt); run again to cover the remaining {}.",
-        total - 40
+        "Covered {covered} of {total} canonical sources; run again to cover the remaining {}.",
+        total - covered
     );
     assert!(text.contains(&expected), "{text}");
     let left: Vec<usize> = (0..PAGES).filter(|n| !sent(&agent, *n)).collect();
@@ -97,9 +110,7 @@ fn successive_runs_send_what_is_not_covered_first_and_keep_what_earlier_runs_fou
 #[test]
 fn a_new_skill_version_starts_coverage_over() {
     let (_guard, root) = hall();
-    for n in 0..PAGES {
-        std::fs::write(root.join(page(n)), format!("# Page {n}\n")).unwrap();
-    }
+    write_pages(&root);
     let agent = Agent::install(&root, &response("", ""));
     agent.doctor(&root, &semantic());
     let left: Vec<usize> = (0..PAGES).filter(|n| !sent(&agent, *n)).collect();
@@ -126,7 +137,10 @@ fn a_new_skill_version_starts_coverage_over() {
 
     let first = agent.doctor(&root, &semantic());
     let status = first.semantic.as_ref().unwrap();
-    assert_eq!(status.covered, 40, "what the old skill read does not count");
+    assert!(
+        status.covered < status.total,
+        "what the old skill read does not count"
+    );
     assert!(semantic_findings(&first).is_empty(), "nor what it found");
 
     let second = agent.doctor(&root, &semantic());
@@ -165,19 +179,90 @@ fn a_batch_whose_proposals_were_not_saved_is_sent_again() {
 }
 
 #[test]
-fn a_source_too_long_for_one_prompt_is_reported_as_read_in_part() {
+fn a_source_too_long_for_one_prompt_is_read_across_runs() {
     let (_guard, root) = hall();
-    std::fs::write(root.join(page(0)), "A long line.\n".repeat(10_000)).unwrap();
+    std::fs::write(root.join(page(0)), long_page(12_000)).unwrap();
+    let agent = Agent::install(&root, &stale_long_page());
+
+    let first = agent.doctor(&root, &semantic());
+
+    assert!(agent.prompt().contains("rule 00000."));
+    assert!(!agent.prompt().contains("rule 11999."));
+    let json = serde_json::to_value(&first).unwrap();
+    assert_eq!(json["semantic"]["clipped"], 1, "{}", json["semantic"]);
+    let status = first.semantic.as_ref().unwrap();
+    let (covered, total) = (status.covered, status.total);
+    assert_eq!(covered, total - 1, "a source read in part is not covered");
+    let expected = format!(
+        "Covered {covered} of {total} canonical sources (1 of the rest read in part: too long for one prompt); run again to cover the remaining 1."
+    );
+    assert!(human(&first).contains(&expected), "{}", human(&first));
+
+    agent.respond(&response("", ""));
+    let second = agent.doctor(&root, &semantic());
+
+    assert!(!agent.prompt().contains("rule 00000."), "not read twice");
+    assert!(agent.prompt().contains("rule 11999."), "the rest is sent");
+    let status = second.semantic.as_ref().unwrap();
+    assert_eq!((status.covered, status.clipped), (status.total, 0));
+    assert_eq!(
+        semantic_findings(&second).len(),
+        1,
+        "what the first piece raised stands"
+    );
+
+    let third = agent.doctor(&root, &semantic());
+    assert!(third.semantic.as_ref().unwrap().cached());
+    assert_eq!(agent.runs(), 2);
+}
+
+fn stale_long_page() -> String {
+    response(
+        &format!(
+            r#"{{"code":"context.stale_semantic","source_ids":["{}","{NEW_ID}"],"confidence":"high","action":""}}"#,
+            id(0)
+        ),
+        "",
+    )
+}
+
+#[test]
+fn an_edit_to_a_source_read_in_part_starts_it_over() {
+    let (_guard, root) = hall();
+    std::fs::write(root.join(page(0)), long_page(12_000)).unwrap();
+    let agent = Agent::install(&root, &stale_long_page());
+    agent.doctor(&root, &semantic());
+
+    std::fs::write(root.join(page(0)), format!("new\n{}", long_page(12_000))).unwrap();
+    agent.respond(&response("", ""));
+    let outcome = agent.doctor(&root, &semantic());
+
+    assert!(
+        agent.prompt().contains("rule 00000."),
+        "read from the start"
+    );
+    assert!(semantic_findings(&outcome).is_empty());
+}
+
+#[test]
+fn policy_is_sent_however_many_candidates_wait() {
+    let (_guard, root) = hall();
+    write_pages(&root);
+    std::fs::write(
+        root.join("HALL.md"),
+        "<!-- ivar:policy:start -->\nNever force-push.\n<!-- ivar:policy:end -->\n",
+    )
+    .unwrap();
     let agent = Agent::install(&root, &response("", ""));
 
     let outcome = agent.doctor(&root, &semantic());
 
-    let json = serde_json::to_value(&outcome).unwrap();
-    assert_eq!(json["semantic"]["clipped"], 1, "{}", json["semantic"]);
-    let total = outcome.semantic.as_ref().unwrap().total;
-    let expected =
-        format!("Covered all {total} canonical sources (1 only in part: too long for one prompt).");
-    assert!(human(&outcome).contains(&expected), "{}", human(&outcome));
+    let status = outcome.semantic.as_ref().unwrap();
+    assert!(
+        status.covered < status.total,
+        "candidates are still waiting"
+    );
+    assert!(agent.prompt().contains("Never force-push."));
 }
 
 #[test]
