@@ -45,3 +45,29 @@ pub fn start_command(resume: bool, mcp_allowlist: &[String]) -> Command {
 pub fn prompt_args(prompt: &str) -> Vec<String> {
     vec!["--".to_owned(), prompt.to_owned()]
 }
+
+/// Where `ANTHROPIC_BASE_URL` is already set: the environment, or `env` in a
+/// settings file of the user's Claude config dir or of a `.claude` dir under
+/// one of `dirs`.
+pub(crate) fn base_url_conflict(dirs: &[camino::Utf8PathBuf]) -> Option<String> {
+    if std::env::var_os("ANTHROPIC_BASE_URL").is_some_and(|url| !url.is_empty()) {
+        return Some("the `ANTHROPIC_BASE_URL` environment variable".to_owned());
+    }
+    let mut files = Vec::new();
+    if let Ok(config) = super::auth::config_dir() {
+        files.push(config.join("settings.json"));
+        files.push(config.join("settings.local.json"));
+    }
+    for dir in dirs {
+        files.push(dir.join(".claude").join("settings.json"));
+        files.push(dir.join(".claude").join("settings.local.json"));
+    }
+    files.into_iter().find_map(|file| {
+        let text = crate::infra::fs::read_text(&file).ok().flatten()?;
+        let settings = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+        let url = settings.get("env")?.get("ANTHROPIC_BASE_URL")?;
+        url.as_str()
+            .is_none_or(|url| !url.is_empty())
+            .then(|| format!("`env.ANTHROPIC_BASE_URL` in `{file}`"))
+    })
+}

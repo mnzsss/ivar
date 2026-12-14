@@ -85,6 +85,7 @@ pub fn relay(ctx: &Ctx, input: RelayInput) -> Outcome<RelayOutcome> {
             relay: true,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )?;
 

@@ -160,6 +160,7 @@ fn rename_updates_and_rematerialises_session() {
             relay: false,
             prompt: None,
             profile: None,
+            capture: false,
         },
     )
     .unwrap();

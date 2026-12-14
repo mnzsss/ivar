@@ -9,6 +9,7 @@
 //! missing, it gets added here rather than reached around.
 
 pub mod browser;
+pub mod capture_proxy;
 pub mod clock;
 pub mod docker;
 pub mod figma;

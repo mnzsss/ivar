@@ -22,7 +22,9 @@ start is kept 30 days; a named one is kept until deleted.
 ### D2 — Never content
 
 The tables hold source ids, content hashes, sizes, token ranges and the basis of
-each count. No file content, secret or absolute path is stored.
+each count. No file content, secret or absolute path is stored in the database.
+[ADR-0018](0018-request-captures-live-in-local-files.md) amends this decision
+for request captures, which live in local files.
 
 ### D3 — The rows are the token cache
 

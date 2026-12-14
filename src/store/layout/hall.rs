@@ -456,6 +456,12 @@ impl Layout {
         self.ivar_dir().join("local.json")
     }
 
+    /// `<hall>/.ivar/context/captures` — local request captures, ignored by git.
+    #[must_use]
+    pub fn captures_dir(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("context").join("captures")
+    }
+
     /// `<hall>/.ivar/context/policy-hint-shown` — an empty file recording that
     /// the one-time `ivar:policy` hint was shown. Ignored by the `.ivar/*` line
     /// like the rest of local state.

@@ -150,6 +150,9 @@ fn pure_modules_do_not_read_the_clock() {
 /// the update check in `src/infra/release.rs`. Each HTTP client use is a named
 /// boundary here, and there is no async runtime to hide a background call in.
 const NETWORK_BOUNDARIES: &[&str] = &[
+    "src/infra/capture_proxy.rs",
+    "src/infra/capture_proxy/http.rs",
+    "src/infra/capture_proxy/transport.rs",
     "src/infra/figma.rs",
     "src/infra/github.rs",
     "src/infra/mcp_catalog.rs",

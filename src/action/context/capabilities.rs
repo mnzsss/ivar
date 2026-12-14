@@ -118,6 +118,7 @@ impl WriteHuman for ContextCapabilities {
             ("MCP tool filters", features.mcp_tool_filters),
             ("Per-profile native agents", features.native_agents),
             ("Tool search / deferred schemas", features.deferred_schemas),
+            ("Request capture", features.request_capture),
         ] {
             write!(w, "  {name}: {}", capability.state.as_str())?;
             if name == "Telemetry import"

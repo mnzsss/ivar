@@ -57,6 +57,9 @@ pub struct ContextSupport {
     pub mcp_tool_filters: ContextCapability,
     pub native_agents: ContextCapability,
     pub deferred_schemas: ContextCapability,
+    /// Opt-in local capture of the model requests a session sends
+    /// (`ivar session start --capture`).
+    pub request_capture: ContextCapability,
 }
 
 pub const CONTEXT_ALTERNATIVE: &str = "Start a Claude Code or Codex session to use ivar context.";
@@ -79,6 +82,7 @@ const UNSUPPORTED_CONTEXT: ContextSupport = ContextSupport {
     mcp_tool_filters: NO_CONTEXT,
     native_agents: NO_CONTEXT,
     deferred_schemas: NO_CONTEXT,
+    request_capture: NO_CONTEXT,
 };
 
 /// What the OmniRouter importer covers in M1: usage totals, not tied to a session.
@@ -106,6 +110,10 @@ const CLAUDE_CONTEXT: ContextSupport = ContextSupport {
         Unknown,
         "Tool search and deferred schema loading are unverified",
     ),
+    request_capture: capability(
+        Partial,
+        "opt-in local proxy through `ANTHROPIC_BASE_URL`; HTTP requests of `/v1/messages` only, refused when a base URL is already set",
+    ),
 };
 
 const CODEX_CONTEXT: ContextSupport = ContextSupport {
@@ -125,8 +133,18 @@ const CODEX_CONTEXT: ContextSupport = ContextSupport {
         Partial,
         "each profile becomes `.codex/agents/ivar-<profile>.toml` in the session's view dir, narrowing the session by `enabled_tools` / `disabled_tools` and disabled skills; needs a trusted project, otherwise no agent is written; instruction sources and ivar's tool groups cannot be expressed and are reported per agent; hidden is not blocked, the guard still decides; not runtime-verified",
     ),
+    request_capture: capability(
+        Partial,
+        "opt-in local proxy through `-c openai_base_url`; HTTP `/responses` requests only, no WebSocket, refused when a base URL is already set",
+    ),
     ..CLAUDE_CONTEXT
 };
+
+/// T3 hosts a harness ivar does not launch, so there is no process to point at the proxy.
+const T3_REQUEST_CAPTURE: ContextCapability = capability(
+    Unsupported,
+    "T3 Code launches the harness, so ivar cannot point it at the capture proxy",
+);
 
 /// T3 hosts a harness it may configure differently, so ivar writes no agent
 /// file for it and fakes no isolation.
@@ -181,10 +199,12 @@ pub const fn provider_support(provider: Provider) -> ProviderSupport {
         Provider::T3 => ProviderSupport {
             context: ContextSupport {
                 native_agents: T3_AGENTS,
+                request_capture: T3_REQUEST_CAPTURE,
                 ..CLAUDE_CONTEXT
             },
             context_codex: Some(ContextSupport {
                 native_agents: T3_AGENTS,
+                request_capture: T3_REQUEST_CAPTURE,
                 ..CODEX_CONTEXT
             }),
             ..FULL

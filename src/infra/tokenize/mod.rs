@@ -94,6 +94,18 @@ pub enum Family {
     Local,
 }
 
+impl Family {
+    /// The label printed next to a family's numbers.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OpenAi => "openai",
+            Self::Anthropic => "anthropic",
+            Self::Local => "local",
+        }
+    }
+}
+
 /// What two numbers must share to be compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Basis {
@@ -107,15 +119,11 @@ impl Basis {
     /// The stable spelling stored next to a count.
     #[must_use]
     pub fn key(self) -> String {
-        let family = match self.family {
-            Family::OpenAi => "openai",
-            Family::Anthropic => "anthropic",
-            Family::Local => "local",
-        };
         format!(
-            "{}:{}:{family}:v{}",
+            "{}:{}:{}:v{}",
             self.method.as_str(),
             self.encoder.name(),
+            self.family.as_str(),
             self.factors_version
         )
     }
@@ -257,6 +265,13 @@ fn is_openai_name(name: &str) -> bool {
     ["gpt-", "chatgpt", "o1", "o3", "o4"]
         .iter()
         .any(|prefix| name.starts_with(prefix))
+}
+
+/// The raw `o200k_base` count of `text`, before any family factor: the
+/// denominator of a calibration ratio.
+#[must_use]
+pub fn o200k_count(text: &str) -> u64 {
+    Encoder::O200kBase.count(text)
 }
 
 /// Counts `text` for `model`.

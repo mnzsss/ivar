@@ -1,6 +1,7 @@
 //! `ivar context`: what context a session receives, and what it costs.
 
 pub mod bind;
+pub mod calibrate;
 pub mod capabilities;
 mod catalog;
 pub mod check;
@@ -12,6 +13,7 @@ pub mod inspect;
 pub mod optimize;
 pub mod profile;
 pub mod report;
+pub(crate) mod request_capture;
 mod scan;
 pub(crate) mod snapshot;
 pub mod suggest;

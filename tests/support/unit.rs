@@ -453,3 +453,32 @@ pub(crate) fn legacy_root_link(
     );
     crate::store::skill::write(root, SkillRoot::Hall, &state).unwrap();
 }
+
+/// Wait for a fake loopback upstream connection with a test deadline.
+pub(crate) fn accept_loopback(listener: &std::net::TcpListener) -> std::net::TcpStream {
+    use std::io::ErrorKind;
+    use std::time::{Duration, Instant};
+
+    listener.set_nonblocking(true).unwrap();
+    let start = Instant::now();
+    loop {
+        let accepted = listener.accept();
+        if accepted
+            .as_ref()
+            .is_err_and(|error| error.kind() == ErrorKind::WouldBlock)
+        {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "no upstream connection"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+            continue;
+        }
+        let (stream, _) = accepted.unwrap();
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        return stream;
+    }
+}
