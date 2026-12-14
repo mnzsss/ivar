@@ -432,6 +432,14 @@ pub struct Progress {
     pub offset: usize,
 }
 
+/// Whose turn it is to be sent again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Turns {
+    /// Candidate id to the number of the run that last sent it.
+    #[serde(default)]
+    pub last_sent: BTreeMap<String, u64>,
+}
+
 /// `.ivar/context/semantic-cache.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cache {
@@ -452,6 +460,8 @@ pub struct Cache {
     /// Proposal id to the [`Pieces`] it was raised on.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub proposal_pieces: BTreeMap<String, Pieces>,
+    #[serde(default)]
+    pub turns: Turns,
 }
 
 impl Cache {
@@ -475,6 +485,7 @@ impl Cache {
             skill_version: String::new(),
             partial: BTreeMap::new(),
             proposal_pieces: BTreeMap::new(),
+            turns: Turns::default(),
         }
     }
 

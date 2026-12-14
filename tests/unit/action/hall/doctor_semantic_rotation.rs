@@ -278,6 +278,68 @@ fn a_later_piece_shares_the_prompt_with_other_sources() {
     assert!(prompt.contains(&format!("## {NEW_ID}\n")));
 }
 
+/// Run until every source is covered.
+fn cover(agent: &Agent, root: &Utf8Path) {
+    for _ in 0..8 {
+        let status = agent.doctor(root, &semantic()).semantic.unwrap();
+        if status.covered == status.total {
+            return;
+        }
+    }
+    panic!("never covered");
+}
+
+#[test]
+fn covered_sources_take_turns_however_big_the_hall() {
+    let (_guard, root) = hall();
+    write_pages(&root);
+    std::fs::write(root.join(page(99)), long_page(8_000)).unwrap();
+    let agent = Agent::install(&root, &response("", ""));
+    cover(&agent, &root);
+
+    let mut pages = std::collections::BTreeSet::new();
+    let (mut first, mut last) = (false, false);
+    // Any change starts another run; this one keeps to one small source.
+    for n in 0..16 {
+        std::fs::write(root.join(OLD), format!("{OLD_BODY}{n}\n")).unwrap();
+        agent.doctor(&root, &semantic());
+        pages.extend((0..PAGES).filter(|n| sent(&agent, *n)));
+        first |= agent.prompt().contains("rule 00000.");
+        last |= agent.prompt().contains("rule 07999.");
+    }
+
+    assert!(first && last, "each piece is read again: {first} {last}");
+    assert_eq!(pages.len(), PAGES, "and each page");
+}
+
+#[test]
+fn a_piece_is_read_beside_other_sources_each_time() {
+    const COMPANIONS: usize = 30;
+    let (_guard, root) = hall();
+    for n in 1..=COMPANIONS {
+        let body = format!("# Page {n}\n{}\n", "x".repeat(PADDING));
+        std::fs::write(root.join(page(n)), body).unwrap();
+    }
+    std::fs::write(root.join(page(0)), long_page(8_000)).unwrap();
+    let agent = Agent::install(&root, &response("", ""));
+    cover(&agent, &root);
+
+    let mut beside = Vec::new();
+    // An edit to its end starts the long source over: the same first piece.
+    for n in 0..4 {
+        std::fs::write(root.join(page(0)), format!("{}{n}\n", long_page(8_000))).unwrap();
+        agent.doctor(&root, &semantic());
+        assert!(agent.prompt().contains("rule 00000."));
+        let pages: std::collections::BTreeSet<usize> =
+            (1..=COMPANIONS).filter(|n| sent(&agent, *n)).collect();
+        beside.push(pages);
+    }
+
+    assert!(beside.windows(2).all(|two| two[0] != two[1]), "{beside:?}");
+    let met: std::collections::BTreeSet<usize> = beside.iter().flatten().copied().collect();
+    assert_eq!(met.len(), COMPANIONS, "{beside:?}");
+}
+
 fn stale_long_page() -> String {
     response(
         &format!(

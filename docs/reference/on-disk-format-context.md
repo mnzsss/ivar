@@ -76,10 +76,11 @@ by git. It holds no text: not evidence, not excerpts, not the agent's advice.
 | `covered` | source id to the hash of the text it had when it was last analysed |
 | `partial` | source id to `{hash, offset}` for a source read in pieces that the next run does not start over: the hash of the text being read and the byte the next run reads from |
 | `proposal_pieces` | proposal id to the `pieces` of a saved proposal raised on a later piece; absent when there is none |
-| `skill_version` | version of the `ivar-context` skill that wrote the cache; with another one, or none, `covered`, `partial`, `findings` and `proposal_pieces` are not used |
+| `turns` | `{last_sent}`: candidate source id to the number of the run that last sent it, the order in which covered sources are sent again; absent counts as never sent |
+| `skill_version` | version of the `ivar-context` skill that wrote the cache; with another one, or none, `covered`, `partial`, `findings`, `proposal_pieces` and `turns` are not used |
 
 One run sends as many sources as one prompt holds, the ones `covered` does not hold at their current
-hash first. The cached findings are reused and marked `cached` in the output once nothing is left to
+hash first, then the others, least recently sent first. The cached findings are reused and marked `cached` in the output once nothing is left to
 cover and `key` matches. A finding of an earlier run stays while its sources are unchanged and at
 least one was not sent again. For a source read in pieces, that means the piece the finding was
 raised on. A cache with another key, an unknown code or an id that is not a

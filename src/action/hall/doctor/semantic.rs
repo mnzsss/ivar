@@ -205,11 +205,11 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
     let previous = context_semantic::read(layout)
         .and_then(Cache::current)
         .filter(|cache| cache.skill_version == version);
-    let (covered, partial) = previous
+    let (covered, partial, turns) = previous
         .as_ref()
-        .map(|cache| (cache.covered.clone(), cache.partial.clone()))
+        .map(|c| (c.covered.clone(), c.partial.clone(), c.turns.clone()))
         .unwrap_or_default();
-    let gathered = match sources::gather(ctx, layout, &covered, &partial, skill) {
+    let gathered = match sources::gather(ctx, layout, &covered, &partial, &turns, skill) {
         Ok(gathered) => gathered,
         Err(why) => return Analysis::unavailable(why),
     };
@@ -277,6 +277,7 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
             cache.partial = next_partial;
             cache.skill_version = version;
             cache.proposal_pieces = proposal_pieces;
+            cache.turns = sources::took_turns(&gathered, turns);
             match context_semantic::write(layout, &cache) {
                 Ok(()) => done = now,
                 Err(why) => reason = Some(format!("coverage could not be saved: {}", why.what)),

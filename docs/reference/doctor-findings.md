@@ -153,6 +153,10 @@ hall and its repos are not sent.
 * One run sends as many sources as one prompt holds, those not yet analysed at their current text
   first, and says how many remain; run again to cover them. A conflict between sources of different
   runs can be missed. A new version of the `ivar-context` skill starts over.
+* The room left goes to sources already analysed, those sent longest ago first. Once all are
+  covered, ivar sends each source again within as many runs as the hall has candidate sources, and
+  each piece of a long one within that number times its pieces. The bound counts runs that reach the
+  agent with room left after what changed: under 30,000 bytes of changes, any source still fits.
 * Policy regions always have room in the prompt, however many sources wait; a very long one is cut.
 * A source longer than half a prompt is read piece by piece, a piece a run, so others share the
   prompt with it, and counts as covered only once all of it was sent; an edit to it starts it over.

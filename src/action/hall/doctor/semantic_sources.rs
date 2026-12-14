@@ -21,7 +21,7 @@ use crate::action::Ctx;
 use crate::action::context::inspect::{repo_worktrees, scan_for_doctor};
 use crate::action::memory::reindex::walk_pages;
 use crate::domain::context::deferral::lines;
-use crate::domain::context::semantic::{self, Batch, Known, Progress};
+use crate::domain::context::semantic::{self, Batch, Known, Progress, Turns};
 use crate::domain::context::{SourceClass, SourceId, content_hash};
 use crate::domain::memory_page::{DURABLE_ROOT, PageKind};
 use crate::infra::fs;
@@ -84,6 +84,7 @@ pub(super) fn gather(
     layout: &Layout,
     covered: &BTreeMap<String, String>,
     partial: &BTreeMap<String, Progress>,
+    turns: &Turns,
     skill: &str,
 ) -> Result<Gathered, String> {
     let scan = scan_for_doctor(ctx, layout, None)
@@ -153,6 +154,7 @@ pub(super) fn gather(
         &all,
         covered,
         partial,
+        turns,
     );
     let known = sent
         .iter()
@@ -173,36 +175,40 @@ pub(super) fn gather(
 }
 
 /// The pieces that fill `capacity`: candidates not analysed at their current
-/// text first, then the others, each in the order given (id order) with those
-/// read in pieces last, so they take only what is left; then policy,
-/// which has [`POLICY_RESERVE`] and whatever the candidates did not use.
+/// text first, then the others, each least recently sent first (never sent
+/// before any) and, among those, in the order given (id order) with those read
+/// in pieces last; then policy, which has [`POLICY_RESERVE`] and whatever the
+/// candidates did not use.
+///
+/// What was sent longest ago is placed first among the covered ones, so it
+/// keeps its turn however large it is.
 fn batch(
     sources: Vec<Sent>,
     capacity: usize,
     all: &BTreeMap<String, Known>,
     covered: &BTreeMap<String, String>,
     partial: &BTreeMap<String, Progress>,
+    turns: &Turns,
 ) -> Vec<Sent> {
-    let (mut policy, candidates): (Vec<_>, Vec<_>) = sources.into_iter().partition(|s| s.policy);
+    let (mut policy, mut candidates): (Vec<_>, Vec<_>) =
+        sources.into_iter().partition(|s| s.policy);
     let reserve = policy
         .iter()
         .map(|s| s.text.len() + PER_SOURCE_OVERHEAD)
         .sum::<usize>()
         .min(POLICY_RESERVE);
     let empty = capacity.saturating_sub(reserve);
-    let mut candidates: Vec<(bool, bool, Sent)> = candidates
-        .into_iter()
-        .map(|s| {
-            let done = all
-                .get(&s.id)
-                .is_some_and(|known| semantic::analysed(covered, &s.id, known));
-            (done, s.text.len() > PIECE, s)
-        })
-        .collect();
-    candidates.sort_by_key(|(done, long, _)| (*done, *long));
+    candidates.sort_by_key(|s| {
+        let done = all
+            .get(&s.id)
+            .is_some_and(|known| semantic::analysed(covered, &s.id, known));
+        let last = turns.last_sent.get(&s.id).copied().unwrap_or_default();
+        (done, last, s.text.len() > PIECE)
+    });
     let mut left = empty;
     let mut sent = Vec::new();
-    for (_, long, mut source) in candidates {
+    for mut source in candidates {
+        let long = source.text.len() > PIECE;
         let hash = all.get(&source.id).map(|known| &known.hash);
         let room = left.saturating_sub(PER_SOURCE_OVERHEAD);
         source.start = partial
@@ -268,6 +274,18 @@ pub(super) fn advance(
         }
     }
     (covered, partial)
+}
+
+/// Whose turn it is once `gathered` has been sent.
+pub(super) fn took_turns(gathered: &Gathered, mut turns: Turns) -> Turns {
+    let run = turns.last_sent.values().max().map_or(1, |last| last + 1);
+    turns
+        .last_sent
+        .retain(|id, _| gathered.all.contains_key(id));
+    for source in gathered.sent.iter().filter(|s| !s.policy) {
+        turns.last_sent.insert(source.id.clone(), run);
+    }
+    turns
 }
 
 /// The hall-relative path of an inventory origin, when it is a file the hall
