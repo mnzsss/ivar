@@ -150,8 +150,11 @@ hall and its repos are not sent.
 * The proposals the agent returns are saved in the format of
   [`ivar context optimize`](../guides/context-optimize.md) with `layer: "semantic"`, and applied
   only with `ivar context optimize --apply <id>`.
-* The answer is cached in `.ivar/context/semantic-cache.json` by the hashes of the sources, so
-  unchanged sources are not sent again; `--json` says `"state": "cached"` under `semantic`.
+* One run sends at most 40 sources, those not yet analysed at their current text first, and says how
+  many remain; run again to cover them. A conflict between sources of different runs can be missed.
+* The answer is cached in `.ivar/context/semantic-cache.json` by the hashes of the sources, so once
+  everything is covered and unchanged nothing is sent; `--json` says `"state": "cached"` under
+  `semantic`.
 * With no agent tool, a timeout, an agent failure or an invalid response, doctor prints
   `semantic analysis unavailable: <reason>`. That is not a clean result, and the exit code does not
   change. In `--since`, the semantic codes of an earlier run are `not_evaluable` then.

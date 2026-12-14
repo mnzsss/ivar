@@ -9,6 +9,9 @@ use crate::action::agent::run::{HostDeps, ToolCheck};
 use crate::action::hall::doctor::{SemanticEnv, doctor_on};
 use crate::domain::finding::{Confidence, Finding, Severity};
 
+#[path = "doctor_semantic_rotation.rs"]
+mod rotation;
+
 const OLD: &str = "docs/memory/decision/use-sqlite.md";
 const NEW: &str = "docs/memory/decision/use-postgres.md";
 const OLD_ID: &str = "memory:docs/memory/decision/use-sqlite.md";

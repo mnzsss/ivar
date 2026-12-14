@@ -24,6 +24,7 @@ use crate::action::Ctx;
 use crate::action::agent::run::{HostDeps, run_spec};
 use crate::domain::agent::receipt::{AgentRunOutcome, Trigger};
 use crate::domain::agent::spec::{AgentFrontmatter, AgentSpec, Runtime};
+use crate::domain::context::proposal::Proposal;
 use crate::domain::context::semantic::{self, Accepted, Cache, Known};
 use crate::domain::finding::{Evidence, EvidenceMethod, Finding};
 use crate::domain::session::rfc3339_now;
@@ -76,6 +77,10 @@ pub struct Status {
     pub reason: Option<String>,
     /// How many sources were sent, or would have been.
     pub sources: usize,
+    /// Sources a finding can be about that were analysed at their current text.
+    pub covered: usize,
+    /// How many such sources the hall has.
+    pub total: usize,
     /// Sources left out for being more than one run sends.
     #[serde(skip_serializing_if = "is_zero")]
     pub omitted: usize,
@@ -97,6 +102,8 @@ impl Status {
             state: State::Unavailable,
             reason: Some(reason.into()),
             sources: 0,
+            covered: 0,
+            total: 0,
             omitted: 0,
             dropped: 0,
             proposals: Vec::new(),
@@ -128,12 +135,16 @@ impl Status {
             "Semantic analysis of {} sources, {origin}. Its findings are hypotheses, not facts; nothing was changed.",
             self.sources
         )?;
-        if self.omitted > 0 {
+        if self.total > self.covered {
             writeln!(
                 w,
-                "  {} more sources were left out: one run sends at most 40.",
-                self.omitted
+                "  Covered {} of {} canonical sources; run again to cover the remaining {}.",
+                self.covered,
+                self.total,
+                self.total - self.covered
             )?;
+        } else if self.total > 0 {
+            writeln!(w, "  Covered all {} canonical sources.", self.total)?;
         }
         if self.dropped > 0 {
             writeln!(
@@ -176,14 +187,22 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
             "none of the hall's providers has an agent tool to run it with",
         );
     };
-    let gathered = match sources::gather(ctx, layout) {
+    let previous = context_semantic::read(layout).and_then(Cache::current);
+    let mut covered = previous
+        .as_ref()
+        .map(|cache| cache.covered.clone())
+        .unwrap_or_default();
+    let gathered = match sources::gather(ctx, layout, &covered) {
         Ok(gathered) => gathered,
         Err(why) => return Analysis::unavailable(why),
     };
-    let status = |state, dropped, proposals| Status {
+    let (done, total) = semantic::coverage(&covered, &gathered.all);
+    let status = |state, covered, dropped, proposals| Status {
         state,
         reason: None,
         sources: gathered.known.len(),
+        covered,
+        total,
         omitted: gathered.omitted,
         dropped,
         proposals,
@@ -191,17 +210,19 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
     if gathered.known.is_empty() {
         return Analysis {
             findings: Vec::new(),
-            status: status(State::Ran, 0, Vec::new()),
+            status: status(State::Ran, done, 0, Vec::new()),
         };
     }
     let (skill, version) = sources::skill();
-    let key = semantic::cache_key(&gathered.known, &version);
-    if let Some(accepted) =
-        context_semantic::read(layout).and_then(|cache| cache.reuse(&key, &gathered.known))
+    let key = semantic::cache_key(&gathered.all, &version);
+    if done == total
+        && let Some(accepted) = previous
+            .as_ref()
+            .and_then(|cache| cache.reuse(&key, &gathered.all))
     {
         return Analysis {
-            findings: findings_of(&accepted, &gathered.known),
-            status: status(State::Cached, 0, Vec::new()),
+            findings: findings_of(&accepted, &gathered.all),
+            status: status(State::Cached, done, 0, Vec::new()),
         };
     }
     let prompt = sources::prompt(skill, &gathered.sent);
@@ -214,18 +235,43 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
         Err(malformed) => return Analysis::unavailable(malformed.to_string()),
     };
     let checked = semantic::validate(response, &gathered.known, &rfc3339_now());
+    // What earlier runs found and this one did not look at again.
+    let mut accepted = previous
+        .as_ref()
+        .map(|cache| cache.carried(&gathered.all, &gathered.known))
+        .unwrap_or_default();
+    accepted.extend(checked.findings);
+    accepted.sort_by(|a, b| (a.code, &a.source_ids).cmp(&(b.code, &b.source_ids)));
+    // A saved proposal stays under the same rule as a finding.
+    let keep = |p: &Proposal| {
+        let ids: Vec<&String> = [&p.origin.source, &p.destination.source]
+            .into_iter()
+            .flatten()
+            .collect();
+        semantic::outlives(&ids, &covered, &gathered.all, &gathered.known)
+    };
     // Best effort: a cache or a proposal that cannot be written costs the
     // next run a repeat, and the findings are still reported.
-    let _ = context_semantic::write(layout, &Cache::of(&key, &checked.findings));
-    let saved = context_proposals::replace_semantic(layout, &checked.proposals).is_ok();
+    let saved = context_proposals::replace_semantic(layout, &checked.proposals, &keep).is_ok();
+    covered.retain(|id, hash| gathered.all.get(id).is_some_and(|k| k.hash == *hash));
+    covered.extend(
+        gathered
+            .known
+            .iter()
+            .map(|(id, known)| (id.clone(), known.hash.clone())),
+    );
+    let done = semantic::coverage(&covered, &gathered.all).0;
+    let mut cache = Cache::of(&key, &accepted);
+    cache.covered = covered;
+    let _ = context_semantic::write(layout, &cache);
     let proposals = if saved {
         checked.proposals.iter().map(|p| p.id.clone()).collect()
     } else {
         Vec::new()
     };
     Analysis {
-        findings: findings_of(&checked.findings, &gathered.known),
-        status: status(State::Ran, checked.dropped, proposals),
+        findings: findings_of(&accepted, &gathered.all),
+        status: status(State::Ran, done, checked.dropped, proposals),
     }
 }
 

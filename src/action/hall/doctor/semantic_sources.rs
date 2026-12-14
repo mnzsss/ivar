@@ -16,7 +16,7 @@ use crate::action::Ctx;
 use crate::action::context::inspect::{repo_worktrees, scan_for_doctor};
 use crate::action::memory::reindex::walk_pages;
 use crate::domain::context::deferral::lines;
-use crate::domain::context::semantic::Known;
+use crate::domain::context::semantic::{self, Known};
 use crate::domain::context::{SourceClass, SourceId, content_hash};
 use crate::domain::memory_page::{DURABLE_ROOT, PageKind};
 use crate::infra::fs;
@@ -44,6 +44,8 @@ pub(super) struct Gathered {
     /// Every source sent, by id, with the hash of its full text.
     pub known: BTreeMap<String, Known>,
     pub sent: Vec<Sent>,
+    /// Every canonical source there is, sent or not.
+    pub all: BTreeMap<String, Known>,
     /// Sources past [`MAX_SOURCES`], left out.
     pub omitted: usize,
 }
@@ -53,7 +55,11 @@ pub(super) struct Gathered {
 /// # Errors
 ///
 /// Why the inventory could not be built.
-pub(super) fn gather(ctx: &Ctx, layout: &Layout) -> Result<Gathered, String> {
+pub(super) fn gather(
+    ctx: &Ctx,
+    layout: &Layout,
+    covered: &BTreeMap<String, String>,
+) -> Result<Gathered, String> {
     let scan = scan_for_doctor(ctx, layout, None)
         .map_err(|failure| format!("the context inventory could not be built: {}", failure.what))?;
     let repos = repo_worktrees(layout, &ctx.cwd).unwrap_or_default();
@@ -110,28 +116,38 @@ pub(super) fn gather(ctx: &Ctx, layout: &Layout) -> Result<Gathered, String> {
             },
         );
     }
-    // Candidates first, so the cap leaves out policy before it leaves out
-    // anything a finding could be about.
-    let (mut sent, policy): (Vec<Sent>, Vec<Sent>) = found.into_values().partition(|s| !s.policy);
-    sent.extend(policy);
+    let all: BTreeMap<String, Known> = found
+        .values()
+        .map(|s| {
+            let known = Known {
+                hash: content_hash(s.text.as_bytes()),
+                policy: s.policy,
+            };
+            (s.id.clone(), known)
+        })
+        .collect();
+    // Candidates not analysed at their current text, then the other
+    // candidates, then policy. The sort is stable, so each group stays in id
+    // order, and the cap leaves out policy before any candidate.
+    let mut sent: Vec<Sent> = found.into_values().collect();
+    sent.sort_by_key(|s| {
+        let done = all
+            .get(&s.id)
+            .is_some_and(|known| semantic::analysed(covered, &s.id, known));
+        (s.policy, done)
+    });
     let omitted = sent.len().saturating_sub(MAX_SOURCES);
     sent.truncate(MAX_SOURCES);
     sent.sort_by(|a, b| a.id.cmp(&b.id));
     let known = sent
         .iter()
-        .map(|s| {
-            (
-                s.id.clone(),
-                Known {
-                    hash: content_hash(s.text.as_bytes()),
-                    policy: s.policy,
-                },
-            )
-        })
+        .filter_map(|s| all.get_key_value(&s.id))
+        .map(|(id, known)| (id.clone(), known.clone()))
         .collect();
     Ok(Gathered {
         known,
         sent,
+        all,
         omitted,
     })
 }
