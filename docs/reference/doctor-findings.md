@@ -157,6 +157,7 @@ hall and its repos are not sent.
 * A source too long for one prompt is read piece by piece, a piece a run, and counts as covered
   only once all of it was sent; an edit to it starts it over. The run says how many are read only in
   part. `--json` has `semantic.covered`, `semantic.total` and `semantic.clipped` (absent when zero).
+* A proposal that names no source that was sent is dropped and counted with the failed checks.
 * When the proposals or the cache cannot be written, the findings are still reported, coverage stays
   what was saved before and the run says why (`semantic.reason`, with `state` still `ran`).
 * The answer is cached in `.ivar/context/semantic-cache.json` by the hashes of the sources, so once

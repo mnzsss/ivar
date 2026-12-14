@@ -87,7 +87,8 @@ One JSON object, nothing else:
 `source` id, and for the destination `kind` and `exists`), `reason`, `evidence`
 (finding codes and source ids, never content), `edit` (a unified diff), `sources`
 (`path` and the full `sha256` of each file the edit reads), `applicable` and
-`created_at`. ivar recomputes `id`.
+`created_at`. ivar recomputes `id`. Name at least one `source` you were given,
+in `origin` or `destination`: ivar drops a proposal that names none.
 
 - Propose only when one small edit to a hall file fixes the finding; otherwise
   propose a recommendation: no `edit`, `applicable: false`.

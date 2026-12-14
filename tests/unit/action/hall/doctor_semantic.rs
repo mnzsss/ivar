@@ -202,6 +202,22 @@ fn a_proposal_for_a_superseded_decision_is_saved_as_a_recommendation() {
 }
 
 #[test]
+fn a_proposal_that_names_no_source_is_dropped_and_counted() {
+    let (_guard, root) = hall();
+    let proposal = format!(
+        r#"{{"schema_version":1,"id":"x","layer":"semantic","origin":{{"path":"{OLD}"}},"destination":{{"path":"{OLD}","kind":"memory","exists":true}},"reason":"why","evidence":[],"sources":[],"applicable":false,"created_at":"x"}}"#
+    );
+    let agent = Agent::install(&root, &response("", &proposal));
+
+    let outcome = agent.doctor(&root, &semantic());
+
+    let status = outcome.semantic.as_ref().unwrap();
+    assert_eq!((status.proposals.len(), status.dropped), (0, 1));
+    let (stored, _) = crate::store::context_proposals::list(&Layout::at(root)).unwrap();
+    assert!(stored.is_empty(), "{stored:?}");
+}
+
+#[test]
 fn the_agent_is_sent_the_skill_and_the_canonical_sources_and_no_derived_copy() {
     let (_guard, root) = hall();
     let agent = Agent::install(&root, &response("", ""));

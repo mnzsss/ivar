@@ -266,18 +266,16 @@ fn normalise(mut p: Proposal, known: &BTreeMap<String, Known>, now: &str) -> Opt
     {
         return None;
     }
-    for source in [&p.origin.source, &p.destination.source]
-        .into_iter()
-        .flatten()
-    {
-        if !known.contains_key(source) {
-            return None;
-        }
+    // With no source there is nothing to tell the next run whether it still
+    // holds, so it is refused like one that names a source never sent.
+    let ids = [&p.origin.source, &p.destination.source];
+    let ids: Vec<&String> = ids.into_iter().flatten().collect();
+    if ids.is_empty() || !ids.iter().all(|id| known.contains_key(*id)) {
+        return None;
     }
-    let names_policy = [&p.origin.source, &p.destination.source]
-        .into_iter()
-        .flatten()
-        .any(|id| known.get(id).is_some_and(|k| k.policy));
+    let names_policy = ids
+        .iter()
+        .any(|id| known.get(*id).is_some_and(|k| k.policy));
     let names_decision = p.origin.path.starts_with(DECISION_PREFIX)
         || p.destination.path.starts_with(DECISION_PREFIX);
     let targets_ok = p.edit.as_deref().is_some_and(|edit| {
