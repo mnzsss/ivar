@@ -11,7 +11,6 @@
 use std::cell::Cell;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -22,7 +21,7 @@ use crate::action::agent::run::HostDeps;
 use crate::action::hall::{InitInput, init};
 use crate::error::Failure;
 use crate::git::{Git, System};
-use crate::test_support::hall_root;
+use crate::test_support::{hall_root, write_executable};
 
 /// A hall on `main` with a pushed first commit, and the bare remote it tracks.
 struct Fixture {
@@ -197,8 +196,7 @@ fn operation<'a>(paths: &'a [Utf8PathBuf], message: &'a str) -> SyncRequest<'a> 
 fn install_hook(root: &Utf8Path, script: &str) {
     let hook = root.join(".git/hooks/pre-commit");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&hook, &format!("#!/bin/sh\n{script}\n"));
 }
 
 fn set_manifest_flag(layout: &Layout, key: &str, value: bool) {

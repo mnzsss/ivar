@@ -12,7 +12,7 @@
     clippy::indexing_slicing
 )]
 
-use crate::common::{declare_repos, hall_root, ivar, seeded_repo};
+use crate::common::{declare_repos, hall_root, ivar, seeded_repo, write_executable};
 use camino::{Utf8Path, Utf8PathBuf};
 
 // `camino`, `serde_json` and `tempfile` are all reachable here: the first two
@@ -25,18 +25,10 @@ fn fake_editor(dir: &Utf8Path) -> Utf8PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let script = bin.join("code");
-    std::fs::write(
+    write_executable(
         &script,
-        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" >> {}/opened\n", dir),
-    )
-    .unwrap();
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(script.as_std_path(), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
-    }
+        &format!("#!/bin/sh\nprintf '%s\\n' \"$@\" >> {}/opened\n", dir),
+    );
 
     bin
 }

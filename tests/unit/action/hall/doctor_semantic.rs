@@ -1,7 +1,6 @@
 //! `ivar doctor --semantic` against a fake agent: hypotheses with a
 //! confidence, the cache, the unavailable paths and what is never touched.
 
-use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use super::*;
@@ -31,9 +30,7 @@ impl Agent {
         let bin = dir.join("agent-bin");
         std::fs::create_dir_all(&bin).unwrap();
         let script = |name: &str, text: String| {
-            let path = bin.join(name);
-            std::fs::write(&path, text).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_support::write_executable(&bin.join(name), &text);
         };
         script(
             "sandbox",

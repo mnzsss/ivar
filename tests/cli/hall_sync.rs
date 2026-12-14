@@ -14,7 +14,7 @@
     clippy::indexing_slicing
 )]
 
-use crate::common::{git, hall_root, ivar};
+use crate::common::{git, hall_root, ivar, write_executable};
 use camino::{Utf8Path, Utf8PathBuf};
 use predicates::prelude::*;
 
@@ -138,15 +138,10 @@ fn a_hook_that_refuses_exits_one_and_shows_the_hooks_own_words() {
     let (_guard, root, remote) = hall_with_remote();
     let hook = root.join(".git/hooks/pre-commit");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(
+    write_executable(
         &hook,
         "#!/bin/sh\necho 'page.md is over 5000 tokens' >&2\nexit 1\n",
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     let before = branch_tip(&remote);
     std::fs::write(root.join("page.md"), "page\n").unwrap();
 
@@ -201,8 +196,6 @@ fn syncing_outside_a_hall_exits_two_and_points_at_init() {
 #[cfg(target_os = "linux")]
 #[expect(clippy::print_stderr, reason = "a Landlock-less kernel skips visibly")]
 fn a_prose_conflict_is_settled_by_the_embedded_agent_and_pushed() {
-    use std::os::unix::fs::PermissionsExt;
-
     let (guard, root, remote) = hall_with_remote();
     let page = "docs/memory/gotcha/fts.md";
     std::fs::create_dir_all(root.join("docs/memory/gotcha")).unwrap();
@@ -227,14 +220,12 @@ fn a_prose_conflict_is_settled_by_the_embedded_agent_and_pushed() {
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     std::fs::write(home.join(".claude/.credentials.json"), "{\"token\":\"x\"}").unwrap();
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(
-        bin.join("claude"),
-        format!(
+    write_executable(
+        &bin.join("claude"),
+        &format!(
             "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 2.0.0; exit 0; }}\nprintf '# FTS\\n\\nbase\\nremote note\\nlocal note\\n' > '{root}/{page}'\necho merged\n"
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
 
     let output = ivar()
         .current_dir(&root)

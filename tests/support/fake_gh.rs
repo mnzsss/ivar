@@ -58,12 +58,7 @@ impl FakeGh {
         let dir = root.parent().unwrap().join("fake-bin");
         std::fs::create_dir_all(&dir).unwrap();
         let gh = dir.join("gh");
-        std::fs::write(&gh, FAKE_GH).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        super::shared::write_executable(&gh, FAKE_GH);
         let state = dir.join("prs");
         let checks = dir.join("checks");
         let log = dir.join("log");
