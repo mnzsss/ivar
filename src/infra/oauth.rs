@@ -19,7 +19,6 @@
 //! authorization code, PKCE verifier, or token into its `actual` — those are
 //! redacted or replaced with a generic category.
 
-use std::fmt::Write as _;
 use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -358,32 +357,28 @@ fn request_tokens(
     let body = read_body(response.into_body().as_reader())?;
 
     if !status.is_success() {
-        let summary = summarize_error_body(&body);
+        let category = error_code(&body);
         let field_names = params
             .iter()
             .map(|(k, _)| *k)
             .collect::<Vec<_>>()
             .join(", ");
 
-        let mut oauth_err = format!("token endpoint returned {status}: {}", summary.category);
-        if let Some(detail) = summary.detail {
-            let _ = write!(oauth_err, ", {detail}");
-        }
-
         let code = match status.as_u16() {
             400 | 401 => refused_code,
             _ => http_code,
         };
-        return Err(Failure::failed(code, oauth_err)
-            .expected("HTTP 2xx")
-            .actual(format!(
-                "HTTP {status}, endpoint: {token_endpoint}, content-type: {}, body-len: {}, \
-             oauth-error: {}, auth-mode: {auth_mode}, fields: [{field_names}], body-keys: [{}]",
-                classify_content_type(&content_type),
-                body.len(),
-                summary.category,
-                summary.keys
-            )));
+        return Err(Failure::failed(
+            code,
+            format!("token endpoint returned {status}: {category}"),
+        )
+        .expected("HTTP 2xx")
+        .actual(format!(
+            "HTTP {status}, endpoint: {token_endpoint}, content-type: {}, body-len: {}, \
+             oauth-error: {category}, auth-mode: {auth_mode}, fields: [{field_names}]",
+            classify_content_type(&content_type),
+            body.len(),
+        )));
     }
 
     tokens_from_json(&body, now_unix()).map_err(|mut failure| {
@@ -392,71 +387,34 @@ fn request_tokens(
     })
 }
 
-#[derive(Debug)]
-struct ErrorSummary {
-    category: String,
-    keys: String,
-    detail: Option<String>,
-}
+/// The error codes of RFC 6749 (§4.1.2.1, §5.2) and RFC 7591 (§3.2.2).
+const ERROR_CODES: [&str; 14] = [
+    "invalid_request",
+    "invalid_client",
+    "invalid_grant",
+    "unauthorized_client",
+    "unsupported_grant_type",
+    "invalid_scope",
+    "access_denied",
+    "unsupported_response_type",
+    "server_error",
+    "temporarily_unavailable",
+    "invalid_redirect_uri",
+    "invalid_client_metadata",
+    "invalid_software_statement",
+    "unapproved_software_statement",
+];
 
-fn summarize_error_body(body: &str) -> ErrorSummary {
-    let json: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
-    let keys = if let serde_json::Value::Object(map) = &json {
-        map.keys().take(10).cloned().collect::<Vec<_>>().join(", ")
-    } else {
-        "non-object".to_owned()
-    };
-
-    let Some(obj) = json.as_object() else {
-        return ErrorSummary {
-            category: "unknown_error".to_owned(),
-            keys,
-            detail: None,
-        };
-    };
-
-    let mut category = "unknown_error".to_owned();
-    for key in &["error", "reason", "message", "err"] {
-        if let Some(serde_json::Value::String(s)) = obj.get(*key)
-            && [
-                "invalid_request",
-                "invalid_client",
-                "invalid_grant",
-                "unauthorized_client",
-                "unsupported_grant_type",
-                "invalid_scope",
-            ]
-            .contains(&s.as_str())
-        {
-            category.clone_from(s);
-            break;
-        }
-    }
-
-    let mut details = Vec::new();
-    for key in &["error", "reason", "message", "err"] {
-        if let Some(serde_json::Value::String(s)) = obj.get(*key) {
-            let sanitized = s.replace(|c: char| c.is_control() || c == '\n' || c == '\r', " ");
-            let truncated = if sanitized.chars().count() > 200 {
-                format!("{}…", sanitized.chars().take(200).collect::<String>())
-            } else {
-                sanitized
-            };
-            details.push(format!("{key}=\"{truncated}\""));
-        }
-    }
-
-    let detail = if details.is_empty() {
-        None
-    } else {
-        Some(details.join(", "))
-    };
-
-    ErrorSummary {
-        category,
-        keys,
-        detail,
-    }
+/// The `error` of an error response when it is a standard code, else
+/// `unknown_error`. Nothing else of such a response is quoted: any of it can
+/// carry a secret.
+pub(crate) fn error_code(body: &str) -> &'static str {
+    let json: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let error = json.get("error").and_then(serde_json::Value::as_str);
+    ERROR_CODES
+        .into_iter()
+        .find(|code| error == Some(*code))
+        .unwrap_or("unknown_error")
 }
 
 fn classify_content_type(ct: &str) -> &'static str {

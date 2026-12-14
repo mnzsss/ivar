@@ -151,21 +151,6 @@ fn only_a_400_or_a_401_says_the_grant_is_refused() {
 }
 
 #[test]
-fn a_long_error_message_is_cut_on_a_character_boundary() {
-    // 199 ASCII bytes, then a two-byte character across byte 200.
-    let message = format!("{}é tail", "a".repeat(199));
-    let body = serde_json::json!({ "error": "invalid_grant", "message": message }).to_string();
-
-    let summary = summarize_error_body(&body);
-
-    let detail = summary.detail.unwrap();
-    assert!(
-        detail.contains(&format!("{}é…", "a".repeat(199))),
-        "{detail}"
-    );
-}
-
-#[test]
 fn a_malformed_refresh_response_is_coded_as_a_refresh_and_quotes_no_value() {
     // A value of the wrong type: serde's message would quote it.
     let endpoint = answering(
@@ -180,4 +165,31 @@ fn a_malformed_refresh_response_is_coded_as_a_refresh_and_quotes_no_value() {
     let rendered = format!("{failure:?}");
     assert!(!rendered.contains("sk-secret-value"), "{rendered}");
     assert!(rendered.contains("line 1 column"), "{rendered}");
+}
+
+/// A secret a server might put anywhere in an error body.
+const LEAKY_ERROR: &str = r#"{"error":"sk-fake-secret","error_description":"sk-fake-secret","message":"sk-fake-secret","sk-fake-secret":1}"#;
+
+#[test]
+fn a_refused_token_request_quotes_nothing_of_the_response_but_a_standard_code() {
+    for (body, code) in [
+        (LEAKY_ERROR, "unknown_error"),
+        (
+            r#"{"error":"invalid_grant","error_description":"sk-fake-secret"}"#,
+            "invalid_grant",
+        ),
+    ] {
+        let endpoint = answering("400 Bad Request", body);
+
+        let failure =
+            refresh_tokens(&endpoint, "r1", "client", None, AuthMode::None, None).unwrap_err();
+
+        let rendered = format!("{failure:?}");
+        assert!(!rendered.contains("sk-fake-secret"), "{rendered}");
+        assert!(
+            failure.what.ends_with(&format!("400 Bad Request: {code}")),
+            "{}",
+            failure.what
+        );
+    }
 }

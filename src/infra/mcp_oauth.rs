@@ -14,7 +14,7 @@
 use std::io::Read;
 
 use crate::error::Failure;
-use crate::infra::oauth::AuthMode;
+use crate::infra::oauth::{AuthMode, error_code};
 
 /// A registered OAuth client, as dynamic client registration returns it.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -473,10 +473,12 @@ pub fn register_client(
     if !status.is_success() {
         return Err(Failure::failed(
             "mcp_oauth.register_client_http",
-            format!("the registration endpoint returned {status}"),
+            format!(
+                "the registration endpoint returned {status}: {}",
+                error_code(&body)
+            ),
         )
-        .expected("HTTP 2xx")
-        .actual(body));
+        .expected("HTTP 2xx"));
     }
     parse_registration_response(&body)
 }
