@@ -231,7 +231,7 @@ pub(crate) fn save_task_snapshot(
     includes: &[String],
     keep_existing: bool,
 ) -> Result<Vec<Warning>, Failure> {
-    if keep_existing && task_snapshot_exists(layout, name) {
+    if keep_existing && task_snapshot_exists(layout, name)? {
         return Ok(Vec::new());
     }
     let input = InspectInput {
@@ -256,17 +256,21 @@ pub(crate) fn save_task_snapshot(
     )
 }
 
-/// Whether `name` is already kept. An unreadable or outdated store counts as
-/// absent, so the caller saves again, as `ivar context check` reads it.
-fn task_snapshot_exists(layout: &Layout, name: &str) -> bool {
+/// Whether `name` is already kept. An outdated store is migrated first, as the
+/// save would, so an upgrade between a start and its resume hides nothing. A
+/// store that cannot be read is an error, so nothing in it is replaced.
+fn task_snapshot_exists(layout: &Layout, name: &str) -> Result<bool, Failure> {
     use crate::store::memory::context as snapshots;
-    use crate::store::memory::db::{ReadOnlyOpen, open_current_read_only};
+    use crate::store::memory::db::MemoryDb;
     let path = layout.memory_db();
-    path.exists()
-        && matches!(
-            open_current_read_only(path.as_std_path()),
-            Ok(ReadOnlyOpen::Current(conn)) if matches!(snapshots::load(&conn, name), Ok(Some(_)))
-        )
+    if !path.exists() {
+        return Ok(false);
+    }
+    let failed =
+        |e: &dyn std::fmt::Display| Failure::failed("context.snapshot_failed", e.to_string());
+    let db = MemoryDb::open(path.as_std_path()).map_err(|e| failed(&e))?;
+    let saved = snapshots::load(db.conn(), name).map_err(|e| failed(&e))?;
+    Ok(saved.is_some())
 }
 
 pub(super) fn inspect_with(

@@ -427,3 +427,29 @@ fn an_include_that_does_not_resolve_warns_and_the_run_still_starts() {
     assert_eq!(warning["code"], "execute.task_snapshot_failed", "{started}");
     assert_eq!(warning["subject"], "agent:checkout/01-thing");
 }
+
+#[test]
+fn a_resume_keeps_the_snapshot_of_a_database_an_upgrade_left_outdated() {
+    let alpha = including("memory:decision/alpha");
+    let (_guard, root) = approved_hall(&[("01-thing", &alpha)]);
+    json(&root, &START, 0);
+    write(
+        &root.join("docs/memory/decision/alpha.md"),
+        "# Alpha, edited\n",
+    );
+    // Schema 12, before the migration that only added this table. A newer
+    // migration has to be undone here too.
+    rusqlite::Connection::open(root.join(".ivar/memory.db"))
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE context_task_attempts;
+             UPDATE memory_schema SET version = 12;",
+        )
+        .unwrap();
+
+    let mut resume = START.to_vec();
+    resume.push("--resume");
+    json(&root, &resume, 0);
+
+    assert_eq!(check(&root, "checkout/01-thing")["context"], "stale");
+}
