@@ -23,6 +23,23 @@ pub const DECLARATION: Declaration = Declaration {
                an attempt that returned no usage is not seen; latency is deferred",
 };
 
+/// The rollout's own id and, for a subagent's rollout, the id of the thread
+/// that spawned it, read from its first line. `None` when that line is not a
+/// `session_meta` with an id.
+#[must_use]
+pub fn identity(first_line: &str) -> Option<(String, Option<String>)> {
+    let row: Value = serde_json::from_str(first_line).ok()?;
+    if row.get("type").and_then(Value::as_str) != Some("session_meta") {
+        return None;
+    }
+    let payload = row.get("payload")?;
+    let parent = payload
+        .pointer("/source/subagent/thread_spawn/parent_thread_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    Some((text(payload, "id")?, parent))
+}
+
 /// Parse one rollout.
 ///
 /// A `token_usage_record` names its response, so a repeated one counts once.
