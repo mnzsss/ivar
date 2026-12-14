@@ -23,17 +23,14 @@
 //! never contains the authorization code, state, or PKCE verifier.
 //! Failures never carry these values in their `actual` field.
 
-use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::error::Failure;
-
-/// Default loopback address for the OAuth callback.
-const LOCALHOST: &str = "127.0.0.1";
 
 /// Default OAuth callback port used by [`OAUTH_REDIRECT_URI`].
 pub const OAUTH_CALLBACK_PORT: u16 = 19876;
@@ -81,7 +78,7 @@ impl std::fmt::Debug for AuthorizationCode {
 /// Bind it, print [`authorization_callback_url`](Self::authorization_callback_url)
 /// for the user, then [`wait`](Self::wait) for the result.
 pub struct CallbackServer {
-    listener: Option<TcpListener>,
+    listeners: Vec<TcpListener>,
     shutdown: Arc<AtomicBool>,
     receiver: mpsc::Receiver<Result<AuthorizationCode, Failure>>,
     worker: Option<thread::JoinHandle<()>>,
@@ -112,70 +109,105 @@ impl CallbackServer {
     ///
     /// Returns [`Failure`] if the listener cannot be bound or initialized.
     pub fn bind_port(expected_state: &str, timeout: Duration, port: u16) -> Result<Self, Failure> {
-        let addr = format!("{LOCALHOST}:{port}");
-        Self::bind_inner(expected_state, timeout, &addr)
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let listener = TcpListener::bind(addr).map_err(|error| Self::bind_failure(addr, &error))?;
+        Self::start(expected_state, timeout, vec![listener])
     }
 
-    /// Bind to an arbitrary address (e.g. `127.0.0.1:0`) — for tests that
-    /// need the OS to pick an available port.
+    /// Bind the same port on both IPv4 and IPv6 loopback where available.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Failure`] if neither family is available, an available
+    /// loopback port is occupied, or a listener cannot be initialized.
+    pub fn bind_localhost(
+        expected_state: &str,
+        timeout: Duration,
+        port: u16,
+    ) -> Result<Self, Failure> {
+        let mut listeners = Vec::new();
+        let ipv4 = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let port = match TcpListener::bind(ipv4) {
+            Ok(listener) => {
+                let port = Self::listener_addr(&listener)?.port();
+                listeners.push(listener);
+                port
+            }
+            Err(error) if loopback_unavailable(&error) => port,
+            Err(error) => return Err(Self::bind_failure(ipv4, &error)),
+        };
+        let ipv6 = SocketAddr::from((Ipv6Addr::LOCALHOST, port));
+        match TcpListener::bind(ipv6) {
+            Ok(listener) => listeners.push(listener),
+            Err(error) if !listeners.is_empty() && loopback_unavailable(&error) => {}
+            Err(error) => return Err(Self::bind_failure(ipv6, &error)),
+        }
+        Self::start(expected_state, timeout, listeners)
+    }
+
+    /// Bind to an ephemeral IPv4 loopback port for tests.
     ///
     /// # Errors
     ///
     /// Returns [`Failure`] if the address cannot be bound.
     pub fn bind_on(expected_state: &str, timeout: Duration) -> Result<Self, Failure> {
-        let addr = format!("{LOCALHOST}:0");
-        Self::bind_inner(expected_state, timeout, &addr)
+        Self::bind_port(expected_state, timeout, 0)
     }
 
-    fn bind_inner(expected_state: &str, timeout: Duration, addr: &str) -> Result<Self, Failure> {
-        let listener = TcpListener::bind(addr).map_err(|e| {
-            Failure::blocked(
-                "callback.bind_failed",
-                format!("could not bind callback listener on {addr}: {e}"),
-            )
-            .expected("the loopback port to be available")
-            .actual(format!("{e}"))
-        })?;
-        let socket_addr = listener.local_addr().map_err(|e| {
+    fn bind_failure(addr: SocketAddr, error: &io::Error) -> Failure {
+        Failure::blocked(
+            "callback.bind_failed",
+            format!("could not bind callback listener on {addr}: {error}"),
+        )
+        .expected("the loopback port to be available")
+        .actual(error.to_string())
+    }
+
+    fn listener_addr(listener: &TcpListener) -> Result<SocketAddr, Failure> {
+        listener.local_addr().map_err(|e| {
             Failure::failed(
                 "callback.addr_failed",
                 format!("could not get listener address: {e}"),
             )
-        })?;
+        })
+    }
+
+    fn start(
+        expected_state: &str,
+        timeout: Duration,
+        listeners: Vec<TcpListener>,
+    ) -> Result<Self, Failure> {
+        let socket_addr = Self::listener_addr(listeners.first().ok_or_else(|| {
+            Failure::failed("callback.bind_failed", "no loopback listener was bound")
+        })?)?;
         let expected = expected_state.to_owned();
 
         let shutdown = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
 
-        // Switch to non-blocking before spawning so the worker never hangs
-        // on accept when Drop closes the listener.
-        listener.set_nonblocking(true).map_err(|e| {
-            Failure::failed(
-                "callback.nonblocking_failed",
-                format!("could not set non-blocking mode: {e}"),
-            )
-        })?;
+        let mut worker_listeners = Vec::with_capacity(listeners.len());
+        for listener in &listeners {
+            listener.set_nonblocking(true).map_err(|e| {
+                Failure::failed(
+                    "callback.nonblocking_failed",
+                    format!("could not set non-blocking mode: {e}"),
+                )
+            })?;
+            worker_listeners.push(listener.try_clone().map_err(|e| {
+                Failure::failed(
+                    "callback.clone_failed",
+                    format!("could not clone listener: {e}"),
+                )
+            })?);
+        }
 
         let worker_shutdown = Arc::clone(&shutdown);
-        let listener_for_worker = listener.try_clone().map_err(|e| {
-            Failure::failed(
-                "callback.clone_failed",
-                format!("could not clone listener: {e}"),
-            )
-        })?;
-
         let worker = thread::spawn(move || {
-            Self::worker_loop(
-                listener_for_worker,
-                &tx,
-                &worker_shutdown,
-                &expected,
-                timeout,
-            );
+            Self::worker_loop(worker_listeners, &tx, &worker_shutdown, &expected, timeout);
         });
 
         Ok(Self {
-            listener: Some(listener),
+            listeners,
             shutdown,
             receiver: rx,
             worker: Some(worker),
@@ -222,24 +254,23 @@ impl CallbackServer {
     }
 
     fn release_listener(&mut self) {
-        let Some(listener) = self.listener.take() else {
-            return;
-        };
-        // A child forked by any thread inherits this descriptor until it
-        // execs, which keeps the socket listening past close. Linux tears a
-        // listening socket down on shutdown for every descriptor copy, so the
-        // port is free on return; other platforms reject shutdown on a
-        // listener, so there the port is only freed once every copy closes.
-        #[cfg(target_os = "linux")]
-        let _ = TcpStream::from(std::os::fd::OwnedFd::from(listener)).shutdown(Shutdown::Both);
-        #[cfg(not(target_os = "linux"))]
-        drop(listener);
+        for listener in self.listeners.drain(..) {
+            // A child forked by any thread inherits this descriptor until it
+            // execs, which keeps the socket listening past close. Linux tears a
+            // listening socket down on shutdown for every descriptor copy, so the
+            // port is free on return; other platforms reject shutdown on a
+            // listener, so there the port is only freed once every copy closes.
+            #[cfg(target_os = "linux")]
+            let _ = TcpStream::from(std::os::fd::OwnedFd::from(listener)).shutdown(Shutdown::Both);
+            #[cfg(not(target_os = "linux"))]
+            drop(listener);
+        }
     }
 
     // -- worker -----------------------------------------------------------
 
     fn worker_loop(
-        listener: TcpListener,
+        listeners: Vec<TcpListener>,
         tx: &mpsc::Sender<Result<AuthorizationCode, Failure>>,
         shutdown: &Arc<AtomicBool>,
         expected_state: &str,
@@ -270,10 +301,16 @@ impl CallbackServer {
                 break;
             }
 
-            match listener.accept() {
-                Ok((stream, _)) => {
+            let accepted = listeners
+                .iter()
+                .find_map(|listener| match listener.accept() {
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => None,
+                    result => Some(result),
+                });
+            match accepted {
+                Some(Ok((stream, _))) => {
                     let result = Self::handle_connection(stream, expected_state);
-                    drop(listener); // Explicitly drop listener to close clone
+                    drop(listeners);
                     if tx.send(result).is_err() {
                         #[expect(
                             clippy::print_stderr,
@@ -288,10 +325,10 @@ impl CallbackServer {
                     }
                     break;
                 }
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                None => {
                     thread::sleep(Duration::from_millis(10));
                 }
-                Err(_) => break,
+                Some(Err(_)) => break,
             }
         }
     }
@@ -505,6 +542,26 @@ impl Drop for CallbackServer {
             let _ = worker.join();
         }
     }
+}
+
+fn loopback_unavailable(error: &io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::AddrNotAvailable | io::ErrorKind::Unsupported
+    ) {
+        return true;
+    }
+    #[cfg(unix)]
+    let address_family_unsupported = rustix::io::Errno::AFNOSUPPORT.raw_os_error();
+    #[cfg(windows)]
+    let address_family_unsupported = 10047; // WSAEAFNOSUPPORT
+
+    #[cfg(any(unix, windows))]
+    {
+        error.raw_os_error() == Some(address_family_unsupported)
+    }
+    #[cfg(not(any(unix, windows)))]
+    false
 }
 
 /// Percent-decode a query-string component: `%XX` → byte, `+` → space.

@@ -49,6 +49,23 @@ fn bind_port_rejects_an_occupied_loopback_port() {
     assert_eq!(err.code, "callback.bind_failed");
 }
 
+#[rstest]
+#[case::ipv4(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST))]
+#[case::ipv6(std::net::IpAddr::V6(Ipv6Addr::LOCALHOST))]
+fn localhost_accepts_callbacks_on_each_available_loopback(#[case] ip: std::net::IpAddr) {
+    match TcpListener::bind((ip, 0)) {
+        Err(error) if loopback_unavailable(&error) => return,
+        result => drop(result.unwrap()),
+    }
+    let server = CallbackServer::bind_localhost("test-state", Duration::from_secs(2), 0).unwrap();
+    let mut browser = TcpStream::connect((ip, server.addr().port())).unwrap();
+    browser
+        .write_all(b"GET /callback?code=abc&state=test-state HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+
+    assert_eq!(server.wait().unwrap().0, "abc");
+}
+
 #[test]
 fn the_default_callback_port_matches_the_default_redirect_uri() {
     assert!(OAUTH_REDIRECT_URI.contains(&format!(":{OAUTH_CALLBACK_PORT}/")));
@@ -377,7 +394,7 @@ fn assert_port_frees(addr: std::net::SocketAddr) {
 fn drop_releases_port_while_a_forked_child_still_holds_the_listener() {
     let server = CallbackServer::bind_on("test-state", Duration::from_secs(10)).unwrap();
     let addr = server.addr();
-    let inherited_by_child = server.listener.as_ref().unwrap().try_clone().unwrap();
+    let inherited_by_child = server.listeners.first().unwrap().try_clone().unwrap();
     drop(server);
 
     assert!(std::net::TcpListener::bind(addr).is_ok());
@@ -390,7 +407,7 @@ fn wait_releases_port_while_a_forked_child_still_holds_the_listener() {
     let expected_state = "test-state";
     let server = CallbackServer::bind_on(expected_state, Duration::from_secs(10)).unwrap();
     let addr = server.addr();
-    let inherited_by_child = server.listener.as_ref().unwrap().try_clone().unwrap();
+    let inherited_by_child = server.listeners.first().unwrap().try_clone().unwrap();
     let client = std::thread::spawn(move || {
         let mut stream = std::net::TcpStream::connect(addr).expect("connect");
         let request = format!("GET /callback?code=abc&state={expected_state} HTTP/1.1\r\n\r\n");

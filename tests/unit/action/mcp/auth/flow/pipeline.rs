@@ -115,7 +115,7 @@ impl FlowOps for MockOps {
     fn discover_unchallenged(&self, url: &str) -> Result<OAuthEndpoints, Failure> {
         mcp_oauth::discover_unchallenged_endpoints(url)
     }
-    fn bind(&self, _: &str, _: u16) -> Result<CallbackServer, Failure> {
+    fn bind(&self, _: &str, _: &str, _: u16) -> Result<CallbackServer, Failure> {
         self.events.borrow_mut().push(PipelineEvent::Bind);
         if self.fail_at == Some(PipelineEvent::Bind) {
             return Err(Failure::failed("fail", "fail"));

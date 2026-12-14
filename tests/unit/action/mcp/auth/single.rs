@@ -6,6 +6,8 @@
 )]
 
 use std::cell::{Cell, RefCell};
+use std::io::Write;
+use std::net::{Ipv6Addr, TcpListener, TcpStream};
 use std::time::Duration;
 
 use camino::Utf8PathBuf;
@@ -107,19 +109,37 @@ impl FlowOps for HallOps<'_> {
     fn discover_unchallenged(&self, _: &str) -> Result<OAuthEndpoints, Failure> {
         unreachable!("the fake always challenges")
     }
-    fn bind(&self, _: &str, port: u16) -> Result<CallbackServer, Failure> {
+    fn bind(&self, state: &str, redirect_uri: &str, port: u16) -> Result<CallbackServer, Failure> {
         self.fake.callback_port.set(port);
-        CallbackServer::bind_on("state", Duration::from_secs(1))
+        flow::bind_callback(state, redirect_uri, 0, Duration::from_secs(2))
     }
     fn output_url(&self, url: &str) {
         self.fake.browsers.set(self.fake.browsers.get() + 1);
         url.clone_into(&mut self.fake.auth_url.borrow_mut());
     }
-    fn wait_code(&self, _: CallbackServer) -> Result<AuthorizationCode, Failure> {
+    fn wait_code(&self, listener: CallbackServer) -> Result<AuthorizationCode, Failure> {
         if self.fake.callback_fails {
             return Err(Failure::failed("callback.timeout", "no callback arrived"));
         }
-        Ok(AuthorizationCode("code".to_owned()))
+        let url = self.fake.auth_url.borrow();
+        let state = url
+            .split('&')
+            .find_map(|param| param.strip_prefix("state="))
+            .unwrap();
+        let mut addr = listener.addr();
+        if url.contains("redirect_uri=http%3A%2F%2Flocalhost%3A")
+            && TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok()
+        {
+            addr.set_ip(Ipv6Addr::LOCALHOST.into());
+        }
+        let mut browser = TcpStream::connect(addr).unwrap();
+        write!(
+            browser,
+            "GET /callback?code=code&state={state} HTTP/1.1\r\nHost: {}\r\n\r\n",
+            addr
+        )
+        .unwrap();
+        listener.wait()
     }
     fn exchange(
         &self,
@@ -487,6 +507,45 @@ fn a_second_slack_login_keeps_the_slack_callback() {
 
     assert_eq!(server.callback_port.get(), slack::CALLBACK_PORT);
     assert_eq!(*server.redirect_uri.borrow(), slack::REDIRECT_URI);
+}
+
+#[test]
+fn an_explicit_slack_client_keeps_ivars_default_callback() {
+    let proxied = slack().oauth(McpOauth::public("custom-slack-client"));
+    let (_guard, root) = hall(&["claude-code"], &proxied);
+    let server = fake(false, Some("rt"));
+
+    let report = auth_in(
+        &root,
+        &input("slack", None, false, true),
+        &server,
+        prior_states,
+    )
+    .unwrap();
+
+    assert!(report.value.runs[0].authenticated);
+    assert_eq!(oauth_client(&root).as_deref(), Some("custom-slack-client"));
+    assert_eq!(
+        mcp_tokens::read(&Layout::at(root), "slack")
+            .unwrap()
+            .unwrap()
+            .client_id,
+        "custom-slack-client"
+    );
+    assert_eq!(
+        server.callback_port.get(),
+        crate::infra::http_callback::OAUTH_CALLBACK_PORT
+    );
+    assert_eq!(
+        *server.redirect_uri.borrow(),
+        crate::infra::http_callback::OAUTH_REDIRECT_URI
+    );
+    assert!(
+        server
+            .auth_url
+            .borrow()
+            .contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A19876%2Fcallback")
+    );
 }
 
 #[test]

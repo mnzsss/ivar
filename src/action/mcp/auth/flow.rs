@@ -10,7 +10,7 @@
 //! 2. **Pre-registration** — reuse [`preregister_if_needed`] for
 //!    client_id / client_secret.
 //! 3. **PKCE + state** — [`oauth::pkce_pair`] and [`oauth::state`].
-//! 4. **Listener** — bind `127.0.0.1:19876` before printing the URL.
+//! 4. **Listener** — bind the client's loopback callback before printing the URL.
 //! 5. **Print URL** — authorization URL for manual browser opening.
 //! 6. **Wait for callback** — validate state, receive code.
 //! 7. **Code exchange** — [`oauth::exchange_code`].
@@ -56,11 +56,24 @@ const CALLBACK_TIMEOUT: Duration = Duration::from_secs(120);
 const REDIRECT_URI: &str = OAUTH_REDIRECT_URI;
 
 /// The redirect URI and loopback port for a server's login.
-fn callback_for(server_url: &str) -> (&'static str, u16) {
-    if slack::is_slack(server_url) {
+fn callback_for(client_id: &str) -> (&'static str, u16) {
+    if client_id == slack::PARTNER_CLIENT_ID {
         (slack::REDIRECT_URI, slack::CALLBACK_PORT)
     } else {
         (REDIRECT_URI, OAUTH_CALLBACK_PORT)
+    }
+}
+
+pub(super) fn bind_callback(
+    state: &str,
+    redirect_uri: &str,
+    port: u16,
+    timeout: Duration,
+) -> Result<CallbackServer, Failure> {
+    if redirect_uri == slack::REDIRECT_URI {
+        CallbackServer::bind_localhost(state, timeout, port)
+    } else {
+        CallbackServer::bind_port(state, timeout, port)
     }
 }
 
@@ -78,7 +91,7 @@ pub(super) trait FlowOps {
     ) -> Result<Preregistered, FlowFailure>;
     fn discover(&self, url: &str) -> Result<DiscoveryOutcome, Failure>;
     fn discover_unchallenged(&self, url: &str) -> Result<OAuthEndpoints, Failure>;
-    fn bind(&self, state: &str, port: u16) -> Result<CallbackServer, Failure>;
+    fn bind(&self, state: &str, redirect_uri: &str, port: u16) -> Result<CallbackServer, Failure>;
     fn output_url(&self, url: &str);
     fn wait_code(&self, listener: CallbackServer) -> Result<AuthorizationCode, Failure>;
     #[allow(clippy::too_many_arguments)]
@@ -128,8 +141,8 @@ impl FlowOps for RealFlowOps {
     fn discover_unchallenged(&self, url: &str) -> Result<OAuthEndpoints, Failure> {
         mcp_oauth::discover_unchallenged_endpoints(url)
     }
-    fn bind(&self, state: &str, port: u16) -> Result<CallbackServer, Failure> {
-        CallbackServer::bind_port(state, CALLBACK_TIMEOUT, port)
+    fn bind(&self, state: &str, redirect_uri: &str, port: u16) -> Result<CallbackServer, Failure> {
+        bind_callback(state, redirect_uri, port, CALLBACK_TIMEOUT)
     }
     fn output_url(&self, url: &str) {
         if let Err(e) = crate::infra::browser::open(url) {
@@ -274,8 +287,6 @@ pub(super) fn run_internal_flow_pipeline(
         )
     })?;
 
-    let (redirect_uri, callback_port) = callback_for(server_url);
-
     // Step 1: Discover endpoints
     let endpoints = match ops.discover(server_url).map_err(FlowFailure::refusal)? {
         DiscoveryOutcome::Endpoints(endpoints) => endpoints,
@@ -339,7 +350,8 @@ pub(super) fn run_internal_flow_pipeline(
     let state = oauth::state();
 
     // Step 4: Bind listener
-    let listener = ops.bind(&state.0, callback_port)?;
+    let (redirect_uri, callback_port) = callback_for(&client_id);
+    let listener = ops.bind(&state.0, redirect_uri, callback_port)?;
 
     // Step 5: Print URL
     let scope = scope_parameter(&endpoints);
