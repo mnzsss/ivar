@@ -271,7 +271,8 @@ pub fn imperative_lines(text: &str) -> u64 {
 /// Groups of sources that carry the same content: the same hash, or copies of
 /// one canonical source. A copy ivar generates itself (`Owner::Ivar`) is never
 /// reported: `context.generated_drift` covers it. Import-only instruction files
-/// are also excluded. At least one available provider must load two members.
+/// are also excluded. Each returned member shares its content with another
+/// source loaded by the same available provider.
 #[must_use]
 pub fn duplicates(sources: &[&ContextSource], providers: &[Provider]) -> Vec<Vec<SourceId>> {
     let mut groups: BTreeMap<String, BTreeSet<SourceId>> = BTreeMap::new();
@@ -302,32 +303,53 @@ pub fn duplicates(sources: &[&ContextSource], providers: &[Provider]) -> Vec<Vec
     }
     groups
         .into_values()
-        .filter(|ids| {
-            ids.len() > 1
-                && providers.iter().any(|provider| {
-                    ids.iter()
-                        .filter_map(|id| by_id.get(id))
-                        .filter(|source| loaders(&source.origin).contains(provider))
-                        .nth(1)
-                        .is_some()
-                })
+        .filter(|ids| ids.len() > 1)
+        .filter_map(|ids| {
+            let mut participants = BTreeSet::new();
+            for provider in providers {
+                let mut loaded = ids.iter().filter(|id| {
+                    by_id
+                        .get(*id)
+                        .is_some_and(|source| loads(source, *provider))
+                });
+                if let Some(first) = loaded.next()
+                    && let Some(second) = loaded.next()
+                {
+                    participants.extend([first, second].into_iter().chain(loaded).cloned());
+                }
+            }
+            (!participants.is_empty()).then(|| participants.into_iter().collect())
         })
-        .map(|ids| ids.into_iter().collect())
         .collect()
 }
 
-fn loaders(origin: &str) -> &'static [Provider] {
+fn loads(source: &ContextSource, provider: Provider) -> bool {
     use Provider::{ClaudeCode, Codex, Omp, OpenCode, T3};
 
-    let components = Utf8Path::new(origin).iter();
+    let claude_skill_loader = matches!(provider, ClaudeCode | T3 | OpenCode | Omp);
+    // The scanner records enabled Claude plugin skills as vendor sources,
+    // including installations outside the native plugin directory.
+    if source.class == SourceClass::External && source.owner == Owner::Vendor {
+        return claude_skill_loader;
+    }
+
+    let path = Utf8Path::new(&source.origin);
+    let components = path.iter();
     for pair in components.clone().zip(components.skip(1)) {
         match pair {
-            (".claude", "skills" | "plugins") => return &[ClaudeCode, T3, OpenCode, Omp],
-            (".agents" | ".codex", "skills") => return &[Codex, OpenCode, Omp],
+            (".claude", "skills" | "plugins") => return claude_skill_loader,
+            (".agents" | ".codex", "skills") => return matches!(provider, Codex | OpenCode | Omp),
             _ => {}
         }
     }
-    &Provider::SELECTABLE
+    if let Some(file) = path.file_name()
+        && Provider::SELECTABLE
+            .iter()
+            .any(|p| p.instruction_file() == file)
+    {
+        return provider.instruction_file() == file;
+    }
+    Provider::SELECTABLE.contains(&provider)
 }
 
 /// Scopes and classes holding two or more authored instruction files that load
