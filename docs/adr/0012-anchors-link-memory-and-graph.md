@@ -59,5 +59,5 @@ Rejected: a marker in a spool JSON like `_consolidate.json`. It drifts from the 
   same as a deleted file.
 - `graph_explore` shows up to 3 related pages and drops them first when the answer is too long.
 - Memory schema is 4 and graph schema is 12.
-- See [MCP tools](../reference/mcp-tools.md) and
+- See [MCP memory tools](../reference/mcp-tools-memory.md) and
   [memory limitations](../reference/limitations-memory.md).

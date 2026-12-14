@@ -151,7 +151,7 @@ wait for the lock.
 
 ## The memory MCP tools
 
-The tools are in [MCP tools](mcp-tools.md).
+The tools are in [MCP tools](mcp-tools-memory.md).
 
 - The tools never commit. A page they write stays uncommitted until you commit it, and
   `ivar doctor` reports `memory.page_uncommitted`.
@@ -240,7 +240,7 @@ a read, not a degraded run of the same command.
 
 ## Handoffs and messages
 
-The tools are in [MCP tools](mcp-tools.md#handoffs-and-messages).
+The tools are in [MCP tools](mcp-tools-memory.md#handoffs-and-messages).
 
 - Outside an `ivar session` the owner is `<provider>:mcp-<uuid>`, one uuid per MCP server
   process. It ends with the conversation, so afterwards only
