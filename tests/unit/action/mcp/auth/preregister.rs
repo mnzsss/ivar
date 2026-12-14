@@ -20,6 +20,8 @@ fn fresh_registration_persists_the_endpoints_discovery_returned() {
         token_endpoint: "https://auth.example.com/oauth/token?tenant=42".to_owned(),
         resource: Some("https://api.example.com/mcp".to_owned()),
         scopes_supported: None,
+        challenge_scope: None,
+        resource_scopes: None,
         registration_endpoint: None,
         client_id_metadata_document_supported: false,
     };
@@ -56,6 +58,8 @@ fn fresh_registration_persists_no_resource_when_discovery_returned_none() {
         token_endpoint: "https://auth.example.com/oauth/token".to_owned(),
         resource: None,
         scopes_supported: None,
+        challenge_scope: None,
+        resource_scopes: None,
         registration_endpoint: None,
         client_id_metadata_document_supported: false,
     };
@@ -294,6 +298,8 @@ fn a_public_registration_records_no_secret_variable() {
         token_endpoint: "https://mcp.linear.app/token".to_owned(),
         resource: None,
         scopes_supported: Some(vec!["read".to_owned(), "write".to_owned()]),
+        challenge_scope: None,
+        resource_scopes: None,
         registration_endpoint: Some("https://mcp.linear.app/register".to_owned()),
         client_id_metadata_document_supported: false,
     };
@@ -353,6 +359,8 @@ fn prisda_endpoints(registration_endpoint: Option<&str>) -> OAuthEndpoints {
         token_endpoint: "https://mcp.prisda.test/api/auth/oauth2/token".to_owned(),
         resource: Some("https://mcp.prisda.test/mcp".to_owned()),
         scopes_supported: Some(vec!["cms:write".to_owned()]),
+        challenge_scope: None,
+        resource_scopes: None,
         registration_endpoint: registration_endpoint.map(str::to_owned),
         client_id_metadata_document_supported: true,
     }

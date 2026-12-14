@@ -197,23 +197,41 @@ pub(super) fn render_url(url: &str, tty: bool) -> String {
     }
 }
 
-/// The `scope` parameter for the authorization request: every scope the
-/// server advertised, space-delimited per RFC 6749 §3.3.
+/// The `scope` parameter for the authorization request, space-delimited per
+/// RFC 6749 §3.3: the challenge's `scope`, else the resource's scopes, else
+/// the issuer's (the MCP specification's order, plus the issuer as last
+/// resort), and `offline_access` when the issuer advertises it.
 ///
-/// Sending only the first would mint a token narrower than the server
-/// offers — `read` without `write` on Linear, `openid` without
-/// `mcp:custom-audience` on a Keycloak-backed server, where the missing
-/// scope is the audience the MCP endpoint checks. Neither failure appears
-/// at authentication time.
+/// Every listed scope is sent: only the first would mint a token narrower
+/// than the server offers, a failure that does not show at login.
 ///
-/// `None` when the server advertised nothing, and when it advertised an
-/// empty list — an empty `scope=` is a request, not an absence.
+/// `None` when no source lists anything — an empty `scope=` is a request, not
+/// an absence.
 pub(super) fn scope_parameter(endpoints: &OAuthEndpoints) -> Option<String> {
-    let scopes = endpoints.scopes_supported.as_ref()?;
-    if scopes.is_empty() {
-        return None;
+    const OFFLINE: &str = "offline_access";
+    let joined = |scopes: &Option<Vec<String>>| {
+        scopes
+            .as_ref()
+            .filter(|scopes| !scopes.is_empty())
+            .map(|scopes| scopes.join(" "))
+    };
+    let mut scope = endpoints
+        .challenge_scope
+        .clone()
+        .filter(|scope| !scope.is_empty())
+        .or_else(|| joined(&endpoints.resource_scopes))
+        .or_else(|| joined(&endpoints.scopes_supported))?;
+    if endpoints
+        .scopes_supported
+        .iter()
+        .flatten()
+        .any(|s| s == OFFLINE)
+        && !scope.split_whitespace().any(|s| s == OFFLINE)
+    {
+        scope.push(' ');
+        scope.push_str(OFFLINE);
     }
-    Some(scopes.join(" "))
+    Some(scope)
 }
 
 pub(super) fn run_internal_flow_pipeline(

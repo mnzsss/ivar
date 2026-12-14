@@ -99,6 +99,8 @@ impl FlowOps for MockOps {
                 .unwrap_or_else(|| "t".to_owned()),
             resource: None,
             scopes_supported: None,
+            challenge_scope: None,
+            resource_scopes: None,
             registration_endpoint: None,
             client_id_metadata_document_supported: false,
         }))

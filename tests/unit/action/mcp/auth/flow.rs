@@ -16,11 +16,11 @@ fn discover_oauth_endpoints_pure_parsing() {
         Some("https://mcp.figma.com/.well-known/oauth-protected-resource".to_owned())
     );
     let resource_json = r#"{"authorization_servers":["https://www.figma.com/oauth"],"resource":"https://api.figma.com","scopes_supported":["file_read"]}"#;
-    let (authorization_server, resource) =
+    let (authorization_server, resource, resource_scopes) =
         mcp_oauth::parse_resource_metadata(resource_json).expect("parse resource");
     assert_eq!(authorization_server, "https://www.figma.com/oauth");
     assert_eq!(resource, Some("https://api.figma.com".to_owned()));
-    // Note: scopes_supported is not returned by parse_resource_metadata, it's in the auth metadata
+    assert_eq!(resource_scopes, Some(vec!["file_read".to_owned()]));
 
     // And: fetching the authorization server metadata
     let auth_json = r#"{"authorization_endpoint":"https://www.figma.com/oauth/authorize","token_endpoint":"https://www.figma.com/oauth/token","scopes_supported":["file_read"]}"#;
@@ -116,6 +116,8 @@ fn every_advertised_scope_reaches_the_authorize_url() {
         token_endpoint: "https://mcp.linear.app/token".to_owned(),
         resource: None,
         scopes_supported: Some(vec!["read".to_owned(), "write".to_owned()]),
+        challenge_scope: None,
+        resource_scopes: None,
         registration_endpoint: None,
         client_id_metadata_document_supported: false,
     };
@@ -143,6 +145,8 @@ fn a_server_advertising_no_scopes_sends_no_scope_parameter() {
         token_endpoint: "https://mcp.figma.com/token".to_owned(),
         resource: None,
         scopes_supported: None,
+        challenge_scope: None,
+        resource_scopes: None,
         registration_endpoint: None,
         client_id_metadata_document_supported: false,
     };
@@ -156,6 +160,8 @@ fn an_empty_scope_list_sends_no_scope_parameter() {
         token_endpoint: "https://example.com/token".to_owned(),
         resource: None,
         scopes_supported: Some(vec![]),
+        challenge_scope: None,
+        resource_scopes: None,
         registration_endpoint: None,
         client_id_metadata_document_supported: false,
     };
@@ -163,6 +169,84 @@ fn an_empty_scope_list_sends_no_scope_parameter() {
         flow::scope_parameter(&endpoints),
         None,
         "an empty list is not a scope request for the empty string"
+    );
+}
+
+fn scoped(
+    challenge: Option<&str>,
+    resource: Option<&[&str]>,
+    issuer: Option<&[&str]>,
+) -> Option<String> {
+    let owned = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    flow::scope_parameter(&OAuthEndpoints {
+        authorization_endpoint: "https://example.com/authorize".to_owned(),
+        token_endpoint: "https://example.com/token".to_owned(),
+        resource: None,
+        scopes_supported: issuer.map(owned),
+        challenge_scope: challenge.map(str::to_owned),
+        resource_scopes: resource.map(owned),
+        registration_endpoint: None,
+        client_id_metadata_document_supported: false,
+    })
+}
+
+#[test]
+fn the_challenge_scope_wins_over_the_resource_and_the_issuer() {
+    assert_eq!(
+        scoped(Some("files:read"), Some(&["resource"]), Some(&["issuer"])).as_deref(),
+        Some("files:read")
+    );
+}
+
+#[test]
+fn the_resource_scopes_win_over_the_issuer() {
+    assert_eq!(
+        scoped(
+            None,
+            Some(&["read:board", "write:board"]),
+            Some(&["issuer"])
+        )
+        .as_deref(),
+        Some("read:board write:board")
+    );
+    // Trello: the issuer on the other host lists no scopes at all.
+    assert_eq!(
+        scoped(None, Some(&["read:board"]), None).as_deref(),
+        Some("read:board")
+    );
+}
+
+#[test]
+fn an_empty_source_falls_through_to_the_next() {
+    assert_eq!(
+        scoped(Some(""), Some(&[]), Some(&["read"])).as_deref(),
+        Some("read")
+    );
+    assert_eq!(scoped(Some(""), Some(&[]), Some(&[])), None);
+}
+
+#[test]
+fn offline_access_is_added_when_the_issuer_advertises_it() {
+    assert_eq!(
+        scoped(
+            None,
+            Some(&["cms:write"]),
+            Some(&["openid", "offline_access"])
+        )
+        .as_deref(),
+        Some("cms:write offline_access")
+    );
+}
+
+#[test]
+fn offline_access_is_not_added_twice() {
+    assert_eq!(
+        scoped(Some("read offline_access"), None, Some(&["offline_access"])).as_deref(),
+        Some("read offline_access")
+    );
+    assert_eq!(
+        scoped(None, None, Some(&["offline_access", "read"])).as_deref(),
+        Some("offline_access read")
     );
 }
 
