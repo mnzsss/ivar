@@ -40,7 +40,8 @@ snapshot for every packet of the plan, with the packet's `include` ids;
 `--resume` saves it only for packets that have none. `check` prints
 `context: fresh`, `stale` (a source changed or no longer resolves; a changed
 policy names the action: re-dispatch the task) or `unknown` (an include the
-snapshot never recorded).
+snapshot never recorded). On a `memory.db` an older ivar wrote, `check` and
+`diff` are blocked and name `ivar memory status`, which migrates it.
 
 [Command reference](../reference/commands/context.md#ivar-context-report) ·
 [Session usage and gateway coverage](context-inspect.md#session-usage)
