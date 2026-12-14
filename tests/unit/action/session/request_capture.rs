@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::infra::fs;
-use crate::test_support::{canonical_temp_dir, utf8_temp_dir};
+use crate::test_support::utf8_temp_dir;
 
 fn layout_with(local: Option<&str>) -> (tempfile::TempDir, Layout) {
     let (guard, root) = utf8_temp_dir();
@@ -215,7 +215,7 @@ fn a_capture_is_written_while_the_sandbox_is_enforced() {
 
     use crate::action::session::sandbox::{Sandbox, SandboxStatus};
     use crate::infra::capture_proxy::{Proxy, TEST_TOKEN};
-    use crate::test_support::accept_loopback;
+    use crate::test_support::{accept_loopback, canonical_temp_dir};
 
     if !crate::action::session::sandbox::landlock_available() {
         eprintln!("skipped: Landlock is unavailable on this kernel");
