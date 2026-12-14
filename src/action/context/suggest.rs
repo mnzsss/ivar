@@ -10,7 +10,7 @@ use super::inspect::DEFAULT_MODEL;
 use super::{scan, task_sources};
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::context::{
-    Scope, SourceClass, TokenRange, content_hash, diagnosis::Budget, root_file,
+    Part, Scope, SourceClass, TokenRange, content_hash, diagnosis::Budget, root_file,
 };
 use crate::domain::feature::Feature;
 use crate::domain::name::FeatureName;
@@ -55,6 +55,9 @@ pub struct Candidate {
     pub tokens: Option<TokenRange>,
     #[serde(skip)]
     hash: Option<String>,
+    /// The whole cost of an `available` skill, for a packet that includes it.
+    #[serde(skip)]
+    whole: Option<(u64, TokenRange)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -125,6 +128,7 @@ impl Candidate {
                 max: cost.max,
             }),
             hash: text.map(|text| content_hash(text.as_bytes())),
+            whole: None,
         }
     }
 }
@@ -271,7 +275,7 @@ pub(super) fn read_task(
 
 fn apply_exclusions(report: &mut SuggestReport, entries: Vec<(String, String, String)>) {
     for (kind, id, why) in entries {
-        if kind != "exclude" {
+        if kind != "exclude" && kind != "include" {
             continue;
         }
         let mut required = false;
@@ -280,7 +284,19 @@ fn apply_exclusions(report: &mut SuggestReport, entries: Vec<(String, String, St
                 || item.aliases.contains(&id)
                 || item.id.split_once("#L").is_some_and(|(base, _)| base == id)
         }) {
-            if item.required {
+            if kind == "include" {
+                // Never overrides an exclusion of the same source.
+                if item.status == "available"
+                    && let Some((bytes, tokens)) = item.whole
+                {
+                    item.status = "included";
+                    item.bytes = Some(bytes);
+                    item.tokens = Some(tokens);
+                    item.reasons
+                        .insert(format!("Task packet includes this source: {why}"));
+                    item.origins.insert(report.task.clone());
+                }
+            } else if item.required {
                 required = true;
             } else {
                 item.status = "excluded";
@@ -445,7 +461,23 @@ fn skills(report: &mut SuggestReport, items: &[scan::Item], paths: &[TaskPath]) 
             );
             continue;
         }
-        let candidate = inventory_candidate(item, false, "Skill is available in the task's scope");
+        let mut candidate =
+            inventory_candidate(item, false, "Skill is available in the task's scope");
+        // Only the catalog entry is loaded until the packet names the skill.
+        let catalog: String = item
+            .parts
+            .iter()
+            .filter(|(part, _)| *part == Part::Catalog)
+            .map(|(_, text)| text.as_str())
+            .collect();
+        let cost = tokenize::estimate(DEFAULT_MODEL, &catalog);
+        candidate.whole = candidate.bytes.zip(candidate.tokens);
+        candidate.status = "available";
+        candidate.bytes = Some(cost.bytes);
+        candidate.tokens = Some(TokenRange {
+            min: cost.min,
+            max: cost.max,
+        });
         if let Some(existing) = report.candidates.iter_mut().find(|existing| {
             item.source
                 .derived_from
