@@ -11,6 +11,7 @@ use crate::error::{Failure, FixAction};
 use crate::infra::figma;
 use crate::infra::http_callback::{CIMD_CLIENT_ID, OAUTH_REDIRECT_URI};
 use crate::infra::oauth::AuthMode;
+use crate::infra::slack;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::mcp_secrets::McpSecrets;
@@ -54,15 +55,15 @@ impl Preregistered {
 const CLIENT_NAME: &str = "ivar";
 
 /// Step 2: resolve the OAuth client, in this order: an `oauth` block already
-/// on the manifest; Figma's registrar for a Figma host; ivar's Client ID
-/// Metadata Document when discovery says the server accepts one; dynamic
+/// on the manifest, Slack's partner client, Figma's registrar, ivar's Client ID
+/// Metadata Document when discovery says the server accepts one, then dynamic
 /// client registration when discovery advertised a `registration_endpoint`.
 /// Every other combination is [`Preregistration::NotNeeded`] — including a
-/// server with no `url`, or a call without discovered endpoints.
+/// server with no `url`.
 ///
 /// A new client is written back to `ivar.json` and re-materialised into every
 /// listed provider's config before returning; a registration's secret goes to
-/// `.ivar/secrets/mcp.env`, and a metadata document client has none.
+/// `.ivar/secrets/mcp.env`, and public clients have no secret.
 pub(super) fn preregister_if_needed(
     layout: &Layout,
     manifest: &Manifest,
@@ -96,6 +97,25 @@ pub(super) fn preregister_if_needed(
     let Some(host) = host_of(url) else {
         return Ok(Preregistered::not_needed());
     };
+
+    // Slack accepts its partner app for Claude Code, a public client.
+    if slack::is_slack(url) {
+        persist_oauth(
+            layout,
+            manifest,
+            provider,
+            &server.name,
+            &oauth_registration(slack::PARTNER_CLIENT_ID, None, endpoints),
+        )?;
+        return Ok(Preregistered {
+            report: Preregistration::PartnerClient {
+                client_id: slack::PARTNER_CLIENT_ID.to_owned(),
+            },
+            client_id: Some(slack::PARTNER_CLIENT_ID.to_owned()),
+            secret: None,
+            auth_mode: AuthMode::None,
+        });
+    }
 
     // Figma refuses a generic registration: its allowlist checks
     // `client_name`, so it gets its own registrar.

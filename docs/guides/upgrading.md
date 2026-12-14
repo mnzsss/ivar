@@ -337,10 +337,12 @@ proxied server. Until its login, such a server answers each call with an error
 naming `ivar mcp auth <server>`, even where the harness still holds a valid
 token. Restart running sessions so they load the new entry. A server with no
 `oauth` block that `ivar` cannot start a login for, because it offers `ivar` no
-client (Slack today), its OAuth metadata cannot be reached or read, or its
-client registration is refused, keeps its entry and its login per provider, and
-`ivar mcp auth` says so and why. OMP has no login command, so `ivar mcp auth`
-refuses there; the same happens under OpenCode for Figma.
+client, its OAuth metadata cannot be reached or read, or its client registration
+is refused, keeps its entry and its login per provider. `ivar mcp auth` reports
+why. OMP has no login command, so `ivar mcp auth` refuses there. The same
+happens under OpenCode for Figma.
+Slack is logged in with its partner client for Claude Code, so it is proxied
+like any other server.
 
 ## MCP transport rename is a content edit, not a migration
 

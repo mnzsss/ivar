@@ -44,27 +44,29 @@ pub enum McpCommand {
     /// authentication and one with a block fails (`flow.no_login_challenge`).
     /// A 429, a 5xx or a 200 that is not OAuth metadata is metadata ivar
     /// cannot read, never a sign that no login is needed. The client is the
-    /// `oauth` block already in `ivar.json`, else Figma's registrar, ivar's
-    /// client metadata document or dynamic registration; a client secret is
-    /// stored with the token. A stored token that is still valid or can be
-    /// refreshed opens no browser, unless
+    /// `oauth` block already in `ivar.json`, else Slack's partner client for
+    /// Claude Code (a public client on loopback port 3118) for `mcp.slack.com`,
+    /// else Figma's registrar, ivar's client metadata document or dynamic
+    /// registration. A client secret is stored with the token. A stored token
+    /// that is still valid or can be refreshed opens no browser unless
     /// `--force` is given. `--provider` and `--all-providers` change nothing
     /// for such a server, and the run says so; a login that fails under
     /// `--all-providers` is reported as failed for every provider.
     ///
     /// A server with no `oauth` block that ivar cannot start a login for (its
     /// metadata cannot be read, it refuses the client registration, or it
-    /// offers no client, as Slack today) keeps a login per provider, ivar
-    /// registers no client for it, and the run says why: the provider's own command
+    /// offers no client) keeps a login per provider. Ivar reports why and
+    /// runs the provider's own command
     /// (`claude mcp login <name>`, `opencode mcp auth <name>`,
     /// `codex mcp login <name>`) under the hall's default provider,
     /// `--provider`, or — with `--all-providers` — every provider the hall
     /// lists, one at a time, all attempted even after one fails. OMP has no
     /// login command, so there the run is refused with ivar's own failure
-    /// (`flow.no_client_id` for Slack); the same happens under OpenCode for
-    /// Figma. A provider that already holds a valid token is skipped unless `--force` is given. A local failure, a login
-    /// that fails after the browser opened, or any failure for a server with
-    /// an `oauth` block is a failure.
+    /// (`flow.no_client_id` for a server that offers no client). The same
+    /// happens under OpenCode for Figma. The run skips providers with a valid
+    /// token unless `--force` is given. A local failure, a login that fails after
+    /// the browser opens, or any failure for a server with an `oauth` block
+    /// causes the run to fail.
     Auth(McpAuthArgs),
     /// Report credential status across declared MCP servers and available
     /// providers. For a server with an `oauth` block in `ivar.json`, which every

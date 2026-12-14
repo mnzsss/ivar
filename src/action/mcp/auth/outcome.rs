@@ -38,6 +38,9 @@ pub enum Preregistration {
     /// identified itself by the URL of its published document, registered
     /// nothing, and recorded it in `ivar.json` as a public client.
     MetadataDocument { client_id: String },
+    /// Ivar uses a known partner client and records it in `ivar.json` as a
+    /// public client.
+    PartnerClient { client_id: String },
 }
 
 /// One provider's leg of an `ivar mcp auth` run — one entry per provider
@@ -160,6 +163,11 @@ impl ProviderRun {
                 w,
                 "[{provider}] `{server}` accepts a client metadata document — ivar identifies \
                  itself as `{client_id}`; nothing was registered."
+            )?,
+            Preregistration::PartnerClient { client_id } => writeln!(
+                w,
+                "[{provider}] `{server}` offers no client registration — ivar logs in with \
+                 its partner client (`{client_id}`); nothing was registered."
             )?,
             // No login ran, so nothing below applies.
             Preregistration::NoAuthRequired => {
