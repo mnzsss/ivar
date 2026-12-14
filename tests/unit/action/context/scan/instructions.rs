@@ -156,6 +156,77 @@ fn user_files_linked_into_the_store_are_read_and_other_outside_links_are_not() {
     assert_eq!(excluded, [(".codex/AGENTS.md", Why::OutsideRoots)]);
 }
 
+/// The store is allowed for the user's files only: what the hall or a repo
+/// links or imports from it stays outside the roots.
+#[cfg(unix)]
+#[test]
+fn hall_and_repo_files_do_not_follow_links_into_the_store() {
+    use std::os::unix::fs::symlink;
+    let (_g, root) = hall_root();
+    let (_h, home) = hall_root();
+    let (_r, repo) = hall_root();
+    let (_s, store) = hall_root();
+    write(&store.join("abc-AGENTS.md"), "From the store.\n");
+    write(
+        &store.join("abc-settings.json"),
+        r#"{"enabledPlugins":{"p@m":true}}"#,
+    );
+    write(
+        &home.join(".claude/plugins/installed_plugins.json"),
+        &format!(r#"{{"plugins":{{"p@m":[{{"installPath":"{home}/plugin"}}]}}}}"#),
+    );
+    write(&home.join("plugin/s/SKILL.md"), "---\nname: s\n---\nS\n");
+    write(&root.join("HALL.md"), "Hall.\n");
+    write(
+        &repo.join("CLAUDE.md"),
+        &format!("Repo.\n@{store}/abc-AGENTS.md\n"),
+    );
+    symlink(store.join("abc-AGENTS.md"), repo.join("AGENTS.md")).unwrap();
+    std::fs::create_dir_all(root.join(".claude")).unwrap();
+    symlink(
+        store.join("abc-settings.json"),
+        root.join(".claude/settings.local.json"),
+    )
+    .unwrap();
+
+    let scan = walk_with_store(
+        &Layout::at(root.clone()),
+        &[("api".to_owned(), repo)],
+        Some(&home),
+        &store,
+    );
+
+    assert!(
+        scan.items
+            .iter()
+            .all(|i| !i.parts.iter().any(|(_, t)| t == "From the store.\n")),
+        "a hall or repo file was read from the store"
+    );
+    assert!(
+        scan.items
+            .iter()
+            .all(|i| !i.source.origin.ends_with("plugin/s/SKILL.md")),
+        "the hall's settings were read from the store"
+    );
+    let excluded: Vec<_> = scan
+        .exclusions
+        .iter()
+        .filter(|e| !e.path.starts_with("../"))
+        .map(|e| (e.path.clone(), e.why))
+        .collect();
+    assert_eq!(
+        excluded,
+        [
+            ("api/AGENTS.md".to_owned(), Why::OutsideRoots),
+            ("api/CLAUDE.md@abc-AGENTS.md".to_owned(), Why::OutsideRoots),
+            (
+                root.join(".claude/settings.local.json").into_string(),
+                Why::OutsideRoots
+            ),
+        ]
+    );
+}
+
 #[test]
 fn repo_instruction_files_are_loaded_on_use_and_still_overlap() {
     let (_g, root) = hall_root();

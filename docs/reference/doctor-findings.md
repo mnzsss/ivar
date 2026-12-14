@@ -118,7 +118,7 @@ the origin, such as a source id or a file.
 | `context.duplicate` | the same content, or copies of one source, in several places. Instruction files containing only imports and blank lines are excluded from comparison |
 | `context.scope_overlap` | two instruction files in one scope that load together. A file that only imports another (an import-only `CLAUDE.md`) is left out |
 | `context.reference_broken` | an `@import` of a missing file, or a broken memory link or citation (read from `ivar memory lint`) |
-| `context.symlink_outside` | a link resolving outside the hall, its repos, the home directory and `/nix/store` (where home-manager links user files from). Not suppressible |
+| `context.symlink_outside` | a link resolving outside the hall, its repos and the home directory. A user file may also link into `/nix/store` (where home-manager links from); a hall or repo file may not. Not suppressible |
 | `context.data_imperative` | a `data` source with lines written as commands |
 | `context.budget` | the initial context above its budget. Advisory |
 | `context.generated_drift` | the generated-file checks above (`instructions.*`, `provider.*_stale`, `provider.*_modified`, `mcp.provider_config_stale`) found drift. It summarises their findings; it does not look again |

@@ -30,8 +30,8 @@ pub(super) const MAX_FILE_BYTES: u64 = 1024 * 1024;
 pub(super) const MAX_IMPORT_DEPTH: usize = 4;
 /// How deep the plugin tree is searched for skills.
 const MAX_PLUGIN_DEPTH: usize = 6;
-/// Allowed beside the hall, repo and home roots: home-manager links user files
-/// into it.
+/// Allowed for user files only, beside the hall, repo and home roots:
+/// home-manager links them into it.
 const NIX_STORE: &str = "/nix/store";
 
 /// Why something was left out of the inventory.
@@ -171,7 +171,7 @@ fn walk_with_store(
     home: Option<&Utf8Path>,
     store: &Utf8Path,
 ) -> Scan {
-    let mut roots = vec![canon(layout.root()), canon(store)];
+    let mut roots = vec![canon(layout.root())];
     roots.extend(repos.iter().map(|(_, wt)| canon(wt)));
     if let Some(home) = home {
         roots.push(canon(home));
@@ -189,6 +189,9 @@ fn walk_with_store(
     }
     w.parents(layout.root());
     if let Some(home) = home {
+        // Last root, added after the hall and repo files were read: only the
+        // user's files may link into the store.
+        w.roots.push(canon(store));
         w.user(layout.root(), home);
     }
     w.scan

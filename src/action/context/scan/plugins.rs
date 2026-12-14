@@ -36,7 +36,12 @@ impl Walker {
             hall.join(".claude/settings.json"),
             hall.join(".claude/settings.local.json"),
         ] {
-            if let Some(settings) = self.json(&path)
+            // The hall's settings are not user files: read them without the
+            // store, which `walk` added as the last root.
+            let store = path.starts_with(hall).then(|| self.roots.pop()).flatten();
+            let settings = self.json(&path);
+            self.roots.extend(store);
+            if let Some(settings) = settings
                 && let Some(map) = settings.get("enabledPlugins").and_then(Value::as_object)
             {
                 enabled.extend(
