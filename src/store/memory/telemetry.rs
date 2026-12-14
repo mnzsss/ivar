@@ -55,7 +55,20 @@ pub fn replace(
     requests: &[Request],
     loads: &[Load],
 ) -> rusqlite::Result<()> {
+    replace_with_descendants(conn, totals, requests, loads, &[])
+}
+
+pub(crate) fn replace_with_descendants(
+    conn: &mut Connection,
+    totals: &Totals,
+    requests: &[Request],
+    loads: &[Load],
+    descendants: &[String],
+) -> rusqlite::Result<()> {
     let tx = Transaction::new(conn, TransactionBehavior::Immediate)?;
+    for id in descendants {
+        delete_session_rows(&tx, &totals.harness, id)?;
+    }
     let key = params![totals.harness, totals.native_session_id];
     for table in [
         "context_session_totals",
@@ -293,8 +306,19 @@ pub fn latest_context_window(conn: &Connection) -> rusqlite::Result<Option<u64>>
 }
 
 fn delete_where(conn: &Connection, condition: &str, args: &[&str]) -> rusqlite::Result<usize> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let count = delete_rows_where(&tx, condition, args)?;
+    tx.commit()?;
+    Ok(count)
+}
+
+fn delete_rows_where(
+    tx: &Transaction<'_>,
+    condition: &str,
+    args: &[&str],
+) -> rusqlite::Result<usize> {
     for table in ["context_requests", "context_loads"] {
-        conn.execute(
+        tx.execute(
             &format!(
                 "DELETE FROM {table} WHERE (harness, native_session_id) IN
                  (SELECT harness, native_session_id FROM context_session_totals WHERE {condition})"
@@ -302,10 +326,20 @@ fn delete_where(conn: &Connection, condition: &str, args: &[&str]) -> rusqlite::
             rusqlite::params_from_iter(args),
         )?;
     }
-    conn.execute(
+    tx.execute(
         &format!("DELETE FROM context_session_totals WHERE {condition}"),
         rusqlite::params_from_iter(args),
     )
+}
+
+const SESSION_KEY: &str = "harness = ?1 AND native_session_id = ?2";
+
+fn delete_session_rows(
+    conn: &Transaction<'_>,
+    harness: &str,
+    native_session_id: &str,
+) -> rusqlite::Result<usize> {
+    delete_rows_where(conn, SESSION_KEY, &[harness, native_session_id])
 }
 
 /// Delete one imported session and its requests and loads.
@@ -318,17 +352,28 @@ pub fn delete_session(
     harness: &str,
     native_session_id: &str,
 ) -> rusqlite::Result<usize> {
-    delete_where(
-        conn,
-        "harness = ?1 AND native_session_id = ?2",
-        &[harness, native_session_id],
-    )
+    delete_where(conn, SESSION_KEY, &[harness, native_session_id])
+}
+
+/// Delete standalone rows for descendants of an unchanged session.
+pub(crate) fn delete_sessions(
+    conn: &mut Connection,
+    harness: &str,
+    native_session_ids: &[String],
+) -> rusqlite::Result<()> {
+    if native_session_ids.is_empty() {
+        return Ok(());
+    }
+    let tx = Transaction::new(conn, TransactionBehavior::Immediate)?;
+    for id in native_session_ids {
+        delete_session_rows(&tx, harness, id)?;
+    }
+    tx.commit()
 }
 
 /// Delete the sessions imported before `cutoff`.
 ///
 /// # Errors
-///
 /// When `SQLite` fails.
 pub fn prune(conn: &Connection, cutoff: &str) -> rusqlite::Result<usize> {
     delete_where(conn, "imported_at < ?1", &[cutoff])
@@ -337,7 +382,6 @@ pub fn prune(conn: &Connection, cutoff: &str) -> rusqlite::Result<usize> {
 /// Delete every imported session.
 ///
 /// # Errors
-///
 /// When `SQLite` fails.
 pub fn forget(conn: &Connection) -> rusqlite::Result<usize> {
     delete_where(conn, "1", &[])

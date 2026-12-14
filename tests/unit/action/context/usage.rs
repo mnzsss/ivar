@@ -38,6 +38,15 @@ fn claude_log(base: &Utf8Path, id: &str, input: u64) {
     );
 }
 
+fn import(
+    conn: &mut Connection,
+    roots: &Roots,
+    session_id: &str,
+    native_session_id: &str,
+) -> rusqlite::Result<Imported> {
+    ImportBatch::new(roots).import(conn, session_id, native_session_id)
+}
+
 fn report(root: &Utf8Path, base: &Utf8Path, id: &str) -> ContextReport {
     let input = ReportInput {
         session: Some(id.to_owned()),
@@ -134,6 +143,106 @@ fn a_subagent_rollout_is_never_a_session_of_its_own() {
         )
         .unwrap();
     assert_eq!(input, 120);
+}
+
+#[test]
+fn parent_import_reconciles_standalone_descendants_even_when_unchanged() {
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    let mut db = MemoryDb::open(root.join(".ivar/memory.db").as_std_path()).unwrap();
+    let roots = roots(&logs);
+    let day = "2026/12/12";
+    let later = "2026/12/13";
+    codex_rollout(&logs, day, "parent", r#""exec""#, 100);
+    codex_rollout(&logs, later, "other", r#""exec""#, 7);
+    for (id, date) in [("child", day), ("grandchild", later)] {
+        codex_rollout(&logs, date, id, r#""exec""#, 10);
+        assert_eq!(
+            import(db.conn_mut(), &roots, "", id).unwrap(),
+            Imported::Yes
+        );
+    }
+    let stale_totals = telemetry::totals(db.conn(), Some("grandchild"))
+        .unwrap()
+        .remove(0);
+    let stale_requests = telemetry::requests(db.conn(), "codex", "grandchild").unwrap();
+
+    codex_rollout(&logs, day, "child", &spawned_by("parent"), 20);
+    codex_rollout(&logs, later, "grandchild", &spawned_by("child"), 3);
+    let mut batch = ImportBatch::new(&roots);
+    assert_eq!(
+        batch.import(db.conn_mut(), "", "other").unwrap(),
+        Imported::Yes
+    );
+    assert_eq!(
+        batch.import(db.conn_mut(), "", "parent").unwrap(),
+        Imported::Yes
+    );
+    for id in ["child", "grandchild"] {
+        assert!(telemetry::totals(db.conn(), Some(id)).unwrap().is_empty());
+        assert!(
+            telemetry::requests(db.conn(), "codex", id)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    let stale_load = Load {
+        source_id: "source".to_owned(),
+        observability: "inferred".to_owned(),
+        tokens: crate::domain::context::TokenRange { min: 1, max: 1 },
+    };
+    telemetry::replace(db.conn_mut(), &stale_totals, &stale_requests, &[stale_load]).unwrap();
+    assert_eq!(
+        batch.import(db.conn_mut(), "", "parent").unwrap(),
+        Imported::Unchanged
+    );
+    assert!(
+        telemetry::totals(db.conn(), Some("grandchild"))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        telemetry::requests(db.conn(), "codex", "grandchild")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        telemetry::loaded(db.conn(), "codex", "grandchild")
+            .unwrap()
+            .is_none()
+    );
+    let parent = telemetry::totals(db.conn(), Some("parent"))
+        .unwrap()
+        .remove(0);
+    assert_eq!((parent.requests, parent.input), (3, 123));
+}
+
+#[test]
+fn failed_telemetry_deletion_keeps_requests_and_totals() {
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    let mut db = MemoryDb::open(root.join(".ivar/memory.db").as_std_path()).unwrap();
+    claude_log(&logs, "native", 10);
+    import(db.conn_mut(), &roots(&logs), "", "native").unwrap();
+    db.conn()
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_total_delete BEFORE DELETE ON context_session_totals
+             BEGIN SELECT RAISE(ABORT, 'reject delete'); END;",
+        )
+        .unwrap();
+
+    assert!(telemetry::delete_session(db.conn(), "claude-code", "native").is_err());
+    assert_eq!(
+        telemetry::totals(db.conn(), Some("native")).unwrap().len(),
+        1
+    );
+    assert_eq!(
+        telemetry::requests(db.conn(), "claude-code", "native")
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]

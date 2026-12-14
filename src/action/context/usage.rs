@@ -1,7 +1,7 @@
 //! Importing what a session consumed from its harness's log. A log that is
 //! missing or broken is reported and never fails the caller.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 
@@ -58,70 +58,102 @@ pub(crate) enum Imported {
 
 type Logs = Vec<(String, Utf8PathBuf)>;
 
-/// Import the logs of one session. `session_id` is the `ivar` session, empty
-/// outside one: it alone says which inventory the session loaded.
-pub(crate) fn import(
-    conn: &mut Connection,
-    roots: &Roots,
-    session_id: &str,
-    native_session_id: &str,
-) -> rusqlite::Result<Imported> {
-    // An id is a file name here: anything else is no session.
-    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    if native_session_id.is_empty() || !native_session_id.chars().all(plain) {
-        return Ok(Imported::Missing);
+/// Reuse Codex rollout metadata across the sessions imported in one batch.
+pub(crate) struct ImportBatch<'a> {
+    roots: &'a Roots,
+    codex: Option<CodexRollouts>,
+}
+
+impl<'a> ImportBatch<'a> {
+    pub(crate) fn new(roots: &'a Roots) -> Self {
+        Self { roots, codex: None }
     }
-    let codex = codex_logs(roots, native_session_id);
-    if codex
-        .first()
-        .and_then(|f| first_line(f))
-        .and_then(|l| providers::usage::codex_identity(&l))
-        .is_some_and(|(_, parent)| parent.is_some())
-    {
-        telemetry::delete_session(conn, Harness::Codex.as_str(), native_session_id)?;
-        return Ok(Imported::Subagent);
-    }
-    let mut codex_files: Logs = codex.iter().map(|f| (String::new(), f.clone())).collect();
-    if let Some(main) = codex.first() {
-        codex_files.extend(codex_subagent_logs(roots, native_session_id, main));
-    }
-    let found = [
-        (
-            Harness::ClaudeCode,
-            claude_logs(roots, native_session_id)
-                .into_iter()
-                .map(|f| (String::new(), f))
-                .collect::<Logs>(),
-        ),
-        (Harness::Codex, codex_files),
-    ];
-    let mut result = Imported::Missing;
-    for (harness, files) in found {
-        if files.is_empty() {
-            continue;
+
+    /// Import one session. `session_id` is the `ivar` session, empty outside
+    /// one: it alone says which inventory the session loaded.
+    pub(crate) fn import(
+        &mut self,
+        conn: &mut Connection,
+        session_id: &str,
+        native_session_id: &str,
+    ) -> rusqlite::Result<Imported> {
+        // An id is a file name here: anything else is no session.
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+        if native_session_id.is_empty() || !native_session_id.chars().all(plain) {
+            return Ok(Imported::Missing);
         }
-        let fingerprint = fingerprint(&files.iter().map(|(_, f)| f.clone()).collect::<Vec<_>>());
-        if telemetry::log_fingerprint(conn, harness.as_str(), native_session_id)?.as_deref()
-            == Some(fingerprint.as_str())
-        {
-            result = Imported::Unchanged;
-            continue;
+        let codex = self
+            .codex
+            .get_or_insert_with(|| CodexRollouts::new(self.roots));
+        let suffix = format!("-{native_session_id}.jsonl");
+        let mut codex_files: Logs = codex
+            .files
+            .iter()
+            .filter(|file| file.file_name().is_some_and(|name| name.ends_with(&suffix)))
+            .map(|file| (String::new(), file.clone()))
+            .collect();
+        let descendants = if let Some((_, main)) = codex_files.first() {
+            codex.index_since(main.parent());
+            if codex.subagents.contains(main) {
+                telemetry::delete_session(conn, Harness::Codex.as_str(), native_session_id)?;
+                return Ok(Imported::Subagent);
+            }
+            codex.descendants(native_session_id, main)
+        } else {
+            Vec::new()
+        };
+        let descendant_ids: Vec<_> = descendants.iter().map(|(id, _)| id.clone()).collect();
+        codex_files.extend(descendants);
+        let found = [
+            (
+                Harness::ClaudeCode,
+                claude_logs(self.roots, native_session_id)
+                    .into_iter()
+                    .map(|f| (String::new(), f))
+                    .collect::<Logs>(),
+            ),
+            (Harness::Codex, codex_files),
+        ];
+        let mut result = Imported::Missing;
+        for (harness, files) in found {
+            if files.is_empty() {
+                continue;
+            }
+            let descendants = if harness == Harness::Codex {
+                descendant_ids.as_slice()
+            } else {
+                &[]
+            };
+            let fingerprint = fingerprint(&files);
+            if telemetry::log_fingerprint(conn, harness.as_str(), native_session_id)?.as_deref()
+                == Some(fingerprint.as_str())
+            {
+                telemetry::delete_sessions(conn, harness.as_str(), descendants)?;
+                result = Imported::Unchanged;
+                continue;
+            }
+            let parsed = read(harness, &files);
+            let totals = totals(harness, session_id, native_session_id, fingerprint, &parsed);
+            let loads = loads(conn, session_id)?;
+            telemetry::replace_with_descendants(
+                conn,
+                &totals,
+                &parsed.requests,
+                &loads,
+                descendants,
+            )?;
+            result = Imported::Yes;
         }
-        let parsed = read(harness, &files);
-        let totals = totals(harness, session_id, native_session_id, fingerprint, &parsed);
-        let loads = loads(conn, session_id)?;
-        telemetry::replace(conn, &totals, &parsed.requests, &loads)?;
-        result = Imported::Yes;
+        Ok(result)
     }
-    Ok(result)
 }
 
 /// Each file's path, size and modification time, hashed. The size alone misses
 /// a log rewritten to the same length.
-fn fingerprint(files: &[Utf8PathBuf]) -> String {
+fn fingerprint(files: &[(String, Utf8PathBuf)]) -> String {
     use std::fmt::Write as _;
     let mut seen = String::new();
-    for file in files {
+    for (_, file) in files {
         let meta = std::fs::metadata(file).ok();
         let modified = meta
             .as_ref()
@@ -165,21 +197,6 @@ fn claude_logs(roots: &Roots, id: &str) -> Vec<Utf8PathBuf> {
     files
 }
 
-/// `<sessions>/<year>/<month>/<day>/rollout-<time>-<id>.jsonl`.
-fn codex_logs(roots: &Roots, id: &str) -> Vec<Utf8PathBuf> {
-    let Some(sessions) = roots.codex_sessions.as_deref() else {
-        return Vec::new();
-    };
-    let suffix = format!("-{id}.jsonl");
-    entries(sessions)
-        .iter()
-        .flat_map(|year| entries(year))
-        .flat_map(|month| entries(&month))
-        .flat_map(|day| entries(&day))
-        .filter(|f| f.file_name().is_some_and(|n| n.ends_with(&suffix)))
-        .collect()
-}
-
 /// The first line of `path`, or `None` when it cannot be read.
 fn first_line(path: &Utf8Path) -> Option<String> {
     let mut line = String::new();
@@ -189,53 +206,82 @@ fn first_line(path: &Utf8Path) -> Option<String> {
     Some(line)
 }
 
-/// Every rollout that descends from `parent`, at any depth, each with its
-/// own id. Only day directories at or after the parent's are read, and only
-/// the first line of each rollout is inspected for parentage.
-fn codex_subagent_logs(roots: &Roots, parent: &str, parent_file: &Utf8Path) -> Logs {
+/// `<sessions>/<year>/<month>/<day>/rollout-<time>-<id>.jsonl`.
+fn codex_files(roots: &Roots) -> Vec<Utf8PathBuf> {
     let Some(sessions) = roots.codex_sessions.as_deref() else {
         return Vec::new();
     };
-    let day_parts = |day: &Utf8Path| -> Option<(String, String, String)> {
-        let month = day.parent()?;
-        let year = month.parent()?;
-        Some((
-            year.file_name()?.to_owned(),
-            month.file_name()?.to_owned(),
-            day.file_name()?.to_owned(),
-        ))
-    };
-    let Some(since) = parent_file.parent().and_then(day_parts) else {
-        return Vec::new();
-    };
-    let mut children: BTreeMap<String, Logs> = BTreeMap::new();
-    for file in entries(sessions)
+    entries(sessions)
         .iter()
         .flat_map(|year| entries(year))
         .flat_map(|month| entries(&month))
-        .filter(|day| day_parts(day).is_some_and(|date| date >= since))
         .flat_map(|day| entries(&day))
-        .filter(|f| {
-            f.file_name()
-                .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
-        })
-    {
-        if let Some((id, Some(of))) =
-            first_line(&file).and_then(|l| providers::usage::codex_identity(&l))
-        {
-            children.entry(of).or_default().push((id, file));
+        .filter(|file| file.extension() == Some("jsonl"))
+        .collect()
+}
+
+struct CodexRollouts {
+    files: Vec<Utf8PathBuf>,
+    pending: Vec<Utf8PathBuf>,
+    subagents: BTreeSet<Utf8PathBuf>,
+    children: BTreeMap<String, Logs>,
+}
+
+impl CodexRollouts {
+    fn new(roots: &Roots) -> Self {
+        let files = codex_files(roots);
+        let mut pending = files.clone();
+        // Pop the newest dates first while preserving main-file lookup order.
+        pending.sort_unstable_by(|a, b| b.cmp(a));
+        Self {
+            files,
+            pending,
+            subagents: BTreeSet::new(),
+            children: BTreeMap::new(),
         }
     }
-    let mut found = Vec::new();
-    let mut queue = VecDeque::from([parent.to_owned()]);
-    while let Some(next) = queue.pop_front() {
-        for (id, file) in children.remove(&next).unwrap_or_default() {
-            queue.push_back(id.clone());
-            found.push((id, file));
+
+    /// Extend the shared index only when an import reaches back to an older day.
+    fn index_since(&mut self, since: Option<&Utf8Path>) {
+        while let Some(file) = self.pending.pop() {
+            if file.parent() < since {
+                self.pending.push(file);
+                break;
+            }
+            if let Some((id, Some(parent))) =
+                first_line(&file).and_then(|line| providers::usage::codex_identity(&line))
+            {
+                self.subagents.insert(file.clone());
+                if file
+                    .file_name()
+                    .is_some_and(|name| name.starts_with("rollout-"))
+                {
+                    self.children.entry(parent).or_default().push((id, file));
+                }
+            }
         }
     }
-    found.sort();
-    found
+
+    /// Walk links at any depth, using only rollouts dated at or after the root.
+    fn descendants(&self, parent: &str, parent_file: &Utf8Path) -> Logs {
+        let since = parent_file.parent();
+        let mut found = Vec::new();
+        let mut visited = BTreeSet::new();
+        let mut queue = VecDeque::from([parent]);
+        while let Some(next) = queue.pop_front() {
+            if !visited.insert(next) {
+                continue;
+            }
+            for (id, file) in self.children.get(next).into_iter().flatten() {
+                if id != parent && file.parent() >= since {
+                    queue.push_back(id);
+                    found.push((id.clone(), file.clone()));
+                }
+            }
+        }
+        found.sort();
+        found
+    }
 }
 
 fn read(harness: Harness, files: &[(String, Utf8PathBuf)]) -> Parsed {
