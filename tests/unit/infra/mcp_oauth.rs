@@ -466,3 +466,6 @@ fn a_malformed_registration_response_quotes_no_value() {
     let rendered = format!("{failure:?}");
     assert!(!rendered.contains("sk-secret-value"), "{rendered}");
 }
+
+#[path = "mcp_oauth/failures.rs"]
+mod failures;

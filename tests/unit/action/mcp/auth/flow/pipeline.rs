@@ -555,3 +555,6 @@ fn a_server_with_no_oauth_block_and_an_unreadable_issuer_falls_back() {
     assert_eq!(failed.failure.code, "mcp_oauth.discover_auth_metadata");
     assert!(ops.written.borrow().is_none());
 }
+
+#[path = "pipeline/metadata.rs"]
+mod metadata;

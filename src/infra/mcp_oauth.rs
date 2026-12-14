@@ -242,7 +242,8 @@ pub(crate) fn parse_authorization_metadata(json_str: &str) -> Result<OAuthEndpoi
     })
 }
 
-/// GET `url`: the body of a 200, `None` for any other status.
+/// GET `url`: the body of a 200, `None` for a URL that holds no document. A
+/// 429 or a 5xx does not say whether one is there, so it fails.
 fn get_ok(url: &str) -> Result<Option<String>, Failure> {
     let response = ureq::get(url)
         .config()
@@ -256,29 +257,41 @@ fn get_ok(url: &str) -> Result<Option<String>, Failure> {
             )
             .expected("the metadata endpoint to respond")
         })?;
-    if response.status().as_u16() != 200 {
+    let status = response.status();
+    if status.as_u16() == 429 || status.is_server_error() {
+        return Err(Failure::failed(
+            "mcp_oauth.discover_metadata",
+            format!("could not read OAuth metadata: HTTP {status}"),
+        )
+        .expected("the metadata, or a 404")
+        .actual(format!("HTTP {status} from {url}")));
+    }
+    if status.as_u16() != 200 {
         return Ok(None);
     }
     read_body(response.into_body().as_reader()).map(Some)
 }
 
 /// The first of `urls` that answers 200 with a body `parse` accepts. When
-/// none does, the first rejected body says why; `None` if no URL answered 200.
+/// none does, a URL that could not be read says why, else the first rejected
+/// body; `None` if no URL holds a document.
 fn first_metadata<T>(
     urls: &[String],
     fetch: &dyn Fn(&str) -> Result<Option<String>, Failure>,
     parse: impl Fn(&str) -> Result<T, Failure>,
 ) -> Result<Option<T>, Failure> {
-    let mut rejected = None;
+    let (mut unread, mut rejected) = (None, None);
     for url in urls {
-        if let Some(body) = fetch(url)? {
-            match parse(&body) {
+        match fetch(url) {
+            Ok(Some(body)) => match parse(&body) {
                 Ok(metadata) => return Ok(Some(metadata)),
                 Err(failure) => rejected = rejected.or(Some(failure)),
-            }
+            },
+            Ok(None) => {}
+            Err(failure) => unread = unread.or(Some(failure)),
         }
     }
-    rejected.map_or(Ok(None), Err)
+    unread.or(rejected).map_or(Ok(None), Err)
 }
 
 /// Everything discovery does after the 401, with the GETs passed in: find the
