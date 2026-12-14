@@ -8,13 +8,33 @@ use crate::domain::context::Record;
 use crate::domain::context::profile::Resolved;
 use crate::domain::provider::Provider;
 use crate::domain::session::rfc3339_now;
-use crate::error::{Failure, Warning};
+use crate::error::{Failure, FixAction, Warning};
 use crate::store::layout::Layout;
 use crate::store::memory::context::{self as store, Header, SNAPSHOT_RETENTION_DAYS};
 use crate::store::memory::db::MemoryDb;
 use crate::store::memory::retention::cutoff_before;
 
 use super::inspect::{DEFAULT_MODEL, InspectInput, inventory};
+
+/// Why a read cannot use a `memory.db` an older ivar wrote: a read never
+/// migrates it, and saying the snapshot is missing would invite a save that
+/// hides what changed.
+pub(super) fn outdated_store(found: i64, current: i64) -> Failure {
+    Failure::blocked(
+        "context.memory_outdated",
+        format!(
+            "memory.db is outdated: it has schema {found} and this ivar reads schema {current}; \
+             this command never migrates it"
+        ),
+    )
+    .fix(
+        FixAction::safe(
+            "context.migrate_memory",
+            "Migrate memory.db with `ivar memory status` from a session that can write `.ivar/`, then run the command again.",
+        )
+        .command("ivar memory status"),
+    )
+}
 
 /// Keep `records` under `name`.
 pub(super) fn save_named(

@@ -21,6 +21,7 @@ use crate::store::memory::db::{ReadOnlyOpen, open_current_read_only};
 
 use super::bind::valid_task;
 use super::inspect::{InspectInput, inventory};
+use super::snapshot::outdated_store;
 use super::task_records::{feature_roots, split_name};
 use super::task_sources::{current_text, dynamic_class};
 
@@ -81,7 +82,9 @@ pub fn run(ctx: &Ctx, input: &CheckInput) -> Outcome<CheckReport> {
     let saved = if path.exists() {
         match open_current_read_only(path.as_std_path()).map_err(|e| failed(&e))? {
             ReadOnlyOpen::Current(conn) => store::load(&conn, &name).map_err(|e| failed(&e))?,
-            ReadOnlyOpen::Outdated { .. } => None,
+            ReadOnlyOpen::Outdated { found, current } => {
+                return Err(outdated_store(found, current));
+            }
         }
     } else {
         None
