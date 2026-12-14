@@ -55,6 +55,13 @@ pub enum McpCommand {
     Auth(McpAuthArgs),
     /// Report credential status across declared MCP servers and available providers.
     Status(McpStatusArgs),
+    /// Serve one proxied MCP server over stdio: the command ivar writes into a
+    /// provider's MCP config. Forwards newline-delimited JSON-RPC from stdin over
+    /// Streamable HTTP with the hall's stored token and writes only JSON-RPC to
+    /// stdout. Never opens a browser: with no usable token each request is
+    /// answered with an error naming `ivar mcp auth <server>`. Messages a server
+    /// sends outside a response stream are not forwarded.
+    Proxy(McpProxyArgs),
 }
 /// Arguments for `ivar mcp add`.
 #[derive(Debug, Args)]
@@ -180,6 +187,13 @@ impl From<McpAuthArgs> for mcp_auth::AuthInput {
     }
 }
 
+/// Arguments for `ivar mcp proxy`.
+#[derive(Debug, Args)]
+pub struct McpProxyArgs {
+    /// A server in `ivar.json`'s `mcp` array that has a `url` and an `oauth` block.
+    pub server: String,
+}
+
 /// Arguments for `ivar mcp status`.
 #[derive(Debug, Args)]
 pub struct McpStatusArgs {
@@ -207,3 +221,7 @@ impl From<McpStatusArgs> for mcp_status::StatusInput {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/cli/mcp.rs"]
+mod tests;

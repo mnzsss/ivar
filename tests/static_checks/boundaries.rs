@@ -157,6 +157,7 @@ const NETWORK_BOUNDARIES: &[&str] = &[
     "src/infra/github.rs",
     "src/infra/mcp_catalog.rs",
     "src/infra/mcp_oauth.rs",
+    "src/infra/mcp_upstream.rs",
     "src/infra/oauth.rs",
     "src/infra/release.rs",
     "src/infra/webhook.rs",

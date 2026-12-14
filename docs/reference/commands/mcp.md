@@ -73,3 +73,12 @@ Report credential status across declared MCP servers and available providers
 | `--provider` | `<PROVIDER>` |  | The provider to inspect. Defaults to checking all available providers in the hall |
 | `--live` |  |  | Query live harness status via provider CLI rather than inspecting local credential stores only |
 
+
+## `ivar mcp proxy`
+
+Serve one proxied MCP server over stdio: the command ivar writes into a provider's MCP config. Forwards newline-delimited JSON-RPC from stdin over Streamable HTTP with the hall's stored token and writes only JSON-RPC to stdout. Never opens a browser: with no usable token each request is answered with an error naming `ivar mcp auth <server>`. Messages a server sends outside a response stream are not forwarded
+
+| argument | required | description |
+| --- | --- | --- |
+| `server` | yes | A server in `ivar.json`'s `mcp` array that has a `url` and an `oauth` block |
+

@@ -13,11 +13,6 @@ use crate::action::Ctx;
 use crate::action::confirm;
 use crate::action::feature::select::{feature_from_env, resolve_single_feature};
 use crate::action::hall;
-use crate::action::mcp::add as mcp_add;
-use crate::action::mcp::auth as mcp_auth;
-use crate::action::mcp::edit as mcp_edit;
-use crate::action::mcp::remove as mcp_remove;
-use crate::action::mcp::status as mcp_status;
 use crate::action::memory::delivery::SpoolSink;
 use crate::action::provider::{
     add as provider_add, default as provider_default, list as provider_list,
@@ -36,8 +31,7 @@ use crate::app::capture::{capture_event, is_capture_invocation, lenient_provider
 use crate::app::respond::{current_dir, respond, respond_failure};
 use crate::cli::MemoryCommand;
 use crate::cli::root::{
-    Cli, Command, CommentCommand, HallCommand, McpCommand, ProviderCommand, RepoCommand,
-    ReviewCommand,
+    Cli, Command, CommentCommand, HallCommand, ProviderCommand, RepoCommand, ReviewCommand,
 };
 use crate::infra::progress;
 use crate::infra::term;
@@ -372,38 +366,9 @@ pub fn run(cli: Cli) -> ExitCode {
                 Err(failure) => respond_failure(&failure, json, &mut stdout, &mut stderr),
             }
         }
-        Command::Mcp(cmd) => match cmd {
-            McpCommand::Add(args) => respond(
-                mcp_add::add(&ctx, &args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-            McpCommand::Edit(args) => respond(
-                mcp_edit::edit(&ctx, &args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-            McpCommand::Remove(args) => respond(
-                mcp_remove::remove(&ctx, &args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-            McpCommand::Auth(args) => respond(
-                mcp_auth::auth(&ctx, &args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-            McpCommand::Status(args) => respond(
-                mcp_status::status(&ctx, &args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-        },
+        Command::Mcp(cmd) => {
+            super::mcp_dispatch::dispatch_mcp(cmd, &ctx, json, &mut stdout, &mut stderr)
+        }
         Command::Upgrade(args) => respond(
             upgrade_cmd::upgrade(&args.into()),
             json,

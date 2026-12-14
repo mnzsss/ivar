@@ -8,6 +8,7 @@ mod capture;
 mod feature_dispatch;
 mod feature_remote_dispatch;
 mod graph_dispatch;
+mod mcp_dispatch;
 mod memory_dispatch;
 mod notice;
 mod planning_dispatch;

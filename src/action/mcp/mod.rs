@@ -9,6 +9,7 @@ pub(crate) mod context_suggest;
 pub mod edit;
 pub mod groups;
 pub(crate) mod output;
+pub mod proxy;
 pub mod remove;
 pub mod status;
 

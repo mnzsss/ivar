@@ -4,7 +4,7 @@
 use crate::action::upgrade::notice::{current_version, is_dev_build};
 use crate::cli::GraphCommand;
 use crate::cli::context::ContextCommand;
-use crate::cli::root::{Command, SessionCommand};
+use crate::cli::root::{Command, McpCommand, SessionCommand};
 use crate::domain::upgrade::NoticeContext;
 use crate::infra::term;
 
@@ -19,6 +19,7 @@ pub(super) fn is_hook_verb(command: &Command) -> bool {
             | Command::GitCredential(_)
             | Command::Session(SessionCommand::Env(_) | SessionCommand::Relay(_))
             | Command::Graph(GraphCommand::Mcp(_))
+            | Command::Mcp(McpCommand::Proxy(_))
     )
 }
 
