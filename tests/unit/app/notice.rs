@@ -61,3 +61,11 @@ fn json_marks_the_run_as_machine_output() {
 fn a_test_build_is_never_a_release_build() {
     assert!(!notice_context(false, &command(&["status"])).release_build);
 }
+
+#[test]
+fn the_mcp_proxy_is_a_hook_verb() {
+    let proxy = command(&["mcp", "proxy", "linear"]);
+
+    assert!(is_hook_verb(&proxy));
+    assert!(notice_context(false, &proxy).machine_verb);
+}

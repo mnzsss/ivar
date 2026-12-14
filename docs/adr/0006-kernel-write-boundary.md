@@ -60,6 +60,11 @@ the sandbox explicitly grants write rights to paths required for normal tool ope
 - System temporary directories (`/tmp`, `$TMPDIR`).
 - Provider-specific state directories (e.g. `~/.omp/`, `~/.claude/`, `~/.local/share/opencode/`).
 - Shared build cache (`.ivar/cache/`) when configured.
+- The MCP token directory (`.ivar/secrets/mcp-tokens/`), and nothing else under
+  `.ivar/secrets/`: the MCP proxy runs under this ruleset and rewrites a token there. The
+  grant is not part of the `WritableSet`, so `ivar guard` still refuses a file tool on it.
+  Accepted cost: a session's processes, which can already read `.ivar/secrets/`, can change
+  a token file. A `runtime: host` agent run is granted the same directory.
 
 ### D4 — Advisory hook demoted to diagnostic role
 

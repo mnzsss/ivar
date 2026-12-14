@@ -11,13 +11,13 @@ use crate::action::mcp::auth::{
     flow::{self, FlowOps},
     preregister::Preregistered,
 };
-use crate::domain::mcp::McpServerDef;
+use crate::domain::mcp::{McpOauth, McpServerDef};
 use crate::domain::provider::Provider;
 use crate::error::Failure;
 use crate::infra::http_callback::{AuthorizationCode, CallbackServer};
 use crate::infra::mcp_oauth::{self, DiscoveryOutcome, OAuthEndpoints};
 use crate::infra::oauth::{self, AuthMode, Tokens};
-use crate::providers::Credential;
+use crate::store::mcp_tokens::McpToken;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum PipelineEvent {
@@ -34,13 +34,16 @@ pub(super) enum PipelineEvent {
 struct MockOps {
     events: RefCell<Vec<PipelineEvent>>,
     fail_at: Option<PipelineEvent>,
-    written: RefCell<Option<(String, String, Option<String>, Tokens)>>,
+    /// The server name and token step 8 stored.
+    written: RefCell<Option<(String, McpToken)>>,
     /// What step 2 hands back. Defaults to a client already registered with a
     /// secret; the regression test below swaps in what Figma returns.
     prereg: Option<Preregistered>,
     /// When set, `discover` reports this token endpoint and `exchange` performs
     /// the real [`oauth::exchange_code`] against it instead of faking success.
     token_endpoint: Option<String>,
+    /// `discover` asks the server at the URL, for a loopback one.
+    real_discovery: bool,
     provider: Provider,
 }
 
@@ -52,6 +55,7 @@ impl Default for MockOps {
             written: RefCell::new(None),
             prereg: None,
             token_endpoint: None,
+            real_discovery: false,
             provider: Provider::OpenCode,
         }
     }
@@ -66,10 +70,10 @@ impl FlowOps for MockOps {
         _: &McpServerDef,
         _: &str,
         _: &OAuthEndpoints,
-    ) -> Result<Preregistered, Failure> {
+    ) -> Result<Preregistered, flow::FlowFailure> {
         self.events.borrow_mut().push(PipelineEvent::Preregister);
         if self.fail_at == Some(PipelineEvent::Preregister) {
-            return Err(Failure::failed("fail", "fail"));
+            return Err(flow::FlowFailure::refusal(Failure::failed("fail", "fail")));
         }
         Ok(match &self.prereg {
             Some(prereg) => Preregistered {
@@ -86,8 +90,11 @@ impl FlowOps for MockOps {
             },
         })
     }
-    fn discover(&self, _: &str) -> Result<DiscoveryOutcome, Failure> {
+    fn discover(&self, url: &str) -> Result<DiscoveryOutcome, Failure> {
         self.events.borrow_mut().push(PipelineEvent::Discover);
+        if self.real_discovery {
+            return mcp_oauth::discover_oauth_endpoints(url);
+        }
         if self.fail_at == Some(PipelineEvent::Discover) {
             return Err(Failure::failed("fail", "fail"));
         }
@@ -99,9 +106,14 @@ impl FlowOps for MockOps {
                 .unwrap_or_else(|| "t".to_owned()),
             resource: None,
             scopes_supported: None,
+            challenge_scope: None,
+            resource_scopes: None,
             registration_endpoint: None,
             client_id_metadata_document_supported: false,
         }))
+    }
+    fn discover_unchallenged(&self, url: &str) -> Result<OAuthEndpoints, Failure> {
+        mcp_oauth::discover_unchallenged_endpoints(url)
     }
     fn bind(&self, _: &str) -> Result<CallbackServer, Failure> {
         self.events.borrow_mut().push(PipelineEvent::Bind);
@@ -153,14 +165,9 @@ impl FlowOps for MockOps {
             scope: None,
         })
     }
-    fn write(&self, _: &str, credential: &Credential<'_>) -> Result<(), Failure> {
+    fn write(&self, server: &str, token: &McpToken) -> Result<(), Failure> {
         self.events.borrow_mut().push(PipelineEvent::Write);
-        *self.written.borrow_mut() = Some((
-            credential.server_url.to_owned(),
-            credential.client_id.to_owned(),
-            credential.client_secret.map(str::to_owned),
-            credential.tokens.clone(),
-        ));
+        *self.written.borrow_mut() = Some((server.to_owned(), token.clone()));
         if self.fail_at == Some(PipelineEvent::Write) {
             return Err(Failure::failed("fail", "fail"));
         }
@@ -243,19 +250,26 @@ fn internal_flow_threads_omp_provider_through_to_credential_installer() {
 }
 
 #[test]
-fn successful_flow_builds_complete_credential() {
-    let ops = MockOps {
-        fail_at: None,
-        ..Default::default()
-    };
+fn successful_flow_builds_the_hall_token_under_the_manifest_name() {
+    let ops = MockOps::default();
     let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
-    let _ = flow::run_internal_flow_pipeline(&ops, &server, "figma");
-    assert!(ops.written.borrow().is_some());
-    let (server_url, client_id, client_secret, tokens) = ops.written.borrow().clone().unwrap();
-    assert_eq!(server_url, "https://mcp.figma.com/mcp");
-    assert_eq!(client_id, "id");
-    assert_eq!(client_secret, Some("secret".to_owned()));
-    assert_eq!(tokens.access_token, "at");
+    let _ = flow::run_internal_flow_pipeline(&ops, &server, "acme-figma");
+    let (name, token) = ops.written.borrow().clone().unwrap();
+    assert_eq!(name, "figma");
+    assert_eq!(
+        token,
+        McpToken {
+            server_url: "https://mcp.figma.com/mcp".to_owned(),
+            token_endpoint: "t".to_owned(),
+            resource: None,
+            client_id: "id".to_owned(),
+            client_secret: Some("secret".to_owned()),
+            auth_mode: AuthMode::ClientSecretPost,
+            access_token: "at".to_owned(),
+            refresh_token: None,
+            expires_at: None,
+        }
+    );
 }
 
 // -- fresh-registration regression --------------------------------------
@@ -335,7 +349,7 @@ fn fresh_figma_registration_sends_the_client_secret_to_the_token_endpoint() {
     assert!(
         result.is_ok(),
         "token exchange rejected: {:?}",
-        result.err().map(|f| f.what)
+        result.err().map(|f| f.failure.what)
     );
 }
 
@@ -353,8 +367,10 @@ fn a_server_with_no_client_identification_says_how_to_declare_one() {
     };
     let server = McpServerDef::new("prisda", "http").url("https://mcp.prisda.test/mcp");
 
-    let failure = flow::run_internal_flow_pipeline(&ops, &server, "prisda")
+    let refused = flow::run_internal_flow_pipeline(&ops, &server, "prisda")
         .expect_err("no client_id means no authorize URL");
+    assert!(refused.falls_back);
+    let failure = refused.failure;
 
     assert_eq!(failure.code, "flow.no_client_id");
     assert!(failure.what.contains("prisda"), "{}", failure.what);
@@ -368,3 +384,177 @@ fn a_server_with_no_client_identification_says_how_to_declare_one() {
         Some("no client_id metadata document support and no registration_endpoint")
     );
 }
+
+#[test]
+fn only_what_the_server_refuses_falls_back() {
+    let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
+    for (fail_at, falls_back) in [
+        (PipelineEvent::Discover, true),
+        (PipelineEvent::Preregister, true),
+        (PipelineEvent::Bind, false),
+        (PipelineEvent::Wait, false),
+        (PipelineEvent::Exchange, false),
+        (PipelineEvent::Write, false),
+        (PipelineEvent::Verify, false),
+    ] {
+        let ops = MockOps {
+            fail_at: Some(fail_at),
+            ..Default::default()
+        };
+        let failed = flow::run_internal_flow_pipeline(&ops, &server, "figma").unwrap_err();
+        assert_eq!(failed.falls_back, falls_back, "{:?}", ops.fail_at);
+    }
+}
+
+// -- a proxied server that asks for no login ----------------------------
+
+/// A loopback MCP server that serves `initialize` with no challenge. With
+/// `metadata`, its well-known locations say where to log in all the same.
+fn open_server(metadata: bool) -> String {
+    open_server_publishing(metadata, metadata)
+}
+
+/// [`open_server`], with the resource's and the issuer's metadata apart.
+fn open_server_publishing(resource: bool, issuer: bool) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let origin = base.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut reader = BufReader::new(stream.unwrap());
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).unwrap();
+            let mut length = 0;
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap() > 2 {
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            reader.read_exact(&mut vec![0; length]).unwrap();
+            let (status, body) = if request_line.starts_with("POST ") {
+                ("200 OK", "{}".to_owned())
+            } else if resource && request_line.contains("oauth-protected-resource") {
+                (
+                    "200 OK",
+                    format!(r#"{{"authorization_servers":["{origin}"]}}"#),
+                )
+            } else if issuer && request_line.contains("oauth-authorization-server") {
+                (
+                    "200 OK",
+                    format!(
+                        r#"{{"authorization_endpoint":"{origin}/authorize","token_endpoint":"{origin}/token"}}"#
+                    ),
+                )
+            } else {
+                ("404 Not Found", String::new())
+            };
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    format!("{base}/mcp")
+}
+
+fn proxied(url: &str) -> McpServerDef {
+    McpServerDef::new("linear", "http")
+        .url(url)
+        .oauth(McpOauth {
+            client_id: "id".to_owned(),
+            client_secret_env: None,
+            resource: None,
+            token_url: None,
+        })
+}
+
+fn asking_the_server() -> MockOps {
+    MockOps {
+        real_discovery: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_proxied_server_that_asks_for_no_login_is_logged_in_from_its_metadata() {
+    let url = open_server(true);
+    let ops = asking_the_server();
+
+    flow::run_internal_flow_pipeline(&ops, &proxied(&url), "acme-linear").unwrap();
+
+    let (_, token) = ops.written.borrow().clone().expect("no token was stored");
+    assert!(
+        token.token_endpoint.ends_with("/token"),
+        "{}",
+        token.token_endpoint
+    );
+    assert_eq!(token.server_url, url);
+}
+
+#[test]
+fn a_proxied_server_with_no_login_to_find_is_a_failure_not_a_success() {
+    let url = open_server(false);
+    let ops = asking_the_server();
+
+    let failed = flow::run_internal_flow_pipeline(&ops, &proxied(&url), "acme-linear")
+        .expect_err("nothing was stored, so the login did not work");
+
+    assert!(!failed.falls_back);
+    assert_eq!(failed.failure.code, "flow.no_login_challenge");
+    for part in ["`linear`", "no login", "`oauth` block"] {
+        assert!(
+            failed.failure.what.contains(part),
+            "{}",
+            failed.failure.what
+        );
+    }
+    assert!(ops.written.borrow().is_none());
+}
+
+#[test]
+fn a_server_with_no_oauth_block_that_publishes_metadata_is_logged_in() {
+    let url = open_server(true);
+    let ops = asking_the_server();
+    let server = McpServerDef::new("docs", "http").url(&url);
+
+    flow::run_internal_flow_pipeline(&ops, &server, "acme-docs").unwrap();
+
+    let (name, token) = ops.written.borrow().clone().expect("no token was stored");
+    assert_eq!(name, "docs");
+    assert_eq!(token.server_url, url);
+}
+
+#[test]
+fn a_server_with_no_oauth_block_and_no_metadata_needs_no_login() {
+    let url = open_server(false);
+    let ops = asking_the_server();
+    let server = McpServerDef::new("docs", "http").url(&url);
+
+    let run = flow::run_internal_flow_pipeline(&ops, &server, "acme-docs").unwrap();
+
+    assert!(matches!(
+        run.preregistration,
+        Preregistration::NoAuthRequired
+    ));
+    assert!(ops.written.borrow().is_none());
+}
+
+#[test]
+fn a_server_with_no_oauth_block_and_an_unreadable_issuer_falls_back() {
+    let url = open_server_publishing(true, false);
+    let ops = asking_the_server();
+    let server = McpServerDef::new("docs", "http").url(&url);
+
+    let failed = flow::run_internal_flow_pipeline(&ops, &server, "acme-docs").unwrap_err();
+
+    assert!(failed.falls_back);
+    assert_eq!(failed.failure.code, "mcp_oauth.discover_auth_metadata");
+    assert!(ops.written.borrow().is_none());
+}
+
+#[path = "pipeline/metadata.rs"]
+mod metadata;

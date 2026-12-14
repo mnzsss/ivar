@@ -94,10 +94,11 @@ from v1 is explicit — `ivar migrate` — because the file is committed.
 
 ### `ivar.json` v3
 
-v3 adds one optional field to an `mcp` entry: `oauth`, a pre-provisioned OAuth
-client registration for a server whose host rejects a harness's own dynamic
-client registration (`ivar mcp auth`'s pre-registration step; `mcp.figma.com`
-today).
+v3 adds one optional field to an `mcp` entry: `oauth`, the OAuth client
+`ivar mcp auth` logs in with: the client ID metadata document, a dynamic
+registration, Figma's own, or one you declare by hand. An `http` entry that
+carries it is proxied: every provider config runs `ivar mcp proxy <server>` in
+place of the URL, and the hall holds the tokens.
 
 ```json
 {
@@ -126,7 +127,8 @@ never see it directly: every provider boundary — the key in `.mcp.json` and
 `opencode.json`, the argument to `claude mcp login` / `opencode mcp auth`, the
 key OpenCode writes into `mcp-auth.json`, and the OAuth secret variable name —
 receives `<hall>-<server>` instead, derived from the hall this manifest belongs
-to (`acme-figma`, in a hall named `acme`). This is a breaking change from
+to (`acme-figma`, in a hall named `acme`). The argument of `ivar mcp proxy`, and
+the token file's name, take the canonical name instead. This is a breaking change from
 previous behaviour, where the stored name was used verbatim at every provider
 boundary. A hall whose entry is already hall-qualified (`figma-acme`, say)
 must rename it to the canonical form by hand and re-run `ivar sync`, and
@@ -140,9 +142,9 @@ server is known to require OAuth. `ivar mcp auth` writes it after a login that l
 credential in the provider's store, so `ivar mcp status` and `ivar doctor` report the
 server as `authenticated`, `expired` or `missing` instead of `not-required`.
 
-It is separate from `oauth`. `oauth` is a pre-registered client (`client_id`); `auth` carries
-no client and no secret, and exists for servers that register or authenticate themselves
-(CIMD, or a provider-owned login) and so never get an `oauth` block. A server that carries
+It is separate from `oauth`. `oauth` is the client `ivar` logs in with (`client_id`); `auth`
+carries no client and no secret, and exists for servers `ivar` cannot start a login for, whose
+login is each provider's own, and so never get an `oauth` block. A server that carries
 `oauth` is already treated as requiring auth.
 
 ```json
@@ -318,3 +320,58 @@ that has it.
 ```json
 { "promotions": { "api": { "worktree": "ready", "delivered_sha": "9fceb02d0ae598e95dc970b74767f19372d61af8" } } }
 ```
+
+## Editor schema discovery
+
+Every newly generated `ivar.json` begins with the `$schema` property pointing
+at the document for the version it was written as:
+
+```json
+{
+  "$schema": "https://ivar.run/schema/6.json",
+  "version": 6,
+  "graph": {
+    "paths": ["brand"]
+  },
+  …
+}
+```
+
+`graph.paths` lists hall-root directories that `ivar graph index --path <dir>` added.
+Each later `ivar graph index` and the graph watcher keep them indexed;
+`ivar graph clean --path <dir>` removes an entry. The key is absent when the
+list is empty. `.ivar` is ivar's own state and cannot be listed, except
+`.ivar/skills`, the hall's committed skills.
+
+An editor that supports JSON Schema (VS Code, Cursor, Zed, OpenCode) uses that
+reference to validate the file, offer completion for every field and enum value,
+and flag a typo or a stale transport spelling before `ivar` ever sees the file.
+
+Version 5 removed the `skills` key (`skills.targets`), which nothing read:
+shipped skill targets follow `providers.available`. A v4 file loads unchanged, and
+`ivar migrate` writes it as v5 without the key.
+
+The URL carries the version because the document pins `version` with `const`.
+One document could only describe one version, and an editor fetching it for any
+other version would report an error on a file that is correct. `ivar` never
+reads the value on disk: a write stamps the URL for the version it just wrote,
+so a hall that predates the property, or carries the old unversioned URL, is
+corrected by the next command that touches its manifest.
+
+The same documents are checked in under `schema/`, packaged in the crate, and
+attached to every GitHub release as `ivar.schema.<version>.json` — pinned to
+that tag, where a branch is not. They are generated from the manifest types by
+`cargo run --example generate-manifest-schema`, and a test fails the build when
+the checked-in copy and the types disagree, so there is no second copy to
+drift.
+
+Documents begin at version 4, the first version whose schema was ever
+published; `ivar.run/schema/1.json` through `3.json` answer 404 because no
+such document exists.
+
+**A published document is frozen.** Once a version's document has shipped in a
+release, its bytes never change — halls on that version resolve their
+`$schema` against the copy that shipped, and an edit would invalidate them
+silently. A correction ships as a new manifest version, never as an edit to a
+released document. Nothing enforces this mechanically; `git log -- schema/` is
+the audit.

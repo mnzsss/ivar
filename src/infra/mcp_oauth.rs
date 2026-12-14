@@ -14,7 +14,7 @@
 use std::io::Read;
 
 use crate::error::Failure;
-use crate::infra::oauth::AuthMode;
+use crate::infra::oauth::{AuthMode, error_code};
 
 /// A registered OAuth client, as dynamic client registration returns it.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -71,7 +71,7 @@ pub enum DiscoveryOutcome {
 
 /// Discovered OAuth authorization and token endpoints for an MCP server.
 ///
-/// `resource` and `scopes_supported` are optional — included when the
+/// `resource` and the three scope sources are optional — included when the
 /// server's metadata provides them, absent otherwise. No secrets or tokens
 /// appear in this struct or its `Debug` output.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +79,12 @@ pub struct OAuthEndpoints {
     pub authorization_endpoint: String,
     pub token_endpoint: String,
     pub resource: Option<String>,
+    /// The authorization server's `scopes_supported`.
     pub scopes_supported: Option<Vec<String>>,
+    /// The `scope` parameter of the server's `WWW-Authenticate` challenge.
+    pub challenge_scope: Option<String>,
+    /// The protected-resource metadata's `scopes_supported`.
+    pub resource_scopes: Option<Vec<String>>,
     /// The RFC 7591 dynamic client registration endpoint, when the
     /// authorization server advertises one.
     pub registration_endpoint: Option<String>,
@@ -94,6 +99,8 @@ struct ResourceMetadata {
     authorization_servers: Vec<String>,
     #[serde(default)]
     resource: Option<String>,
+    #[serde(default)]
+    scopes_supported: Option<Vec<String>>,
 }
 
 /// Authorization server metadata as described by RFC 8414.
@@ -109,54 +116,80 @@ struct AuthorizationServerMetadata {
     client_id_metadata_document_supported: bool,
 }
 
-/// Extract the `resource_metadata` URL from a `WWW-Authenticate` header
-/// value. The parser supports variable parameter ordering and preserves
-/// quoted URLs.
-///
-/// `None` when the header is absent or contains no `resource_metadata`
-/// parameter.
-pub(crate) fn parse_www_authenticate_resource_metadata(header: &str) -> Option<String> {
+/// The value of the `name` parameter of a `WWW-Authenticate` challenge,
+/// unquoted. A comma inside a quoted value does not end the parameter.
+fn challenge_param(header: &str, name: &str) -> Option<String> {
     // Split the scheme from parameters: "Bearer realm=..., resource_metadata=..."
-    let params_part = header
+    let params = header
         .trim()
         .split_once(char::is_whitespace)
         .map_or("", |(_, p)| p);
-
-    for param in params_part.split(',') {
-        let param = param.trim();
-        if let Some(rest) = param.strip_prefix("resource_metadata=") {
-            let value = rest.trim();
-            // Strip surrounding quotes if present, preserving inner content.
-            let value = if value.starts_with('"') && value.ends_with('"') && value.len() >= 2 {
-                &value[1..value.len() - 1]
-            } else {
-                value
-            };
-            return Some(value.to_owned());
-        }
-    }
-    None
+    let mut quoted = false;
+    params
+        .split(move |c: char| {
+            quoted ^= c == '"';
+            c == ',' && !quoted
+        })
+        .find_map(|param| {
+            let value = param.trim().strip_prefix(name)?.strip_prefix('=')?.trim();
+            let unquoted = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
+            Some(unquoted.unwrap_or(value).to_owned())
+        })
 }
 
-/// Construct the `.well-known/oauth-authorization-server` URL for an issuer.
-///
-/// For an issuer at root (`https://auth.example.com`), the well-known URL is
-/// `https://auth.example.com/.well-known/oauth-authorization-server`. For an
-/// issuer with a path (`https://auth.example.com/issuer/v1`), the well-known
-/// path is appended to the issuer's path, per RFC 8414 §3.
-///
-/// `None` when the issuer URL cannot be parsed.
-pub(crate) fn build_well_known_url(issuer: &str) -> String {
+/// The `resource_metadata` URL of a `WWW-Authenticate` challenge.
+pub(crate) fn parse_www_authenticate_resource_metadata(header: &str) -> Option<String> {
+    challenge_param(header, "resource_metadata")
+}
+
+/// `url` split into its origin and its path, without query, fragment or
+/// trailing slash.
+fn split_origin(url: &str) -> (String, &str) {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("https", url));
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+    let rest = rest.trim_end_matches('/');
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    (format!("{scheme}://{authority}"), path)
+}
+
+/// Where an issuer may publish its metadata, in the order to try them: the
+/// RFC 8414 §3.1 location (well-known inserted before the path), the OpenID
+/// Connect one, and the well-known suffixed to the path.
+pub(crate) fn authorization_metadata_urls(issuer: &str) -> Vec<String> {
+    let (origin, path) = split_origin(issuer);
     let base = issuer.trim_end_matches('/');
-    format!("{base}/.well-known/oauth-authorization-server")
+    let mut urls = vec![
+        format!("{origin}/.well-known/oauth-authorization-server{path}"),
+        format!("{base}/.well-known/openid-configuration"),
+    ];
+    let suffixed = format!("{base}/.well-known/oauth-authorization-server");
+    if !urls.contains(&suffixed) {
+        urls.push(suffixed);
+    }
+    urls
 }
+
+/// Where a resource publishes its metadata when its challenge does not say
+/// (RFC 9728 §3.1): for its path, then for its origin.
+fn resource_metadata_urls(server_url: &str) -> Vec<String> {
+    let (origin, path) = split_origin(server_url);
+    let root = format!("{origin}/.well-known/oauth-protected-resource");
+    if path.is_empty() {
+        vec![root]
+    } else {
+        vec![format!("{root}{path}"), root]
+    }
+}
+
+/// What a resource metadata document gives the flow:
+/// `(issuer, resource, scopes_supported)`.
+pub(crate) type ResourceParts = (String, Option<String>, Option<Vec<String>>);
 
 /// Parse the resource metadata JSON to extract the first authorization server
-/// issuer URL and optional resource identifier.
+/// issuer URL, the resource identifier and the resource's scopes.
 ///
-/// Returns `(issuer, resource)`. Fails when the `authorization_servers`
-/// array is absent or empty.
-pub(crate) fn parse_resource_metadata(json_str: &str) -> Result<(String, Option<String>), Failure> {
+/// Fails when the `authorization_servers` array is absent or empty.
+pub(crate) fn parse_resource_metadata(json_str: &str) -> Result<ResourceParts, Failure> {
     let meta: ResourceMetadata = serde_json::from_str(json_str).map_err(|e| {
         Failure::failed(
             "mcp_oauth.resource_metadata_parse",
@@ -179,7 +212,7 @@ pub(crate) fn parse_resource_metadata(json_str: &str) -> Result<(String, Option<
             .actual("authorization_servers is empty or absent")
         })?;
 
-    Ok((issuer, meta.resource))
+    Ok((issuer, meta.resource, meta.scopes_supported))
 }
 
 /// Parse authorization server metadata JSON (RFC 8414) to extract the
@@ -202,19 +235,110 @@ pub(crate) fn parse_authorization_metadata(json_str: &str) -> Result<OAuthEndpoi
         token_endpoint: meta.token_endpoint,
         resource: None,
         scopes_supported: meta.scopes_supported,
+        challenge_scope: None,
+        resource_scopes: None,
         registration_endpoint: meta.registration_endpoint,
         client_id_metadata_document_supported: meta.client_id_metadata_document_supported,
     })
 }
 
+/// GET `url`: the body of a 200, `None` for a URL that holds no document. A
+/// 429 or a 5xx does not say whether one is there, so it fails.
+fn get_ok(url: &str) -> Result<Option<String>, Failure> {
+    let response = ureq::get(url)
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .call()
+        .map_err(|e| {
+            Failure::failed(
+                "mcp_oauth.discover_metadata",
+                format!("could not fetch OAuth metadata: {e}"),
+            )
+            .expected("the metadata endpoint to respond")
+        })?;
+    let status = response.status();
+    if status.as_u16() == 429 || status.is_server_error() {
+        return Err(Failure::failed(
+            "mcp_oauth.discover_metadata",
+            format!("could not read OAuth metadata: HTTP {status}"),
+        )
+        .expected("the metadata, or a 404")
+        .actual(format!("HTTP {status} from {url}")));
+    }
+    if status.as_u16() != 200 {
+        return Ok(None);
+    }
+    read_body(response.into_body().as_reader()).map(Some)
+}
+
+/// The first of `urls` that answers 200 with a body `parse` accepts. When
+/// none does, a URL that could not be read says why, else the first rejected
+/// body; `None` if no URL holds a document.
+fn first_metadata<T>(
+    urls: &[String],
+    fetch: &dyn Fn(&str) -> Result<Option<String>, Failure>,
+    parse: impl Fn(&str) -> Result<T, Failure>,
+) -> Result<Option<T>, Failure> {
+    let (mut unread, mut rejected) = (None, None);
+    for url in urls {
+        match fetch(url) {
+            Ok(Some(body)) => match parse(&body) {
+                Ok(metadata) => return Ok(Some(metadata)),
+                Err(failure) => rejected = rejected.or(Some(failure)),
+            },
+            Ok(None) => {}
+            Err(failure) => unread = unread.or(Some(failure)),
+        }
+    }
+    unread.or(rejected).map_or(Ok(None), Err)
+}
+
+/// Everything discovery does after the 401, with the GETs passed in: find the
+/// resource metadata the `challenge` points at, then its issuer's metadata.
+fn endpoints_from_challenge(
+    server_url: &str,
+    challenge: &str,
+    fetch: &dyn Fn(&str) -> Result<Option<String>, Failure>,
+) -> Result<OAuthEndpoints, Failure> {
+    let resource_urls = parse_www_authenticate_resource_metadata(challenge)
+        .map_or_else(|| resource_metadata_urls(server_url), |url| vec![url]);
+    let (issuer, resource, resource_scopes) =
+        first_metadata(&resource_urls, fetch, parse_resource_metadata)?.ok_or_else(|| {
+            Failure::failed(
+                "mcp_oauth.discover_resource_metadata",
+                "the server publishes no protected resource metadata",
+            )
+            .expected("resource metadata with an authorization_servers array")
+            .actual(format!("no 200 from {}", resource_urls.join(", ")))
+        })?;
+
+    let issuer_urls = authorization_metadata_urls(&issuer);
+    let mut endpoints = first_metadata(&issuer_urls, fetch, parse_authorization_metadata)?
+        .ok_or_else(|| {
+            Failure::failed(
+                "mcp_oauth.discover_auth_metadata",
+                "the authorization server publishes no metadata",
+            )
+            .expected("authorization server metadata")
+            .actual(format!("no 200 from {}", issuer_urls.join(", ")))
+        })?;
+    endpoints.resource = resource;
+    endpoints.resource_scopes = resource_scopes;
+    endpoints.challenge_scope = challenge_param(challenge, "scope");
+    Ok(endpoints)
+}
+
 /// Discover OAuth authorization and token endpoints for an MCP server.
 ///
 /// The discovery follows the MCP OAuth flow (RFC 9728):
-/// 1. GET the server URL; expect a 401 with `WWW-Authenticate` containing
-///    a `resource_metadata` URL.
-/// 2. GET the resource metadata; extract the first authorization server.
-/// 3. GET the authorization server's `.well-known/oauth-authorization-server`
-///    metadata; extract the authorization and token endpoints.
+/// 1. POST `initialize` to the server URL; expect a 401, whose
+///    `WWW-Authenticate` challenge may name the `resource_metadata` URL and
+///    a `scope`.
+/// 2. GET the resource metadata, at that URL or at the resource's well-known
+///    locations; extract the first authorization server and the scopes.
+/// 3. GET the authorization server's metadata from the first of
+///    [`authorization_metadata_urls`]; extract the endpoints.
 ///
 /// No secrets, tokens, or codes appear in errors or their `actual` fields.
 ///
@@ -278,65 +402,26 @@ pub fn discover_oauth_endpoints(server_url: &str) -> Result<DiscoveryOutcome, Fa
         .actual(format!("HTTP {status}")));
     }
 
-    let www_auth = response
+    // A 401 without the header, or without `resource_metadata` in it, is
+    // answered by the resource's well-known locations.
+    let challenge = response
         .headers()
         .get("www-authenticate")
         .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| {
-            Failure::failed(
-                "mcp_oauth.discover_no_www_authenticate",
-                "401 response missing WWW-Authenticate header",
-            )
-            .expected("a WWW-Authenticate header with resource_metadata")
-        })?;
+        .unwrap_or_default();
+    endpoints_from_challenge(server_url, challenge, &get_ok).map(DiscoveryOutcome::Endpoints)
+}
 
-    let resource_metadata_url =
-        parse_www_authenticate_resource_metadata(www_auth).ok_or_else(|| {
-            Failure::failed(
-                "mcp_oauth.discover_no_resource_metadata",
-                "WWW-Authenticate header has no resource_metadata parameter",
-            )
-            .expected("resource_metadata URL in the WWW-Authenticate header")
-            .actual(format!("header value: {www_auth}"))
-        })?;
-
-    // Step 2: GET the resource metadata.
-    let resource_response = ureq::get(&resource_metadata_url)
-        .config()
-        .http_status_as_error(false)
-        .build()
-        .call()
-        .map_err(|e| {
-            Failure::failed(
-                "mcp_oauth.discover_resource_metadata",
-                format!("could not fetch resource metadata: {e}"),
-            )
-            .expected("the resource metadata endpoint to respond")
-        })?;
-
-    let resource_body = read_body(resource_response.into_body().as_reader())?;
-    let (issuer, resource) = parse_resource_metadata(&resource_body)?;
-
-    // Step 3: GET the authorization server's well-known metadata.
-    let well_known_url = build_well_known_url(&issuer);
-    let auth_response = ureq::get(&well_known_url)
-        .config()
-        .http_status_as_error(false)
-        .build()
-        .call()
-        .map_err(|e| {
-            Failure::failed(
-                "mcp_oauth.discover_auth_metadata",
-                format!("could not fetch authorization server metadata: {e}"),
-            )
-            .expected("the authorization server metadata endpoint to respond")
-        })?;
-
-    let auth_body = read_body(auth_response.into_body().as_reader())?;
-    let mut endpoints = parse_authorization_metadata(&auth_body)?;
-    endpoints.resource = resource;
-
-    Ok(DiscoveryOutcome::Endpoints(endpoints))
+/// Discovery for a server that served `initialize` with no challenge and is
+/// known to want a login all the same: the metadata at its well-known
+/// locations.
+///
+/// # Errors
+///
+/// Returns [`Failure`] if the resource or its issuer publishes no usable
+/// metadata.
+pub fn discover_unchallenged_endpoints(server_url: &str) -> Result<OAuthEndpoints, Failure> {
+    endpoints_from_challenge(server_url, "", &get_ok)
 }
 
 /// Register an OAuth client at `registration_endpoint` (RFC 7591).
@@ -388,10 +473,12 @@ pub fn register_client(
     if !status.is_success() {
         return Err(Failure::failed(
             "mcp_oauth.register_client_http",
-            format!("the registration endpoint returned {status}"),
+            format!(
+                "the registration endpoint returned {status}: {}",
+                error_code(&body)
+            ),
         )
-        .expected("HTTP 2xx")
-        .actual(body));
+        .expected("HTTP 2xx"));
     }
     parse_registration_response(&body)
 }
@@ -399,13 +486,17 @@ pub fn register_client(
 /// Parse an RFC 7591 registration response. Pure: no network, so the
 /// public/confidential decision is unit-testable offline.
 pub(crate) fn parse_registration_response(body: &str) -> Result<ClientInfo, Failure> {
+    // The body and the serde message can both quote a client secret.
     serde_json::from_str(body).map_err(|e| {
         Failure::failed(
             "mcp_oauth.register_client_parse",
-            format!("could not parse registration response: {e}"),
+            format!(
+                "could not parse registration response at line {} column {}",
+                e.line(),
+                e.column()
+            ),
         )
         .expected("a JSON object with client_id")
-        .actual(body.to_owned())
     })
 }
 

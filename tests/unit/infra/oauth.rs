@@ -6,58 +6,6 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::Duration;
 
-// -- summarize_error_body -----------------------------------------------
-
-#[test]
-fn error_detail_includes_error_and_message_strings() {
-    let body = r#"{"error":"forbidden","message":"not allowed"}"#;
-    let summary = summarize_error_body(body);
-    assert_eq!(
-        summary.detail,
-        Some("error=\"forbidden\", message=\"not allowed\"".to_owned())
-    );
-}
-
-#[test]
-fn error_detail_omits_non_allowlisted_keys() {
-    let body = r#"{"error":"e","i18n":"val","message":"m","status":400}"#;
-    let summary = summarize_error_body(body);
-    assert_eq!(
-        summary.detail,
-        Some("error=\"e\", message=\"m\"".to_owned())
-    );
-}
-
-#[test]
-fn error_detail_truncates_long_values() {
-    let long_error = "a".repeat(250);
-    let body = format!(r#"{{"error":"{long_error}"}}"#);
-    let summary = summarize_error_body(&body);
-    let expected = format!("error=\"{}…\"", "a".repeat(200));
-    assert_eq!(summary.detail, Some(expected));
-}
-
-#[test]
-fn error_detail_strips_newlines_and_control_chars() {
-    let body = r#"{"error":"line\nend\u0000"}"#;
-    let summary = summarize_error_body(body);
-    assert_eq!(summary.detail, Some("error=\"line end \"".to_owned()));
-}
-
-#[test]
-fn error_detail_absent_when_no_string_fields() {
-    let body = r#"{"status":400}"#;
-    let summary = summarize_error_body(body);
-    assert_eq!(summary.detail, None);
-}
-
-#[test]
-fn error_detail_ignores_non_string_values() {
-    let body = r#"{"error":123,"message":["a"]}"#;
-    let summary = summarize_error_body(body);
-    assert_eq!(summary.detail, None);
-}
-
 // -- pkce_pair ----------------------------------------------------------
 
 #[test]
@@ -278,49 +226,6 @@ fn tokens_redact_their_value_in_debug() {
     assert_eq!(rendered, "Tokens(<redacted>)");
 }
 
-// -- Tokens serialization (store shape) ---------------------------------
-
-#[test]
-fn tokens_serialize_to_opencode_camel_case() {
-    let tokens = Tokens {
-        access_token: "at".to_owned(),
-        refresh_token: Some("rt".to_owned()),
-        expires_at: Some(1_000.0),
-        scope: Some("files:read".to_owned()),
-    };
-    let value = serde_json::to_value(&tokens).unwrap();
-    assert_eq!(
-        value.get("accessToken").and_then(|v| v.as_str()),
-        Some("at")
-    );
-    assert_eq!(
-        value.get("refreshToken").and_then(|v| v.as_str()),
-        Some("rt")
-    );
-    assert_eq!(
-        value.get("expiresAt").and_then(|v| v.as_f64()),
-        Some(1_000.0)
-    );
-    assert_eq!(
-        value.get("scope").and_then(|v| v.as_str()),
-        Some("files:read")
-    );
-}
-
-#[test]
-fn tokens_omit_none_fields_when_serializing() {
-    let tokens = Tokens {
-        access_token: "at".to_owned(),
-        refresh_token: None,
-        expires_at: None,
-        scope: None,
-    };
-    let value = serde_json::to_value(&tokens).unwrap();
-    assert!(value.get("refreshToken").is_none());
-    assert!(value.get("expiresAt").is_none());
-    assert!(value.get("scope").is_none());
-}
-
 #[test]
 fn exchange_code_captures_oauth_error() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -389,20 +294,6 @@ fn token_exchange_omits_resource_when_absent() {
     exchange_code_with_resource(None, |body| {
         assert!(!body.contains("resource="));
     });
-}
-
-#[test]
-fn error_category_read_from_message_field() {
-    let body = r#"{"error":"non-oauth-error","message":"invalid_grant"}"#;
-    let summary = summarize_error_body(body);
-    assert_eq!(summary.category, "invalid_grant");
-}
-
-#[test]
-fn error_category_prefers_first_allowlisted_match() {
-    let body = r#"{"reason":"invalid_client","message":"invalid_grant"}"#;
-    let summary = summarize_error_body(body);
-    assert_eq!(summary.category, "invalid_client");
 }
 
 #[test]

@@ -1,13 +1,12 @@
 //! Internal OAuth flow, owned entirely by Ivar.
 //!
-//! Ivar runs the full authorization-code + PKCE flow itself, rather than
-//! delegating to a harness's own login command, whenever
-//! `provider_is_internal_flow` says so: today that is `opencode` against a
-//! host which rejects its own dynamic client registration. Failures raised
-//! here are keyed `flow.*` — the flow is generic, and only the Figma
-//! exception in `infra::figma` raises `figma.*`.
+//! `ivar mcp auth` runs it once for a `url` server, whatever providers the
+//! hall lists, and keeps the token in the hall. Failures raised here are keyed
+//! `flow.*` — the flow is generic, and only the Figma exception in
+//! `infra::figma` raises `figma.*`.
 //!
-//! 1. **Endpoint discovery** — \[`mcp_oauth::discover_oauth_endpoints`\].
+//! 1. **Endpoint discovery** — \[`mcp_oauth::discover_oauth_endpoints`\]. A
+//!    server that challenges nothing is asked for its well-known metadata.
 //! 2. **Pre-registration** — reuse [`preregister_if_needed`] for
 //!    client_id / client_secret.
 //! 3. **PKCE + state** — [`oauth::pkce_pair`] and [`oauth::state`].
@@ -15,13 +14,15 @@
 //! 5. **Print URL** — authorization URL for manual browser opening.
 //! 6. **Wait for callback** — validate state, receive code.
 //! 7. **Code exchange** — [`oauth::exchange_code`].
-//! 8. **Persist** — [`providers::install_credentials`], replacing any
-//!    existing entry for the server.
-//! 9. **Verify** — [`providers::verify_authenticated`].
+//! 8. **Persist** — [`mcp_tokens::write`], the hall's token file of the
+//!    server, replacing any existing one.
+//! 9. **Verify** — read it back.
 //!
-//! Failure at any step before 8 leaves the credential store unchanged
+//! Failure at any step before 8 leaves the token store unchanged
 //! (`R-ATOMIC`). `Ctrl+C` terminates the process; the OS releases the
-//! loopback socket; nothing partial is written.
+//! loopback socket; no partial token is written, and the `oauth` block with
+//! every provider's config, saved at step 2, stays.
+//!
 //! # Module boundaries
 //!
 //! `action` may import `domain`, `infra`, `harness`, and `store`. This
@@ -31,11 +32,10 @@ use std::io::{self, Write};
 use std::time::Duration;
 
 use crate::domain::mcp::McpServerDef;
-use crate::domain::provider::Provider;
 use crate::error::Failure;
-use crate::providers::Credential;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
+use crate::store::mcp_tokens::{self, McpToken};
 
 use super::preregister::{Preregistered, preregister_if_needed};
 use super::{AuthMethod, Preregistration, ProviderRun};
@@ -63,8 +63,9 @@ pub(super) trait FlowOps {
         server: &McpServerDef,
         name: &str,
         endpoints: &OAuthEndpoints,
-    ) -> Result<Preregistered, Failure>;
+    ) -> Result<Preregistered, FlowFailure>;
     fn discover(&self, url: &str) -> Result<DiscoveryOutcome, Failure>;
+    fn discover_unchallenged(&self, url: &str) -> Result<OAuthEndpoints, Failure>;
     fn bind(&self, state: &str) -> Result<CallbackServer, Failure>;
     fn output_url(&self, url: &str);
     fn wait_code(&self, listener: CallbackServer) -> Result<AuthorizationCode, Failure>;
@@ -79,27 +80,14 @@ pub(super) trait FlowOps {
         mode: AuthMode,
         resource: Option<&str>,
     ) -> Result<Tokens, Failure>;
-    fn write(&self, name: &str, credential: &Credential<'_>) -> Result<(), Failure>;
-    fn verify(&self, name: &str) -> Result<bool, Failure>;
+    fn write(&self, server: &str, token: &McpToken) -> Result<(), Failure>;
+    fn verify(&self, server: &str) -> Result<bool, Failure>;
 }
 
 struct RealFlowOps {
     layout: Layout,
     manifest: Manifest,
     provider: crate::domain::provider::Provider,
-}
-
-pub(super) fn rematerialise_mcp(layout: &Layout, provider: Provider) -> Result<(), Failure> {
-    let Some(manifest) = Manifest::read(layout)? else {
-        return Ok(());
-    };
-    crate::harness::config::materialise_mcp(
-        &layout.mcp_config(&provider),
-        provider,
-        manifest.mcp_servers(),
-        manifest.name(),
-    )?;
-    Ok(())
 }
 
 impl FlowOps for RealFlowOps {
@@ -111,7 +99,7 @@ impl FlowOps for RealFlowOps {
         server: &McpServerDef,
         name: &str,
         endpoints: &OAuthEndpoints,
-    ) -> Result<Preregistered, Failure> {
+    ) -> Result<Preregistered, FlowFailure> {
         preregister_if_needed(
             &self.layout,
             &self.manifest,
@@ -123,6 +111,9 @@ impl FlowOps for RealFlowOps {
     }
     fn discover(&self, url: &str) -> Result<DiscoveryOutcome, Failure> {
         mcp_oauth::discover_oauth_endpoints(url)
+    }
+    fn discover_unchallenged(&self, url: &str) -> Result<OAuthEndpoints, Failure> {
+        mcp_oauth::discover_unchallenged_endpoints(url)
     }
     fn bind(&self, state: &str) -> Result<CallbackServer, Failure> {
         CallbackServer::bind(state, CALLBACK_TIMEOUT)
@@ -162,15 +153,38 @@ impl FlowOps for RealFlowOps {
             resource,
         )
     }
-    fn write(&self, name: &str, credential: &Credential<'_>) -> Result<(), Failure> {
-        crate::providers::install_credentials(self.provider, name, credential)?;
-        if self.provider == Provider::Omp {
-            rematerialise_mcp(&self.layout, self.provider)?;
-        }
-        Ok(())
+    fn write(&self, server: &str, token: &McpToken) -> Result<(), Failure> {
+        mcp_tokens::write(&self.layout, server, token)
     }
-    fn verify(&self, name: &str) -> Result<bool, Failure> {
-        Ok(crate::providers::verify_authenticated(self.provider, name).is_ok())
+    fn verify(&self, server: &str) -> Result<bool, Failure> {
+        Ok(mcp_tokens::read(&self.layout, server)?.is_some())
+    }
+}
+
+/// Why the flow failed. `falls_back` marks what the server refused to give
+/// (discovery, a client registration, any client at all), where a login per
+/// provider may still work. A local failure, or anything else, does not.
+#[derive(Debug)]
+pub(super) struct FlowFailure {
+    pub(super) failure: Failure,
+    pub(super) falls_back: bool,
+}
+
+impl FlowFailure {
+    pub(super) fn refusal(failure: Failure) -> Self {
+        Self {
+            failure,
+            falls_back: true,
+        }
+    }
+}
+
+impl From<Failure> for FlowFailure {
+    fn from(failure: Failure) -> Self {
+        Self {
+            failure,
+            falls_back: false,
+        }
     }
 }
 
@@ -180,7 +194,7 @@ pub(super) fn run_internal_flow_inner(
     server: &McpServerDef,
     materialised_name: &str,
     provider: crate::domain::provider::Provider,
-) -> Result<ProviderRun, Failure> {
+) -> Result<ProviderRun, FlowFailure> {
     let ops = RealFlowOps {
         layout: layout.clone(),
         manifest: manifest.clone(),
@@ -197,30 +211,48 @@ pub(super) fn render_url(url: &str, tty: bool) -> String {
     }
 }
 
-/// The `scope` parameter for the authorization request: every scope the
-/// server advertised, space-delimited per RFC 6749 §3.3.
+/// The `scope` parameter for the authorization request, space-delimited per
+/// RFC 6749 §3.3: the challenge's `scope`, else the resource's scopes, else
+/// the issuer's (the MCP specification's order, plus the issuer as last
+/// resort), and `offline_access` when the issuer advertises it.
 ///
-/// Sending only the first would mint a token narrower than the server
-/// offers — `read` without `write` on Linear, `openid` without
-/// `mcp:custom-audience` on a Keycloak-backed server, where the missing
-/// scope is the audience the MCP endpoint checks. Neither failure appears
-/// at authentication time.
+/// Every listed scope is sent: only the first would mint a token narrower
+/// than the server offers, a failure that does not show at login.
 ///
-/// `None` when the server advertised nothing, and when it advertised an
-/// empty list — an empty `scope=` is a request, not an absence.
+/// `None` when no source lists anything — an empty `scope=` is a request, not
+/// an absence.
 pub(super) fn scope_parameter(endpoints: &OAuthEndpoints) -> Option<String> {
-    let scopes = endpoints.scopes_supported.as_ref()?;
-    if scopes.is_empty() {
-        return None;
+    const OFFLINE: &str = "offline_access";
+    let joined = |scopes: &Option<Vec<String>>| {
+        scopes
+            .as_ref()
+            .filter(|scopes| !scopes.is_empty())
+            .map(|scopes| scopes.join(" "))
+    };
+    let mut scope = endpoints
+        .challenge_scope
+        .clone()
+        .filter(|scope| !scope.is_empty())
+        .or_else(|| joined(&endpoints.resource_scopes))
+        .or_else(|| joined(&endpoints.scopes_supported))?;
+    if endpoints
+        .scopes_supported
+        .iter()
+        .flatten()
+        .any(|s| s == OFFLINE)
+        && !scope.split_whitespace().any(|s| s == OFFLINE)
+    {
+        scope.push(' ');
+        scope.push_str(OFFLINE);
     }
-    Some(scopes.join(" "))
+    Some(scope)
 }
 
 pub(super) fn run_internal_flow_pipeline(
     ops: &dyn FlowOps,
     server: &McpServerDef,
     materialised_name: &str,
-) -> Result<ProviderRun, Failure> {
+) -> Result<ProviderRun, FlowFailure> {
     let provider = ops.provider();
 
     let server_url = server.url.as_deref().ok_or_else(|| {
@@ -231,18 +263,31 @@ pub(super) fn run_internal_flow_pipeline(
     })?;
 
     // Step 1: Discover endpoints
-    let endpoints = match ops.discover(server_url)? {
+    let endpoints = match ops.discover(server_url).map_err(FlowFailure::refusal)? {
         DiscoveryOutcome::Endpoints(endpoints) => endpoints,
-        DiscoveryOutcome::NoAuthRequired => {
-            return Ok(ProviderRun {
-                provider,
-                preregistration: Preregistration::NoAuthRequired,
-                auth_method: AuthMethod::InternalOAuthFlow,
-                command: INTERNAL_FLOW_LABEL.to_owned(),
-                authenticated: true,
-                error: None,
-            });
-        }
+        // A server may answer `initialize` and still want a login for its
+        // tools, so its well-known metadata decides.
+        DiscoveryOutcome::NoAuthRequired => match ops.discover_unchallenged(server_url) {
+            Ok(endpoints) => endpoints,
+            // The proxy demands a stored token for a server with an `oauth`
+            // block, so there is a login to complete.
+            Err(cause) if server.is_proxied() => {
+                return Err(no_login_found(&server.name, &cause).into());
+            }
+            // Only an absent document says so: a 200 that is something else
+            // is metadata ivar could not read.
+            Err(cause) if cause.code == "mcp_oauth.discover_resource_metadata" => {
+                return Ok(ProviderRun {
+                    provider,
+                    preregistration: Preregistration::NoAuthRequired,
+                    auth_method: AuthMethod::InternalOAuthFlow,
+                    command: INTERNAL_FLOW_LABEL.to_owned(),
+                    authenticated: true,
+                    error: None,
+                });
+            }
+            Err(cause) => return Err(FlowFailure::refusal(cause)),
+        },
     };
 
     // Step 2: Pre-register
@@ -251,19 +296,21 @@ pub(super) fn run_internal_flow_pipeline(
 
     // Extract client_id and secret
     let client_id = preregistered.client_id.ok_or_else(|| {
-        Failure::blocked(
-            "flow.no_client_id",
-            format!(
-                "`{}` offers no way for ivar to identify itself: register a public client \
-                 with redirect URI {REDIRECT_URI} on the server and declare its id as \
-                 `oauth.client_id` for `{}` in ivar.json",
-                server.name, server.name
-            ),
+        FlowFailure::refusal(
+            Failure::blocked(
+                "flow.no_client_id",
+                format!(
+                    "`{}` offers no way for ivar to identify itself: register a public client \
+                     with redirect URI {REDIRECT_URI} on the server and declare its id as \
+                     `oauth.client_id` for `{}` in ivar.json",
+                    server.name, server.name
+                ),
+            )
+            .expected(
+                "client_id_metadata_document_supported, a registration_endpoint, or oauth.client_id",
+            )
+            .actual("no client_id metadata document support and no registration_endpoint"),
         )
-        .expected(
-            "client_id_metadata_document_supported, a registration_endpoint, or oauth.client_id",
-        )
-        .actual("no client_id metadata document support and no registration_endpoint")
     })?;
     let client_secret = if preregistered.auth_mode == AuthMode::None {
         None
@@ -308,24 +355,20 @@ pub(super) fn run_internal_flow_pipeline(
         endpoints.resource.as_deref(),
     )?;
 
-    // Step 8: Persist
-    let credential = Credential {
-        server_url,
-        client_id: &client_id,
-        client_secret: client_secret.as_deref(),
-        tokens: &tokens,
+    // Step 8: Persist, under the manifest name: the hall's store is not shared
+    // with other halls, so it needs no materialised name.
+    let token = McpToken {
+        server_url: server_url.to_owned(),
+        token_endpoint: endpoints.token_endpoint,
+        resource: endpoints.resource,
+        client_id,
+        client_secret,
+        auth_mode: preregistered.auth_mode,
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token,
+        expires_at: tokens.expires_at,
     };
-    ops.write(materialised_name, &credential)?;
-
-    // Step 9: Verify
-    if !ops.verify(materialised_name)? {
-        return Err(Failure::failed(
-            "flow.verify_failed",
-            "token exchange succeeded but has_tokens returned false after write",
-        )
-        .expected("has_tokens to return true after write_entry")
-        .actual("has_tokens returned false"));
-    }
+    store_token(ops, &server.name, &token)?;
 
     Ok(ProviderRun {
         provider,
@@ -335,6 +378,33 @@ pub(super) fn run_internal_flow_pipeline(
         authenticated: true,
         error: None,
     })
+}
+
+fn no_login_found(server: &str, cause: &Failure) -> Failure {
+    Failure::failed(
+        "flow.no_login_challenge",
+        format!(
+            "the server asked for no login, but `{server}` has an `oauth` block in ivar.json \
+             and ivar found nowhere to log in ({}: {}); if the server needs no login, remove \
+             the block",
+            cause.code, cause.what
+        ),
+    )
+    .expected("OAuth metadata at the server's well-known locations")
+}
+
+/// Steps 8 and 9: store the token and read it back.
+fn store_token(ops: &dyn FlowOps, server: &str, token: &McpToken) -> Result<(), Failure> {
+    ops.write(server, token)?;
+    if ops.verify(server)? {
+        return Ok(());
+    }
+    Err(Failure::failed(
+        "flow.verify_failed",
+        "token exchange succeeded but no token was stored",
+    )
+    .expected("a stored token for the server after the write")
+    .actual("no token file"))
 }
 
 #[cfg(test)]

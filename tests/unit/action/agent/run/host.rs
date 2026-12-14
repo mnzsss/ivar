@@ -310,6 +310,36 @@ fn a_host_run_grants_each_write_path() {
 }
 
 #[test]
+fn a_host_run_grants_the_mcp_token_directory_and_no_other_secrets() {
+    let (_guard, root) = hall_with_agent("runtime: host\ntool: claude\n");
+    let fake = HostFake::new(&root);
+    let _r = redirect_on_this_thread(LAUNCHER, fake.command());
+
+    let receipt = run_host(&root, host_deps(&fake.home, true));
+
+    assert_eq!(
+        receipt.outcome,
+        AgentRunOutcome::Succeeded,
+        "{}",
+        receipt.output
+    );
+    let layout = Layout::at(root.clone());
+    // The launcher drops a root that does not exist.
+    assert!(layout.mcp_tokens_dir().is_dir());
+    let argv = fake.read("launcher.log");
+    let words: Vec<&str> = argv.split_whitespace().collect();
+    let secrets = layout.secrets_dir();
+    // Every granted root that holds the secrets dir or sits inside it.
+    let granted: Vec<Utf8PathBuf> = words
+        .windows(2)
+        .filter(|pair| pair[0] == "--write")
+        .map(|pair| Utf8PathBuf::from(pair[1]))
+        .filter(|path| path.starts_with(&secrets) || secrets.starts_with(path))
+        .collect();
+    assert_eq!(granted, [layout.mcp_tokens_dir()], "{argv}");
+}
+
+#[test]
 fn a_missing_write_path_fails_the_run_before_launching() {
     let (_guard, root) = hall_with_agent("runtime: host\ntool: claude\nwrite: [brand/metricas]\n");
     let fake = HostFake::new(&root);

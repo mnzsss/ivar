@@ -17,7 +17,9 @@ const CONCRETE_PROVIDER_DEBT: &[(&str, usize)] = &[
     ("src/action/mcp/auth/dispatch.rs", 2),
     ("src/action/session/connect.rs", 1),
     ("src/action/session/launch.rs", 2),
-    ("src/action/session/start.rs", 5),
+    ("src/action/session/start.rs", 2),
+    ("src/action/session/start/command.rs", 1),
+    ("src/action/session/start/gates.rs", 2),
     ("src/action/session/stop.rs", 1),
     ("tests/unit/action/session/start_base_view.rs", 1),
 ];
@@ -157,6 +159,7 @@ const NETWORK_BOUNDARIES: &[&str] = &[
     "src/infra/github.rs",
     "src/infra/mcp_catalog.rs",
     "src/infra/mcp_oauth.rs",
+    "src/infra/mcp_upstream.rs",
     "src/infra/oauth.rs",
     "src/infra/release.rs",
     "src/infra/webhook.rs",
@@ -186,4 +189,35 @@ fn network_calls_stay_in_named_boundaries() {
             "Cargo.toml depends on `{runtime}`: ivar has no async runtime or background network"
         );
     }
+}
+
+/// The hall's store is the only place ivar writes an MCP token. A harness's
+/// credential store is read, to report a server's state, and never written or
+/// logged out of.
+#[test]
+fn harness_credential_stores_are_read_only() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut violations = Vec::new();
+    for file in rust_files(&manifest.join("src/providers")) {
+        let shown = display_path(manifest, &file);
+        if !shown.ends_with("/auth.rs") {
+            continue;
+        }
+        for (index, line) in fs::read_to_string(&file).unwrap().lines().enumerate() {
+            let code = line.trim_start();
+            if !code.starts_with("//")
+                && ["fs::write", "write_sensitive_atomic", "\"auth-broker\""]
+                    .iter()
+                    .any(|write| code.contains(write))
+            {
+                violations.push(format!("{shown}:{}", index + 1));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "a provider's auth module writes into its harness's credential store; a token ivar \
+         obtains goes to `store::mcp_tokens`:\n  {}",
+        violations.join("\n  ")
+    );
 }

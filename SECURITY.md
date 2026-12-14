@@ -29,8 +29,9 @@ nothing is backported.
 `ivar` is a local CLI. There is **no ivar server, no account, and no telemetry
 in the binary**; the installer sends one opt-in event only when
 `IVAR_INSTALL_ANALYTICS=1` is set. The binary's network calls go to GitHub (the
-update check, `git`/`gh` with your credentials, external skills) and to the
-OAuth endpoints of MCP servers a hall declares. So there is no hosted surface to
+update check, `git`/`gh` with your credentials, external skills) and to the MCP
+servers a hall declares and their authorization servers: the login, and the calls
+`ivar mcp proxy` forwards. So there is no hosted surface to
 attack, and no infrastructure disclosure to coordinate with. Everything below is
 on the machine that runs the binary.
 
@@ -52,9 +53,12 @@ docs, not as an advisory:
   repo whose `package.json` has a `postinstall`.
 - **Skills are installed from git repos** and materialised into each harness's
   native config directory. Same trust boundary, same reasoning.
-- **`ivar` acts as you against GitHub.** It stores no credential of its own; it
-  uses `gh`, then `GITHUB_TOKEN`/`GH_TOKEN`, and stops if it has neither. It
+- **`ivar` acts as you against GitHub.** It stores no GitHub credential of its own;
+  it uses `gh`, then `GITHUB_TOKEN`/`GH_TOKEN`, and stops if it has neither. It
   cannot exceed the permissions of the token you already have.
+- **`ivar` holds your MCP logins.** `ivar mcp auth` stores the tokens of a login it
+  runs itself in `.ivar/secrets/mcp-tokens/`, readable by your user alone, so any
+  process that runs as you can read them.
 - **`ivar` runs the agent harness you point it at.** What that agent does inside
   a session is between you and your harness.
 

@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::domain::provider::Provider;
 use crate::error::{Report, Warning, WriteHuman};
 
-/// Whether step 2 (pre-registration) ran, and what it found.
+/// Whether pre-registration ran, and what it found.
 ///
 /// Never conflated with authentication — see the module doc comment's
 /// `R-HONEST` section. [`WriteHuman`] gives each variant its own sentence so a
@@ -15,8 +15,8 @@ use crate::error::{Report, Warning, WriteHuman};
 #[serde(rename_all = "snake_case")]
 pub enum Preregistration {
     /// The server needs no authentication at all: it served `initialize`
-    /// without a challenge, so there is nothing to register and nothing to
-    /// authenticate.
+    /// without a challenge and publishes no OAuth metadata, so there is
+    /// nothing to register and nothing to authenticate.
     NoAuthRequired,
     /// Step 2 never applied: the provider owns the login, the server has no
     /// `url`, or it advertises neither a client metadata document nor a
@@ -48,19 +48,19 @@ pub enum Preregistration {
 pub struct ProviderRun {
     /// The provider this leg ran against.
     pub provider: Provider,
-    /// What step 2 (pre-registration) did for this provider, if anything.
+    /// What pre-registration did for this provider, if anything.
     pub preregistration: Preregistration,
     /// How authentication was performed.
     pub auth_method: AuthMethod,
     /// The harness's own command that ran for this provider — the whole of
-    /// step 3, rendered exactly as
+    /// its login, rendered exactly as
     /// [`proc::Command::display`](crate::infra::proc::Command::display) would
-    /// show it in an error. Empty when step 2 itself failed and step 3 never ran.
+    /// show it in an error. Empty when pre-registration failed and the login never ran.
     /// For [`AuthMethod::InternalOAuthFlow`], contains a descriptive label
     /// instead of a command line.
     pub command: String,
     /// Whether this provider's harness reported success (exit 0). `false`
-    /// means this leg failed — at pre-registration or at dispatch — and
+    /// means this leg failed — at pre-registration or at login — and
     /// [`Self::error`] says what.
     pub authenticated: bool,
     /// What went wrong, when `authenticated` is `false`. Absent otherwise.
@@ -87,9 +87,9 @@ pub enum AuthMethod {
 pub struct AuthOutcome {
     /// The server that was authenticated.
     pub server: String,
-    /// One entry per provider attempted — a single-element list for the
-    /// default and `--provider` forms, one per hall provider for
-    /// `--all-providers`.
+    /// One entry per provider: every provider the hall lists after the single
+    /// login of a `url` server; otherwise one for the default and `--provider`
+    /// forms, and one per hall provider for `--all-providers`.
     pub runs: Vec<ProviderRun>,
 }
 
@@ -102,7 +102,11 @@ impl WriteHuman for AuthOutcome {
         // A summary line only earns its place once there is more than one
         // leg to summarise — the single-provider form already said
         // everything worth saying above.
-        if self.runs.len() > 1 {
+        let no_login = self
+            .runs
+            .iter()
+            .all(|run| matches!(run.preregistration, Preregistration::NoAuthRequired));
+        if self.runs.len() > 1 && !no_login {
             let succeeded: Vec<&str> = self
                 .runs
                 .iter()
@@ -149,19 +153,21 @@ impl ProviderRun {
             )?,
             Preregistration::Registered { client_id } => writeln!(
                 w,
-                "[{provider}] pre-registered an OAuth client (`{client_id}`) for `{server}` with \
-                 Figma. That only clears the registration allowlist — it is not authentication."
+                "[{provider}] registered an OAuth client (`{client_id}`) for `{server}`. A \
+                 registration is not an authentication."
             )?,
             Preregistration::MetadataDocument { client_id } => writeln!(
                 w,
                 "[{provider}] `{server}` accepts a client metadata document — ivar identifies \
                  itself as `{client_id}`; nothing was registered."
             )?,
-            Preregistration::NoAuthRequired => writeln!(
-                w,
-                "[{provider}] `{server}` needs no authentication — it answers without a \
-                 challenge."
-            )?,
+            // No login ran, so nothing below applies.
+            Preregistration::NoAuthRequired => {
+                return writeln!(
+                    w,
+                    "[{provider}] `{server}` needs no login — it publishes no OAuth metadata."
+                );
+            }
         }
 
         if self.authenticated {

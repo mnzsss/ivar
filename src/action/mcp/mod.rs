@@ -1,6 +1,6 @@
 //! `ivar mcp` — declare, authenticate and inspect hall MCP servers.
 //!
-//! [`auth`]'s module doc explains the three steps and why a registration is never reported as an authentication.
+//! [`auth`]'s module doc explains the single login, the login per provider, and why a registration is never reported as an authentication.
 
 pub mod add;
 pub mod auth;
@@ -9,17 +9,23 @@ pub(crate) mod context_suggest;
 pub mod edit;
 pub mod groups;
 pub(crate) mod output;
+pub mod proxy;
 pub mod remove;
 pub mod status;
 
-use crate::domain::mcp::{MCP_PRESETS, McpServerDef, McpValidationError, mcp_preset};
+use crate::domain::mcp::{
+    CredentialState, MCP_PRESETS, McpServerDef, McpValidationError, mcp_preset,
+};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
 use crate::harness::config;
+use crate::infra::clock;
 use crate::infra::proc::Command;
+use crate::providers;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::mcp_secrets::McpSecrets;
+use crate::store::mcp_tokens;
 
 pub(crate) fn resolve_server<'a>(
     manifest: &'a Manifest,
@@ -138,6 +144,34 @@ pub(crate) fn client_secret_env(server: &McpServerDef) -> Option<&String> {
     server.oauth.as_ref()?.client_secret_env.as_ref()
 }
 
+/// The credential state of `server` under `provider`. A proxied server's token
+/// is the hall's, so every provider reads the same value; any other server's is
+/// in the provider's own store.
+pub(crate) fn server_credential_state(
+    layout: &Layout,
+    server: &McpServerDef,
+    provider: Provider,
+    materialised_name: &str,
+) -> CredentialState {
+    if !server.is_proxied() {
+        return providers::credential_state(
+            provider,
+            materialised_name,
+            server.url.as_deref().unwrap_or_default(),
+        );
+    }
+    let now = clock::now_epoch_secs() as f64;
+    match mcp_tokens::read(layout, &server.name) {
+        Ok(token) => mcp_tokens::state(
+            token.as_ref(),
+            server.url.as_deref().unwrap_or_default(),
+            now,
+        ),
+        // An unreadable file is not a missing one; a new login replaces it.
+        Err(_) => CredentialState::Unknown,
+    }
+}
+
 /// The client secret `gone` referenced, when no `remaining` server shares it and it is stored.
 pub(crate) fn orphan_secret(
     gone: &McpServerDef,
@@ -193,9 +227,11 @@ pub(crate) fn resolve_provider(
 /// Inject referenced MCP OAuth client secrets into an OpenCode session command.
 ///
 /// Returns the command unchanged for other providers (e.g. Claude Code).
-/// For OpenCode, inspects `manifest.mcp` servers carrying OAuth registrations,
-/// resolves each variable name first from the caller environment and then from
-/// `.ivar/secrets/mcp.env`, and injects any found values into the child command's environment.
+/// For OpenCode, takes the `manifest.mcp` servers carrying OAuth registrations
+/// that are not proxied, resolves each variable name first from the caller
+/// environment and then from `.ivar/secrets/mcp.env`, and injects any found
+/// values into the child command's environment. A proxied server needs none:
+/// OpenCode runs `ivar mcp proxy`, which reads the hall's token file.
 pub fn inject_session_mcp_secrets(
     mut command: Command,
     layout: &Layout,
@@ -208,13 +244,12 @@ pub fn inject_session_mcp_secrets(
 
     let secrets = McpSecrets::read(layout).ok();
 
-    for server in manifest.mcp_servers() {
-        let Some(oauth) = &server.oauth else {
-            continue;
-        };
-        let Some(var) = &oauth.client_secret_env else {
-            continue;
-        };
+    let referenced = manifest
+        .mcp_servers()
+        .iter()
+        .filter(|server| !server.is_proxied())
+        .filter_map(client_secret_env);
+    for var in referenced {
         if let Ok(val) = std::env::var(var) {
             command = command.env(var.clone(), val);
         } else if let Some(stored_val) = secrets.as_ref().and_then(|s| s.get(var)) {
@@ -224,3 +259,7 @@ pub fn inject_session_mcp_secrets(
 
     command
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/mcp/credential_state.rs"]
+mod credential_state_tests;

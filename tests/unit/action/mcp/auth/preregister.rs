@@ -20,6 +20,8 @@ fn fresh_registration_persists_the_endpoints_discovery_returned() {
         token_endpoint: "https://auth.example.com/oauth/token?tenant=42".to_owned(),
         resource: Some("https://api.example.com/mcp".to_owned()),
         scopes_supported: None,
+        challenge_scope: None,
+        resource_scopes: None,
         registration_endpoint: None,
         client_id_metadata_document_supported: false,
     };
@@ -56,6 +58,8 @@ fn fresh_registration_persists_no_resource_when_discovery_returned_none() {
         token_endpoint: "https://auth.example.com/oauth/token".to_owned(),
         resource: None,
         scopes_supported: None,
+        challenge_scope: None,
+        resource_scopes: None,
         registration_endpoint: None,
         client_id_metadata_document_supported: false,
     };
@@ -247,7 +251,8 @@ fn preregistration_skipped_path_fails_naming_the_variable_when_it_is_unset() {
         "acme-figma",
         None,
     )
-    .unwrap_err();
+    .unwrap_err()
+    .failure;
     assert_eq!(failure.code, "mcp.missing_client_secret_env");
     assert!(
         failure
@@ -294,6 +299,8 @@ fn a_public_registration_records_no_secret_variable() {
         token_endpoint: "https://mcp.linear.app/token".to_owned(),
         resource: None,
         scopes_supported: Some(vec!["read".to_owned(), "write".to_owned()]),
+        challenge_scope: None,
+        resource_scopes: None,
         registration_endpoint: Some("https://mcp.linear.app/register".to_owned()),
         client_id_metadata_document_supported: false,
     };
@@ -353,6 +360,8 @@ fn prisda_endpoints(registration_endpoint: Option<&str>) -> OAuthEndpoints {
         token_endpoint: "https://mcp.prisda.test/api/auth/oauth2/token".to_owned(),
         resource: Some("https://mcp.prisda.test/mcp".to_owned()),
         scopes_supported: Some(vec!["cms:write".to_owned()]),
+        challenge_scope: None,
+        resource_scopes: None,
         registration_endpoint: registration_endpoint.map(str::to_owned),
         client_id_metadata_document_supported: true,
     }
@@ -416,13 +425,16 @@ fn a_server_that_accepts_metadata_documents_gets_the_ivar_document_as_a_public_c
     let omp_config: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(layout.mcp_config(&Provider::Omp)).unwrap())
             .unwrap();
-    let servers = omp_config["mcpServers"].as_object().unwrap();
-    assert_eq!(servers.len(), 1);
-    let auth = servers.values().next().unwrap()["auth"]
-        .as_object()
-        .unwrap();
-    assert_eq!(auth["clientId"], CIMD_CLIENT_ID);
-    assert!(!auth.contains_key("clientSecret"));
+    assert_eq!(
+        omp_config["mcpServers"],
+        serde_json::json!({
+            "acme-prisda": {
+                "type": "stdio",
+                "command": "ivar",
+                "args": ["mcp", "proxy", "prisda"],
+            }
+        })
+    );
 }
 
 #[test]
@@ -460,7 +472,7 @@ fn dynamic_registration_still_runs_when_metadata_documents_are_not_advertised() 
     let mut endpoints = prisda_endpoints(Some("http://127.0.0.1:9/register"));
     endpoints.client_id_metadata_document_supported = false;
 
-    let failure = preregister_if_needed(
+    let refused = preregister_if_needed(
         &layout,
         &manifest,
         Provider::Omp,
@@ -469,6 +481,8 @@ fn dynamic_registration_still_runs_when_metadata_documents_are_not_advertised() 
         Some(&endpoints),
     )
     .expect_err("without CIMD the registration endpoint is tried, and nothing listens on port 9");
+    assert!(refused.falls_back);
+    let failure = refused.failure;
 
     assert_eq!(failure.code, "mcp_oauth.register_client");
     assert!(

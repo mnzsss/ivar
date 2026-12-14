@@ -97,7 +97,7 @@ of it), so dispatch is a match over a closed enum via the `providers` facade
 (`src/providers/mod.rs`), not an open vtable or direct cross-module coupling. Action
 modules never import concrete provider modules (`claude_code`, `opencode`, `omp`, `codex`, `t3`)
 directly; all provider-native facts (launch argv, MCP schemas, hook scripts, guard
-encodings, and auth broker interactions) are private to their respective provider
+encodings, and credential-store reads) are private to their respective provider
 modules.
 
 Capabilities are **explicit flags**, not inferred: `supports_resume`,

@@ -1,10 +1,10 @@
 //! OAuth 2.0 primitives for Ivar's own authorization-code + PKCE flow.
 //!
-//! Ivar performs this exchange itself for Figma on OpenCode (`R-FIGMA-FLOW`)
-//! instead of delegating to `opencode mcp auth`. This module is the
-//! network-adjacent half: PKCE, OAuth `state`, the authorize-URL builder, and
-//! the code-for-token exchange. It holds no provider or domain knowledge — the
-//! server name, client id, and redirect URI all arrive as arguments.
+//! Ivar performs this exchange itself for a server it logs in to, and renews
+//! the token with the refresh grant. This module is the network-adjacent
+//! half: PKCE, OAuth `state`, the authorize-URL builder and the two token
+//! requests. It holds no provider or domain knowledge — the server name,
+//! client id, and redirect URI all arrive as arguments.
 //!
 //! # Module boundary
 //!
@@ -19,7 +19,6 @@
 //! authorization code, PKCE verifier, or token into its `actual` — those are
 //! redacted or replaced with a generic category.
 
-use std::fmt::Write as _;
 use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -60,18 +59,13 @@ impl std::fmt::Debug for State {
     }
 }
 
-/// Tokens returned by a token exchange, in the shape OpenCode's
-/// `mcp-auth.json` store expects (`accessToken`, `refreshToken?`, `expiresAt?`,
-/// `scope?`). `expiresAt` is absolute Unix seconds. Redacted from `Debug`.
-#[derive(Clone, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+/// Tokens returned by a token request. `expires_at` is absolute Unix seconds.
+/// Redacted from `Debug`.
+#[derive(Clone, PartialEq)]
 pub struct Tokens {
     pub access_token: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
 }
 
@@ -163,7 +157,8 @@ pub fn authorize_url(
 }
 
 /// Token endpoint authentication method.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum AuthMode {
     None,
     ClientSecretPost,
@@ -212,11 +207,118 @@ pub fn exchange_code(
         params.push(("resource", resource.to_owned()));
     }
 
-    if let Some(secret) = client_secret
-        && auth_mode == AuthMode::ClientSecretPost
-    {
-        params.push(("client_secret", secret.to_owned()));
+    request_tokens(
+        // A refused code has no code of its own: the login fails either way.
+        (
+            "oauth.exchange_code",
+            "oauth.exchange_code_http",
+            "oauth.exchange_code_http",
+            "oauth.exchange_code_parse",
+        ),
+        token_endpoint,
+        params,
+        client_id,
+        client_secret,
+        auth_mode,
+        TOKEN_REQUEST_TIMEOUT,
+    )
+}
+
+/// [`refresh_tokens`]'s failure code when the token endpoint refuses the grant
+/// with a 400 or a 401 (RFC 6749 §5.2): the same request can never succeed.
+pub const REFRESH_REJECTED: &str = "oauth.refresh_tokens_rejected";
+
+/// Exchange a refresh token for new tokens at `token_endpoint`, authenticating
+/// the client as [`exchange_code`] does.
+///
+/// # Errors
+///
+/// Returns [`Failure`] if the token request fails or the response cannot be
+/// parsed; its code is [`REFRESH_REJECTED`] for a 400 or a 401.
+pub fn refresh_tokens(
+    token_endpoint: &str,
+    refresh_token: &str,
+    client_id: &str,
+    client_secret: Option<&str>,
+    auth_mode: AuthMode,
+    resource: Option<&str>,
+) -> Result<Tokens, Failure> {
+    request_tokens(
+        (
+            "oauth.refresh_tokens",
+            "oauth.refresh_tokens_http",
+            REFRESH_REJECTED,
+            "oauth.refresh_tokens_parse",
+        ),
+        token_endpoint,
+        refresh_params(refresh_token, client_id, resource),
+        client_id,
+        client_secret,
+        auth_mode,
+        TOKEN_REQUEST_TIMEOUT,
+    )
+}
+
+fn refresh_params(
+    refresh_token: &str,
+    client_id: &str,
+    resource: Option<&str>,
+) -> Vec<(&'static str, String)> {
+    let mut params = vec![
+        ("grant_type", "refresh_token".to_owned()),
+        ("refresh_token", refresh_token.to_owned()),
+        ("client_id", client_id.to_owned()),
+    ];
+    if let Some(resource) = resource {
+        params.push(("resource", resource.to_owned()));
     }
+    params
+}
+
+/// Authenticate the client on one token request: `client_secret_post` adds the
+/// secret to the form, `client_secret_basic` returns the `Authorization` value.
+fn client_authentication(
+    params: &mut Vec<(&'static str, String)>,
+    client_id: &str,
+    client_secret: Option<&str>,
+    auth_mode: AuthMode,
+) -> Option<String> {
+    let secret = client_secret?;
+    match auth_mode {
+        AuthMode::None => None,
+        AuthMode::ClientSecretPost => {
+            params.push(("client_secret", secret.to_owned()));
+            None
+        }
+        AuthMode::ClientSecretBasic => {
+            let pair = format!("{client_id}:{secret}");
+            let encoded = base64::engine::general_purpose::STANDARD.encode(pair);
+            Some(format!("Basic {encoded}"))
+        }
+    }
+}
+
+/// A refresh runs under the token file's lock, so a silent endpoint must not
+/// hold it forever.
+const TOKEN_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// `codes` are the failure codes for no response, for an HTTP error, for the
+/// HTTP errors 400 and 401, and for a response that does not parse.
+fn request_tokens(
+    (code, http_code, refused_code, parse_code): (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+    ),
+    token_endpoint: &str,
+    mut params: Vec<(&'static str, String)>,
+    client_id: &str,
+    client_secret: Option<&str>,
+    auth_mode: AuthMode,
+    timeout: std::time::Duration,
+) -> Result<Tokens, Failure> {
+    let authorization = client_authentication(&mut params, client_id, client_secret, auth_mode);
 
     let form = params
         .iter()
@@ -229,26 +331,20 @@ pub fn exchange_code(
     let mut request = ureq::post(token_endpoint)
         .config()
         .http_status_as_error(false)
+        .timeout_global(Some(timeout))
         .build();
 
-    if auth_mode == AuthMode::ClientSecretBasic
-        && let Some(secret) = client_secret
-    {
-        let auth = format!("{}:{}", client_id, secret);
-        let b64 = base64::engine::general_purpose::STANDARD.encode(auth);
-        request = request.header("Authorization", &format!("Basic {}", b64));
+    if let Some(authorization) = authorization {
+        request = request.header("Authorization", &authorization);
     }
 
     let response = request
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(form)
         .map_err(|e| {
-            Failure::failed(
-                "oauth.exchange_code",
-                format!("token exchange request failed: {e}"),
-            )
-            .expected("the OAuth token endpoint to respond")
-            .actual(format!("HTTP transport error: {e}"))
+            Failure::failed(code, format!("token request failed: {e}"))
+                .expected("the OAuth token endpoint to respond")
+                .actual(format!("HTTP transport error: {e}"))
         })?;
 
     let status = response.status();
@@ -261,98 +357,64 @@ pub fn exchange_code(
     let body = read_body(response.into_body().as_reader())?;
 
     if !status.is_success() {
-        let summary = summarize_error_body(&body);
+        let category = error_code(&body);
         let field_names = params
             .iter()
             .map(|(k, _)| *k)
             .collect::<Vec<_>>()
             .join(", ");
 
-        let mut oauth_err = format!("token endpoint returned {status}: {}", summary.category);
-        if let Some(detail) = summary.detail {
-            let _ = write!(oauth_err, ", {detail}");
-        }
-
-        return Err(Failure::failed("oauth.exchange_code_http", oauth_err)
-            .expected("HTTP 2xx")
-            .actual(format!(
-                "HTTP {status}, endpoint: {token_endpoint}, content-type: {}, body-len: {}, \
-             oauth-error: {}, auth-mode: {auth_mode}, fields: [{field_names}], body-keys: [{}]",
-                classify_content_type(&content_type),
-                body.len(),
-                summary.category,
-                summary.keys
-            )));
-    }
-
-    tokens_from_json(&body, now_unix())
-}
-
-#[derive(Debug)]
-struct ErrorSummary {
-    category: String,
-    keys: String,
-    detail: Option<String>,
-}
-
-fn summarize_error_body(body: &str) -> ErrorSummary {
-    let json: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
-    let keys = if let serde_json::Value::Object(map) = &json {
-        map.keys().take(10).cloned().collect::<Vec<_>>().join(", ")
-    } else {
-        "non-object".to_owned()
-    };
-
-    let Some(obj) = json.as_object() else {
-        return ErrorSummary {
-            category: "unknown_error".to_owned(),
-            keys,
-            detail: None,
+        let code = match status.as_u16() {
+            400 | 401 => refused_code,
+            _ => http_code,
         };
-    };
-
-    let mut category = "unknown_error".to_owned();
-    for key in &["error", "reason", "message", "err"] {
-        if let Some(serde_json::Value::String(s)) = obj.get(*key)
-            && [
-                "invalid_request",
-                "invalid_client",
-                "invalid_grant",
-                "unauthorized_client",
-                "unsupported_grant_type",
-                "invalid_scope",
-            ]
-            .contains(&s.as_str())
-        {
-            category.clone_from(s);
-            break;
-        }
+        return Err(Failure::failed(
+            code,
+            format!("token endpoint returned {status}: {category}"),
+        )
+        .expected("HTTP 2xx")
+        .actual(format!(
+            "HTTP {status}, endpoint: {token_endpoint}, content-type: {}, body-len: {}, \
+             oauth-error: {category}, auth-mode: {auth_mode}, fields: [{field_names}]",
+            classify_content_type(&content_type),
+            body.len(),
+        )));
     }
 
-    let mut details = Vec::new();
-    for key in &["error", "reason", "message", "err"] {
-        if let Some(serde_json::Value::String(s)) = obj.get(*key) {
-            let sanitized = s.replace(|c: char| c.is_control() || c == '\n' || c == '\r', " ");
-            let truncated = if sanitized.len() > 200 {
-                format!("{}…", &sanitized[..200])
-            } else {
-                sanitized
-            };
-            details.push(format!("{key}=\"{truncated}\""));
-        }
-    }
+    tokens_from_json(&body, now_unix()).map_err(|mut failure| {
+        failure.code = parse_code;
+        failure
+    })
+}
 
-    let detail = if details.is_empty() {
-        None
-    } else {
-        Some(details.join(", "))
-    };
+/// The error codes of RFC 6749 (§4.1.2.1, §5.2) and RFC 7591 (§3.2.2).
+const ERROR_CODES: [&str; 14] = [
+    "invalid_request",
+    "invalid_client",
+    "invalid_grant",
+    "unauthorized_client",
+    "unsupported_grant_type",
+    "invalid_scope",
+    "access_denied",
+    "unsupported_response_type",
+    "server_error",
+    "temporarily_unavailable",
+    "invalid_redirect_uri",
+    "invalid_client_metadata",
+    "invalid_software_statement",
+    "unapproved_software_statement",
+];
 
-    ErrorSummary {
-        category,
-        keys,
-        detail,
-    }
+/// The `error` of an error response when it is a standard code, else
+/// `unknown_error`. Nothing else of such a response is quoted: any of it can
+/// carry a secret.
+pub(crate) fn error_code(body: &str) -> &'static str {
+    let json: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let error = json.get("error").and_then(serde_json::Value::as_str);
+    ERROR_CODES
+        .into_iter()
+        .find(|code| error == Some(*code))
+        .unwrap_or("unknown_error")
 }
 
 fn classify_content_type(ct: &str) -> &'static str {
@@ -373,10 +435,15 @@ fn classify_content_type(ct: &str) -> &'static str {
 /// relative `expires_in` seconds into an absolute `expiresAt` using `now_unix`.
 /// Pure and testable without a network round-trip.
 fn tokens_from_json(body: &str, now_unix: f64) -> Result<Tokens, Failure> {
+    // The serde message quotes the offending value, so only the position goes out.
     let raw: TokenResponse = serde_json::from_str(body).map_err(|e| {
         Failure::failed(
             "oauth.exchange_code_parse",
-            format!("could not parse token response: {e}"),
+            format!(
+                "could not parse token response at line {} column {}",
+                e.line(),
+                e.column()
+            ),
         )
         .expected("a JSON object with an access_token")
         .actual("invalid JSON token response".to_owned())
@@ -425,3 +492,7 @@ fn form_encode(s: &str) -> String {
 #[cfg(test)]
 #[path = "../../tests/unit/infra/oauth.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/infra/oauth_refresh.rs"]
+mod refresh_tests;

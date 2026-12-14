@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::store_mcp_token;
 
 // -- doctor ---------------------------------------------------------------
 
@@ -277,36 +278,107 @@ fn doctor_ignores_topic_docs_directories() {
     );
 }
 
+fn proxied_figma() -> McpServerDef {
+    // The URL `store_mcp_token` issues its token for.
+    McpServerDef::new("figma", "http")
+        .url("https://figma.test/mcp")
+        .oauth(McpOauth::public("cid"))
+}
+
 #[test]
-fn doctor_diagnoses_missing_mcp_auth() {
+fn doctor_diagnoses_a_proxied_server_once_whatever_the_providers() {
     let (_guard, root) = hall_root();
     let ctx = Ctx::new(root.clone());
     init(&ctx, &fresh_input()).unwrap();
+    let updated = Manifest::read(&Layout::at(root))
+        .unwrap()
+        .unwrap()
+        .with_providers(Providers::new(
+            vec![Provider::ClaudeCode, Provider::Codex],
+            Provider::ClaudeCode,
+        ))
+        .unwrap()
+        .with_mcp_servers(vec![proxied_figma()])
+        .unwrap();
 
+    for state in [CredentialState::Missing, CredentialState::Expired] {
+        let diagnoses =
+            diagnose_mcp_auth(&updated, &|_: &McpServerDef, _: Provider, _: &str| state);
+
+        let [finding] = diagnoses.as_slice() else {
+            panic!("expected 1 finding, got {diagnoses:?}");
+        };
+        assert_eq!(finding.code, "mcp.auth_missing");
+        assert_eq!(finding.message, "`figma` is not authenticated in the hall");
+        assert_eq!(finding.fix.action, "Run `ivar mcp auth figma`.");
+    }
+}
+
+#[test]
+fn doctor_reads_a_proxied_server_from_the_hall_token_store() {
+    let (_guard, root) = hall_root();
+    let ctx = Ctx::new(root.clone());
+    init(&ctx, &fresh_input()).unwrap();
     let layout = Layout::at(root.clone());
     let manifest = Manifest::read(&layout).unwrap().unwrap();
-    let updated = manifest
-        .with_mcp_servers(vec![
-            McpServerDef::new("figma", "http")
-                .url("https://mcp.figma.com/mcp")
-                .oauth(McpOauth::public("cid")),
-        ])
-        .unwrap();
+    let updated = manifest.with_mcp_servers(vec![proxied_figma()]).unwrap();
     Manifest::write(&layout, &updated).unwrap();
+    let auth_findings = || {
+        doctor(&ctx)
+            .unwrap()
+            .value
+            .findings
+            .iter()
+            .filter(|finding| finding.code == "mcp.auth_missing")
+            .count()
+    };
 
-    let mock_state =
-        |_p: Provider, _name: &str, _url: &str| -> CredentialState { CredentialState::Missing };
+    assert_eq!(auth_findings(), 1);
+    store_mcp_token(&root, "figma", Some("refresh"), None);
+    assert_eq!(auth_findings(), 0);
+}
 
-    let diagnoses = diagnose_mcp_auth(&updated, &mock_state);
-    assert_eq!(diagnoses.len(), updated.providers().available().len());
-    assert_eq!(diagnoses[0].code, "mcp.auth_missing");
-    assert!(diagnoses[0].message.contains("figma"));
-    assert!(
-        diagnoses[0]
-            .fix
-            .action
-            .contains("ivar mcp auth figma --provider")
-    );
+#[cfg(unix)]
+#[test]
+fn doctor_names_a_token_file_it_cannot_use_and_quotes_none_of_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_guard, root) = hall_root();
+    let ctx = Ctx::new(root.clone());
+    init(&ctx, &fresh_input()).unwrap();
+    let layout = Layout::at(root.clone());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let updated = manifest.with_mcp_servers(vec![proxied_figma()]).unwrap();
+    Manifest::write(&layout, &updated).unwrap();
+    let path = layout.mcp_tokens_dir().join("figma.json");
+    let assert_reported = || {
+        let findings = doctor(&ctx).unwrap().value.findings;
+        let found: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.code == "mcp.token_unreadable")
+            .collect();
+        let [finding] = found.as_slice() else {
+            panic!("expected 1 finding, got {findings:?}");
+        };
+        assert!(
+            finding.message.contains(path.as_str()),
+            "{}",
+            finding.message
+        );
+        assert_eq!(
+            finding.fix.action,
+            "Run `ivar mcp auth figma --force` to re-create the file."
+        );
+        assert!(!format!("{finding:?}").contains("s3cret"), "{finding:?}");
+    };
+
+    store_mcp_token(&root, "figma", Some("s3cret"), None);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_reported();
+
+    // A truncated file, owner-only again.
+    crate::infra::fs::write_sensitive_atomic(&path, br#"{"refresh_token":"s3cret""#).unwrap();
+    assert_reported();
 }
 
 #[test]
@@ -326,12 +398,18 @@ fn doctor_diagnoses_missing_auth_for_a_server_marked_oauth_without_a_client() {
         .unwrap();
 
     let mock_state =
-        |_p: Provider, _name: &str, _url: &str| -> CredentialState { CredentialState::Missing };
+        |_: &McpServerDef, _: Provider, _: &str| -> CredentialState { CredentialState::Missing };
 
     let diagnoses = diagnose_mcp_auth(&updated, &mock_state);
     assert_eq!(diagnoses.len(), updated.providers().available().len());
     assert!(diagnoses.iter().all(|d| d.code == "mcp.auth_missing"));
     assert!(diagnoses[0].message.contains("prisda"));
+    assert!(
+        diagnoses[0]
+            .fix
+            .action
+            .contains("ivar mcp auth prisda --provider")
+    );
 }
 
 #[test]
@@ -350,7 +428,7 @@ fn doctor_ignores_mcp_servers_not_requiring_auth() {
         .unwrap();
 
     let mock_state =
-        |_p: Provider, _name: &str, _url: &str| -> CredentialState { CredentialState::Missing };
+        |_: &McpServerDef, _: Provider, _: &str| -> CredentialState { CredentialState::Missing };
 
     let diagnoses = diagnose_mcp_auth(&updated, &mock_state);
     assert!(diagnoses.is_empty());

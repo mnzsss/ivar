@@ -332,7 +332,7 @@ pub(super) fn diagnose_t3_host(manifest: &Manifest, layout: &Layout) -> Vec<Find
 
 pub fn diagnose_mcp_auth(
     manifest: &Manifest,
-    state_of: &dyn Fn(Provider, &str, &str) -> CredentialState,
+    state_of: &dyn Fn(&McpServerDef, Provider, &str) -> CredentialState,
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     let hall = manifest.name().as_str();
@@ -341,26 +341,29 @@ pub fn diagnose_mcp_auth(
         if server.auth_requirement() != AuthRequirement::Required {
             continue;
         }
-        let url = server.url.as_deref().unwrap_or("");
         let materialised = format!("{hall}-{}", server.name);
+        let proxied = server.is_proxied();
 
         for provider in manifest.providers().config_owners() {
-            let state = state_of(provider, &materialised, url);
-            if state == CredentialState::Missing {
+            let state = state_of(server, provider, &materialised);
+            // A proxied server has one hall token for every provider, and
+            // expired there means no refresh token.
+            if state == CredentialState::Missing || (proxied && state == CredentialState::Expired) {
+                let (scope, flag) = if proxied {
+                    ("in the hall".to_owned(), String::new())
+                } else {
+                    let id = provider.id();
+                    (format!("for {id}"), format!(" --provider {id}"))
+                };
                 findings.push(Finding::new(
                     "mcp.auth_missing",
                     server.name.clone(),
-                    format!(
-                        "`{}` is not authenticated for {}",
-                        server.name,
-                        provider.id()
-                    ),
-                    format!(
-                        "Run `ivar mcp auth {} --provider {}`.",
-                        server.name,
-                        provider.id()
-                    ),
+                    format!("`{}` is not authenticated {scope}", server.name),
+                    format!("Run `ivar mcp auth {}{flag}`.", server.name),
                 ));
+            }
+            if proxied {
+                break;
             }
         }
     }

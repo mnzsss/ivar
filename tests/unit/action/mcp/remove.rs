@@ -13,7 +13,7 @@ use crate::domain::provider::Provider;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::mcp_secrets::McpSecrets;
-use crate::test_support::seeded_hall;
+use crate::test_support::{seeded_hall, store_mcp_token};
 
 fn declare(ctx: &Ctx, name: &str) {
     add(
@@ -145,4 +145,56 @@ fn a_malformed_secrets_file_is_refused_without_writing() {
         std::fs::read_to_string(root.join("ivar.json")).unwrap(),
         before
     );
+}
+
+fn human(removed: &McpRemoved) -> String {
+    let mut out = Vec::new();
+    removed.write_human(&mut out).unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn remove_deletes_the_hall_token_and_says_so() {
+    let (_guard, root) = seeded_hall();
+    let ctx = Ctx::new(root.clone());
+    declare(&ctx, "x");
+    store_mcp_token(&root, "x", Some("refresh"), None);
+
+    let report = remove(
+        &ctx,
+        &RemoveInput {
+            name: "x".to_owned(),
+        },
+    )
+    .unwrap();
+
+    assert!(report.is_clean());
+    assert!(report.value.token_removed);
+    assert!(!Layout::at(root).mcp_tokens_dir().join("x.json").exists());
+    let text = human(&report.value);
+    assert!(
+        text.contains("Deleted the token ivar stored for it."),
+        "{text}"
+    );
+}
+
+#[test]
+fn removing_a_server_with_no_token_file_reports_nothing_to_delete() {
+    let (_guard, root) = seeded_hall();
+    let ctx = Ctx::new(root);
+    declare(&ctx, "x");
+
+    let report = remove(
+        &ctx,
+        &RemoveInput {
+            name: "x".to_owned(),
+        },
+    )
+    .unwrap();
+
+    assert!(report.is_clean());
+    assert!(!report.value.token_removed);
+    assert_eq!(report.value.secret_removed, None);
+    let text = human(&report.value);
+    assert!(!text.contains("Deleted"), "{text}");
 }

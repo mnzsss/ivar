@@ -42,10 +42,7 @@
 //! The TUI loop is the one place the crate runs an event loop; everything
 //! below it stays the pure/step-driven design from ARCHITECTURE.md, seam 6.
 
-use std::io;
 use std::time::SystemTime;
-
-use camino::Utf8PathBuf;
 
 use crate::action::Ctx;
 use crate::action::repo::pull;
@@ -53,20 +50,26 @@ use crate::domain::feature::Feature;
 use crate::domain::name::{FeatureName, SessionId};
 use crate::domain::provider::Provider;
 use crate::domain::session::{SessionState, rfc3339_now};
-use crate::error::{Failure, FixAction, Outcome, Report, Warning, WriteHuman};
+use crate::error::{Outcome, Report, Warning};
 use crate::git;
-use crate::infra::fs;
-use crate::infra::proc::Command;
 use crate::providers;
 use crate::store::captures;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
-use crate::tui;
-use crate::tui::driver::{Driver, ShellSpec};
-use crate::tui::pty::PtsPty;
 
 use super::super::{discover_hall, read_manifest};
 use super::{base_view, hook, lookup, request_capture, view};
+
+use command::detached_command;
+pub(crate) use command::wrap_with_sandbox;
+use gates::{check_relay, launch_preflight, relay_needs_feature, resolve_provider};
+pub use outcome::{CaptureOutcome, StartOutcome};
+use terminal::run_tui;
+
+mod command;
+mod gates;
+mod outcome;
+mod terminal;
 
 /// What `ivar session start` needs.
 #[derive(Debug, Clone)]
@@ -96,81 +99,6 @@ pub struct StartInput {
     pub capture: bool,
 }
 
-/// Where a session's model requests are captured.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct CaptureOutcome {
-    /// The directory the requests are written to.
-    pub directory: Utf8PathBuf,
-}
-
-/// What `ivar session start` did — a summary, since the interactive part
-/// ends when the user quits the TUI.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct StartOutcome {
-    /// The session's view dir.
-    pub view_dir: Utf8PathBuf,
-    /// The feature this session is bound to. `None` for a discovery session.
-    pub feature: Option<FeatureName>,
-    /// The provider that ran.
-    pub provider: Provider,
-    /// The session id (a UUID, from the view dir's name).
-    pub session_id: String,
-    /// Whether the session was created detached (no provider launched).
-    pub detached: bool,
-    /// Command to launch provider under enforcement (set when detached).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub launch_command: Option<String>,
-    /// Whether `session start` opened the view dir in a host application (T3 Code).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub opened_in_host: bool,
-    /// What a detached discovery session cannot do for memory (set when
-    /// detached and bound to no feature).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub memory_notice: Option<String>,
-    /// Set when request capture is on for this session.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub capture: Option<CaptureOutcome>,
-}
-
-impl WriteHuman for StartOutcome {
-    fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        let subject = match &self.feature {
-            Some(feature) => format!("Session `{}` for feature `{feature}`", self.session_id),
-            None => format!("Discovery session `{}`", self.session_id),
-        };
-        if self.opened_in_host {
-            return writeln!(
-                w,
-                "{subject} opened in T3 Code. View dir: {}",
-                self.view_dir
-            );
-        }
-        if self.detached {
-            writeln!(
-                w,
-                "{subject} started detached (no provider launched). View dir: {}",
-                self.view_dir
-            )?;
-            if let Some(cmd) = &self.launch_command {
-                writeln!(w, "To launch provider under write guard:\n  {cmd}")?;
-            }
-            if let Some(notice) = &self.memory_notice {
-                writeln!(w, "Note: {notice}")?;
-            }
-            if let Some(capture) = &self.capture {
-                writeln!(
-                    w,
-                    "Request capture is on: the launch writes model requests to {}",
-                    capture.directory
-                )?;
-            }
-            Ok(())
-        } else {
-            writeln!(w, "{subject} ended. View dir: {}", self.view_dir)
-        }
-    }
-}
-
 /// The record of a session that is starting.
 fn new_state(
     provider: Provider,
@@ -186,27 +114,6 @@ fn new_state(
     state.profile = profile.recorded_name();
     state.capture_requested = capture_requested;
     state
-}
-
-/// What a detached session prints for the human to run.
-fn detached_command(
-    provider: Provider,
-    session_id: &SessionId,
-    view_dir: &camino::Utf8Path,
-    resume: bool,
-    prompt: Option<&str>,
-) -> String {
-    match provider {
-        Provider::T3 => format!("{} app {view_dir}", providers::t3::host::program()),
-        Provider::ClaudeCode | Provider::OpenCode | Provider::Omp | Provider::Codex => {
-            launch_command(
-                session_id,
-                resume,
-                prompt,
-                providers::launch_contract(provider).binary,
-            )
-        }
-    }
 }
 
 /// Start a session: materialise the view dir, spawn the agent, run the TUI.
@@ -426,45 +333,6 @@ fn announce_capture(directory: &camino::Utf8Path) {
     eprintln!("{}", request_capture::notice(directory));
 }
 
-/// Refuse a Codex session that would start without ivar's guard, or an
-/// OpenCode one that would load a config layer outside it. The refusal is only
-/// a warning for a detached session, asked for or forced by a stdout that is
-/// not a tty: its launch command goes through the same check
-/// (`session::launch::provider_command`) when it is run.
-fn launch_preflight(
-    layout: &Layout,
-    feature: Option<&Feature>,
-    provider: Provider,
-    detached: bool,
-) -> Result<Option<Warning>, Failure> {
-    if !matches!(provider, Provider::Codex | Provider::OpenCode) {
-        return Ok(None);
-    }
-    let detached = detached || !crate::infra::term::is_tty(crate::infra::term::Stream::Stdout);
-    // The view dir does not exist yet; every layer above it does.
-    let sessions_dir = match feature {
-        Some(feature) => layout.feature_sessions_dir(&feature.name),
-        None => layout.discovery_sessions_dir(),
-    };
-    let checked = if provider == Provider::Codex {
-        providers::codex::trust::preflight(layout.root(), &sessions_dir)
-    } else {
-        providers::opencode::layers::preflight(layout.root(), &sessions_dir)
-    };
-    match checked {
-        Ok(()) => Ok(None),
-        Err(failure) if detached => Ok(Some(Warning::new(
-            failure.code,
-            layout.root().as_str(),
-            format!(
-                "{}; launching this session will be refused until this is fixed",
-                failure.what
-            ),
-        ))),
-        Err(failure) => Err(failure),
-    }
-}
-
 /// A detached discovery session is bound to no feature, and an MCP server
 /// started before it exists is never told its id, so the memory tools of that
 /// server cannot tell which feature a call belongs to. It is a notice, not a
@@ -547,255 +415,6 @@ fn open_in_t3(session_id: &SessionId, view_dir: &camino::Utf8Path) -> Vec<Warnin
     warnings
 }
 
-/// A relay hands one feature's work to a different provider. With no feature
-/// named there is no work to hand over.
-fn relay_needs_feature() -> Failure {
-    Failure::blocked(
-        "session.relay_needs_feature",
-        "a relay must name the feature to relay on",
-    )
-    .expected("a feature argument on a relay")
-    .actual("no feature given, which would be a discovery session")
-    .fix(FixAction::safe(
-        "session.relay_pass_feature",
-        "Pass the feature to relay on, or drop `--relay` to start a discovery session.",
-    ))
-}
-
-/// Resolve the provider to run: `raw` parsed, or the manifest's default.
-fn resolve_provider(manifest: &Manifest, raw: Option<&str>) -> Result<Provider, Failure> {
-    match raw {
-        Some(value) => value.parse::<Provider>().map_err(Failure::from),
-        None => Ok(manifest.providers().default_provider()),
-    }
-}
-
-/// The relay gates, checked before any state is touched. A relay must name
-/// the provider to switch to, there must be a previous session on the feature
-/// to relay from, and the provider must actually differ — a same-provider
-/// restart is a plain session, not a relay (valhalla: "a Relay passes the
-/// work, never the thread").
-fn check_relay(
-    layout: &Layout,
-    feature_name: &FeatureName,
-    raw_provider: Option<&str>,
-    provider: Provider,
-) -> Result<(), Failure> {
-    if raw_provider.is_none() {
-        return Err(Failure::blocked(
-            "session.relay_needs_provider",
-            "a relay must name the provider to switch to",
-        )
-        .expected("an explicit `--provider` on a relay")
-        .actual("no `--provider` given")
-        .fix(FixAction::safe(
-            "session.relay_pass_provider",
-            "Pass `--provider` with the provider you want the relay to run under.",
-        )));
-    }
-
-    let previous = lookup::most_recent(layout, feature_name)?.ok_or_else(|| {
-        Failure::blocked(
-            "session.relay_no_previous",
-            format!("feature `{feature_name}` has no previous session to relay from"),
-        )
-        .expected("an earlier session on this feature")
-        .actual("no live session with a session record on this feature")
-        .fix(FixAction::safe(
-            "session.start_plain",
-            "Start a plain session instead — a relay continues the work of an ended one.",
-        ))
-    })?;
-
-    let previous_provider = previous.state.as_ref().map(SessionState::provider);
-    if previous_provider == Some(provider) {
-        return Err(Failure::blocked(
-            "session.relay_same_provider",
-            format!(
-                "relay must switch provider; the most recent session on `{feature_name}` already ran `{provider}`"
-            ),
-        )
-        .expected("a provider different from the previous session's")
-        .actual(format!("the previous session ran `{provider}`"))
-        .fix(FixAction::safe(
-            "session.relay_other_provider",
-            "Pass `--provider` with a different provider, or drop `--relay` for a plain fresh session.",
-        )));
-    }
-
-    Ok(())
-}
-
-/// The wrapper that re-executes this binary as the hidden
-/// `ivar session sandbox` launcher (ADR-0006 D1).
-///
-/// It names the session, whether to resume, and the provider's binary —
-/// nothing more. The provider's own arguments, the session environment and
-/// the MCP secrets are built by the launcher from the session record, so
-/// that the detached launch and this one are the same launch.
-pub(crate) fn wrap_with_sandbox(
-    provider: Provider,
-    session_id: &SessionId,
-    resume: bool,
-    prompt: Option<&str>,
-) -> Result<Command, Failure> {
-    let exe_path = std::env::current_exe().map_err(|e| {
-        Failure::failed(
-            "session.current_exe_failed",
-            format!("failed to determine current ivar binary path: {e}"),
-        )
-    })?;
-    let exe_utf8 = Utf8PathBuf::try_from(exe_path).map_err(|e| {
-        Failure::failed(
-            "session.invalid_exe_path",
-            format!("non-UTF8 binary path: {e}"),
-        )
-    })?;
-
-    let mut wrapped = Command::new(exe_utf8.as_str());
-    wrapped = wrapped.arg("session");
-    wrapped = wrapped.arg("sandbox");
-    wrapped = wrapped.arg("--session");
-    wrapped = wrapped.arg(session_id.as_str());
-    if resume {
-        wrapped = wrapped.arg("--resume");
-    }
-    if let Some(prompt) = prompt {
-        wrapped = wrapped.arg(format!("--prompt={prompt}"));
-    }
-    wrapped = wrapped.arg("--");
-    wrapped = wrapped.arg(crate::providers::launch_contract(provider).binary);
-
-    Ok(wrapped)
-}
-
-/// The detached launch, as a line a human pastes into a shell.
-fn launch_command(
-    session_id: &SessionId,
-    resume: bool,
-    prompt: Option<&str>,
-    binary: &str,
-) -> String {
-    let mut command = format!("ivar session sandbox --session {session_id}");
-    if resume {
-        command.push_str(" --resume");
-    }
-    if let Some(prompt) = prompt {
-        command.push_str(" --prompt=");
-        command.push_str(&shell_quote(prompt));
-    }
-    command.push_str(" -- ");
-    command.push_str(binary);
-    command
-}
-
-/// POSIX single-quoting: every byte is literal inside `'…'`, and a `'` is
-/// closed, escaped and reopened.
-fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
-}
-
-/// Run the TUI over the agent's PTY: pump its output, render one frame, and
-/// hand control back.
-///
-/// This slice wires the *structure*: the agent spawns in the view dir, its
-/// output flows through the driver's `screen` seam, and the widget renders
-/// the hall snapshot. The full interactive loop (raw mode, event reading,
-/// pumping, quit cleanup) lives in `tui::master_detail` and is what
-/// `ivar feature view` runs; here the TUI renders once and returns, which is
-/// what keeps the agent's session scriptable without a live loop.
-fn run_tui(
-    command: crate::infra::proc::Command,
-    view_dir: &camino::Utf8Path,
-    layout: &Layout,
-    width: u16,
-    height: u16,
-) -> Result<(), Failure> {
-    // One shell — the agent — running in the view dir. The driver spawns the
-    // initially focused shell eagerly, so the agent starts here.
-    let shells = vec![ShellSpec {
-        cwd: view_dir.to_path_buf(),
-        command,
-        unavailable: None,
-    }];
-    // Sized to the panel, not to the terminal: the agent draws inside the
-    // right-hand box, so that is the width its lines have to wrap at.
-    let area = ratatui::layout::Rect::new(0, 0, width, height);
-    let (panel_width, panel_height) = tui::widget::panel_size(area);
-    let mut driver = Driver::new(shells, PtsPty::new, panel_width, panel_height);
-
-    // Drain whatever the agent produced at startup, then render one frame.
-    let _ = driver.pump();
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
-        .map_err(|source| {
-            Failure::failed(
-                "session.terminal_failed",
-                format!("could not open a terminal: {source}"),
-            )
-            .fix(FixAction::safe(
-                "session.retry",
-                "Try again in a real terminal.",
-            ))
-        })?;
-
-    let feature_names = collect_features(layout);
-    let rows = feature_rows(layout, &feature_names);
-    let prefix = tui::master_detail::Prefix::from_env();
-    let snapshot = driver.snapshot(layout.root().as_str(), &rows, prefix.label());
-    let _ = terminal.draw(|frame| tui::widget::render(&snapshot, frame.area(), frame.buffer_mut()));
-
-    Ok(())
-}
-
-/// The features in the hall, sorted, for the TUI's left list.
-fn collect_features(layout: &Layout) -> Vec<FeatureName> {
-    let mut names = Vec::new();
-    let dir = layout.features_dir();
-    if let Ok(entries) = fs::read_dir(&dir) {
-        for entry in entries {
-            if let Some(name) = entry.file_name()
-                && let Ok(name) = FeatureName::new(name)
-            {
-                names.push(name);
-            }
-        }
-    }
-    names.sort();
-    names
-}
-
-/// The ready-made [`tui::widget::Row`]s for the TUI's left list: one per
-/// feature, with a one-word status. Reading the hall is the action's job —
-/// the TUI must not touch the store (ARCHITECTURE.md's layering table).
-fn feature_rows(layout: &Layout, names: &[FeatureName]) -> Vec<tui::widget::Row> {
-    names
-        .iter()
-        .map(|name| {
-            let status = Feature::read(layout, name)
-                .ok()
-                .flatten()
-                .map(|feature| {
-                    if feature.promotions.is_empty() {
-                        "empty".to_owned()
-                    } else {
-                        format!(
-                            "{}/{}",
-                            feature.count_worktrees(crate::domain::feature::WorktreeState::Ready),
-                            feature.promotions.len()
-                        )
-                    }
-                })
-                .unwrap_or_else(|| "unreadable".to_owned());
-            tui::widget::Row {
-                label: name.to_string(),
-                status,
-            }
-        })
-        .collect()
-}
-
-/// The real PTY for a session is `tui::pty::PtsPty` — `portable-pty`
-/// behind the [`Pty`] seam, shared with `ivar feature view`.
 #[cfg(test)]
 #[path = "../../../tests/unit/action/session/start.rs"]
 mod tests;

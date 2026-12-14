@@ -1,13 +1,13 @@
-//! Steps 2 and 3 of `ivar mcp auth`, dispatched: run pre-registration and the
-//! harness's own login command for one provider, either propagating a
-//! failure (the single-provider path) or folding it into a [`ProviderRun`]
-//! (`--all-providers`, `R-ALL-PARTIAL`). See `auth/mod.rs`'s module doc
-//! comment for the three-step narrative this completes.
+//! The login per provider, dispatched: run the harness's own login command for
+//! one provider, either propagating a failure (the single-provider path) or
+//! folding it into a [`ProviderRun`] (`--all-providers`, `R-ALL-PARTIAL`).
+//! No OAuth client is pre-registered here: a server with a `url` only reaches
+//! this path after ivar's own flow was refused, and an `oauth` block written
+//! now would make it proxied, with no token and no way back to this path.
 //!
-//! Additionally, this module owns the internal-flow path for OpenCode + Figma:
-//! [`attempt`] dispatches to [`flow::run_internal_flow`] instead of
-//! `proc::inherit` when the provider is OpenCode and the server host is on
-//! Figma's pre-registration allowlist.
+//! Where ivar's own flow is a provider's login
+//! ([`provider_is_internal_flow`]), nothing runs here: the single login
+//! already failed before a browser, and [`attempt`] answers with that failure.
 
 use crate::domain::mcp::McpServerDef;
 use crate::domain::provider::Provider;
@@ -15,14 +15,11 @@ use crate::error::{Failure, FixAction};
 use crate::infra::figma;
 use crate::infra::proc;
 use crate::store::layout::Layout;
-use crate::store::manifest::Manifest;
 
-use super::preregister::{Preregistered, host_of, preregister_if_needed};
+use super::preregister::host_of;
 use super::{AuthMethod, Preregistration, ProviderRun};
 
-use super::flow;
-
-/// Steps 2 and 3 for one provider, run exactly once. Both
+/// Pre-registration and login for one provider, run exactly once. Both
 /// [`try_run_provider`] (the single-provider path, which propagates a
 /// failure immediately) and [`run_provider`] (`--all-providers`, which never
 /// propagate) are thin wrappers over this - the only difference between the
@@ -57,14 +54,23 @@ fn provider_is_internal_flow(provider: Provider, server: &McpServerDef) -> bool 
 
 fn attempt(
     layout: &Layout,
-    manifest: &Manifest,
     server: &McpServerDef,
     materialised_name: &str,
     provider: Provider,
+    refusal: Option<&Failure>,
+    inherit: impl Fn(&proc::Command) -> Result<Option<i32>, proc::Error>,
 ) -> Attempt {
-    // For OpenCode / Omp + Figma host, dispatch to the internal OAuth flow.
-    if provider_is_internal_flow(provider, server) {
-        return attempt_internal_flow(layout, manifest, server, materialised_name, provider);
+    // ivar's own flow already ran for this server and failed before a browser
+    // opened. A server with a `url` only gets here with that failure.
+    if let Some(refusal) = refusal
+        && provider_is_internal_flow(provider, server)
+    {
+        return Attempt {
+            preregistration: Preregistration::NotNeeded,
+            command: String::new(),
+            auth_method: AuthMethod::InternalOAuthFlow,
+            outcome: Err(refusal.clone()),
+        };
     }
 
     // `codex mcp login` finds the server only in a hall Codex trusts.
@@ -76,7 +82,7 @@ fn attempt(
     }) {
         // The command that would have run, so the record names it.
         let command = crate::providers::login_subcommand(provider)
-            .map(|subcommand| auth_command(provider, subcommand, materialised_name, None).display())
+            .map(|subcommand| auth_command(provider, subcommand, materialised_name).display())
             .unwrap_or_default();
         return Attempt {
             preregistration: Preregistration::NotNeeded,
@@ -86,35 +92,15 @@ fn attempt(
         };
     }
 
-    // All other paths: use the original provider-owned path via
-    // `proc::inherit`.
-    let Preregistered {
-        report: preregistration,
-        client_id: _,
-        secret,
-        auth_mode: _,
-    } = match preregister_if_needed(layout, manifest, provider, server, materialised_name, None) {
-        Ok(preregistered) => preregistered,
-        Err(failure) => {
-            return Attempt {
-                preregistration: Preregistration::NotNeeded,
-                command: String::new(),
-                auth_method: AuthMethod::ProviderCommand,
-                outcome: Err(failure),
-            };
-        }
-    };
-
     // A provider with no MCP login command cannot be driven through this
-    // path at all. `omp` is the case today: it has no `mcp` subcommand, and
-    // its credential surface is `omp auth-broker` (measured against
-    // omp/18.1.8). Refuse before spawning rather than build a command whose
-    // binary would reject the arguments.
+    // path. `omp` is the case today (measured against omp/18.1.8), and only a
+    // server with no `url` gets this far under it. Refuse before spawning
+    // rather than build a command whose binary would reject the arguments.
     let subcommand = match crate::providers::login_subcommand(provider) {
         Some(subcommand) => subcommand,
         None => {
             return Attempt {
-                preregistration,
+                preregistration: Preregistration::NotNeeded,
                 command: String::new(),
                 auth_method: AuthMethod::ProviderCommand,
                 outcome: Err(Failure::blocked(
@@ -130,16 +116,16 @@ fn attempt(
         }
     };
 
-    let command = auth_command(provider, subcommand, materialised_name, secret.as_ref());
+    let command = auth_command(provider, subcommand, materialised_name);
     let display = command.display();
-    let outcome = match proc::inherit(&command) {
+    let outcome = match inherit(&command) {
         Ok(Some(0)) => crate::providers::verify_authenticated(provider, materialised_name),
         Ok(code) => Err(login_failed(&display, code)),
         Err(spawn_error) => Err(spawn_error.into()),
     };
 
     Attempt {
-        preregistration,
+        preregistration: Preregistration::NotNeeded,
         command: display,
         auth_method: AuthMethod::ProviderCommand,
         outcome,
@@ -159,29 +145,6 @@ fn require_codex_trust(
     }
 }
 
-fn attempt_internal_flow(
-    layout: &Layout,
-    manifest: &Manifest,
-    server: &McpServerDef,
-    materialised_name: &str,
-    provider: Provider,
-) -> Attempt {
-    match flow::run_internal_flow_inner(layout, manifest, server, materialised_name, provider) {
-        Ok(run) => Attempt {
-            preregistration: run.preregistration.clone(),
-            command: run.command.clone(),
-            auth_method: run.auth_method,
-            outcome: Ok(()),
-        },
-        Err(failure) => Attempt {
-            preregistration: Preregistration::NotNeeded,
-            command: String::new(),
-            auth_method: AuthMethod::InternalOAuthFlow,
-            outcome: Err(failure),
-        },
-    }
-}
-
 /// The single-provider path: propagate [`Attempt::outcome`] immediately. A
 /// dispatch failure here is still a hard [`Failure`] (exit `2`) - a single
 /// explicit request that could not be completed is "broke mid-flight", the
@@ -189,17 +152,24 @@ fn attempt_internal_flow(
 /// non-zero exit.
 pub(super) fn try_run_provider(
     layout: &Layout,
-    manifest: &Manifest,
     server: &McpServerDef,
     materialised_name: &str,
     provider: Provider,
+    refusal: Option<&Failure>,
 ) -> Result<ProviderRun, Failure> {
     let Attempt {
         preregistration,
         command,
         auth_method,
         outcome,
-    } = attempt(layout, manifest, server, materialised_name, provider);
+    } = attempt(
+        layout,
+        server,
+        materialised_name,
+        provider,
+        refusal,
+        proc::inherit,
+    );
     outcome?;
     Ok(ProviderRun {
         provider,
@@ -216,17 +186,24 @@ pub(super) fn try_run_provider(
 /// to the next provider regardless (`R-ALL-PARTIAL`).
 pub(super) fn run_provider(
     layout: &Layout,
-    manifest: &Manifest,
     server: &McpServerDef,
     materialised_name: &str,
     provider: Provider,
+    refusal: Option<&Failure>,
 ) -> ProviderRun {
     let Attempt {
         preregistration,
         command,
         auth_method,
         outcome,
-    } = attempt(layout, manifest, server, materialised_name, provider);
+    } = attempt(
+        layout,
+        server,
+        materialised_name,
+        provider,
+        refusal,
+        proc::inherit,
+    );
     match outcome {
         Ok(()) => ProviderRun {
             provider,
@@ -260,28 +237,19 @@ pub(super) fn skipped_run(provider: Provider) -> ProviderRun {
     }
 }
 
-/// The harness's own login command for `materialised_name` - the whole of
-/// step 3. The materialised name, not the canonical one: it is what the
-/// provider's own config keys this server by, so it is what the login
-/// command and OpenCode's `mcp-auth.json` must agree on.
-///
-/// `secret`, when `Some((var, value))`, is set on the child's own
-/// environment (defect fix, `R-SECRET-HANDOFF`): either a fresh registration or
-/// an existing one resolved from the caller environment or local store.
+/// The harness's own login command for `materialised_name`. The materialised
+/// name, not the canonical one: it is what the provider's own config keys this
+/// server by, so it is what the login command and OpenCode's `mcp-auth.json`
+/// must agree on.
 fn auth_command(
     provider: Provider,
     subcommand: [&str; 2],
     materialised_name: &str,
-    secret: Option<&(String, String)>,
 ) -> proc::Command {
     let binary = crate::providers::launch_contract(provider.config_owner()).binary;
-    let command = proc::Command::new(binary)
+    proc::Command::new(binary)
         .args(subcommand)
-        .arg(materialised_name);
-    match secret {
-        Some((var, value)) => command.env(var.clone(), value.clone()),
-        None => command,
-    }
+        .arg(materialised_name)
 }
 
 /// The harness's own login command exited non-zero, or died to a signal.

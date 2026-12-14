@@ -22,8 +22,12 @@ Many agents on one tool queue behind each other, and a hall sync that
 resolves conflicts with that tool waits in the same queue.
 
 Landlock limits its writes to a per-run scratch directory, the agent's
-private state directory and, with `access: feature`, the `agent-<name>`
-worktree. Its environment starts empty: `PATH`, `HOME`, locale, `TMPDIR`,
+private state directory, the hall's `.ivar/secrets/mcp-tokens/` and, with
+`access: feature`, the `agent-<name>` worktree. The token directory is there
+so that an MCP server the tool starts through the hall's proxy can lock and
+store a refreshed token; the consequence is that the run can change a token
+file. Nothing else under `.ivar/secrets/` is writable.
+Its environment starts empty: `PATH`, `HOME`, locale, `TMPDIR`,
 `TMP` and `TEMP` (all three point at the scratch directory), the variables that point the tool at its private state, the secrets it lists,
 and git pointed at an empty config with no credential helper. No
 credential variable is passed. When the run ends, its whole process group
@@ -66,7 +70,7 @@ which ends the run `blocked`. `ivar agent sync` warns
 temporary files can ignore it. `/tmp` is shared with every process of your
 user, so list it only for an agent you trust with that.
 
-A host agent cannot write the hall's `.ivar/`, and `ivar memory status` and
+A host agent cannot write the hall's memory files, and `ivar memory status` and
 `ivar memory review` write there (they take `memory.lock`, drain the capture
 spool, migrate and reindex). Have the agent run them with `--read-only`
 instead: `ivar memory status --read-only` and

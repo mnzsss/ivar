@@ -33,7 +33,8 @@
 //! job, not this module's.
 
 use crate::error::Failure;
-use crate::infra::mcp_oauth::{ClientInfo, read_body};
+use crate::infra::mcp_oauth::{ClientInfo, parse_registration_response, read_body};
+use crate::infra::oauth::error_code;
 
 /// The one host that needs a pre-registered client today.
 const PREREGISTRATION_HOSTS: &[&str] = &["mcp.figma.com"];
@@ -60,15 +61,14 @@ pub fn needs_preregistration(host: &str) -> bool {
 /// A registration is not an authentication (`R-HONEST`) — it only clears
 /// the allowlist obstacle so the harness's own auth command can proceed.
 ///
-/// A non-2xx response is a [`Failure`] carrying the response body. A 403
+/// A non-2xx response is a [`Failure`] naming the status. A 403
 /// specifically means Figma's `client_name` allowlist changed — this
 /// module's `CLIENT_NAME` no longer matches, not a mistake on the caller's
 /// part.
 /// # Errors
 ///
 /// Returns [`Failure`] if the request fails, or the response is a
-/// non-2xx status (carrying its body — a 403 means the allowlisted
-/// `client_name` changed).
+/// non-2xx status (a 403 means the allowlisted `client_name` changed).
 pub fn register_client(redirect_uri: &str) -> Result<ClientInfo, Failure> {
     register_client_as(redirect_uri, CLIENT_NAME)
 }
@@ -117,17 +117,14 @@ fn register_client_as(redirect_uri: &str, client_name: &str) -> Result<ClientInf
     let body = read_body(response.into_body().as_reader())?;
 
     if !status.is_success() {
-        return Err(registration_failure(status.as_u16(), body));
+        return Err(registration_failure(status.as_u16(), &body));
     }
 
-    let mut info: ClientInfo = serde_json::from_str(&body).map_err(|e| {
-        Failure::failed(
-            "figma.register_client_parse",
-            format!("could not parse registration response: {e}"),
-        )
-        .expected("a JSON object with client_id")
-        .actual(body)
-    })?;
+    parse_registration(&body)
+}
+
+fn parse_registration(body: &str) -> Result<ClientInfo, Failure> {
+    let mut info = parse_registration_response(body)?;
 
     // Figma registration might not return the auth method. Default to None.
     if info.token_endpoint_auth_method.is_none() {
@@ -139,14 +136,16 @@ fn register_client_as(redirect_uri: &str, client_name: &str) -> Result<ClientInf
 
 /// Build the [`Failure`] for a non-2xx registration response. A 403 gets a
 /// `fix` that names the allowlist rather than blaming the caller; every
-/// other status gets a generic failure carrying the body.
-fn registration_failure(status: u16, body: String) -> Failure {
+/// other status gets a generic failure.
+fn registration_failure(status: u16, body: &str) -> Failure {
     let failure = Failure::failed(
         "figma.register_client_http",
-        format!("Figma's registration endpoint returned {status}"),
+        format!(
+            "Figma's registration endpoint returned {status}: {}",
+            error_code(body)
+        ),
     )
-    .expected("HTTP 2xx")
-    .actual(body);
+    .expected("HTTP 2xx");
 
     if status == 403 {
         failure.fix(crate::error::FixAction::unsafe_(

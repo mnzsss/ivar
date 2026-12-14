@@ -172,11 +172,21 @@ fn a_host_that_cannot_be_described_is_left_to_the_run() {
 }
 
 fn fake_tool(dir: &Utf8Path, body: &str) -> Vec<(String, String)> {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).unwrap();
-    let path = dir.join("claude");
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A child writes the script. With a write handle in this process, another
+    // test forking at that moment inherits it, and running the script then
+    // fails with "Text file busy".
+    let written = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"printf '#!/bin/sh\n%s\n' "$2" > "$1" && chmod 755 "$1""#,
+            "sh",
+            dir.join("claude").as_str(),
+            body,
+        ])
+        .status()
+        .unwrap();
+    assert!(written.success());
     vec![
         ("PATH".into(), dir.to_string()),
         ("HOME".into(), dir.to_string()),

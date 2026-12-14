@@ -20,7 +20,7 @@ fn other_hosts_do_not() {
 
 #[test]
 fn a_403_names_the_allowlist_not_the_caller() {
-    let failure = registration_failure(403, "forbidden".to_owned());
+    let failure = registration_failure(403, "forbidden");
     assert_eq!(failure.code, "figma.register_client_http");
     let fix = failure.fix_actions.first().expect("a fix action");
     assert!(
@@ -32,10 +32,36 @@ fn a_403_names_the_allowlist_not_the_caller() {
 
 #[test]
 fn other_statuses_get_a_generic_failure_with_no_fix() {
-    let failure = registration_failure(500, "server error".to_owned());
+    let failure = registration_failure(500, "server error");
     assert_eq!(failure.code, "figma.register_client_http");
     assert!(failure.fix_actions.is_empty());
-    assert_eq!(failure.actual.as_deref(), Some("server error"));
+}
+
+#[test]
+fn a_refused_registration_never_quotes_the_response() {
+    let body = r#"{"error":"invalid_client_metadata","error_description":"sk-fake-secret"}"#;
+
+    let failure = registration_failure(400, body);
+
+    let rendered = format!("{failure:?}");
+    assert!(!rendered.contains("sk-fake-secret"), "{rendered}");
+    assert!(
+        failure.what.ends_with("400: invalid_client_metadata"),
+        "{}",
+        failure.what
+    );
+}
+
+// -- a 2xx that does not parse ---------------------------------------------
+
+#[test]
+fn an_unreadable_registration_never_quotes_the_response() {
+    let body = r#"{"client_secret":"figma-very-secret","client_id":7}"#;
+
+    let failure = parse_registration(body).unwrap_err();
+
+    let rendered = format!("{failure:?}");
+    assert!(!rendered.contains("figma-very-secret"), "{rendered}");
 }
 
 // -- real 403, over the network --------------------------------------------

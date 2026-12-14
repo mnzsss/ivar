@@ -50,7 +50,7 @@ fn add_figma_preset_writes_manifest_and_materialises_opencode_config() {
     assert_eq!(outcome.name, "figma");
     assert_eq!(outcome.url.as_deref(), Some("https://mcp.figma.com/mcp"));
     assert!(outcome.changed);
-    assert_eq!(outcome.next, "ivar mcp auth figma --provider opencode");
+    assert_eq!(outcome.next, "ivar mcp auth figma");
 
     let layout = Layout::at(root.clone());
     let manifest = Manifest::read(&layout).unwrap().unwrap();

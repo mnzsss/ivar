@@ -61,18 +61,6 @@ fn parse_resource_metadata_errors() {
 }
 
 #[test]
-fn build_well_known_url_roots_and_paths() {
-    assert_eq!(
-        build_well_known_url("https://auth.example.com"),
-        "https://auth.example.com/.well-known/oauth-authorization-server"
-    );
-    assert_eq!(
-        build_well_known_url("https://auth.example.com/issuer/v1"),
-        "https://auth.example.com/issuer/v1/.well-known/oauth-authorization-server"
-    );
-}
-
-#[test]
 fn parse_authorization_metadata_errors() {
     // Missing token_endpoint
     let malformed = r#"{"authorization_endpoint":"https://auth.example.com/authorize"}"#;
@@ -324,3 +312,160 @@ fn authorization_metadata_without_the_flag_does_not_support_metadata_documents()
     let endpoints = parse_authorization_metadata(json).expect("the flag is optional");
     assert!(!endpoints.client_id_metadata_document_supported);
 }
+
+// -- discovery locations and scopes (offline) --------------------------------
+
+#[test]
+fn an_issuer_with_a_path_is_looked_up_in_three_places_in_order() {
+    assert_eq!(
+        authorization_metadata_urls("https://auth.example.com/issuer/v1/"),
+        [
+            "https://auth.example.com/.well-known/oauth-authorization-server/issuer/v1",
+            "https://auth.example.com/issuer/v1/.well-known/openid-configuration",
+            "https://auth.example.com/issuer/v1/.well-known/oauth-authorization-server",
+        ]
+    );
+}
+
+#[test]
+fn an_issuer_without_a_path_lists_no_location_twice() {
+    assert_eq!(
+        authorization_metadata_urls("https://auth.example.com"),
+        [
+            "https://auth.example.com/.well-known/oauth-authorization-server",
+            "https://auth.example.com/.well-known/openid-configuration",
+        ]
+    );
+}
+
+const ISSUER_METADATA: &str = r#"{
+    "authorization_endpoint": "https://auth.example.com/authorize",
+    "token_endpoint": "https://auth.example.com/token",
+    "scopes_supported": ["offline_access"]
+}"#;
+
+/// Runs discovery past the 401 over `pages` (URL, body of a 200); any other
+/// URL answers non-200. Also returns the URLs asked for, in order.
+fn discover_over(
+    challenge: &str,
+    pages: &[(&str, &str)],
+) -> (Result<OAuthEndpoints, Failure>, Vec<String>) {
+    let asked = std::cell::RefCell::new(Vec::new());
+    let outcome = endpoints_from_challenge("https://mcp.example.com/v1?tab=1", challenge, &|url| {
+        asked.borrow_mut().push(url.to_owned());
+        Ok(pages
+            .iter()
+            .find(|(page, _)| *page == url)
+            .map(|(_, body)| (*body).to_owned()))
+    });
+    (outcome, asked.into_inner())
+}
+
+#[test]
+fn discovery_keeps_the_scopes_of_the_challenge_and_of_the_resource() {
+    let (outcome, asked) = discover_over(
+        r#"Bearer error="invalid_token", error_description="expired, log in", scope="read,all write", resource_metadata="https://mcp.example.com/meta""#,
+        &[
+            (
+                "https://mcp.example.com/meta",
+                r#"{"authorization_servers":["https://auth.example.com/tenant"],"resource":"https://mcp.example.com/v1","scopes_supported":["read:board"]}"#,
+            ),
+            (
+                "https://auth.example.com/tenant/.well-known/openid-configuration",
+                ISSUER_METADATA,
+            ),
+        ],
+    );
+    let endpoints = outcome.expect("discovery over fixtures");
+
+    assert_eq!(endpoints.challenge_scope.as_deref(), Some("read,all write"));
+    assert_eq!(
+        endpoints.resource_scopes,
+        Some(vec!["read:board".to_owned()])
+    );
+    assert_eq!(
+        endpoints.scopes_supported,
+        Some(vec!["offline_access".to_owned()])
+    );
+    assert_eq!(
+        endpoints.resource.as_deref(),
+        Some("https://mcp.example.com/v1")
+    );
+    assert_eq!(
+        asked,
+        [
+            "https://mcp.example.com/meta",
+            "https://auth.example.com/.well-known/oauth-authorization-server/tenant",
+            "https://auth.example.com/tenant/.well-known/openid-configuration",
+        ]
+    );
+}
+
+#[test]
+fn a_challenge_without_resource_metadata_falls_back_to_the_well_known_locations() {
+    let (outcome, asked) = discover_over(
+        "Bearer",
+        &[
+            // A 200 that is not metadata is skipped, not taken.
+            (
+                "https://mcp.example.com/.well-known/oauth-protected-resource/v1",
+                "<html></html>",
+            ),
+            (
+                "https://mcp.example.com/.well-known/oauth-protected-resource",
+                r#"{"authorization_servers":["https://auth.example.com"]}"#,
+            ),
+            (
+                "https://auth.example.com/.well-known/oauth-authorization-server",
+                ISSUER_METADATA,
+            ),
+        ],
+    );
+    let endpoints = outcome.expect("discovery over fixtures");
+
+    assert_eq!(endpoints.challenge_scope, None);
+    assert_eq!(endpoints.resource_scopes, None);
+    assert_eq!(
+        asked,
+        [
+            "https://mcp.example.com/.well-known/oauth-protected-resource/v1",
+            "https://mcp.example.com/.well-known/oauth-protected-resource",
+            "https://auth.example.com/.well-known/oauth-authorization-server",
+        ]
+    );
+}
+
+#[test]
+fn a_server_publishing_no_metadata_anywhere_fails_and_names_the_step() {
+    let (outcome, asked) = discover_over("", &[]);
+    let failure = outcome.expect_err("no resource metadata anywhere");
+    assert_eq!(failure.code, "mcp_oauth.discover_resource_metadata");
+    assert_eq!(asked.len(), 2, "both well-known locations: {asked:?}");
+
+    let (outcome, asked) = discover_over(
+        r#"Bearer resource_metadata="https://mcp.example.com/meta""#,
+        &[(
+            "https://mcp.example.com/meta",
+            r#"{"authorization_servers":["https://auth.example.com/tenant"]}"#,
+        )],
+    );
+    let failure = outcome.expect_err("no issuer metadata anywhere");
+    assert_eq!(failure.code, "mcp_oauth.discover_auth_metadata");
+    assert_eq!(
+        asked.len(),
+        4,
+        "the header's URL, then all three: {asked:?}"
+    );
+}
+
+#[test]
+fn a_malformed_registration_response_quotes_no_value() {
+    let failure =
+        parse_registration_response(r#"{"client_secret":"sk-secret-value"}"#).unwrap_err();
+
+    let rendered = format!("{failure:?}");
+    assert!(!rendered.contains("sk-secret-value"), "{rendered}");
+}
+
+#[path = "mcp_oauth/failures.rs"]
+mod failures;

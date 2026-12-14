@@ -9,6 +9,8 @@
     clippy::indexing_slicing
 )]
 
+use camino::Utf8PathBuf;
+
 use super::*;
 use crate::action::feature::create::{self as feature_create, CreateInput};
 use crate::action::feature::promote::{self as feature_promote, PromoteInput};
@@ -18,6 +20,8 @@ use crate::action::session::conversion::{self, ConvertInput};
 use crate::action::session::env::SessionEnv;
 use crate::domain::name::{BranchName, HallName, RepoName};
 use crate::domain::provider::Provider;
+use crate::error::WriteHuman;
+use crate::infra::fs;
 use crate::store::manifest::{Manifest, Providers, Repo};
 use crate::test_support::{
     FakeT3, enable_t3_host, fake_t3_command, fake_t3_on_this_thread, git, hall_root, seeded_repo,

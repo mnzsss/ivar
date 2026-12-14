@@ -35,8 +35,8 @@ impl Layout {
     ///
     /// General per-repo secrets in this directory are hand-maintained and never
     /// written by `ivar`. This location is handed to setup scripts through
-    /// `IVAR_SECRETS_DIR`. The one file managed directly by Ivar under this
-    /// directory is [`Self::mcp_secrets_env`].
+    /// `IVAR_SECRETS_DIR`. Ivar itself writes [`Self::mcp_secrets_env`],
+    /// [`Self::mcp_tokens_dir`] and [`Self::agent_secrets_env`].
     #[must_use]
     pub fn secrets_dir(&self) -> Utf8PathBuf {
         self.ivar_dir().join("secrets")
@@ -45,12 +45,16 @@ impl Layout {
     /// `<hall>/.ivar/secrets/mcp.env` — local, gitignored storage for
     /// Ivar-managed MCP OAuth client credentials.
     ///
-    /// Managed directly by `store::mcp_secrets` with owner-only permissions
-    /// on Unix. Distinct from other files under `secrets/`, which remain
-    /// hand-maintained.
+    /// Managed directly by `store::mcp_secrets`, owner-only on Unix.
     #[must_use]
     pub fn mcp_secrets_env(&self) -> Utf8PathBuf {
         self.secrets_dir().join("mcp.env")
+    }
+
+    /// `<hall>/.ivar/secrets/mcp-tokens/` — one token file per proxied server.
+    #[must_use]
+    pub fn mcp_tokens_dir(&self) -> Utf8PathBuf {
+        self.secrets_dir().join("mcp-tokens")
     }
 
     /// `<hall>/agents/` — scheduled agent definitions. Committed.

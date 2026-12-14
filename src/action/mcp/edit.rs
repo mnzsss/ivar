@@ -10,6 +10,7 @@ use crate::domain::mcp::McpServerDef;
 use crate::error::{Outcome, Report, WriteHuman};
 use crate::store::manifest::Manifest;
 use crate::store::mcp_secrets::{Change, McpSecrets};
+use crate::store::mcp_tokens;
 
 /// Input arguments for editing an MCP server.
 #[derive(Debug, Clone)]
@@ -138,6 +139,11 @@ pub fn edit(ctx: &Ctx, input: &EditInput) -> Outcome<McpEdited> {
         None
     };
     let updated = manifest.with_mcp_servers(servers)?;
+    // Before the manifest write: a failed deletion leaves the edit undone, so
+    // running it again deletes the token.
+    if !same_origin {
+        mcp_tokens::remove(&layout, &input.name)?;
+    }
     Manifest::write(&layout, &updated)?;
     let providers = super::materialise_all(&layout, &updated)?;
     let secret_removed = match orphan {

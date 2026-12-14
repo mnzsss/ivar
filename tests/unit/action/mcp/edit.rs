@@ -13,7 +13,7 @@ use crate::domain::provider::Provider;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::mcp_secrets::McpSecrets;
-use crate::test_support::seeded_hall;
+use crate::test_support::{seeded_hall, store_mcp_token};
 
 fn http(name: &str, url: &str) -> AddInput {
     AddInput {
@@ -248,4 +248,43 @@ fn an_edit_to_a_different_url_drops_the_recorded_auth() {
 
     assert!(report.value.changed);
     assert_eq!(server(&root, "x").auth, None);
+}
+
+#[rstest::rstest]
+#[case::new_url(Some("https://new.test/mcp"), None)]
+#[case::new_transport(None, Some("npx"))]
+fn changing_the_url_or_the_transport_deletes_the_hall_token(
+    #[case] url: Option<&str>,
+    #[case] command: Option<&str>,
+) {
+    let (_guard, root) = seeded_hall();
+    let ctx = Ctx::new(root.clone());
+    add(&ctx, &http("x", "https://old.test/mcp")).unwrap();
+    with_oauth(&root, "x");
+    store_mcp_token(&root, "x", Some("refresh"), None);
+    let input = EditInput {
+        name: "x".to_owned(),
+        url: url.map(str::to_owned),
+        command: command.map(str::to_owned),
+        args: vec![],
+    };
+
+    let report = edit(&ctx, &input).unwrap();
+
+    assert!(report.is_clean());
+    assert!(!Layout::at(root).mcp_tokens_dir().join("x.json").exists());
+}
+
+#[test]
+fn an_unchanged_edit_keeps_the_hall_token() {
+    let (_guard, root) = seeded_hall();
+    let ctx = Ctx::new(root.clone());
+    add(&ctx, &http("x", "https://same.test/mcp")).unwrap();
+    with_oauth(&root, "x");
+    store_mcp_token(&root, "x", Some("refresh"), None);
+
+    let report = edit(&ctx, &to_url("x", "https://same.test/mcp")).unwrap();
+
+    assert!(!report.value.changed);
+    assert!(Layout::at(root).mcp_tokens_dir().join("x.json").exists());
 }

@@ -90,6 +90,9 @@ mod mcp_add;
 #[path = "cli/mcp_edit_remove.rs"]
 mod mcp_edit_remove;
 
+#[path = "cli/mcp_proxy.rs"]
+mod mcp_proxy;
+
 #[path = "cli/memory_brief.rs"]
 mod memory_brief;
 

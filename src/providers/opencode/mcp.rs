@@ -41,13 +41,10 @@ pub(crate) fn server_doc(
     if let Some(env) = &server.env {
         object.insert("environment".to_owned(), serde_json::json!(env));
     }
-    // The client `ivar mcp auth` settled on (a registration, or ivar's
-    // client metadata document, whose redirect is `OAUTH_REDIRECT_URI`
-    // too). `clientSecret` is
-    // always the `{env:NAME}` reference the manifest names, never a
-    // value — `McpOauth` has no field that could hold one.
-    // Claude Code never reaches this: it is on Figma's allowlist and
-    // needs no pre-registration (R-SECRET-HANDOFF, R-NO-SECRETS).
+    // Only a `local` server with a hand-written `oauth` block reaches this
+    // from a renderer: a url server with one is proxied and arrives as the
+    // proxy's stdio entry, with no block. `clientSecret` is always the
+    // `{env:NAME}` reference the manifest names, never a value.
     if let Some(oauth) = &server.oauth {
         let mut block = serde_json::Map::new();
         block.insert("clientId".to_owned(), serde_json::json!(oauth.client_id));

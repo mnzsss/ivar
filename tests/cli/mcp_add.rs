@@ -34,7 +34,7 @@ fn add_figma_writes_the_manifest_and_the_provider_config() {
     assert_eq!(value["name"], "figma");
     assert_eq!(value["url"], "https://mcp.figma.com/mcp");
     assert_eq!(value["changed"], true);
-    assert_eq!(value["next"], "ivar mcp auth figma --provider opencode");
+    assert_eq!(value["next"], "ivar mcp auth figma");
 
     let manifest = std::fs::read_to_string(root.join("ivar.json")).unwrap();
     assert!(

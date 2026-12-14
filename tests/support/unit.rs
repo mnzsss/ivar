@@ -61,7 +61,8 @@ pub(crate) fn drop_policy_section(root: &Utf8Path) {
 /// `fake`'s `gh` script with its state files in the environment — what a
 /// test extends with a one-off switch such as `GH_FAKE_READY_FAIL`.
 pub(crate) fn fake_gh_command(fake: &FakeGh) -> crate::infra::proc::Command {
-    crate::infra::proc::Command::new(fake.dir.join("gh").as_str())
+    crate::infra::proc::Command::new("/bin/sh")
+        .arg(fake.dir.join("gh").as_str())
         .env("GH_FAKE_STATE", fake.state.as_str())
         .env("GH_FAKE_LOG", fake.log.as_str())
         .env("GH_FAKE_CHECKS", fake.checks.as_str())
@@ -274,6 +275,32 @@ pub(crate) fn seeded_hall() -> (TempDir, Utf8PathBuf) {
     )
     .unwrap();
     (guard, root)
+}
+
+/// Writes a token for `server` into the hall at `root`, as `ivar mcp auth` would
+/// for a server declared at `https://<server>.test/mcp`.
+pub(crate) fn store_mcp_token(
+    root: &Utf8Path,
+    server: &str,
+    refresh_token: Option<&str>,
+    expires_at: Option<f64>,
+) {
+    crate::store::mcp_tokens::write(
+        &crate::store::layout::Layout::at(root.to_path_buf()),
+        server,
+        &crate::store::mcp_tokens::McpToken {
+            server_url: format!("https://{server}.test/mcp"),
+            token_endpoint: format!("https://{server}.test/token"),
+            resource: None,
+            client_id: "cid".to_owned(),
+            client_secret: None,
+            auth_mode: crate::infra::oauth::AuthMode::None,
+            access_token: "access".to_owned(),
+            refresh_token: refresh_token.map(str::to_owned),
+            expires_at,
+        },
+    )
+    .unwrap();
 }
 
 /// Creates the hall's graph database and a live discovery session, returning

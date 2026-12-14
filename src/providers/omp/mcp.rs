@@ -36,30 +36,12 @@ pub(crate) fn server_doc(
         object.insert("env".to_owned(), serde_json::json!(env));
     }
     if transport == McpTransport::Http {
-        let mut auth = serde_json::Map::new();
-        auth.insert("type".to_owned(), serde_json::json!("oauth"));
         // omp resolves `auth.credentialId` verbatim and rejects an id under
         // `mcp_oauth:profile:` unless it is the server's URL key.
-        auth.insert(
-            "credentialId".to_owned(),
-            serde_json::json!(credential_id(name)),
+        object.insert(
+            "auth".to_owned(),
+            serde_json::json!({ "type": "oauth", "credentialId": credential_id(name) }),
         );
-        if let Some(oauth) = &server.oauth
-            && let Some(token_url) = &oauth.token_url
-        {
-            auth.insert("clientId".to_owned(), serde_json::json!(oauth.client_id));
-            if let Some(secret_env) = &oauth.client_secret_env {
-                auth.insert(
-                    "clientSecret".to_owned(),
-                    serde_json::json!(format!("${{{secret_env}}}")),
-                );
-            }
-            auth.insert("tokenUrl".to_owned(), serde_json::json!(token_url));
-            if let Some(resource) = &oauth.resource {
-                auth.insert("resource".to_owned(), serde_json::json!(resource));
-            }
-        }
-        object.insert("auth".to_owned(), serde_json::Value::Object(auth));
     }
 
     serde_json::Value::Object(object)

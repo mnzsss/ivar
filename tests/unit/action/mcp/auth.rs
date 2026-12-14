@@ -5,6 +5,7 @@
     clippy::indexing_slicing
 )]
 
+use super::outcome::dropped_grants;
 use super::support::declare_server;
 use super::*;
 use crate::action::mcp::{resolve_provider, resolve_server};
@@ -238,16 +239,18 @@ fn only_an_authenticated_provider_is_skipped() {
 
 #[test]
 fn force_discards_the_probe_so_nothing_is_skipped() {
-    let probe =
-        |_: &Layout, _: &[Provider], _: &str, _: &str| states(CredentialState::Authenticated);
+    let probe = |_: &Layout, _: &[Provider], _: &str, _: &McpServerDef| {
+        states(CredentialState::Authenticated)
+    };
     let layout = Layout::at(camino::Utf8PathBuf::from("/nonexistent"));
+    let server = McpServerDef::new("linear", "local").command("linear-mcp");
     let forced = skip_states(
         &input(false, true),
         probe,
         &layout,
         &[Provider::ClaudeCode],
         "n",
-        "",
+        &server,
     );
     assert!(!can_skip(&forced, Provider::ClaudeCode));
     let unforced = skip_states(
@@ -256,7 +259,7 @@ fn force_discards_the_probe_so_nothing_is_skipped() {
         &layout,
         &[Provider::ClaudeCode],
         "n",
-        "",
+        &server,
     );
     assert!(can_skip(&unforced, Provider::ClaudeCode));
 }
@@ -270,12 +273,22 @@ fn skip_all(
     _: &Layout,
     providers: &[Provider],
     _: &str,
-    _: &str,
+    _: &McpServerDef,
 ) -> BTreeMap<Provider, CredentialState> {
     providers
         .iter()
         .map(|&p| (p, CredentialState::Authenticated))
         .collect()
+}
+
+fn no_login(
+    _: &Layout,
+    _: &Manifest,
+    _: &McpServerDef,
+    _: &str,
+    _: Provider,
+) -> Result<ProviderRun, flow::FlowFailure> {
+    panic!("a local server never takes the internal flow")
 }
 
 #[test]
@@ -288,7 +301,7 @@ fn skipped_providers_leave_the_report_clean_in_both_modes() {
     let ctx = Ctx::new(root.clone());
 
     for all in [true, false] {
-        let report = auth_with(&ctx, &input(all, false), skip_all).unwrap();
+        let report = auth_with(&ctx, &input(all, false), skip_all, no_login).unwrap();
         assert!(report.is_clean());
         assert!(!report.value.runs.is_empty());
         for run in &report.value.runs {
@@ -321,7 +334,7 @@ fn only_authenticated_providers_are_skipped_in_a_mixed_probe() {
         McpServerDef::new("linear", "local").command("linear-mcp"),
     );
     let ctx = Ctx::new(root.clone());
-    let mixed = |_: &Layout, providers: &[Provider], _: &str, _: &str| {
+    let mixed = |_: &Layout, providers: &[Provider], _: &str, _: &McpServerDef| {
         providers
             .iter()
             .enumerate()
@@ -336,7 +349,7 @@ fn only_authenticated_providers_are_skipped_in_a_mixed_probe() {
             .collect::<BTreeMap<_, _>>()
     };
 
-    let report = auth_with(&ctx, &input(true, false), mixed).unwrap();
+    let report = auth_with(&ctx, &input(true, false), mixed, no_login).unwrap();
     let runs = &report.value.runs;
     assert!(!runs.is_empty());
     for (i, run) in runs.iter().enumerate() {

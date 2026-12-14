@@ -163,27 +163,25 @@ fn opencode_session_command_injects_referenced_mcp_secrets_only() {
     let layout = Layout::at(root.clone());
     let manifest = Manifest::read(&layout).unwrap().unwrap();
 
-    let server = crate::domain::mcp::McpServerDef::new("figma", "http")
-        .url("https://mcp.figma.com/mcp")
-        .oauth(crate::domain::mcp::McpOauth::new(
-            "client-id",
-            "IVAR_MCP_ACME_FIGMA_SECRET".to_owned(),
-        ));
-    let updated = manifest.with_mcp_servers(vec![server]).unwrap();
+    let oauth = |var: &str| crate::domain::mcp::McpOauth::new("client-id", var);
+    // A stdio server keeps its `oauth` block in OpenCode's config, which names
+    // the variable. A proxied one reaches OpenCode as `ivar mcp proxy`.
+    let local = crate::domain::mcp::McpServerDef::new("figma", "local")
+        .command("figma-mcp")
+        .oauth(oauth("IVAR_MCP_ACME_FIGMA_SECRET"));
+    let proxied = crate::domain::mcp::McpServerDef::new("linear", "http")
+        .url("https://mcp.linear.invalid/mcp")
+        .oauth(oauth("IVAR_MCP_ACME_LINEAR_SECRET"));
+    let updated = manifest.with_mcp_servers(vec![local, proxied]).unwrap();
     Manifest::write(&layout, &updated).unwrap();
 
-    crate::store::mcp_secrets::McpSecrets::set_and_write(
-        &layout,
-        "IVAR_MCP_ACME_FIGMA_SECRET",
-        "secret-figma-val",
-    )
-    .unwrap();
-    crate::store::mcp_secrets::McpSecrets::set_and_write(
-        &layout,
-        "UNREFERENCED_SECRET_VAR",
-        "should-not-be-injected",
-    )
-    .unwrap();
+    for (var, value) in [
+        ("IVAR_MCP_ACME_FIGMA_SECRET", "secret-figma-val"),
+        ("IVAR_MCP_ACME_LINEAR_SECRET", "a-proxied-server-needs-none"),
+        ("UNREFERENCED_SECRET_VAR", "should-not-be-injected"),
+    ] {
+        crate::store::mcp_secrets::McpSecrets::set_and_write(&layout, var, value).unwrap();
+    }
 
     let command = crate::infra::proc::Command::new("opencode");
     let injected = crate::action::mcp::inject_session_mcp_secrets(

@@ -22,7 +22,8 @@ pub enum HallCommand {
     /// goes to the built-in `hall-sync-resolver` agent. It runs like `ivar
     /// agent run`, with the hall's default provider (the first available
     /// provider with an agent tool when the default has none), as a host run
-    /// confined by Landlock to the conflicted files, with a 10-minute timeout.
+    /// confined by Landlock to the conflicted files plus what every host run
+    /// writes, with a 10-minute timeout.
     /// It is given only the files the fixed rules left, each side's version
     /// and each side's commit, and one rule: keep the content of both sides,
     /// never discard a side of a prose file. Before the commit `ivar` checks

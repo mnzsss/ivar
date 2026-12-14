@@ -11,7 +11,7 @@
 //!
 //! A document for a past version is never regenerated. It describes a shape
 //! that cannot change, and halls still on that version resolve their
-//! `$schema` against the copy that shipped — see `docs/reference/on-disk-format.md`.
+//! `$schema` against the copy that shipped — see `docs/reference/on-disk-format-versions.md`.
 
 use std::fs;
 use std::io::Write;

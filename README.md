@@ -170,7 +170,9 @@ The binary makes network requests in these cases, none of them to an ivar server
 
 - the update check described above;
 - `git` and `gh`, with your own credentials, to clone repositories and open pull requests;
-- OAuth with the MCP servers your hall declares (`ivar mcp auth`);
+- OAuth with the MCP servers your hall declares (`ivar mcp auth`), and, for a server
+  whose login `ivar` holds, the calls and token refreshes that `ivar mcp proxy`
+  makes on your harness's behalf;
 - the GitHub API, to fetch external skills;
 - scheduled agents: it pulls the ivar agent images from GHCR, lets an agent
   reach the domains it lists, and POSTs to an agent's `notify` URL, or to

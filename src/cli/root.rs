@@ -271,7 +271,9 @@ pub use feature::{
     FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs, FeatureWorkspaceArgs,
 };
 pub use hall::HallCommand;
-pub use mcp::{McpAddArgs, McpAuthArgs, McpCommand, McpEditArgs, McpRemoveArgs, McpStatusArgs};
+pub use mcp::{
+    McpAddArgs, McpAuthArgs, McpCommand, McpEditArgs, McpProxyArgs, McpRemoveArgs, McpStatusArgs,
+};
 pub use plan::{
     PlanApproveArgs, PlanCommand, PlanCreateArgs, PlanInvalidateArgs, PlanShowArgs, PlanStatusArgs,
 };

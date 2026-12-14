@@ -39,7 +39,8 @@ half-understood state file is worse than no state file.
   .ivar/agents/                 local        agent run receipts, run locks and host agents' state
   .ivar/agents/state/<agent>/<tool>/ local   a host agent's private copy of the tool's login, mode 700
   .ivar/secrets/agents.env      local        agent secrets, NAME=value, mode 600
-  .ivar/secrets/                local        secret material (hand-maintained files, plus mcp.env)
+  .ivar/secrets/                local        secret material (hand-maintained files, mcp.env, mcp-tokens/)
+  .ivar/secrets/mcp-tokens/     local        one token file per proxied MCP server, mode 600
   .ivar/graph.db                local        codebase dependency graph and text FTS index (derived)
   .ivar/graph.lock              local        graph index writer lock
   .ivar/memory.db               local        hall memory (primary data; only `ivar memory clean` deletes it)
@@ -118,9 +119,11 @@ yours and is never changed.
 excludes `.ivar/*` and negates only the committed children, so anything else
 under `.ivar/` is ignored by construction. A secrets directory that depended on
 someone remembering to add a line is a secrets directory that eventually leaks.
-General files under `.ivar/secrets/` are maintained by hand; Ivar manages
-durable local MCP OAuth client secrets directly in `.ivar/secrets/mcp.env` with
-owner-only permissions (`0600` on Unix).
+General files under `.ivar/secrets/` are maintained by hand; Ivar manages MCP
+OAuth client secrets in `.ivar/secrets/mcp.env` and one token file per server in
+`.ivar/secrets/mcp-tokens/`, owner-only (`0600` on Unix). No token is written to
+`ivar.json` or a provider config, and one is sent
+only to the URL it was issued for.
 
 `ivar.json` is deliberately **not** inside `.ivar/`. It is the file a reviewer
 reads in a pull request, so it stays visible at the root.
@@ -284,64 +287,15 @@ An `http` entry keeps its `url`; a `local` entry keeps its `command`, `args`,
 | `http` | `type: "http"` | `type: "remote"` + `url` | `type: "http"` + `url` + an `auth` block | `url` alone; Codex infers streamable HTTP |
 | `local` | `type: "stdio"` + `command`/`args`/`env` | `type: "local"` + `command` (array) / `environment` | `type: "stdio"` + `command`/`args`/`env` | `command`/`args`/`env` table, no `type` key |
 
+An `http` entry with an `oauth` block is translated as the `local` row, running
+`ivar mcp proxy <server>`.
+
 Each provider entry is keyed by the hall-qualified name `<hall>-<server>`
 (see above). The translation is one-to-one on shape: only the spelling and the
 key under which env vars are expressed differ.
 
-### Editor schema discovery
-
-Every newly generated `ivar.json` begins with the `$schema` property pointing
-at the document for the version it was written as:
-
-```json
-{
-  "$schema": "https://ivar.run/schema/6.json",
-  "version": 6,
-  "graph": {
-    "paths": ["brand"]
-  },
-  …
-}
-```
-
-`graph.paths` lists hall-root directories that `ivar graph index --path <dir>` added.
-Each later `ivar graph index` and the graph watcher keep them indexed;
-`ivar graph clean --path <dir>` removes an entry. The key is absent when the
-list is empty. `.ivar` is ivar's own state and cannot be listed, except
-`.ivar/skills`, the hall's committed skills.
-
-An editor that supports JSON Schema (VS Code, Cursor, Zed, OpenCode) uses that
-reference to validate the file, offer completion for every field and enum value,
-and flag a typo or a stale transport spelling before `ivar` ever sees the file.
-
-Version 5 removed the `skills` key (`skills.targets`), which nothing read:
-shipped skill targets follow `providers.available`. A v4 file loads unchanged, and
-`ivar migrate` writes it as v5 without the key.
-
-The URL carries the version because the document pins `version` with `const`.
-One document could only describe one version, and an editor fetching it for any
-other version would report an error on a file that is correct. `ivar` never
-reads the value on disk: a write stamps the URL for the version it just wrote,
-so a hall that predates the property, or carries the old unversioned URL, is
-corrected by the next command that touches its manifest.
-
-The same documents are checked in under `schema/`, packaged in the crate, and
-attached to every GitHub release as `ivar.schema.<version>.json` — pinned to
-that tag, where a branch is not. They are generated from the manifest types by
-`cargo run --example generate-manifest-schema`, and a test fails the build when
-the checked-in copy and the types disagree, so there is no second copy to
-drift.
-
-Documents begin at version 4, the first version whose schema was ever
-published; `ivar.run/schema/1.json` through `3.json` answer 404 because no
-such document exists.
-
-**A published document is frozen.** Once a version's document has shipped in a
-release, its bytes never change — halls on that version resolve their
-`$schema` against the copy that shipped, and an edit would invalidate them
-silently. A correction ships as a new manifest version, never as an edit to a
-released document. Nothing enforces this mechanically; `git log -- schema/` is
-the audit.
+The `$schema` key `ivar.json` opens with is described in
+[Editor schema discovery](on-disk-format-versions.md#editor-schema-discovery).
 
 ### Claude approval boundary
 

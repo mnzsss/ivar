@@ -58,6 +58,7 @@ const TABLE: &[(&str, Severity)] = &[
     ("instructions.managed_block_stale", Severity::Warning),
     ("integrate.staging_stale", Severity::Warning),
     ("mcp.auth_missing", Severity::Error),
+    ("mcp.token_unreadable", Severity::Error),
     ("mcp.legacy_name", Severity::Warning),
     ("mcp.provider_config_stale", Severity::Warning),
     ("memory.consolidate_failed", Severity::Error),

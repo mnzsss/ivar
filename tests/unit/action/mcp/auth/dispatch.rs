@@ -1,59 +1,28 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::*;
+use crate::action::mcp::auth::support::declare_server;
+use crate::store::manifest::Manifest;
+use crate::test_support::seeded_hall;
 
 // -- auth_command -----------------------------------------------------------
 
 #[test]
 fn auth_command_is_claude_mcp_login_for_claude_code() {
-    let command = auth_command(Provider::ClaudeCode, ["mcp", "login"], "acme-figma", None);
+    let command = auth_command(Provider::ClaudeCode, ["mcp", "login"], "acme-figma");
     assert_eq!(command.display(), "claude mcp login acme-figma");
 }
 
 #[test]
 fn auth_command_is_opencode_mcp_auth_for_opencode() {
-    let command = auth_command(Provider::OpenCode, ["mcp", "auth"], "acme-figma", None);
+    let command = auth_command(Provider::OpenCode, ["mcp", "auth"], "acme-figma");
     assert_eq!(command.display(), "opencode mcp auth acme-figma");
 }
 
 #[test]
 fn auth_command_is_claude_mcp_login_for_t3_because_t3_hosts_claude_code() {
-    let command = auth_command(Provider::T3, ["mcp", "login"], "acme-figma", None);
+    let command = auth_command(Provider::T3, ["mcp", "login"], "acme-figma");
     assert_eq!(command.display(), "claude mcp login acme-figma");
-}
-
-#[test]
-fn auth_command_carries_no_env_override_without_a_fresh_secret() {
-    let command = auth_command(Provider::OpenCode, ["mcp", "auth"], "acme-figma", None);
-    assert!(command.envs().is_empty());
-}
-
-/// Defect fix (`R-SECRET-HANDOFF`): a fresh registration's secret must reach
-/// the dispatched child's own environment — the operator cannot have
-/// exported it yet on the run that just minted it. Asserted on the built
-/// `Command` only; nothing here spawns a process.
-#[test]
-fn auth_command_puts_a_fresh_registrations_secret_into_the_childs_environment() {
-    let fresh = (
-        "IVAR_MCP_ACME_FIGMA_SECRET".to_owned(),
-        "top-secret".to_owned(),
-    );
-
-    let command = auth_command(
-        Provider::OpenCode,
-        ["mcp", "auth"],
-        "acme-figma",
-        Some(&fresh),
-    );
-    assert_eq!(
-        command.envs(),
-        &[(
-            "IVAR_MCP_ACME_FIGMA_SECRET".to_owned(),
-            "top-secret".to_owned()
-        )]
-    );
-    // The secret must never show up in the human-readable command line.
-    assert!(!command.display().contains("top-secret"));
 }
 
 /// `omp` has no `mcp` subcommand at all (measured against omp/18.1.8; its
@@ -154,4 +123,37 @@ fn other_providers_never_consult_codex_trust() {
     ] {
         require_codex_trust(provider, || panic!("trust consulted for {provider}")).unwrap();
     }
+}
+
+// -- the harness path registers no client -----------------------------------
+
+#[test]
+fn a_fallback_leg_for_a_figma_host_registers_no_client() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
+    declare_server(&root, server.clone());
+    let config = layout.mcp_config(&Provider::ClaudeCode);
+    crate::action::mcp::auth::rematerialise_mcp(&layout, [Provider::ClaudeCode]).unwrap();
+    let before = crate::infra::fs::read_text(&config).unwrap().unwrap();
+    let refusal = Failure::failed("mcp_oauth.discover_unexpected_status", "503");
+
+    // The runner stands for the harness's login command: nothing is spawned.
+    attempt(
+        &layout,
+        &server,
+        "acme-figma",
+        Provider::ClaudeCode,
+        Some(&refusal),
+        |command| {
+            assert_eq!(command.display(), "claude mcp login acme-figma");
+            Ok(Some(1))
+        },
+    );
+
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    assert!(manifest.mcp_servers().first().unwrap().oauth.is_none());
+    let after = crate::infra::fs::read_text(&config).unwrap().unwrap();
+    assert_eq!(after, before);
+    assert!(after.contains("https://mcp.figma.com/mcp"), "{after}");
 }

@@ -3,6 +3,7 @@ use crate::domain::provider::Provider;
 use crate::providers;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
+use crate::store::mcp_tokens;
 
 use crate::domain::finding::Finding;
 
@@ -73,4 +74,27 @@ fn provider_config_has(layout: &Layout, provider: Provider, key: &str) -> bool {
         .and_then(|c| std::path::Path::new(c).file_stem())
         .is_some_and(|stem| stem == "ivar");
     is_ivar && first.as_deref() == Some("graph") && second.as_deref() == Some("mcp")
+}
+
+/// A proxied server whose token file cannot be used: not owner-only,
+/// unreadable or unparsable. The failure of `read` names the path and quotes
+/// none of the content, and a new login replaces the file.
+pub(crate) fn mcp_token_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Finding> {
+    manifest
+        .mcp_servers()
+        .iter()
+        .filter(|server| server.is_proxied())
+        .filter_map(|server| {
+            let failure = mcp_tokens::read(layout, &server.name).err()?;
+            Some(Finding::new(
+                "mcp.token_unreadable",
+                server.name.clone(),
+                failure.what,
+                format!(
+                    "Run `ivar mcp auth {} --force` to re-create the file.",
+                    server.name
+                ),
+            ))
+        })
+        .collect()
 }

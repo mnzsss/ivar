@@ -10,75 +10,6 @@ use crate::domain::mcp::{McpOauth, McpServerDef, McpTransport};
 use crate::providers::omp::mcp::server_doc;
 
 #[test]
-fn server_with_oauth_and_token_url_renders_auth_block() {
-    let server = McpServerDef::new("figma", "http")
-        .url("https://mcp.figma.com/mcp")
-        .oauth(
-            McpOauth::new("client-123", "IVAR_MCP_ACME_FIGMA_SECRET")
-                .token_url("https://www.figma.com/oauth/token")
-                .resource("https://api.figma.com"),
-        );
-
-    let doc = server_doc("acme-figma", &server, McpTransport::Http);
-    let auth = doc.get("auth").expect("auth block must be present");
-
-    assert_eq!(auth["type"], "oauth");
-    assert_eq!(auth["clientId"], "client-123");
-    assert_eq!(auth["clientSecret"], "${IVAR_MCP_ACME_FIGMA_SECRET}");
-    assert_eq!(auth["tokenUrl"], "https://www.figma.com/oauth/token");
-    assert_eq!(auth["resource"], "https://api.figma.com");
-}
-
-#[test]
-fn server_with_oauth_and_token_url_omits_resource_when_none() {
-    let server = McpServerDef::new("figma", "http")
-        .url("https://mcp.figma.com/mcp")
-        .oauth(
-            McpOauth::new("client-123", "IVAR_MCP_ACME_FIGMA_SECRET")
-                .token_url("https://www.figma.com/oauth/token"),
-        );
-
-    let doc = server_doc("acme-figma", &server, McpTransport::Http);
-    let auth = doc.get("auth").expect("auth block must be present");
-
-    assert_eq!(auth["type"], "oauth");
-    assert_eq!(auth["clientId"], "client-123");
-    assert_eq!(auth["clientSecret"], "${IVAR_MCP_ACME_FIGMA_SECRET}");
-    assert_eq!(auth["tokenUrl"], "https://www.figma.com/oauth/token");
-    assert!(auth.get("resource").is_none());
-}
-
-#[test]
-fn client_secret_is_rendered_as_env_var_and_raw_secret_never_appears() {
-    let raw_secret = "SUPER_SECRET_RAW_TOKEN_VALUE_XYZ";
-    let env_var = "IVAR_MCP_ACME_FIGMA_SECRET";
-    let server = McpServerDef::new("figma", "http")
-        .url("https://mcp.figma.com/mcp")
-        .oauth(McpOauth::new("client-123", env_var).token_url("https://www.figma.com/oauth/token"));
-
-    let doc = server_doc("acme-figma", &server, McpTransport::Http);
-    let serialized = serde_json::to_string(&doc).unwrap();
-
-    assert_eq!(doc["auth"]["clientSecret"], format!("${{{env_var}}}"));
-    assert!(!serialized.contains(raw_secret));
-}
-
-#[test]
-fn oauth_server_declares_the_per_hall_credential_id() {
-    let server = McpServerDef::new("linear", "http")
-        .url("https://mcp.linear.app/mcp")
-        .oauth(
-            McpOauth::new("client-123", "IVAR_MCP_ACME_LINEAR_SECRET")
-                .token_url("https://mcp.linear.app/token"),
-        );
-
-    let doc = server_doc("acme-linear", &server, McpTransport::Http);
-
-    assert_eq!(doc["auth"]["credentialId"], "mcp_oauth_ivar:acme-linear");
-    assert_eq!(doc["auth"]["tokenUrl"], "https://mcp.linear.app/token");
-}
-
-#[test]
 fn http_server_without_token_url_still_declares_its_credential_id() {
     let server = McpServerDef::new("linear", "http").url("https://mcp.linear.app/mcp");
 
@@ -112,24 +43,6 @@ fn server_url_keeps_query_string_byte_for_byte() {
 }
 
 #[test]
-fn a_public_client_renders_an_auth_block_without_a_client_secret() {
-    let server = McpServerDef::new("linear", "http")
-        .url("https://mcp.linear.app/mcp")
-        .oauth(McpOauth::public("Uk1eiX5O6ndVHwo_").token_url("https://mcp.linear.app/token"));
-
-    let doc = server_doc("linear", &server, McpTransport::Http);
-    let auth = doc
-        .get("auth")
-        .expect("token_url present means an auth block");
-    assert_eq!(auth["clientId"], "Uk1eiX5O6ndVHwo_");
-    assert_eq!(auth["tokenUrl"], "https://mcp.linear.app/token");
-    assert!(
-        auth.as_object().unwrap().get("clientSecret").is_none(),
-        "a public client has no secret to reference"
-    );
-}
-
-#[test]
 fn local_server_renders_stdio_type_command_args_and_env() {
     let mut env = std::collections::BTreeMap::new();
     env.insert("GRAPH_ENV".to_owned(), "1".to_owned());
@@ -145,4 +58,24 @@ fn local_server_renders_stdio_type_command_args_and_env() {
     assert_eq!(doc["env"]["GRAPH_ENV"], "1");
     assert!(doc.get("auth").is_none());
     assert!(doc.get("url").is_none());
+}
+
+/// The block only names where omp would keep this server's token: the client
+/// of an `oauth` block is the proxy's business, never omp's.
+#[test]
+fn an_oauth_client_adds_nothing_to_the_auth_block() {
+    let server = McpServerDef::new("figma", "http")
+        .url("https://mcp.figma.com/mcp")
+        .oauth(
+            McpOauth::new("client-123", "IVAR_MCP_ACME_FIGMA_SECRET")
+                .token_url("https://www.figma.com/oauth/token")
+                .resource("https://api.figma.com"),
+        );
+
+    let doc = server_doc("acme-figma", &server, McpTransport::Http);
+
+    assert_eq!(
+        doc["auth"],
+        serde_json::json!({ "type": "oauth", "credentialId": "mcp_oauth_ivar:acme-figma" })
+    );
 }
