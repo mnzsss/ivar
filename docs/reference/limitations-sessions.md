@@ -160,19 +160,43 @@ tool call (see [Concepts](../concepts.md)). What it can and cannot see:
 - **Session resume:** Claude Code supports resuming prior sessions (`--resume`).
   Codex resumes with `codex resume --last`. OpenCode and OMP do not support session
   resume; `ivar session start --resume` will reject attempts to resume with these providers.
-- **MCP authentication scope:** OMP credentials installed via `ivar mcp auth` are
-  scoped to the active omp profile (`OMP_PROFILE` or `PI_PROFILE`, defaulting to
-  `default`). Switching profiles requires re-authenticating for that profile.
-  However, credentials do not require manual re-authentication on expiry: omp
-  natively refreshes tokens using the rendered `auth` block in `.omp/mcp.json`.
-  omp reads `.omp/mcp.json` ahead of `opencode.json`'s `mcp` entries, so the
-  per-hall `credentialId` is the one it uses.
-- **MCP authentication inspection and multi-provider auth:**
+- **MCP login scope:** for a server `ivar` can log in to, `ivar mcp auth` keeps
+  one login per hall, in `.ivar/secrets/mcp-tokens/`. Another hall or another
+  machine logs in again. `--provider` and `--all-providers` are accepted and change
+  nothing about that login. `--force` logs in again over a valid stored token.
+  A token goes only to the URL it was issued for: after a server's `url` changes
+  in `ivar.json`, run `ivar mcp auth <server>` again.
+- **MCP proxy:** for a server with an `oauth` block in `ivar.json`, every
+  provider runs `ivar mcp proxy <server>`, with `ivar` found on `PATH`.
+  - Messages a server sends inside a response stream are forwarded.
+  - Messages it would send outside one, on the standalone event stream, are not forwarded.
+  - The proxy never opens a browser. With no usable token it answers each
+    request with an error naming `ivar mcp auth <server>`.
+  - It refreshes the access token before it expires, and once more when the
+    server answers 401. After a reboot the stored login is used again for as
+    long as the server's refresh token is valid. A server that issued no refresh
+    token needs a new login when the access token expires.
+  - When a refresh is refused (HTTP 400 or 401, as for a revoked or expired
+    refresh token), or the server answers 401 to a token with no refresh token,
+    the stored token is marked expired, and `ivar mcp auth <server>` logs in
+    again without `--force`. A refresh that gets no answer, or a 5xx, leaves the
+    token as it is, and the next request tries again.
+  - When a server that uses the `initialize` handshake forgets the session, the
+    proxy starts a new one and repeats the call; you do nothing.
+  - `ivar mcp status` and `ivar doctor` report the hall's stored token, the same
+    for every provider, without contacting the server: after a revocation they
+    report `authenticated` until the proxy next tries the token, and `expired`
+    from then on.
+- **MCP servers `ivar` cannot start a login for** keep their HTTP entry and a
+  login per provider. This is a server with no `oauth` block that offers `ivar`
+  no client (Slack today), whose OAuth metadata cannot be reached or read, or
+  whose client registration is refused, and `ivar mcp auth` says so and why. A
+  server that already carries an `oauth` block never falls back, and a failure
+  after the browser opened is a failure:
   - **Claude Code:** `ivar mcp status` reads `~/.claude/.credentials.json` directly. On macOS without `CLAUDE_CONFIG_DIR`, when the file does not exist, it reads the `Claude Code-credentials` Keychain item via `security`. When the Keychain cannot be read (denied, absent, unparseable), or `CLAUDE_CONFIG_DIR` is set and the file is missing, local state is reported as `unknown`, and the warning suggests `--live` instead of re-authenticating. Use `ivar mcp status --live` to inspect runtime connectivity via `claude mcp list`.
   - **Harness live inspection (`--live`):** `--live` parses plain-text output from `claude mcp list` and `opencode mcp list`. If the underlying harness changes its human-readable status formatting, unrecognized lines fail closed to `unknown` rather than guessing. Note that `--live` invokes `claude mcp list`, which connects to every declared server and can take several seconds.
   - **Codex:** Codex keeps its OAuth tokens in its own store (the OS keyring or `$CODEX_HOME/.credentials.json`), in a layout ivar does not write, so the local state is always `unknown` and `ivar mcp status` takes the state from `codex mcp list --json` (`auth_status`). `ivar mcp auth` runs `codex mcp login`, and only in a hall Codex trusts.
   - **OMP:** OMP provides no live status command; `ivar mcp status` (with or without `--live`) determines credentials by running `omp token` and marks the source as `local`.
   - **Doctor diagnostic:** `ivar doctor` diagnoses missing MCP credentials using offline local store checks only (it never runs `claude mcp list`, `opencode mcp list` or `codex mcp list`); for OMP, that local check runs `omp token`. For Codex the local state is `unknown`, so doctor reports no missing MCP credential; it reports the hall's trust state instead (`codex.hall_untrusted`, `codex.guard_untrusted`).
-  - **Multi-provider authorization (`--all-providers`):** `ivar mcp auth --all-providers` runs authentication for each available provider independently, including providers that are already authenticated; it never copies or shares tokens between providers (one grant each). After completing all legs, ivar performs a post-run dropped-grant check (`mcp.grant_dropped`) when two or more providers ran, warning if a previously granted leg lost its authorization due to subsequent provider logins.
-  - **Credential replacement:** `ivar mcp auth` always replaces an existing credential.
-  - **OMP upgrade:** after upgrading ivar, omp users run `ivar mcp auth <server> --provider omp` once in each hall; until then omp reports the server as missing.
+  - **Multi-provider authorization (`--all-providers`):** for a server `ivar` cannot start a login for, `ivar mcp auth --all-providers` runs authentication for each available provider independently, skipping a provider whose credential is already valid unless `--force` is given; it never copies or shares tokens between providers (one grant each). After completing all legs, ivar performs a post-run dropped-grant check (`mcp.grant_dropped`) when two or more providers ran, warning if a previously granted leg lost its authorization due to subsequent provider logins.
+  - **Credential replacement:** `ivar mcp auth` skips a provider whose credential is already valid, unless `--force` is given.

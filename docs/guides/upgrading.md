@@ -4,7 +4,8 @@ Two files change shape over time, and they have deliberately different rules.
 Knowing which is which is the whole of this page.
 
 `ivar.json` schema v4 adds discovered token and resource endpoint fields to pre-registered
-OAuth entries, allowing OMP to refresh OAuth tokens automatically via rendered `auth` blocks.
+OAuth entries. `ivar` now refreshes those tokens itself: see
+[One MCP login for every provider](#one-mcp-login-for-every-provider).
 | | local state | `ivar.json` |
 | --- | --- | --- |
 | where | `.ivar/` | the hall root |
@@ -311,11 +312,35 @@ See [On-disk format](../reference/on-disk-format.md) for the full contract.
 
 ## `mcp[].auth` needs no migration
 
-`ivar mcp auth` now records `"auth": "oauth"` on a server that left a credential behind, so
-`ivar mcp status` and `ivar doctor` can report its token. The field is optional and the
-manifest version does not change. Servers authenticated before the upgrade keep reporting
-`not-required` until you run `ivar mcp auth <server>` again. An older `ivar` rejects a file
-carrying the field, so upgrade teammates before committing it.
+`ivar mcp auth` records `"auth": "oauth"` on a server it cannot start a login for, once a
+provider's login left a credential, so `ivar mcp status` and `ivar doctor` can report its token.
+A server `ivar` logs in to itself gets an `oauth` block instead. The field is optional and the
+manifest version does not change. A server with neither keeps reporting `not-required` until
+you run `ivar mcp auth <server>` again. An older `ivar` rejects a file carrying `auth`, so
+upgrade teammates before committing it.
+
+## One MCP login for every provider
+
+`ivar` keeps one OAuth login per MCP server in the hall, and every provider
+reaches that server through `ivar mcp proxy <server>`. The `ivar.json` version
+does not change. In a hall created before this, on each machine:
+
+1. Run `ivar sync`. It rewrites to the proxy the entry of every server that
+   already has an `oauth` block, and warns about each one with no stored token,
+   so it exits `1`.
+2. Run `ivar mcp auth <server>` once for each of those servers. A server with
+   no `oauth` block switches at its first `ivar mcp auth`. A block that names a
+   `client_secret_env` needs that secret in the environment or in
+   `.ivar/secrets/mcp.env`.
+
+Tokens your harnesses already stored are left untouched and are not used for a
+proxied server. Until step 2, such a server answers each call with an error
+naming `ivar mcp auth <server>`, even where the harness still holds a valid
+token. Restart running sessions so they load the new entry. A server with no
+`oauth` block that `ivar` cannot start a login for, because it offers `ivar` no
+client (Slack today), its OAuth metadata cannot be reached or read, or its
+client registration is refused, keeps its entry and its login per provider, and
+`ivar mcp auth` says so and why.
 
 ## MCP transport rename is a content edit, not a migration
 

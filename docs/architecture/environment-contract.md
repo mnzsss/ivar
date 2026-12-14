@@ -14,7 +14,7 @@ contract** — a user's committed `.ivar/setups/<repo>.sh` breaks if they move.
 | `IVAR_BRANCH` | ✓ | — | the branch that worktree is checked out on |
 | `IVAR_WORKTREE` | ✓ | — | the absolute path of the worktree (also the cwd) |
 | `IVAR_WORKTREE_KIND` | ✓ | — | `default` or `feature` |
-| `IVAR_SECRETS_DIR` | ✓ | — | `.ivar/secrets/` — hand-maintained, never written by `ivar` |
+| `IVAR_SECRETS_DIR` | ✓ | — | `.ivar/secrets/` — your files, plus the credentials `ivar` writes |
 | `IVAR_FEATURE` | feature worktrees only | ✓ | the feature name |
 | `IVAR_SESSION_ID` | — | ✓ | the session id |
 | `IVAR_SESSION_PATH` | — | ✓ | the view dir |
@@ -31,9 +31,10 @@ purpose — a script that `cd`s somewhere still needs a way back.
 script that reads `IVAR_FEATURE` unguarded should fail loudly on the default
 worktree rather than quietly bootstrap the wrong thing.
 
-`IVAR_SECRETS_DIR` points at a directory `ivar` creates and never writes into.
-The tool holds no secrets — the same posture `domain::mcp` takes for MCP server
-definitions. It lives under `.ivar/`, so the hall's `.gitignore` (`.ivar/*` plus
+`IVAR_SECRETS_DIR` points at a directory `ivar` creates. The only files it writes
+there are credentials: `mcp.env` and `mcp-tokens/` for MCP servers, and `agents.env`
+for agent notifications; MCP server definitions in `ivar.json` hold none. It lives
+under `.ivar/`, so the hall's `.gitignore` (`.ivar/*` plus
 its three negations: skills, setups and scripts) covers it without a line of its own; that is the reason
 for the location, not a coincidence of it.
 

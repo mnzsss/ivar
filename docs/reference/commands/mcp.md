@@ -76,7 +76,7 @@ Report credential status across declared MCP servers and available providers. Fo
 
 ## `ivar mcp proxy`
 
-Serve one proxied MCP server over stdio: the command ivar writes into a provider's MCP config. Forwards newline-delimited JSON-RPC from stdin over Streamable HTTP with the hall's stored token and writes only JSON-RPC to stdout. Never opens a browser: with no usable token each request is answered with an error naming `ivar mcp auth <server>`. Messages a server sends outside a response stream are not forwarded
+Serve one proxied MCP server over stdio. This is the entry each provider's config holds for a server whose `ivar.json` entry has an `oauth` block. Forwards each JSON-RPC message to the server with the token stored in `.ivar/secrets/mcp-tokens/`, refreshing it when needed, and never opens a browser: with no usable token each request is answered with an error naming `ivar mcp auth`. Messages a server sends inside a response stream are forwarded; messages it would send outside one, on the standalone event stream, are not
 
 | argument | required | description |
 | --- | --- | --- |

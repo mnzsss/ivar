@@ -59,8 +59,8 @@ from symlinks, which need Developer Mode or admin rights there. WSL is untested.
 
 ## Before either path: authenticate
 
-`ivar` clones repos and opens pull requests as you. It never stores a credential
-of its own; it uses what you already have, in this order:
+`ivar` clones repos and opens pull requests as you. It never stores a GitHub
+credential of its own; it uses what you already have, in this order:
 
 1. **`gh`**, if it is installed and logged in. `gh auth status` should say so.
 2. **`GITHUB_TOKEN`** or **`GH_TOKEN`** in the environment.
@@ -170,16 +170,32 @@ names; any other HTTP server takes `--url`, and a stdio server takes
 ivar mcp add figma
 ivar mcp add sentry --url https://mcp.sentry.dev/mcp
 ivar mcp add files --command npx -- -y @modelcontextprotocol/server-filesystem .
-ivar mcp auth figma --all-providers
+ivar mcp auth figma
 ```
 
 `ivar mcp add` writes the server into `ivar.json` and into each provider's
-MCP config (`.mcp.json`, `opencode.json`, `.omp/mcp.json`). `ivar mcp auth`
-then logs in once per provider; where a provider's own registration is
-refused, as Figma refuses OpenCode's, it registers a client first. The
-client secret stays in `.ivar/secrets/mcp.env`, outside git.
+MCP config (`.mcp.json`, `opencode.json`, `.omp/mcp.json`,
+`.codex/config.toml`). `ivar mcp auth` then opens your browser once per server,
+and every provider the hall lists can use it. `ivar` records the OAuth client as
+the server's `oauth` block in `ivar.json`, keeps the tokens in
+`.ivar/secrets/mcp-tokens/`, and puts the entry
+`ivar mcp proxy <server>` in each provider's config in place of the URL. A server
+with no `oauth` block that `ivar` cannot start a login for, because it offers
+`ivar` no client (Slack today), its OAuth metadata cannot be reached or read,
+or its client registration is refused, still takes a login per provider, and
+`ivar mcp auth` says so and why.
+Tokens and client secrets stay under `.ivar/secrets/`, outside git.
 `ivar mcp edit` replaces a server's URL or command, and `ivar mcp remove`
-takes it out of `ivar.json` and every provider config.
+takes it out of `ivar.json` and every provider config. `ivar mcp remove` also
+deletes the stored tokens, and so does `ivar mcp edit` when the URL or the
+transport changes. A token goes only to the URL it was issued for: after a
+server's `url` changes in `ivar.json` by hand or by a pull, run
+`ivar mcp auth <server>` again.
+
+Tokens are never committed or shared: a teammate who clones a hall that already
+has `oauth` blocks runs `ivar mcp auth <server>` once for each of those servers.
+Where a block names a `client_secret_env`, the teammate first needs that secret,
+in the environment or in `.ivar/secrets/mcp.env`.
 
 Then commit and push the hall:
 
