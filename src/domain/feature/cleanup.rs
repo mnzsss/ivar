@@ -356,7 +356,7 @@ impl fmt::Display for CleanupBlocker {
             }
             CleanupBlocker::EmptyFeature => write!(
                 f,
-                "feature has no promoted repo; review its memory or approve its plan and close it with `ivar feature close <feature> --outcome delivered` to make it eligible for cleanup"
+                "feature has no promoted repo. To make it eligible for cleanup, review its memory or, if it is still open and the work is delivered, approve its plan and close it with `ivar feature close <feature> --outcome delivered`. For intentionally empty or non-delivered features, use `ivar feature delete <feature>` to remove them."
             ),
             CleanupBlocker::SessionInspectionFailed { error } => {
                 write!(f, "cannot check its sessions: {error}")

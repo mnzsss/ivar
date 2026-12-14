@@ -96,8 +96,12 @@ fn a_feature_without_repos_review_or_delivery_stays_blocked() {
     });
 
     assert_eq!(verdict.blockers, vec![CleanupBlocker::EmptyFeature]);
-    assert!(CleanupBlocker::EmptyFeature.to_string().contains(
-        "approve its plan and close it with `ivar feature close <feature> --outcome delivered`"
+    let message = CleanupBlocker::EmptyFeature.to_string();
+    assert!(message.contains(
+        "if it is still open and the work is delivered, approve its plan and close it with `ivar feature close <feature> --outcome delivered`"
+    ));
+    assert!(message.contains(
+        "For intentionally empty or non-delivered features, use `ivar feature delete <feature>`"
     ));
 }
 
