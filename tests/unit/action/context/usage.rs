@@ -272,7 +272,7 @@ fn a_log_rewritten_to_the_same_size_is_imported_again() {
 }
 
 #[test]
-fn a_session_with_no_requests_leaves_the_list_total_known() {
+fn sessions_with_no_requests_leave_totals_known_and_add_reported_costs() {
     let (_g, root) = seeded_hall();
     let (_l, logs) = hall_root();
     let request = r#"{"type":"assistant","requestId":"r-1","message":{"model":"claude-sonnet-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":90,"cache_creation_input_tokens":0,"output_tokens":3}}}"#;
@@ -284,8 +284,12 @@ fn a_session_with_no_requests_leaves_the_list_total_known() {
         &logs.join("claude/project/empty.jsonl"),
         "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n",
     );
+    write(
+        &logs.join("claude/project/charged.jsonl"),
+        "{\"type\":\"cost-state\",\"totalCostUSD\":1.5,\"hasUnknownModelCost\":false}\n",
+    );
     let mut db = MemoryDb::open(root.join(".ivar/memory.db").as_std_path()).unwrap();
-    for id in ["known", "empty"] {
+    for id in ["known", "empty", "charged"] {
         import(db.conn_mut(), &roots(&logs), "", id).unwrap();
     }
     drop(db);
@@ -300,7 +304,7 @@ fn a_session_with_no_requests_leaves_the_list_total_known() {
 
     let json = serde_json::to_value(&found).unwrap();
     let list = &json["list"];
-    assert_eq!(list["sessions"].as_array().unwrap().len(), 2);
+    assert_eq!(list["sessions"].as_array().unwrap().len(), 3);
     let known = list["sessions"]
         .as_array()
         .unwrap()
@@ -310,8 +314,10 @@ fn a_session_with_no_requests_leaves_the_list_total_known() {
     assert_eq!(list["total"]["requests"], 1);
     assert_eq!(list["total"]["cached"], known["cached"]);
     assert!(list["total"]["cached"].is_u64(), "{list}");
-    assert_eq!(list["total"]["cost_usd"], known["cost_usd"]);
-    assert!(list["total"]["cost_usd"].is_f64(), "{list}");
+    assert_eq!(
+        list["total"]["cost_usd"],
+        known["cost_usd"].as_f64().unwrap() + 1.5
+    );
 }
 
 #[test]
