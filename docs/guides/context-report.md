@@ -9,6 +9,17 @@ inventory snapshot and the unattributed remainder. Costs come from the harness
 where available or from ivar's price table for supported models. Missing
 measurements appear as `unknown`.
 
+## Every imported session
+
+`ivar context report --list` prints one line per imported session (harness,
+session ids, import time, requests, observed input, cached, output and cost)
+and a total. A total is unknown when any session did not report that value.
+`--list` takes no session id.
+
+The attributed input is an estimate from the snapshot `ivar` took when the
+session started (`attributed_basis: "start_snapshot"` in `--json`). A session
+that did not start through `ivar` has none.
+
 ## Consumption per agent
 
 Each session also reports `consumption`: the total, one row per agent, the

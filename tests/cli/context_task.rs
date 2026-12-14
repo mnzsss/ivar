@@ -257,3 +257,17 @@ fn a_policy_change_after_dispatch_is_flagged_with_the_required_action() {
             .contains("policy")
     );
 }
+
+#[test]
+fn context_report_list_is_empty_in_a_new_hall_and_refuses_a_session_id() {
+    let (_guard, root) = hall_with_features(&[]);
+
+    let report = json(&root, &["context", "report", "--list"], 0);
+
+    assert_eq!(report["list"]["sessions"], serde_json::json!([]));
+    assert_eq!(report["list"]["total"]["requests"], 0);
+    assert_eq!(report["list"]["total"]["cost_usd"], 0.0);
+    ivar_in(&root, &["context", "report", "some-session", "--list"])
+        .assert()
+        .code(2);
+}

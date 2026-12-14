@@ -176,6 +176,20 @@ pub fn totals_of(conn: &Connection, harness: &str) -> rusqlite::Result<Vec<Total
     read_totals(&mut stmt, params![harness])
 }
 
+/// Every session imported from a harness log, the newest import first.
+///
+/// # Errors
+///
+/// When `SQLite` fails.
+pub fn all_totals(conn: &Connection) -> rusqlite::Result<Vec<Totals>> {
+    // A gateway is a source of its own, as in `totals`.
+    let mut stmt = conn.prepare(
+        "SELECT * FROM context_session_totals WHERE harness <> ?1
+         ORDER BY imported_at DESC, native_session_id",
+    )?;
+    read_totals(&mut stmt, params![OMNIROUTER])
+}
+
 fn read_totals(
     stmt: &mut rusqlite::Statement<'_>,
     args: impl rusqlite::Params,

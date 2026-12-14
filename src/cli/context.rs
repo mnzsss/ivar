@@ -167,12 +167,16 @@ pub struct ReportArgs {
     /// An ivar or harness session id (default: the last one imported).
     #[arg(value_name = "session")]
     pub session: Option<String>,
+
+    /// List every imported session on one line each, with a total.
+    #[arg(long, conflicts_with = "session")]
+    pub list: bool,
 }
 
 impl From<ReportArgs> for crate::action::context::report::ReportInput {
     fn from(args: ReportArgs) -> Self {
-        let ReportArgs { session } = args;
-        Self { session }
+        let ReportArgs { session, list } = args;
+        Self { session, list }
     }
 }
 

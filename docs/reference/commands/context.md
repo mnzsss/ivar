@@ -100,6 +100,10 @@ Report the tokens a session's requests used, as its harness logged them. Imports
 | --- | --- | --- |
 | `session` | no | An ivar or harness session id (default: the last one imported) |
 
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--list` |  |  | List every imported session on one line each, with a total |
+
 
 ## `ivar context calibrate`
 
