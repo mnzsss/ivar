@@ -23,7 +23,7 @@ use super::capabilities::{self, ContextCapabilities};
 use super::consumption::{self, Consumption};
 use super::gateway::{self, GatewayReport};
 use super::request_capture::{self, CapturedSession};
-use super::usage::{Imported, Roots, import};
+use super::usage::{ImportBatch, Imported, Roots};
 
 pub mod list;
 
@@ -226,6 +226,7 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
         {
             targets.push((String::new(), id.to_owned(), String::new()));
         }
+        let mut batch = ImportBatch::new(roots);
         for (session, native, provider) in &targets {
             if provider
                 .parse()
@@ -234,7 +235,9 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
             {
                 continue;
             }
-            let done = import(db.conn_mut(), roots, session, native).map_err(|e| failed(&e))?;
+            let done = batch
+                .import(db.conn_mut(), session, native)
+                .map_err(|e| failed(&e))?;
             missing |= done == Imported::Missing;
         }
     }

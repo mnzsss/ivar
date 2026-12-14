@@ -47,3 +47,17 @@ fn without_records_only_a_moved_total_counts() {
     assert_eq!(parsed.requests.len(), 2);
     assert_eq!(parsed.lost_lines, 1);
 }
+
+#[test]
+fn identity_names_the_rollout_and_its_parent_only_for_a_subagent() {
+    let top = r#"{"type":"session_meta","payload":{"id":"p","source":"vscode"}}"#;
+    let child = r#"{"type":"session_meta","payload":{"id":"c","source":{"subagent":{"thread_spawn":{"parent_thread_id":"p","depth":1}}}}}"#;
+
+    assert_eq!(identity(top), Some(("p".to_owned(), None)));
+    assert_eq!(
+        identity(child),
+        Some(("c".to_owned(), Some("p".to_owned())))
+    );
+    assert_eq!(identity(r#"{"type":"turn_context","payload":{}}"#), None);
+    assert_eq!(identity("not json"), None);
+}

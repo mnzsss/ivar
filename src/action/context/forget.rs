@@ -109,13 +109,7 @@ fn forget_memory(
         }
     }
     if sessions {
-        let deleted = (|| {
-            let tx = db.conn_mut().transaction()?;
-            let sessions = telemetry::forget(&tx)?;
-            tx.commit()?;
-            Ok::<_, rusqlite::Error>(sessions)
-        })();
-        match deleted {
+        match telemetry::forget(db.conn()) {
             Ok(count) => report.value.telemetry = count,
             Err(error) => report.warn(memory_warning("telemetry", &error)),
         }

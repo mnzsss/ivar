@@ -135,7 +135,13 @@ fn build_observation(
             result,
         } => {
             let effect = classify::tool_effect(name, input, *failed);
-            let body = classify::tool_body(name, input, effect, result.as_deref());
+            let body = classify::tool_body_at(
+                name,
+                input,
+                effect,
+                result.as_deref(),
+                event.cwd.as_deref().or(Some(layout.root())),
+            );
             (
                 SourceEvent::SessionTool,
                 None,

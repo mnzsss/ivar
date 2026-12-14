@@ -73,7 +73,7 @@ pub fn effective(
         .collect()
 }
 
-fn claude_name(server: &str) -> String {
+pub(crate) fn claude_name(server: &str) -> String {
     server
         .chars()
         .map(|c| {

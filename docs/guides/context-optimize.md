@@ -39,6 +39,7 @@ keeps the semantic ones that `ivar doctor --semantic` saved.
 | `context.size` | recommendation: move detail into a skill |
 | `context.scope_overlap` | recommendation: merge the files |
 | `context.data_imperative` | recommendation: a standing rule belongs in an `ivar:policy` block |
+| `context.unused` | recommendation: remove the MCP server from `ivar.json` or deny its tools in a profile (destination kind `config`), or remove the skill |
 
 Policy as a destination is always a recommendation. No proposal edits inside an
 `ivar:policy` block. A repeated procedure belongs in an automation: the

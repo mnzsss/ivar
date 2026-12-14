@@ -27,6 +27,7 @@ pub const SUPPRESSIBLE_CODES: &[&str] = &[
     "context.pricing_stale",
     "context.generated_drift",
     "context.reference_broken",
+    "context.unused",
     "context.conflict",
     "context.scope_too_broad",
     "context.stale_semantic",

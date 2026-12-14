@@ -83,6 +83,7 @@ pub(super) struct Scan {
     pub items: Vec<Item>,
     pub exclusions: Vec<Exclusion>,
     pub broken_imports: Vec<BrokenImport>,
+    pub plugin_skills: HashMap<SourceId, String>,
 }
 
 impl Scan {
@@ -409,8 +410,8 @@ impl Walker {
             );
         }
         self.mark_copies(first);
-        for plugin in self.plugin_roots(hall, home) {
-            self.plugin_skills(&plugin, home);
+        for (plugin, name) in self.plugin_roots(hall, home) {
+            self.plugin_skills(&plugin, home, &name);
         }
     }
 

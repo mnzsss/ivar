@@ -1,4 +1,5 @@
 struct Inventory<'a> {
+    scan: &'a DoctorScan,
     entries: Vec<&'a Entry>,
     sources: Vec<&'a ContextSource>,
     bytes: BTreeMap<String, u64>,
@@ -18,6 +19,7 @@ impl<'a> Inventory<'a> {
             *bytes.entry(entry.source.id.to_string()).or_default() += entry.bytes;
         }
         Self {
+            scan,
             entries: counted_entries(&scan.entries),
             sources,
             bytes,
@@ -259,6 +261,71 @@ impl<'a> Inventory<'a> {
                     [("bytes", bytes)],
                     [source.id.to_string()],
                 ))
+            })
+            .collect()
+    }
+
+    /// Reports inventory sources with no observed use after the session threshold.
+    fn unused(
+        &self,
+        layout: &Layout,
+        hall: &HallName,
+        servers: &[McpServerDef],
+        now_epoch_secs: u64,
+    ) -> Vec<Finding> {
+        let path = layout.memory_db();
+        if !path.exists() {
+            return Vec::new();
+        }
+        let Ok(ReadOnlyOpen::Current(conn)) = open_current_read_only(path.as_std_path()) else {
+            return Vec::new();
+        };
+        let cutoff = cutoff_before(now_epoch_secs, SESSION_RETENTION_DAYS);
+        let usage = UsageIndex::new(self.scan, &self.sources, hall, servers);
+        let mut sessions = BTreeSet::new();
+        let mut oldest = String::new();
+        let mut used = BTreeSet::new();
+        if observations::visit_retained_tools(&conn, &cutoff, |session, at, body| {
+            if !sessions.contains(session) {
+                sessions.insert(session.to_owned());
+            }
+            if oldest.is_empty() || at < oldest.as_str() {
+                at.clone_into(&mut oldest);
+            }
+            usage.record(body, &mut used);
+        })
+        .is_err()
+        {
+            return Vec::new();
+        }
+        let sessions = sessions.len() as u64;
+        if sessions < UNUSED_MIN_SESSIONS {
+            return Vec::new();
+        }
+        let since = oldest.get(..10).unwrap_or(&oldest);
+        usage.candidates
+            .into_iter()
+            .filter(|(id, _)| !used.contains(id))
+            .filter_map(|(_, mut ids)| {
+                ids.sort();
+                ids.dedup();
+                let subject = ids.first()?.clone();
+                Some(
+                    Finding::new(
+                        "context.unused",
+                        subject.clone(),
+                        format!(
+                            "{subject} is loaded, but none of the {sessions} sessions observed since {since} used it, so it costs context for nothing"
+                        ),
+                        "Remove it or keep it out of this hall's sessions. Suppress the finding if you keep it on purpose.",
+                    )
+                    .with_command("ivar context optimize")
+                    .with_evidence(Evidence::new(
+                        EvidenceMethod::Estimate,
+                        [("sessions", sessions), ("calls", 0)],
+                        ids,
+                    )),
+                )
             })
             .collect()
     }

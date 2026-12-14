@@ -4,6 +4,7 @@ use rusqlite::Connection;
 
 use super::db::MemoryDb;
 use super::fingerprints;
+use super::retention::retained_sql;
 use crate::domain::observation::Observation;
 use crate::domain::sanitize::Sanitized;
 
@@ -185,6 +186,32 @@ pub fn session_tool_bodies(conn: &Connection, session: &str) -> rusqlite::Result
     )?
     .query_map([session], |row| row.get(0))?
     .collect()
+}
+
+/// Visits each retained tool observation with its session key, timestamp and body.
+///
+/// # Errors
+///
+/// Returns the SQLite error when the query fails.
+pub fn visit_retained_tools(
+    conn: &Connection,
+    retention_cutoff: &str,
+    mut visit: impl FnMut(&str, &str, &str),
+) -> rusqlite::Result<()> {
+    let retained = retained_sql("?1");
+    let mut stmt = conn.prepare(&format!(
+        "SELECT COALESCE(NULLIF(o.native_session_id, ''), o.session_id), o.occurred_at, o.body
+           FROM observations o WHERE o.source_event = 'session.tool' AND {retained}"
+    ))?;
+    let mut rows = stmt.query([retention_cutoff])?;
+    while let Some(row) = rows.next()? {
+        visit(
+            &row.get::<_, String>(0)?,
+            &row.get::<_, String>(1)?,
+            &row.get::<_, String>(2)?,
+        );
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

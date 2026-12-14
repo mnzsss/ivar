@@ -200,8 +200,9 @@ fn import_usage(layout: &Layout, db: &mut MemoryDb, finished: &BTreeSet<(String,
             Err(e) => debug(&format!("gateway import failed: {e}")),
         }
     }
+    let mut batch = usage::ImportBatch::new(&roots);
     for (session, native) in finished {
-        let _ = usage::import(db.conn_mut(), &roots, session, native);
+        let _ = batch.import(db.conn_mut(), session, native);
     }
 }
 

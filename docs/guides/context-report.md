@@ -13,7 +13,9 @@ measurements appear as `unknown`.
 
 `ivar context report --list` prints one line per imported session (harness,
 session ids, import time, requests, observed input, cached, output and cost)
-and a total. A total is unknown when any session did not report that value.
+and a total. A total is unknown when any session with requests is missing
+that value. Missing values from sessions with zero requests count as zero.
+Any cost reported by a zero-request session is included in the total.
 `--list` takes no session id.
 
 The attributed input is an estimate from the snapshot `ivar` took when the
