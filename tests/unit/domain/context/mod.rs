@@ -385,6 +385,23 @@ fn a_region_that_moved_is_the_same_source_and_changes_only_with_its_content() {
     assert_eq!(found.changed[0].before.hash, "second");
 }
 
+#[test]
+fn a_repo_instruction_file_recorded_whole_is_the_same_source_as_its_body() {
+    let repo = |part: &str, hash: &str| Record {
+        part: part.to_owned(),
+        class: "instruction".to_owned(),
+        scope: "repo:api".to_owned(),
+        ..record("instruction:api/AGENTS.md", hash)
+    };
+
+    let same = diff(&[repo("whole", "one")], &[repo("body", "one")], |_, _| None);
+    assert_eq!(same, Diff::default());
+
+    let edited = diff(&[repo("whole", "one")], &[repo("body", "two")], |_, _| None);
+    assert!(edited.added.is_empty() && edited.removed.is_empty());
+    assert_eq!(edited.changed.len(), 1);
+}
+
 // -- pricing --------------------------------------------------------------
 
 #[test]

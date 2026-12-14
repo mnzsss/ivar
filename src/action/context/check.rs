@@ -11,7 +11,7 @@ use std::io;
 use serde::Serialize;
 
 use crate::action::{Ctx, discover_hall};
-use crate::domain::context::{Part, Record, Scope, SourceClass, content_hash};
+use crate::domain::context::{Record, Scope, SourceClass, content_hash};
 use crate::domain::name::FeatureName;
 use crate::domain::plan_lint::context_entries;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
@@ -104,6 +104,8 @@ pub fn run(ctx: &Ctx, input: &CheckInput) -> Outcome<CheckReport> {
     let user_scope = Scope::User.to_string();
     let inventory_input = InspectInput {
         hall_only: !before.iter().any(|r| r.scope == user_scope),
+        // Not saved here: it only picks the feature's worktrees.
+        save: Some(name.clone()),
         ..InspectInput::default()
     };
     let now = inventory(ctx, &layout, &inventory_input, &header.model)?;
@@ -181,18 +183,8 @@ fn compare(
         let hash = if dynamic {
             current_text(layout, roots, &record.id).map(|text| content_hash(text.as_bytes()))
         } else {
-            // Repo instruction files were recorded `whole` before they were
-            // measured as `body`.
-            let renamed = record.part == Part::Whole.as_str()
-                && record.class == SourceClass::Instruction.as_str()
-                && record.scope.starts_with("repo:");
             current
-                .get(&(record.id.as_str(), record.part.as_str()))
-                .or_else(|| {
-                    current
-                        .get(&(record.id.as_str(), Part::Body.as_str()))
-                        .filter(|_| renamed)
-                })
+                .get(&(record.id.as_str(), record.current_part()))
                 .map(|r| r.hash.clone())
         };
         let why = match hash {
