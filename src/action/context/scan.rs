@@ -187,11 +187,11 @@ fn walk_with_store(
     for (name, worktree) in repos {
         w.repo(name, worktree);
     }
+    // Added once the hall and repo files were read: only the user's files, the
+    // directories above the hall and the home, may link into the store.
+    w.roots.push(canon(store));
     w.parents(layout.root());
     if let Some(home) = home {
-        // Last root, added after the hall and repo files were read: only the
-        // user's files may link into the store.
-        w.roots.push(canon(store));
         w.user(layout.root(), home);
     }
     w.scan

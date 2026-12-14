@@ -156,6 +156,30 @@ fn user_files_linked_into_the_store_are_read_and_other_outside_links_are_not() {
     assert_eq!(excluded, [(".codex/AGENTS.md", Why::OutsideRoots)]);
 }
 
+/// A directory above the hall is the user's too, so its instruction file may
+/// link into the store.
+#[cfg(unix)]
+#[test]
+fn a_parent_instruction_file_linked_into_the_store_is_read() {
+    use std::os::unix::fs::symlink;
+    let (_p, parent) = hall_root();
+    let (_h, home) = hall_root();
+    let (_s, store) = hall_root();
+    let root = parent.join("hall");
+    std::fs::create_dir_all(&root).unwrap();
+    write(&store.join("abc-CLAUDE.md"), "Above.\n");
+    symlink(store.join("abc-CLAUDE.md"), parent.join("CLAUDE.md")).unwrap();
+
+    let scan = walk_with_store(&Layout::at(root), &[], Some(&home), &store);
+
+    assert!(
+        scan.items.iter().any(|i| i.source.origin == "../CLAUDE.md"),
+        "{:?}",
+        scan.exclusions
+    );
+    assert!(!scan.exclusions.iter().any(|e| e.path == "../CLAUDE.md"));
+}
+
 /// The store is allowed for the user's files only: what the hall or a repo
 /// links or imports from it stays outside the roots.
 #[cfg(unix)]
