@@ -48,6 +48,94 @@ fn report(root: &Utf8Path, base: &Utf8Path, id: &str) -> ContextReport {
         .value
 }
 
+/// A Codex rollout under `codex/<day>/`, `day` as `YYYY/MM/DD`, with one request.
+fn codex_rollout(base: &Utf8Path, day: &str, id: &str, source: &str, input: u64) {
+    let meta = format!(
+        r#"{{"type":"session_meta","payload":{{"id":"{id}","source":{source},"cli_version":"0.177.3","originator":"T3 Code"}}}}"#
+    );
+    let usage = format!(
+        r#"{{"type":"token_usage_record","payload":{{"response_id":"r-{id}","model":"gpt-x","usage":{{"input_tokens":{input},"cached_input_tokens":0,"output_tokens":1}}}}}}"#
+    );
+    let stamp = day.replace('/', "-");
+    write(
+        &base.join(format!("codex/{day}/rollout-{stamp}T10-00-00-{id}.jsonl")),
+        &format!("{meta}\n{usage}\n"),
+    );
+}
+
+fn spawned_by(parent: &str) -> String {
+    format!(r#"{{"subagent":{{"thread_spawn":{{"parent_thread_id":"{parent}","depth":1}}}}}}"#)
+}
+
+#[test]
+fn a_codex_session_counts_its_subagents_at_any_depth() {
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    codex_rollout(&logs, "2026/12/12", "parent", r#""vscode""#, 100);
+    codex_rollout(&logs, "2026/12/12", "child", &spawned_by("parent"), 20);
+    codex_rollout(&logs, "2026/12/13", "grandchild", &spawned_by("child"), 3);
+    codex_rollout(&logs, "2026/12/12", "stranger", r#""exec""#, 7);
+
+    let s = report(&root, &logs, "parent").sessions.remove(0);
+
+    assert_eq!((s.requests, s.observed_input), (3, 123));
+    let db = MemoryDb::open(root.join(".ivar/memory.db").as_std_path()).unwrap();
+    let agents: Vec<String> = db
+        .conn()
+        .prepare(
+            "SELECT agent_id FROM context_requests
+              WHERE native_session_id = 'parent' ORDER BY agent_id",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(agents, ["", "child", "grandchild"]);
+}
+
+#[test]
+fn a_subagent_rollout_is_never_a_session_of_its_own() {
+    let (_g, root) = seeded_hall();
+    let (_l, logs) = hall_root();
+    let mut db = MemoryDb::open(root.join(".ivar/memory.db").as_std_path()).unwrap();
+    codex_rollout(&logs, "2026/12/12", "parent", r#""vscode""#, 100);
+    // Stored as a session before it was known to be a subagent.
+    codex_rollout(&logs, "2026/12/12", "child", r#""vscode""#, 20);
+    assert_eq!(
+        import(db.conn_mut(), &roots(&logs), "", "child").unwrap(),
+        Imported::Yes
+    );
+    codex_rollout(&logs, "2026/12/12", "child", &spawned_by("parent"), 20);
+
+    assert_eq!(
+        import(db.conn_mut(), &roots(&logs), "", "child").unwrap(),
+        Imported::Subagent
+    );
+    let stored: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM context_session_totals WHERE native_session_id = 'child'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, 0);
+    assert_eq!(
+        import(db.conn_mut(), &roots(&logs), "", "parent").unwrap(),
+        Imported::Yes
+    );
+    let input: i64 = db
+        .conn()
+        .query_row(
+            "SELECT input FROM context_session_totals WHERE native_session_id = 'parent'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(input, 120);
+}
+
 #[test]
 fn a_session_with_no_inventory_attributes_nothing_and_stores_no_payload() {
     let (_g, root) = seeded_hall();

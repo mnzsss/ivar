@@ -308,6 +308,23 @@ fn delete_where(conn: &Connection, condition: &str, args: &[&str]) -> rusqlite::
     )
 }
 
+/// Delete one imported session and its requests and loads.
+///
+/// # Errors
+///
+/// When `SQLite` fails.
+pub fn delete_session(
+    conn: &Connection,
+    harness: &str,
+    native_session_id: &str,
+) -> rusqlite::Result<usize> {
+    delete_where(
+        conn,
+        "harness = ?1 AND native_session_id = ?2",
+        &[harness, native_session_id],
+    )
+}
+
 /// Delete the sessions imported before `cutoff`.
 ///
 /// # Errors

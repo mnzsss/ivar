@@ -1,6 +1,7 @@
 //! Importing what a session consumed from its harness's log. A log that is
 //! missing or broken is reported and never fails the caller.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 
@@ -51,7 +52,11 @@ pub(crate) enum Imported {
     Unchanged,
     /// No harness has a log for this session.
     Missing,
+    /// A Codex subagent's rollout: its usage belongs to its parent session.
+    Subagent,
 }
+
+type Logs = Vec<(String, Utf8PathBuf)>;
 
 /// Import the logs of one session. `session_id` is the `ivar` session, empty
 /// outside one: it alone says which inventory the session loaded.
@@ -66,16 +71,36 @@ pub(crate) fn import(
     if native_session_id.is_empty() || !native_session_id.chars().all(plain) {
         return Ok(Imported::Missing);
     }
+    let codex = codex_logs(roots, native_session_id);
+    if codex
+        .first()
+        .and_then(|f| first_line(f))
+        .and_then(|l| providers::usage::codex_identity(&l))
+        .is_some_and(|(_, parent)| parent.is_some())
+    {
+        telemetry::delete_session(conn, Harness::Codex.as_str(), native_session_id)?;
+        return Ok(Imported::Subagent);
+    }
+    let mut codex_files: Logs = codex.iter().map(|f| (String::new(), f.clone())).collect();
+    if let Some(main) = codex.first() {
+        codex_files.extend(codex_subagent_logs(roots, native_session_id, main));
+    }
     let found = [
-        (Harness::ClaudeCode, claude_logs(roots, native_session_id)),
-        (Harness::Codex, codex_logs(roots, native_session_id)),
+        (
+            Harness::ClaudeCode,
+            claude_logs(roots, native_session_id)
+                .into_iter()
+                .map(|f| (String::new(), f))
+                .collect::<Logs>(),
+        ),
+        (Harness::Codex, codex_files),
     ];
     let mut result = Imported::Missing;
     for (harness, files) in found {
         if files.is_empty() {
             continue;
         }
-        let fingerprint = fingerprint(&files);
+        let fingerprint = fingerprint(&files.iter().map(|(_, f)| f.clone()).collect::<Vec<_>>());
         if telemetry::log_fingerprint(conn, harness.as_str(), native_session_id)?.as_deref()
             == Some(fingerprint.as_str())
         {
@@ -155,15 +180,78 @@ fn codex_logs(roots: &Roots, id: &str) -> Vec<Utf8PathBuf> {
         .collect()
 }
 
-fn read(harness: Harness, files: &[Utf8PathBuf]) -> Parsed {
+/// The first line of `path`, or `None` when it cannot be read.
+fn first_line(path: &Utf8Path) -> Option<String> {
+    let mut line = String::new();
+    BufReader::new(File::open(path).ok()?)
+        .read_line(&mut line)
+        .ok()?;
+    Some(line)
+}
+
+/// Every rollout that descends from `parent`, at any depth, each with its
+/// own id. Only day directories at or after the parent's are read, and only
+/// the first line of each rollout is inspected for parentage.
+fn codex_subagent_logs(roots: &Roots, parent: &str, parent_file: &Utf8Path) -> Logs {
+    let Some(sessions) = roots.codex_sessions.as_deref() else {
+        return Vec::new();
+    };
+    let day_parts = |day: &Utf8Path| -> Option<(String, String, String)> {
+        let month = day.parent()?;
+        let year = month.parent()?;
+        Some((
+            year.file_name()?.to_owned(),
+            month.file_name()?.to_owned(),
+            day.file_name()?.to_owned(),
+        ))
+    };
+    let Some(since) = parent_file.parent().and_then(day_parts) else {
+        return Vec::new();
+    };
+    let mut children: BTreeMap<String, Logs> = BTreeMap::new();
+    for file in entries(sessions)
+        .iter()
+        .flat_map(|year| entries(year))
+        .flat_map(|month| entries(&month))
+        .filter(|day| day_parts(day).is_some_and(|date| date >= since))
+        .flat_map(|day| entries(&day))
+        .filter(|f| {
+            f.file_name()
+                .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
+        })
+    {
+        if let Some((id, Some(of))) =
+            first_line(&file).and_then(|l| providers::usage::codex_identity(&l))
+        {
+            children.entry(of).or_default().push((id, file));
+        }
+    }
+    let mut found = Vec::new();
+    let mut queue = VecDeque::from([parent.to_owned()]);
+    while let Some(next) = queue.pop_front() {
+        for (id, file) in children.remove(&next).unwrap_or_default() {
+            queue.push_back(id.clone());
+            found.push((id, file));
+        }
+    }
+    found.sort();
+    found
+}
+
+fn read(harness: Harness, files: &[(String, Utf8PathBuf)]) -> Parsed {
     let mut all = Parsed::default();
-    for file in files {
+    for (agent, file) in files {
         let Ok(handle) = File::open(file) else {
             all.lost_lines += 1;
             continue;
         };
-        let lines = BufReader::new(handle).lines();
-        all.merge(providers::usage::parse(harness, lines));
+        let mut parsed = providers::usage::parse(harness, BufReader::new(handle).lines());
+        if !agent.is_empty() {
+            for r in &mut parsed.requests {
+                r.agent_id.clone_from(agent);
+            }
+        }
+        all.merge(parsed);
     }
     all
 }
