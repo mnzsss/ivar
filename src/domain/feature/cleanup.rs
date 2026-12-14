@@ -229,9 +229,12 @@ pub struct CleanupFacts {
     pub live_sessions: Vec<SessionId>,
     pub session_inspection_error: Option<String>,
     /// The feature has a `memory.reviewed` or `memory.review_skipped`
-    /// observation. For a feature with no promoted repo this is the only
-    /// evidence of work, and it stands in for the repos' delivery.
+    /// observation. For a feature with no promoted repo this can stand in
+    /// for the repos' delivery.
     pub memory_reviewed: bool,
+    /// A feature with no promoted repo was closed as delivered with an
+    /// effectively approved plan, standing in for the repos' delivery.
+    pub closed_delivered: bool,
 }
 impl CleanupFacts {
     #[must_use]
@@ -353,7 +356,7 @@ impl fmt::Display for CleanupBlocker {
             }
             CleanupBlocker::EmptyFeature => write!(
                 f,
-                "feature has no promoted repo and no memory review; remove it with `ivar feature delete`"
+                "feature has no promoted repo; review its memory or approve its plan and close it with `ivar feature close <feature> --outcome delivered` to make it eligible for cleanup"
             ),
             CleanupBlocker::SessionInspectionFailed { error } => {
                 write!(f, "cannot check its sessions: {error}")
@@ -392,7 +395,7 @@ pub fn classify_cleanup(facts: &CleanupFacts) -> CleanupVerdict {
         }
     }
 
-    if facts.repos.is_empty() && !facts.memory_reviewed {
+    if facts.repos.is_empty() && !facts.memory_reviewed && !facts.closed_delivered {
         blockers.push(CleanupBlocker::EmptyFeature);
     }
 

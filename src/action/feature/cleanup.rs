@@ -14,9 +14,9 @@ use crate::action::memory::review::{ReviewState, review_state};
 use crate::action::session::lookup as session_lookup;
 use crate::domain::delivery_event::{DeliveryEvent, DeliveryScope, ObservedBy};
 use crate::domain::feature::{
-    BranchDeletion, CleanupApplyOutcome, CleanupDescendant, CleanupDescendantFacts,
+    BranchDeletion, CleanupApplyOutcome, CleanupBlocker, CleanupDescendant, CleanupDescendantFacts,
     CleanupDescendantOutcome, CleanupFacts, CleanupPreview, CleanupRecord, CleanupRepo,
-    CleanupRepoFacts, Feature, ForgeDelivery, WorktreeRemoval, classify_cleanup,
+    CleanupRepoFacts, Feature, ForgeDelivery, PromotionOutcome, WorktreeRemoval, classify_cleanup,
     classify_descendant_cleanup,
 };
 use crate::domain::memory_page::next_page_number;
@@ -60,6 +60,9 @@ pub struct CleanupInput {
 pub struct CleanupOutcome {
     pub root: Utf8PathBuf,
     pub preview: CleanupPreview,
+    /// Delivery evidence for a feature with no promoted repo, outside the fingerprint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub close: Option<CleanupClose>,
     /// Where the cleanup record goes, with the next free number of
     /// `docs/memory/update/`; set by the preview only. It stays out of
     /// `CleanupPreview` so it never enters the fingerprint.
@@ -67,6 +70,12 @@ pub struct CleanupOutcome {
     pub record_path: Option<Utf8PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub apply_outcome: Option<CleanupApplyOutcome>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CleanupClose {
+    pub outcome: PromotionOutcome,
+    pub closed_at: String,
 }
 
 impl WriteHuman for CleanupOutcome {
@@ -94,6 +103,9 @@ impl WriteHuman for CleanupOutcome {
             Ok(())
         } else {
             writeln!(w, "Cleanup preview for feature `{}`:", self.preview.feature)?;
+            if let Some(close) = &self.close {
+                writeln!(w, "  Closed as {} at {}", close.outcome, close.closed_at)?;
+            }
             for repo in &self.preview.repos {
                 let state = if repo.is_delivered {
                     "delivered"
@@ -107,7 +119,11 @@ impl WriteHuman for CleanupOutcome {
             } else {
                 writeln!(w, "Blocked by:")?;
                 for blocker in &self.preview.blockers {
-                    writeln!(w, "  {blocker:?}")?;
+                    if matches!(blocker, CleanupBlocker::EmptyFeature) {
+                        writeln!(w, "  {blocker}")?;
+                    } else {
+                        writeln!(w, "  {blocker:?}")?;
+                    }
                 }
             }
             if !self.preview.paths_to_remove.is_empty() {
@@ -172,6 +188,7 @@ pub fn cleanup(ctx: &Ctx, input: CleanupInput) -> Outcome<CleanupOutcome> {
         CleanupOutcome {
             root: layout.root().to_path_buf(),
             preview: previewed.preview,
+            close: previewed.close,
             record_path: Some(next_record_path(&layout, &name)?),
             apply_outcome: None,
         },
@@ -282,6 +299,7 @@ fn apply_cleanup(
         worktrees,
         descendants,
         merged,
+        ..
     } = preview_cleanup(&git, layout, &manifest, &feature, own_session)?;
     emit_merged(emitter, &feature, &merged);
 
@@ -365,6 +383,7 @@ fn apply_cleanup(
         CleanupOutcome {
             root: layout.root().to_path_buf(),
             preview,
+            close: None,
             record_path: None,
             apply_outcome: Some(apply_outcome),
         },
@@ -415,6 +434,7 @@ fn partial_cleanup(
         CleanupOutcome {
             root: layout.root().to_path_buf(),
             preview,
+            close: None,
             record_path: None,
             apply_outcome: Some(apply_outcome),
         },

@@ -26,7 +26,7 @@ fn command(root: &Utf8Path, args: &[&str], code: i32) -> Value {
     serde_json::from_slice(&assert.get_output().stdout).expect("command emits JSON")
 }
 
-fn hall_with_approved_plan_bundle() -> (tempfile::TempDir, Utf8PathBuf) {
+pub(super) fn hall_with_approved_plan_bundle() -> (tempfile::TempDir, Utf8PathBuf) {
     let (guard, root) = hall_root();
     command(&root, &["init"], 0);
     command(&root, &["sync"], 0);

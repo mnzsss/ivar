@@ -40,7 +40,7 @@ ivar feature cleanup <feature> --record docs/memory/update/<NNN>-<feature>.clean
 
 The cleanup workflow owns two explicit human decisions, recorded independently. Present **one question per turn** with no bundled consent:
 
-1. **Delivery Gate** — Approve evidence that every promoted repository is delivered, with the feature's memory review.
+1. **Delivery Gate** — Approve the feature's delivery evidence, with the feature's memory review.
 2. **Teardown Gate** — Approve the exact local sessions, worktrees, metadata, working documents in the feature directory, and local branches to be removed.
 
 Pages are written during the feature and confirmed by `memory_review` before delivery; cleanup writes no page. After both gates, a final automation checkpoint (Step 6) runs. It is not a gate: it never blocks cleanup.
@@ -57,14 +57,14 @@ Run `ivar feature cleanup <feature> --preview` to gather local state and evidenc
 
 ### Step 2: Delivery Gate
 
-Present delivery evidence for every promoted repository in manifest order:
-- Show commit reachability from effective base and PR status (if available).
-- Highlight empty features explicitly.
+Present the feature's delivery evidence:
+- For promoted repositories, show commit reachability from effective base and PR status (if available) in manifest order.
+- For a feature without promoted repositories, show the `close.outcome` and `close.closed_at` fields from the JSON preview when present. They record a `delivered` closure with an effectively approved plan.
 - Show the feature's memory review from `ivar memory review <feature>`: the pages it wrote (`docs/memory/product/`, `docs/memory/update/`, …), the verdicts and the reason of the last `memory.reviewed` or `memory.review_skipped`.
 - When the preview warns `cleanup.memory_not_reviewed`, say the feature was delivered without a memory review. It never blocks cleanup.
+- If the preview reports delivery blockers such as unmerged commits, missing repos or `empty_feature`, explain them and stop.
 - Ask the human for explicit delivery approval:
-  "Do you approve that feature '<feature>' is delivered across all promoted repositories?"
-- If unmerged commits or missing repos exist as delivery blockers, explain them clearly and stop.
+  "Do you approve the delivery evidence for feature '<feature>'?"
 
 ### Step 3: Record Creation & Re-preview
 

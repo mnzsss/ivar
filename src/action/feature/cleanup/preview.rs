@@ -1,8 +1,12 @@
 use super::*;
+use crate::action::feature::lifecycle::read_close;
+use crate::action::plan::effective_plan_gate;
+use crate::domain::feature::GateState;
 
 /// A cleanup preview, and whether producing it rested on a forge answer.
 pub(super) struct PreviewedCleanup {
     pub(super) preview: CleanupPreview,
+    pub(super) close: Option<CleanupClose>,
     /// Some repo's verdict came from a live pull-request lookup, which can
     /// answer differently between the preview run and the apply run.
     pub(super) forge_consulted: bool,
@@ -97,6 +101,7 @@ pub(super) fn preview_cleanup(
             )
         })
         .collect();
+    let close = delivered_close(layout, feature);
     let facts = CleanupFacts {
         repos: repo_facts,
         live_sessions,
@@ -106,6 +111,7 @@ pub(super) fn preview_cleanup(
                 review_state(layout, &feature.name),
                 Ok(ReviewState::Reviewed { .. } | ReviewState::Skipped)
             ),
+        closed_delivered: close.is_some(),
     };
     let verdict = classify_cleanup(&facts);
     let repos = facts
@@ -178,11 +184,30 @@ pub(super) fn preview_cleanup(
             fingerprint,
             descendants,
         },
+        close,
         forge_consulted,
         worktrees,
         descendants: descendant_worktrees,
         merged: merged.into_inner(),
     })
+}
+
+fn delivered_close(layout: &Layout, feature: &Feature) -> Option<CleanupClose> {
+    if feature.promotions.is_empty()
+        && let Ok(Some(record)) = read_close(layout, &feature.name)
+        && let Some(outcome @ PromotionOutcome::Delivered) = record.known_outcome()
+        && matches!(
+            effective_plan_gate(layout, &feature.name),
+            Ok(GateState::Approved)
+        )
+    {
+        Some(CleanupClose {
+            outcome,
+            closed_at: record.closed_at,
+        })
+    } else {
+        None
+    }
 }
 
 pub(super) fn absent_manifest_facts(repo: &RepoName) -> CleanupRepoFacts {
