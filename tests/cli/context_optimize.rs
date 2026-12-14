@@ -600,3 +600,52 @@ fn an_unused_server_gets_a_config_recommendation_and_never_an_edit() {
         "{report}"
     );
 }
+
+#[test]
+fn each_unused_home_skill_copy_gets_a_skill_recommendation() {
+    let fixture = Fixture::new();
+    let paths = [
+        ".claude/skills/shared/SKILL.md",
+        ".codex/skills/shared/SKILL.md",
+    ];
+    for path in paths {
+        fixture.write(
+            fixture.home.join(path).as_str(),
+            "---\nname: shared\ndescription: a personal skill\n---\nDo the thing.\n",
+        );
+    }
+    observe_sessions(&fixture, 10, r#"{"input":{},"tool":"Read"}"#);
+
+    let (code, report) = fixture.json(&["context", "optimize"]);
+
+    assert_eq!(code, 0, "{report}");
+    let proposals: Vec<_> = report["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| {
+            p["evidence"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e == "context.unused")
+        })
+        .collect();
+    for path in paths {
+        let proposal = proposals
+            .iter()
+            .find(|p| p["destination"]["path"] == format!("~/{path}"))
+            .unwrap_or_else(|| panic!("no unused skill proposal for {path}: {report}"));
+        assert_eq!(proposal["destination"]["kind"], "skill");
+        assert_eq!(proposal["applicable"], false);
+        for copy in paths {
+            assert!(
+                proposal["evidence"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(format!("external:{copy}"))),
+                "{proposal}"
+            );
+        }
+    }
+}

@@ -480,18 +480,18 @@ impl Ground<'_> {
                 evidence,
             )];
         }
-        let Some(source) = self.sources.get(&finding.subject) else {
-            return Vec::new();
-        };
-        vec![recommendation(
-            self.origin_of(source),
-            self.destination_of(source),
-            &format!(
-                "{}; remove the skill, or keep it out of this hall's sessions",
-                finding.message
-            ),
-            evidence,
-        )]
+        ids.iter()
+            .filter_map(|id| self.sources.get(id))
+            .map(|source| {
+                let mut destination = self.destination_of(source);
+                destination.kind = "skill".into();
+                let reason = format!(
+                    "Remove the unused skill at `{}`, or keep this copy out of this hall's sessions",
+                    destination.path
+                );
+                recommendation(self.origin_of(source), destination, &reason, evidence.clone())
+            })
+            .collect()
     }
 
     /// The path a proposal shows for `source`. A file of the home gets `~/`,
