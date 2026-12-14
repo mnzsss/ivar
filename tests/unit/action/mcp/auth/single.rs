@@ -5,7 +5,7 @@
     clippy::indexing_slicing
 )]
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 use camino::Utf8PathBuf;
@@ -21,6 +21,7 @@ use crate::error::Outcome;
 use crate::infra::http_callback::{AuthorizationCode, CIMD_CLIENT_ID, CallbackServer};
 use crate::infra::mcp_oauth::{DiscoveryOutcome, OAuthEndpoints};
 use crate::infra::oauth::{AuthMode, Tokens};
+use crate::infra::slack;
 use crate::store::mcp_secrets::McpSecrets;
 use crate::test_support::{hall_root, utf8_temp_dir};
 
@@ -37,6 +38,9 @@ struct Fake {
     callback_fails: bool,
     discoveries: Cell<usize>,
     browsers: Cell<usize>,
+    auth_url: RefCell<String>,
+    redirect_uri: RefCell<String>,
+    callback_port: Cell<u16>,
 }
 
 fn fake(cimd: bool, refresh_token: Option<&'static str>) -> Fake {
@@ -47,6 +51,9 @@ fn fake(cimd: bool, refresh_token: Option<&'static str>) -> Fake {
         callback_fails: false,
         discoveries: Cell::new(0),
         browsers: Cell::new(0),
+        auth_url: RefCell::new(String::new()),
+        redirect_uri: RefCell::new(String::new()),
+        callback_port: Cell::new(0),
     }
 }
 
@@ -100,11 +107,13 @@ impl FlowOps for HallOps<'_> {
     fn discover_unchallenged(&self, _: &str) -> Result<OAuthEndpoints, Failure> {
         unreachable!("the fake always challenges")
     }
-    fn bind(&self, _: &str) -> Result<CallbackServer, Failure> {
+    fn bind(&self, _: &str, port: u16) -> Result<CallbackServer, Failure> {
+        self.fake.callback_port.set(port);
         CallbackServer::bind_on("state", Duration::from_secs(1))
     }
-    fn output_url(&self, _: &str) {
+    fn output_url(&self, url: &str) {
         self.fake.browsers.set(self.fake.browsers.get() + 1);
+        url.clone_into(&mut self.fake.auth_url.borrow_mut());
     }
     fn wait_code(&self, _: CallbackServer) -> Result<AuthorizationCode, Failure> {
         if self.fake.callback_fails {
@@ -116,12 +125,14 @@ impl FlowOps for HallOps<'_> {
         &self,
         _: &str,
         _: &str,
+        redirect_uri: &str,
         _: &str,
         _: &str,
         _: Option<&str>,
         _: AuthMode,
         _: Option<&str>,
     ) -> Result<Tokens, Failure> {
+        redirect_uri.clone_into(&mut self.fake.redirect_uri.borrow_mut());
         Ok(Tokens {
             access_token: "at".to_owned(),
             refresh_token: self.fake.refresh_token.map(str::to_owned),
@@ -143,6 +154,12 @@ fn linear() -> McpServerDef {
 
 fn slack() -> McpServerDef {
     McpServerDef::new("slack", "http").url("https://mcp.slack.com/mcp")
+}
+
+/// A server that offers neither a client metadata document nor a
+/// registration endpoint, and that ivar holds no client for.
+fn clientless() -> McpServerDef {
+    McpServerDef::new("chat", "http").url("https://mcp.chat.example/mcp")
 }
 
 fn hall(providers: &[&str], server: &McpServerDef) -> (TempDir, Utf8PathBuf) {
@@ -403,17 +420,109 @@ fn a_login_with_no_refresh_token_warns_that_it_will_not_renew() {
     assert!(!report.is_clean());
 }
 
+#[test]
+fn slack_is_logged_in_once_through_claudes_partner_app_and_proxied_for_every_provider() {
+    let (_guard, root) = hall(&THREE, &slack());
+    let layout = Layout::at(root.clone());
+    // Slack publishes neither a metadata document nor a registration endpoint.
+    let server = fake(false, Some("rt"));
+
+    let report = auth_in(
+        &root,
+        &input("slack", None, false, false),
+        &server,
+        prior_states,
+    )
+    .unwrap();
+
+    assert_eq!(server.browsers.get(), 1);
+    assert!(report.is_clean(), "{:?}", report.warnings);
+    assert_eq!(
+        serde_json::to_value(&report.value.runs[0]).unwrap()["preregistration"],
+        serde_json::json!({ "partner_client": { "client_id": slack::PARTNER_CLIENT_ID } })
+    );
+    assert_eq!(
+        oauth_client(&root).as_deref(),
+        Some(slack::PARTNER_CLIENT_ID)
+    );
+
+    let token = mcp_tokens::read(&layout, "slack").unwrap().unwrap();
+    assert_eq!(token.client_id, slack::PARTNER_CLIENT_ID);
+    assert_eq!(token.client_secret, None);
+    assert_eq!(token.auth_mode, AuthMode::None);
+    assert_eq!(token.refresh_token.as_deref(), Some("rt"));
+
+    assert_eq!(server.callback_port.get(), slack::CALLBACK_PORT);
+    assert_eq!(*server.redirect_uri.borrow(), slack::REDIRECT_URI);
+    assert!(
+        server
+            .auth_url
+            .borrow()
+            .contains("redirect_uri=http%3A%2F%2Flocalhost%3A3118%2Fcallback"),
+        "{}",
+        server.auth_url.borrow()
+    );
+    for provider in [Provider::ClaudeCode, Provider::OpenCode, Provider::Omp] {
+        let config = crate::infra::fs::read_text(&layout.mcp_config(&provider))
+            .unwrap()
+            .unwrap();
+        assert!(config.contains("acme-slack"), "{provider}: {config}");
+        assert!(!config.contains("mcp.slack.com"), "{provider}: {config}");
+    }
+}
+
+#[test]
+fn a_second_slack_login_keeps_the_slack_callback() {
+    let proxied = slack().oauth(McpOauth::public(slack::PARTNER_CLIENT_ID));
+    let (_guard, root) = hall(&["claude-code"], &proxied);
+    let server = fake(false, Some("rt"));
+
+    auth_in(
+        &root,
+        &input("slack", None, false, true),
+        &server,
+        prior_states,
+    )
+    .unwrap();
+
+    assert_eq!(server.callback_port.get(), slack::CALLBACK_PORT);
+    assert_eq!(*server.redirect_uri.borrow(), slack::REDIRECT_URI);
+}
+
+#[test]
+fn a_server_that_is_not_slack_keeps_ivars_default_callback() {
+    let (_guard, root) = hall(&["claude-code"], &linear());
+    let server = fake(true, Some("rt"));
+
+    auth_in(
+        &root,
+        &input("linear", None, false, false),
+        &server,
+        prior_states,
+    )
+    .unwrap();
+
+    assert_eq!(
+        server.callback_port.get(),
+        crate::infra::http_callback::OAUTH_CALLBACK_PORT
+    );
+    assert_eq!(
+        *server.redirect_uri.borrow(),
+        crate::infra::http_callback::OAUTH_REDIRECT_URI
+    );
+}
+
 // -- the fallback ----------------------------------------------------------
 
 #[test]
 fn a_server_offering_no_client_keeps_the_login_per_provider() {
-    let (_guard, root) = hall(&["claude-code", "opencode"], &slack());
+    let (_guard, root) = hall(&["claude-code", "opencode"], &clientless());
     let layout = Layout::at(root.clone());
     let server = fake(false, Some("rt"));
 
     let report = auth_in(
         &root,
-        &input("slack", Some("opencode"), false, false),
+        &input("chat", Some("opencode"), false, false),
         &server,
         all_authenticated,
     )
@@ -429,12 +538,12 @@ fn a_server_offering_no_client_keeps_the_login_per_provider() {
     assert!(report.is_clean());
     assert_eq!(server.browsers.get(), 0);
     assert_eq!(oauth_client(&root), None);
-    assert!(mcp_tokens::read(&layout, "slack").unwrap().is_none());
+    assert!(mcp_tokens::read(&layout, "chat").unwrap().is_none());
 }
 
 #[test]
 fn a_discovery_failure_falls_back_for_a_server_with_no_oauth_block() {
-    let (_guard, root) = hall(&["claude-code"], &slack());
+    let (_guard, root) = hall(&["claude-code"], &clientless());
     let server = Fake {
         discovery_fails: true,
         ..fake(true, Some("rt"))
@@ -442,7 +551,7 @@ fn a_discovery_failure_falls_back_for_a_server_with_no_oauth_block() {
 
     let report = auth_in(
         &root,
-        &input("slack", None, false, false),
+        &input("chat", None, false, false),
         &server,
         all_authenticated,
     )
@@ -509,12 +618,12 @@ fn a_local_failure_before_the_browser_is_a_failure_not_a_fallback() {
 
 #[test]
 fn under_omp_a_server_offering_no_client_is_refused_as_before() {
-    let (_guard, root) = hall(&["omp"], &slack());
+    let (_guard, root) = hall(&["omp"], &clientless());
     let server = fake(false, Some("rt"));
 
     let failure = auth_in(
         &root,
-        &input("slack", None, false, false),
+        &input("chat", None, false, false),
         &server,
         none_probed,
     )
@@ -527,12 +636,12 @@ fn under_omp_a_server_offering_no_client_is_refused_as_before() {
 
 #[test]
 fn all_providers_reports_the_omp_refusal_as_a_failed_leg() {
-    let (_guard, root) = hall(&["omp"], &slack());
+    let (_guard, root) = hall(&["omp"], &clientless());
     let server = fake(false, Some("rt"));
 
     let report = auth_in(
         &root,
-        &input("slack", None, true, false),
+        &input("chat", None, true, false),
         &server,
         none_probed,
     )

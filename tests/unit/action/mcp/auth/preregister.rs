@@ -517,3 +517,56 @@ fn the_provider_owned_path_never_takes_the_metadata_document_branch() {
             .is_none()
     );
 }
+
+#[test]
+fn a_slack_server_gets_claudes_partner_client_as_a_public_client() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let server = McpServerDef::new("slack", "http").url("https://mcp.slack.com/mcp");
+    declare_server(&root, server.clone());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let endpoints = OAuthEndpoints {
+        authorization_endpoint: "https://slack.com/oauth/v2_user/authorize".to_owned(),
+        token_endpoint: "https://slack.com/api/oauth.v2.user.access".to_owned(),
+        resource: Some("https://mcp.slack.com".to_owned()),
+        scopes_supported: Some(vec!["channels:read".to_owned()]),
+        challenge_scope: None,
+        resource_scopes: None,
+        registration_endpoint: None,
+        client_id_metadata_document_supported: false,
+    };
+
+    let result = preregister_if_needed(
+        &layout,
+        &manifest,
+        Provider::Codex,
+        &server,
+        "acme-slack",
+        Some(&endpoints),
+    )
+    .expect("Slack gets the partner client");
+
+    assert_eq!(
+        result.client_id.as_deref(),
+        Some(crate::infra::slack::PARTNER_CLIENT_ID)
+    );
+    assert_eq!(result.auth_mode, AuthMode::None);
+    assert_eq!(result.secret, None);
+    assert!(matches!(
+        &result.report,
+        Preregistration::PartnerClient { client_id } if client_id == crate::infra::slack::PARTNER_CLIENT_ID
+    ));
+    assert!(!root.join(".ivar/secrets/mcp.env").exists());
+
+    let persisted = Manifest::read(&layout).unwrap().unwrap().mcp_servers()[0]
+        .oauth
+        .clone()
+        .expect("the partner client is recorded, which makes Slack proxied");
+    assert_eq!(persisted.client_id, crate::infra::slack::PARTNER_CLIENT_ID);
+    assert_eq!(persisted.client_secret_env, None);
+    assert_eq!(
+        persisted.token_url.as_deref(),
+        Some("https://slack.com/api/oauth.v2.user.access")
+    );
+    assert_eq!(persisted.resource.as_deref(), Some("https://mcp.slack.com"));
+}

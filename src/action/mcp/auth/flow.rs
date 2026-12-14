@@ -40,17 +40,29 @@ use crate::store::mcp_tokens::{self, McpToken};
 use super::preregister::{Preregistered, preregister_if_needed};
 use super::{AuthMethod, Preregistration, ProviderRun};
 
-use crate::infra::http_callback::{AuthorizationCode, CallbackServer, OAUTH_REDIRECT_URI};
+use crate::infra::http_callback::{
+    AuthorizationCode, CallbackServer, OAUTH_CALLBACK_PORT, OAUTH_REDIRECT_URI,
+};
 use crate::infra::mcp_oauth::{self, DiscoveryOutcome, OAuthEndpoints};
 use crate::infra::oauth::{self, AuthMode, Tokens};
+use crate::infra::slack;
 
 /// How long to wait for the OAuth callback before giving up.
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// The redirect URI — must match the one registered with Figma and the one
+/// The default redirect URI — must match the one registered with Figma and the one
 /// `opencode.json`'s `oauth.redirectUri` declares, which is exactly why it is
 /// one shared constant beside the listener rather than a local copy.
 const REDIRECT_URI: &str = OAUTH_REDIRECT_URI;
+
+/// The redirect URI and loopback port for a server's login.
+fn callback_for(server_url: &str) -> (&'static str, u16) {
+    if slack::is_slack(server_url) {
+        (slack::REDIRECT_URI, slack::CALLBACK_PORT)
+    } else {
+        (REDIRECT_URI, OAUTH_CALLBACK_PORT)
+    }
+}
 
 /// The label used in `ProviderRun::command` for the internal flow, since
 /// there is no child process command to display.
@@ -66,7 +78,7 @@ pub(super) trait FlowOps {
     ) -> Result<Preregistered, FlowFailure>;
     fn discover(&self, url: &str) -> Result<DiscoveryOutcome, Failure>;
     fn discover_unchallenged(&self, url: &str) -> Result<OAuthEndpoints, Failure>;
-    fn bind(&self, state: &str) -> Result<CallbackServer, Failure>;
+    fn bind(&self, state: &str, port: u16) -> Result<CallbackServer, Failure>;
     fn output_url(&self, url: &str);
     fn wait_code(&self, listener: CallbackServer) -> Result<AuthorizationCode, Failure>;
     #[allow(clippy::too_many_arguments)]
@@ -74,6 +86,7 @@ pub(super) trait FlowOps {
         &self,
         endpoint: &str,
         code: &str,
+        redirect_uri: &str,
         verifier: &str,
         id: &str,
         secret: Option<&str>,
@@ -115,8 +128,8 @@ impl FlowOps for RealFlowOps {
     fn discover_unchallenged(&self, url: &str) -> Result<OAuthEndpoints, Failure> {
         mcp_oauth::discover_unchallenged_endpoints(url)
     }
-    fn bind(&self, state: &str) -> Result<CallbackServer, Failure> {
-        CallbackServer::bind(state, CALLBACK_TIMEOUT)
+    fn bind(&self, state: &str, port: u16) -> Result<CallbackServer, Failure> {
+        CallbackServer::bind_port(state, CALLBACK_TIMEOUT, port)
     }
     fn output_url(&self, url: &str) {
         if let Err(e) = crate::infra::browser::open(url) {
@@ -136,6 +149,7 @@ impl FlowOps for RealFlowOps {
         &self,
         endpoint: &str,
         code: &str,
+        redirect_uri: &str,
         verifier: &str,
         id: &str,
         secret: Option<&str>,
@@ -145,7 +159,7 @@ impl FlowOps for RealFlowOps {
         oauth::exchange_code(
             endpoint,
             code,
-            REDIRECT_URI,
+            redirect_uri,
             &oauth::CodeVerifier(verifier.to_owned()),
             id,
             secret,
@@ -253,14 +267,14 @@ pub(super) fn run_internal_flow_pipeline(
     server: &McpServerDef,
     materialised_name: &str,
 ) -> Result<ProviderRun, FlowFailure> {
-    let provider = ops.provider();
-
     let server_url = server.url.as_deref().ok_or_else(|| {
         Failure::blocked(
             "flow.no_server_url",
             "internal OAuth flow requires a server URL for endpoint discovery",
         )
     })?;
+
+    let (redirect_uri, callback_port) = callback_for(server_url);
 
     // Step 1: Discover endpoints
     let endpoints = match ops.discover(server_url).map_err(FlowFailure::refusal)? {
@@ -278,7 +292,7 @@ pub(super) fn run_internal_flow_pipeline(
             // is metadata ivar could not read.
             Err(cause) if cause.code == "mcp_oauth.discover_resource_metadata" => {
                 return Ok(ProviderRun {
-                    provider,
+                    provider: ops.provider(),
                     preregistration: Preregistration::NoAuthRequired,
                     auth_method: AuthMethod::InternalOAuthFlow,
                     command: INTERNAL_FLOW_LABEL.to_owned(),
@@ -292,7 +306,6 @@ pub(super) fn run_internal_flow_pipeline(
 
     // Step 2: Pre-register
     let preregistered = ops.preregister(server, materialised_name, &endpoints)?;
-    let preregistration = preregistered.report.clone();
 
     // Extract client_id and secret
     let client_id = preregistered.client_id.ok_or_else(|| {
@@ -326,14 +339,14 @@ pub(super) fn run_internal_flow_pipeline(
     let state = oauth::state();
 
     // Step 4: Bind listener
-    let listener = ops.bind(&state.0)?;
+    let listener = ops.bind(&state.0, callback_port)?;
 
     // Step 5: Print URL
     let scope = scope_parameter(&endpoints);
     let auth_url = oauth::authorize_url(
         &endpoints.authorization_endpoint,
         &client_id,
-        REDIRECT_URI,
+        redirect_uri,
         &state,
         &challenge,
         endpoints.resource.as_deref(),
@@ -348,6 +361,7 @@ pub(super) fn run_internal_flow_pipeline(
     let tokens = ops.exchange(
         &endpoints.token_endpoint,
         &code.0,
+        redirect_uri,
         &verifier.0,
         &client_id,
         client_secret.as_deref(),
@@ -371,8 +385,8 @@ pub(super) fn run_internal_flow_pipeline(
     store_token(ops, &server.name, &token)?;
 
     Ok(ProviderRun {
-        provider,
-        preregistration,
+        provider: ops.provider(),
+        preregistration: preregistered.report,
         auth_method: AuthMethod::InternalOAuthFlow,
         command: INTERNAL_FLOW_LABEL.to_owned(),
         authenticated: true,

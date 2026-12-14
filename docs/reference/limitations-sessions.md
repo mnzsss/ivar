@@ -190,13 +190,15 @@ tool call (see [Concepts](../concepts.md)). What it can and cannot see:
     no refresh token. If the refresh still works but the server rejects the new
     token, the state stays `authenticated` and the proxy asks for
     `ivar mcp auth <server> --force`.
+  - Slack is logged in with its partner client for Claude Code, so it is proxied
+    like any other server.
 - **MCP servers `ivar` cannot start a login for** keep their HTTP entry and a
   login per provider. This is a server with no `oauth` block that offers `ivar`
-  no client (Slack today), whose OAuth metadata cannot be reached or read, or
-  whose client registration is refused, and `ivar mcp auth` says so and why. OMP
-  has no login command, so `ivar mcp auth` refuses there; the same happens under
-  OpenCode for Figma. A server that already carries an `oauth` block never falls
-  back, and a failure after the browser opened is a failure:
+  no client, whose OAuth metadata cannot be reached or read, or whose client
+  registration is refused, and `ivar mcp auth` says so and why. OMP has no login
+  command, so `ivar mcp auth` refuses there; the same happens under OpenCode for
+  Figma. A server that already carries an `oauth` block never falls back, and a
+  failure after the browser opened is a failure:
   - **Claude Code:** `ivar mcp status` reads `~/.claude/.credentials.json` directly. On macOS without `CLAUDE_CONFIG_DIR`, when the file does not exist, it reads the `Claude Code-credentials` Keychain item via `security`. When the Keychain cannot be read (denied, absent, unparseable), or `CLAUDE_CONFIG_DIR` is set and the file is missing, local state is reported as `unknown`, and the warning suggests `--live` instead of re-authenticating. Use `ivar mcp status --live` to inspect runtime connectivity via `claude mcp list`.
   - **Harness live inspection (`--live`):** `--live` parses plain-text output from `claude mcp list` and `opencode mcp list`. If the underlying harness changes its human-readable status formatting, unrecognized lines fail closed to `unknown` rather than guessing. Note that `--live` invokes `claude mcp list`, which connects to every declared server and can take several seconds.
   - **Codex:** Codex keeps its OAuth tokens in its own store (the OS keyring or `$CODEX_HOME/.credentials.json`), in a layout ivar does not write, so the local state is always `unknown` and `ivar mcp status` takes the state from `codex mcp list --json` (`auth_status`). `ivar mcp auth` runs `codex mcp login`, and only in a hall Codex trusts.
