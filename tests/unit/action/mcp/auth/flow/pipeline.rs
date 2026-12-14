@@ -411,6 +411,11 @@ fn only_what_the_server_refuses_falls_back() {
 /// A loopback MCP server that serves `initialize` with no challenge. With
 /// `metadata`, its well-known locations say where to log in all the same.
 fn open_server(metadata: bool) -> String {
+    open_server_publishing(metadata, metadata)
+}
+
+/// [`open_server`], with the resource's and the issuer's metadata apart.
+fn open_server_publishing(resource: bool, issuer: bool) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let origin = base.clone();
@@ -430,12 +435,12 @@ fn open_server(metadata: bool) -> String {
             reader.read_exact(&mut vec![0; length]).unwrap();
             let (status, body) = if request_line.starts_with("POST ") {
                 ("200 OK", "{}".to_owned())
-            } else if metadata && request_line.contains("oauth-protected-resource") {
+            } else if resource && request_line.contains("oauth-protected-resource") {
                 (
                     "200 OK",
                     format!(r#"{{"authorization_servers":["{origin}"]}}"#),
                 )
-            } else if metadata && request_line.contains("oauth-authorization-server") {
+            } else if issuer && request_line.contains("oauth-authorization-server") {
                 (
                     "200 OK",
                     format!(
@@ -511,8 +516,21 @@ fn a_proxied_server_with_no_login_to_find_is_a_failure_not_a_success() {
 }
 
 #[test]
-fn a_server_with_no_oauth_block_that_asks_for_no_login_needs_none() {
+fn a_server_with_no_oauth_block_that_publishes_metadata_is_logged_in() {
     let url = open_server(true);
+    let ops = asking_the_server();
+    let server = McpServerDef::new("docs", "http").url(&url);
+
+    flow::run_internal_flow_pipeline(&ops, &server, "acme-docs").unwrap();
+
+    let (name, token) = ops.written.borrow().clone().expect("no token was stored");
+    assert_eq!(name, "docs");
+    assert_eq!(token.server_url, url);
+}
+
+#[test]
+fn a_server_with_no_oauth_block_and_no_metadata_needs_no_login() {
+    let url = open_server(false);
     let ops = asking_the_server();
     let server = McpServerDef::new("docs", "http").url(&url);
 
@@ -522,5 +540,18 @@ fn a_server_with_no_oauth_block_that_asks_for_no_login_needs_none() {
         run.preregistration,
         Preregistration::NoAuthRequired
     ));
+    assert!(ops.written.borrow().is_none());
+}
+
+#[test]
+fn a_server_with_no_oauth_block_and_an_unreadable_issuer_falls_back() {
+    let url = open_server_publishing(true, false);
+    let ops = asking_the_server();
+    let server = McpServerDef::new("docs", "http").url(&url);
+
+    let failed = flow::run_internal_flow_pipeline(&ops, &server, "acme-docs").unwrap_err();
+
+    assert!(failed.falls_back);
+    assert_eq!(failed.failure.code, "mcp_oauth.discover_auth_metadata");
     assert!(ops.written.borrow().is_none());
 }

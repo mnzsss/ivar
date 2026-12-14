@@ -38,13 +38,14 @@ pub enum McpCommand {
     /// the token in `.ivar/secrets/mcp-tokens/`, records the client it used as
     /// the server's `oauth` block in `ivar.json` and writes every provider's
     /// MCP config again; each provider then reaches the server through ivar's
-    /// proxy with that one token. A server with an `oauth` block that serves
-    /// `initialize` with no challenge is logged in from the metadata at its
-    /// well-known locations; with none there the run fails
-    /// (`flow.no_login_challenge`). The client is the `oauth` block already in
-    /// `ivar.json`, else Figma's registrar, ivar's client metadata document or
-    /// dynamic registration; a client secret is stored with the token. A stored
-    /// token that is still valid or can be refreshed opens no browser, unless
+    /// proxy with that one token. A server that serves `initialize` with no
+    /// challenge is logged in from the metadata at its well-known locations;
+    /// with none there, one with no `oauth` block needs no authentication and
+    /// one with a block fails (`flow.no_login_challenge`). The client is the
+    /// `oauth` block already in `ivar.json`, else Figma's registrar, ivar's
+    /// client metadata document or dynamic registration; a client secret is
+    /// stored with the token. A stored token that is still valid or can be
+    /// refreshed opens no browser, unless
     /// `--force` is given. `--provider` and `--all-providers` change nothing
     /// for such a server, and the run says so; a login that fails under
     /// `--all-providers` is reported as failed for every provider.

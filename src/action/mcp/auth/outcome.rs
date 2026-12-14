@@ -15,8 +15,8 @@ use crate::error::{Report, Warning, WriteHuman};
 #[serde(rename_all = "snake_case")]
 pub enum Preregistration {
     /// The server needs no authentication at all: it served `initialize`
-    /// without a challenge, so there is nothing to register and nothing to
-    /// authenticate.
+    /// without a challenge and publishes no OAuth metadata, so there is
+    /// nothing to register and nothing to authenticate.
     NoAuthRequired,
     /// Step 2 never applied: the provider owns the login, the server has no
     /// `url`, or it advertises neither a client metadata document nor a

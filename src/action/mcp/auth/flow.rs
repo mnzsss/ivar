@@ -6,8 +6,7 @@
 //! `infra::figma` raises `figma.*`.
 //!
 //! 1. **Endpoint discovery** — \[`mcp_oauth::discover_oauth_endpoints`\]. A
-//!    server with an `oauth` block that challenges nothing is asked for its
-//!    well-known metadata.
+//!    server that challenges nothing is asked for its well-known metadata.
 //! 2. **Pre-registration** — reuse [`preregister_if_needed`] for
 //!    client_id / client_secret.
 //! 3. **PKCE + state** — [`oauth::pkce_pair`] and [`oauth::state`].
@@ -280,21 +279,27 @@ pub(super) fn run_internal_flow_pipeline(
     // Step 1: Discover endpoints
     let endpoints = match ops.discover(server_url).map_err(FlowFailure::refusal)? {
         DiscoveryOutcome::Endpoints(endpoints) => endpoints,
-        // The proxy demands a stored token for a server with an `oauth` block,
-        // so there is a login to complete whatever `initialize` answered.
-        DiscoveryOutcome::NoAuthRequired if server.is_proxied() => ops
-            .discover_unchallenged(server_url)
-            .map_err(|cause| no_login_found(&server.name, &cause))?,
-        DiscoveryOutcome::NoAuthRequired => {
-            return Ok(ProviderRun {
-                provider,
-                preregistration: Preregistration::NoAuthRequired,
-                auth_method: AuthMethod::InternalOAuthFlow,
-                command: INTERNAL_FLOW_LABEL.to_owned(),
-                authenticated: true,
-                error: None,
-            });
-        }
+        // A server may answer `initialize` and still want a login for its
+        // tools, so its well-known metadata decides.
+        DiscoveryOutcome::NoAuthRequired => match ops.discover_unchallenged(server_url) {
+            Ok(endpoints) => endpoints,
+            // The proxy demands a stored token for a server with an `oauth`
+            // block, so there is a login to complete.
+            Err(cause) if server.is_proxied() => {
+                return Err(no_login_found(&server.name, &cause).into());
+            }
+            Err(cause) if publishes_no_metadata(&cause) => {
+                return Ok(ProviderRun {
+                    provider,
+                    preregistration: Preregistration::NoAuthRequired,
+                    auth_method: AuthMethod::InternalOAuthFlow,
+                    command: INTERNAL_FLOW_LABEL.to_owned(),
+                    authenticated: true,
+                    error: None,
+                });
+            }
+            Err(cause) => return Err(FlowFailure::refusal(cause)),
+        },
     };
 
     // Step 2: Pre-register
@@ -385,6 +390,18 @@ pub(super) fn run_internal_flow_pipeline(
         authenticated: true,
         error: None,
     })
+}
+
+/// Whether discovery found nothing that describes the resource: no 200, or a
+/// 200 that is not resource metadata, as a catch-all route answers. Any other
+/// failure is metadata ivar could not reach or read.
+fn publishes_no_metadata(cause: &Failure) -> bool {
+    matches!(
+        cause.code,
+        "mcp_oauth.discover_resource_metadata"
+            | "mcp_oauth.resource_metadata_parse"
+            | "mcp_oauth.resource_metadata_no_authorization_server"
+    )
 }
 
 fn no_login_found(server: &str, cause: &Failure) -> Failure {
