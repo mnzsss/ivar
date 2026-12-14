@@ -38,7 +38,7 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
     `context.generated_drift`, `context.suppression_unused`, and `context.size` when a file is within 20% of the limit its
     provider declares. A budget is advisory and never cuts anything.
 * `info`: `memory.db_not_checked`, `context.scope_overlap`, `context.measurement_gap`,
-  `context.pricing_stale`, `context.gateway_missing`.
+  `context.pricing_stale`, `context.gateway_missing`, `context.unused`.
 
 `memory.fts_corrupt` and `memory.db_corrupt` are both `error`s. The first means every `quick_check`
 row of `memory.db` names a damaged FTS5 index of the schema, and `ivar memory repair` rebuilds it
@@ -121,6 +121,7 @@ the origin, such as a source id or a file.
 | `context.symlink_outside` | a link resolving outside the hall, its repos and the home directory. A user file may also link into `/nix/store` (where home-manager links from); a hall or repo file may not. Not suppressible |
 | `context.data_imperative` | a `data` source with lines written as commands |
 | `context.budget` | the initial context above its budget. Advisory |
+| `context.unused` | a hall MCP server or a skill the inventory lists that no `session.tool` observation used, once at least 10 sessions have been observed in the retention window (30 days). Usage is inferred from the recorded tool calls: a body naming the server's tool prefix (`mcp__<hall>-<server>__`, or its Codex spelling with `_`), the skill's name in a `Skill` call, or its `/<name>/SKILL.md` path counts as use |
 | `context.generated_drift` | the generated-file checks above (`instructions.*`, `provider.*_stale`, `provider.*_modified`, `mcp.provider_config_stale`) found drift. It summarises their findings; it does not look again |
 | `context.conflict` | semantic, `--semantic` only: two sources that may contradict each other. Unresolved until you decide; ivar changes nothing |
 | `context.scope_too_broad` | semantic, `--semantic` only: a rule that may apply more widely than it should |
@@ -218,7 +219,8 @@ A plain prefix with no `*` (`external:<plugin-cache>/`) matches only a subject e
 
 Suppressible codes: `context.size`, `context.duplicate`, `context.scope_overlap`,
 `context.data_imperative`, `context.budget`, `context.measurement_gap`, `context.pricing_stale`,
-`context.generated_drift`, `context.reference_broken`, and the semantic `context.conflict`,
+`context.generated_drift`, `context.reference_broken`, `context.unused`, and the semantic
+`context.conflict`,
 `context.scope_too_broad` and `context.stale_semantic`. `--json` marks these findings
 `"suppressible": true`. `context.symlink_outside`, `context.budget_invalid`,
 `context.suppression_invalid`, `context.suppression_unused`, any other code, and any finding on a

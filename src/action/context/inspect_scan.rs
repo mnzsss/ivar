@@ -44,6 +44,30 @@ pub(crate) fn scan_for_doctor(
     };
     Ok(DoctorScan {
         entries: gathered.measured.iter().map(|(e, _)| e.clone()).collect(),
+        skill_locations: gathered
+            .scan
+            .items
+            .iter()
+            .filter(|item| {
+                item.parts
+                    .iter()
+                    .any(|(part, _)| *part == crate::domain::context::Part::Catalog)
+            })
+            .filter_map(|item| {
+                let path = item
+                    .path
+                    .as_ref()
+                    .filter(|path| path.file_name() == Some("SKILL.md"))?;
+                let id = &item.source.id;
+                Some((
+                    id.clone(),
+                    SkillLocation {
+                        path: path.clone(),
+                        qualified_name: gathered.scan.plugin_skills.get(id).cloned(),
+                    },
+                ))
+            })
+            .collect(),
         imperative,
         outside_roots: why(scan::Why::OutsideRoots),
         broken_imports: gathered

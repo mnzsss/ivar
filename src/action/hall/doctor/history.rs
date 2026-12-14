@@ -30,6 +30,7 @@ const INVENTORY_CODES: &[&str] = &[
     "context.data_imperative",
     "context.budget",
     "context.measurement_gap",
+    "context.unused",
 ];
 
 /// What changed since the baseline run.

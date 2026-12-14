@@ -1,6 +1,9 @@
 //! Classification of captured prompts and tool calls: who wrote a prompt, what
 //! a tool did to the hall, and how much of the call is worth keeping.
 
+use camino::Utf8Path;
+use serde_json::Value;
+
 use crate::domain::observation::{Origin, ToolEffect};
 
 const READ_TOOLS: [&str; 11] = [
@@ -95,27 +98,115 @@ pub fn prompt_origin(text: &str) -> Origin {
     }
 }
 
+pub(crate) fn tool_file_path(input: &Value) -> Option<&str> {
+    ["file_path", "filePath", "path"]
+        .into_iter()
+        .find_map(|key| input.get(key).and_then(Value::as_str))
+}
+
+/// Skill file operands of a shell file reader. Shell words keep quoted paths
+/// intact and avoid treating arbitrary output or arguments as file reads.
+pub(crate) fn bash_skill_paths(command: &str) -> Vec<String> {
+    if !command.contains("SKILL.md") {
+        return Vec::new();
+    }
+    let Some(words) = shlex::split(command) else {
+        return Vec::new();
+    };
+    let Some((reader, args)) = words.split_first() else {
+        return Vec::new();
+    };
+    if !matches!(reader.as_str(), "cat" | "head" | "tail" | "wc") {
+        return Vec::new();
+    }
+    args.iter()
+        .filter(|arg| Utf8Path::new(arg).file_name() == Some("SKILL.md"))
+        .cloned()
+        .collect()
+}
+
 #[must_use]
-pub fn tool_body(
+pub fn tool_body(name: &str, input: &Value, effect: ToolEffect, result: Option<&str>) -> String {
+    tool_body_at(name, input, effect, result, None)
+}
+
+pub(super) fn tool_body_at(
     name: &str,
-    input: &serde_json::Value,
+    input: &Value,
     effect: ToolEffect,
     result: Option<&str>,
+    cwd: Option<&Utf8Path>,
 ) -> String {
-    if effect == ToolEffect::Reads {
-        let path = ["file_path", "filePath", "path", "pattern"]
-            .iter()
-            .find_map(|k| input.get(*k))
-            .cloned()
-            .unwrap_or_default();
-        return serde_json::json!({ "tool": name, "path": path }).to_string();
+    // Put attribution before potentially large inputs, which can be truncated
+    // when the observation is sanitized.
+    #[derive(serde::Serialize)]
+    struct Body<'a> {
+        tool: &'a str,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        skill_paths: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        path: Option<&'a Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        input: Option<&'a Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        result: Option<String>,
     }
-    let result: String = result
-        .unwrap_or("")
-        .chars()
-        .take(RESULT_LIMIT_CHARS)
+    let shell_paths = if matches!(name, "Bash" | "bash") {
+        input
+            .get("command")
+            .and_then(Value::as_str)
+            .map_or_else(Vec::new, bash_skill_paths)
+    } else {
+        Vec::new()
+    };
+    let skill_paths = tool_file_path(input)
+        .into_iter()
+        .map(|path| (path, None))
+        .chain(
+            shell_paths
+                .iter()
+                .map(|path| (path.as_str(), path.strip_prefix("~/"))),
+        )
+        .filter(|(path, _)| Utf8Path::new(path).file_name() == Some("SKILL.md"))
+        .filter_map(|(path, home_relative)| {
+            let path = Utf8Path::new(path);
+            let absolute = if let Some(relative) = home_relative {
+                let home = std::env::var("HOME").ok()?;
+                Utf8Path::new(&home).join(relative.trim_start_matches('/'))
+            } else if path.is_absolute() {
+                path.to_owned()
+            } else {
+                cwd?.join(path)
+            };
+            let real = crate::infra::fs::canonicalize(&absolute).unwrap_or(absolute);
+            // Home and plugin paths are redacted by the observation sanitizer.
+            // A fingerprint lets doctor match them without storing the path.
+            Some(crate::domain::context::content_hash(
+                real.as_str().as_bytes(),
+            ))
+        })
         .collect();
-    serde_json::json!({ "tool": name, "input": input, "result": result }).to_string()
+    let reads = effect == ToolEffect::Reads;
+    let path = reads.then(|| {
+        ["file_path", "filePath", "path", "pattern"]
+            .into_iter()
+            .find_map(|key| input.get(key))
+            .unwrap_or(&Value::Null)
+    });
+    serde_json::to_string(&Body {
+        tool: name,
+        skill_paths,
+        path,
+        input: (!reads).then_some(input),
+        result: (!reads).then(|| {
+            result
+                .unwrap_or("")
+                .chars()
+                .take(RESULT_LIMIT_CHARS)
+                .collect()
+        }),
+    })
+    .unwrap_or_default()
 }
 
 #[cfg(test)]

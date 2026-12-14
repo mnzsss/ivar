@@ -315,6 +315,7 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("context.pricing_stale", Severity::Info),
     ("context.generated_drift", Severity::Warning),
     ("context.suppression_unused", Severity::Warning),
+    ("context.unused", Severity::Info),
     // Semantic findings: hypotheses of the user's agent, never above a warning.
     ("context.conflict", Severity::Warning),
     ("context.scope_too_broad", Severity::Warning),

@@ -519,12 +519,19 @@ pub(crate) fn inventory(
 #[derive(Debug)]
 pub(crate) struct DoctorScan {
     pub entries: Vec<Entry>,
+    pub skill_locations: HashMap<SourceId, SkillLocation>,
     /// Lines that read as commands, per source, for sources of any class.
     pub imperative: std::collections::BTreeMap<SourceId, u64>,
     /// Links that resolve outside every allowed root, as shown in an export.
     pub outside_roots: Vec<String>,
     /// Imports of files that do not exist: `(importing file, import)`.
     pub broken_imports: Vec<(String, String)>,
+}
+
+#[derive(Debug)]
+pub(crate) struct SkillLocation {
+    pub path: Utf8PathBuf,
+    pub qualified_name: Option<String>,
 }
 
 // Walk and measure the hall as `inspect` does, for `ivar doctor`.
