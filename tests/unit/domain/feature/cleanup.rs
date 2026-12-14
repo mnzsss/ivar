@@ -31,6 +31,7 @@ fn merged_repo_is_eligible() {
         live_sessions: Vec::new(),
         session_inspection_error: None,
         memory_reviewed: false,
+        closed_delivered: false,
     });
 
     assert!(verdict.blockers.is_empty());
@@ -48,6 +49,7 @@ fn collects_all_repository_blockers() {
         live_sessions: vec![SessionId::new("2c6e6f1e-2d8a-4b3a-9c2a-6a7f6f9a1b2c").unwrap()],
         session_inspection_error: None,
         memory_reviewed: false,
+        closed_delivered: false,
     });
 
     assert_eq!(verdict.blockers.len(), 5);
@@ -84,20 +86,23 @@ fn collects_all_repository_blockers() {
 }
 
 #[test]
-fn a_feature_without_repos_or_review_stays_blocked() {
+fn a_feature_without_repos_review_or_delivery_stays_blocked() {
     let verdict = classify_cleanup(&CleanupFacts {
         repos: Vec::new(),
         live_sessions: Vec::new(),
         session_inspection_error: None,
         memory_reviewed: false,
+        closed_delivered: false,
     });
 
     assert_eq!(verdict.blockers, vec![CleanupBlocker::EmptyFeature]);
-    assert!(
-        CleanupBlocker::EmptyFeature
-            .to_string()
-            .contains("ivar feature delete")
-    );
+    let message = CleanupBlocker::EmptyFeature.to_string();
+    assert!(message.contains(
+        "if it is still open and the work is delivered, approve its plan and close it with `ivar feature close <feature> --outcome delivered`"
+    ));
+    assert!(message.contains(
+        "For intentionally empty or non-delivered features, use `ivar feature delete <feature>`"
+    ));
 }
 
 #[test]
@@ -107,6 +112,20 @@ fn a_hall_only_feature_with_a_memory_review_is_eligible() {
         live_sessions: Vec::new(),
         session_inspection_error: None,
         memory_reviewed: true,
+        closed_delivered: false,
+    });
+
+    assert!(verdict.blockers.is_empty());
+}
+
+#[test]
+fn a_hall_only_feature_closed_as_delivered_with_an_approved_plan_is_eligible() {
+    let verdict = classify_cleanup(&CleanupFacts {
+        repos: Vec::new(),
+        live_sessions: Vec::new(),
+        session_inspection_error: None,
+        memory_reviewed: false,
+        closed_delivered: true,
     });
 
     assert!(verdict.blockers.is_empty());
@@ -119,6 +138,7 @@ fn a_hall_only_feature_with_a_live_session_stays_blocked() {
         live_sessions: vec![SessionId::new("2c6e6f1e-2d8a-4b3a-9c2a-6a7f6f9a1b2c").unwrap()],
         session_inspection_error: None,
         memory_reviewed: true,
+        closed_delivered: false,
     });
 
     assert!(matches!(
@@ -136,6 +156,7 @@ fn repo_absent_from_manifest_blocks_cleanup() {
         live_sessions: Vec::new(),
         session_inspection_error: None,
         memory_reviewed: false,
+        closed_delivered: false,
     });
     assert_eq!(
         verdict.blockers,
@@ -361,6 +382,7 @@ fn facts_with(repo: CleanupRepoFacts) -> CleanupFacts {
         live_sessions: Vec::new(),
         session_inspection_error: None,
         memory_reviewed: false,
+        closed_delivered: false,
     }
 }
 #[test]
