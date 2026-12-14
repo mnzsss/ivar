@@ -81,6 +81,10 @@ pub struct Status {
     pub covered: usize,
     /// How many such sources the hall has.
     pub total: usize,
+    /// Sources of this run too long for one prompt, so only the start of each
+    /// was sent. Zero when `cached`.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub clipped: usize,
     /// Sources left out for being more than one run sends.
     #[serde(skip_serializing_if = "is_zero")]
     pub omitted: usize,
@@ -104,6 +108,7 @@ impl Status {
             sources: 0,
             covered: 0,
             total: 0,
+            clipped: 0,
             omitted: 0,
             dropped: 0,
             proposals: Vec::new(),
@@ -135,16 +140,20 @@ impl Status {
             "Semantic analysis of {} sources, {origin}. Its findings are hypotheses, not facts; nothing was changed.",
             self.sources
         )?;
+        let part = match self.clipped {
+            0 => String::new(),
+            n => format!(" ({n} only in part: too long for one prompt)"),
+        };
         if self.total > self.covered {
             writeln!(
                 w,
-                "  Covered {} of {} canonical sources; run again to cover the remaining {}.",
+                "  Covered {} of {} canonical sources{part}; run again to cover the remaining {}.",
                 self.covered,
                 self.total,
                 self.total - self.covered
             )?;
         } else if self.total > 0 {
-            writeln!(w, "  Covered all {} canonical sources.", self.total)?;
+            writeln!(w, "  Covered all {} canonical sources{part}.", self.total)?;
         }
         if self.dropped > 0 {
             writeln!(
@@ -187,7 +196,11 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
             "none of the hall's providers has an agent tool to run it with",
         );
     };
-    let previous = context_semantic::read(layout).and_then(Cache::current);
+    let (skill, version) = sources::skill();
+    // What another version of the skill read or found does not count.
+    let previous = context_semantic::read(layout)
+        .and_then(Cache::current)
+        .filter(|cache| cache.skill_version == version);
     let mut covered = previous
         .as_ref()
         .map(|cache| cache.covered.clone())
@@ -203,6 +216,7 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
         sources: gathered.known.len(),
         covered,
         total,
+        clipped: 0,
         omitted: gathered.omitted,
         dropped,
         proposals,
@@ -213,7 +227,6 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
             status: status(State::Ran, done, 0, Vec::new()),
         };
     }
-    let (skill, version) = sources::skill();
     let key = semantic::cache_key(&gathered.all, &version);
     if done == total
         && let Some(accepted) = previous
@@ -225,7 +238,7 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
             status: status(State::Cached, done, 0, Vec::new()),
         };
     }
-    let prompt = sources::prompt(skill, &gathered.sent);
+    let (prompt, clipped) = sources::prompt(skill, &gathered.sent);
     let output = match run(layout, tool, env, &prompt) {
         Ok(output) => output,
         Err(why) => return Analysis::unavailable(why),
@@ -253,17 +266,23 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
     // Best effort: a cache or a proposal that cannot be written costs the
     // next run a repeat, and the findings are still reported.
     let saved = context_proposals::replace_semantic(layout, &checked.proposals, &keep).is_ok();
-    covered.retain(|id, hash| gathered.all.get(id).is_some_and(|k| k.hash == *hash));
-    covered.extend(
-        gathered
-            .known
-            .iter()
-            .map(|(id, known)| (id.clone(), known.hash.clone())),
-    );
-    let done = semantic::coverage(&covered, &gathered.all).0;
-    let mut cache = Cache::of(&key, &accepted);
-    cache.covered = covered;
-    let _ = context_semantic::write(layout, &cache);
+    // Proposals that were not saved leave the batch uncovered and uncached,
+    // so the next run asks about it again.
+    let mut done = done;
+    if saved {
+        covered.retain(|id, hash| gathered.all.get(id).is_some_and(|k| k.hash == *hash));
+        covered.extend(
+            gathered
+                .known
+                .iter()
+                .map(|(id, known)| (id.clone(), known.hash.clone())),
+        );
+        done = semantic::coverage(&covered, &gathered.all).0;
+        let mut cache = Cache::of(&key, &accepted);
+        cache.covered = covered;
+        cache.skill_version = version;
+        let _ = context_semantic::write(layout, &cache);
+    }
     let proposals = if saved {
         checked.proposals.iter().map(|p| p.id.clone()).collect()
     } else {
@@ -271,7 +290,10 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
     };
     Analysis {
         findings: findings_of(&accepted, &gathered.all),
-        status: status(State::Ran, done, checked.dropped, proposals),
+        status: Status {
+            clipped,
+            ..status(State::Ran, done, checked.dropped, proposals)
+        },
     }
 }
 

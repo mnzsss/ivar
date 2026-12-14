@@ -184,8 +184,9 @@ pub(super) fn skill() -> (&'static str, String) {
     (body, version)
 }
 
-/// The prompt: the skill, how its answer is read, and the sources.
-pub(super) fn prompt(skill: &str, sent: &[Sent]) -> String {
+/// The prompt: the skill, how its answer is read, and the sources. With it,
+/// how many sources are cut to fit.
+pub(super) fn prompt(skill: &str, sent: &[Sent]) -> (String, usize) {
     let fixed = skill.len() + 1_000 + PER_SOURCE_OVERHEAD * sent.len();
     let share = PROMPT_BUDGET.saturating_sub(fixed) / sent.len().max(1);
     let mut text = format!(
@@ -195,6 +196,7 @@ pub(super) fn prompt(skill: &str, sent: &[Sent]) -> String {
          only the JSON object the skill describes, as your last message.\n\n\
          # The skill\n\n{skill}\n\n# Sources\n"
     );
+    let mut clipped = 0;
     for source in sent {
         let role = if source.policy {
             "policy: read-only input; cite it, never propose to edit it"
@@ -205,10 +207,11 @@ pub(super) fn prompt(skill: &str, sent: &[Sent]) -> String {
         let _ = write!(text, "\n## {}\nrole: {role}\n", source.id);
         text.push_str(&fenced(shown));
         if cut {
+            clipped += 1;
             text.push_str("(cut here: the rest of this source is not shown)\n");
         }
     }
-    text
+    (text, clipped)
 }
 
 /// `text` as a Markdown code block whose fence is longer than any run of

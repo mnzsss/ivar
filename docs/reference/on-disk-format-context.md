@@ -74,12 +74,14 @@ by git. It holds no text: not evidence, not excerpts, not the agent's advice.
 | `key` | sha256 over the sorted ids of the hall's canonical sources with their full content hashes, the version of the `ivar-context` skill and `schema_version` |
 | `findings` | `[{code, source_ids, severity, confidence}]`; severity is `warning` |
 | `covered` | source id to the hash of the text it had when it was last analysed |
+| `skill_version` | version of the `ivar-context` skill that wrote the cache; with another one, or none, `covered` and `findings` are not used |
 
 One run sends at most 40 sources, the ones `covered` does not hold at their current hash first. The
 cached findings are reused and marked `cached` in the output once nothing is left to cover and `key`
 matches. A finding of an earlier run stays while its sources are unchanged and at least one was not
 sent again. A cache with another key, an unknown code or an id that is not a source of the hall is
-not reused.
+not reused. A run whose proposals cannot be saved does not write the cache, so the next one asks
+again.
 
 `backup/<id>/<path>` holds the copy of each hall file an apply replaced.
 `ivar context forget` with no flag deletes the whole directory.

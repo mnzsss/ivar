@@ -281,4 +281,8 @@ fn a_cache_of_an_older_version_counts_as_empty() {
     assert!(old.reuse("k", &known()).is_none());
     assert_eq!(coverage(&old.covered, &known()).0, 0);
     assert!(old.current().is_none());
+    // One that does not say which skill wrote it loads, as another version.
+    let unversioned: Cache =
+        serde_json::from_str(r#"{"schema_version":2,"key":"k","findings":[]}"#).unwrap();
+    assert!(unversioned.skill_version.is_empty());
 }

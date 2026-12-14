@@ -116,7 +116,7 @@ the origin, such as a source id or a file.
 | `context.size` | a file against the instruction limit its provider declares (Codex: `project_doc_max_bytes`, 32 KiB) |
 | `context.measurement_gap` | ivar cannot measure something: a provider that declares no limit, or a file above the hall a harness may or may not load. It never invents a limit |
 | `context.duplicate` | the same content, or copies of one source, in several places. Instruction files containing only imports and blank lines are excluded from comparison |
-| `context.scope_overlap` | two instruction files in one scope that load together |
+| `context.scope_overlap` | two instruction files in one scope that load together. A file that only imports another (an import-only `CLAUDE.md`) is left out |
 | `context.reference_broken` | an `@import` of a missing file, or a broken memory link or citation (read from `ivar memory lint`) |
 | `context.symlink_outside` | a link resolving outside the hall, its repos and the home directory. Not suppressible |
 | `context.data_imperative` | a `data` source with lines written as commands |
@@ -152,6 +152,10 @@ hall and its repos are not sent.
   only with `ivar context optimize --apply <id>`.
 * One run sends at most 40 sources, those not yet analysed at their current text first, and says how
   many remain; run again to cover them. A conflict between sources of different runs can be missed.
+  A new version of the `ivar-context` skill starts over.
+* A source too long for its share of one prompt is sent only up to the cut. It counts as covered,
+  and the run says how many were read only in part; `--json` has `semantic.covered`,
+  `semantic.total` and `semantic.clipped` (absent when zero, and on a `cached` run).
 * The answer is cached in `.ivar/context/semantic-cache.json` by the hashes of the sources, so once
   everything is covered and unchanged nothing is sent; `--json` says `"state": "cached"` under
   `semantic`.

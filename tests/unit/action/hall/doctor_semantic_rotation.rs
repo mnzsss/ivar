@@ -52,7 +52,7 @@ fn successive_runs_send_what_is_not_covered_first_and_keep_what_earlier_runs_fou
     assert!((PAGES + 2..=80).contains(&total), "{total}");
     let text = human(&first);
     let expected = format!(
-        "Covered 40 of {total} canonical sources; run again to cover the remaining {}.",
+        "Covered 40 of {total} canonical sources (1 only in part: too long for one prompt); run again to cover the remaining {}.",
         total - 40
     );
     assert!(text.contains(&expected), "{text}");
@@ -82,4 +82,89 @@ fn successive_runs_send_what_is_not_covered_first_and_keep_what_earlier_runs_fou
     assert!(sent(&agent, 30), "a changed source is uncovered again");
     assert!(semantic_findings(&fourth).is_empty());
     assert_eq!(stored_proposals(&root), 0);
+}
+
+#[test]
+fn a_new_skill_version_starts_coverage_over() {
+    let (_guard, root) = hall();
+    for n in 0..PAGES {
+        std::fs::write(root.join(page(n)), format!("# Page {n}\n")).unwrap();
+    }
+    let agent = Agent::install(&root, &response("", ""));
+    agent.doctor(&root, &semantic());
+    let left: Vec<usize> = (0..PAGES).filter(|n| !sent(&agent, *n)).collect();
+    // A finding between two pages only the second run sends.
+    let finding = format!(
+        r#"{{"code":"context.conflict","source_ids":["{}","{}"],"confidence":"high","action":""}}"#,
+        id(left[0]),
+        id(left[1])
+    );
+    agent.respond(&response(&finding, ""));
+    let all = agent.doctor(&root, &semantic());
+    let status = all.semantic.as_ref().unwrap();
+    assert_eq!(status.covered, status.total);
+    assert_eq!(semantic_findings(&all).len(), 1);
+
+    // The cache as another version of the skill left it: its key differs too.
+    let path = Layout::at(root.clone()).context_semantic_cache();
+    let mut cache: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    cache["skill_version"] = "version-a".into();
+    cache["key"] = "version-a".into();
+    std::fs::write(&path, cache.to_string()).unwrap();
+    agent.respond(&response("", ""));
+
+    let first = agent.doctor(&root, &semantic());
+    let status = first.semantic.as_ref().unwrap();
+    assert_eq!(status.covered, 40, "what the old skill read does not count");
+    assert!(semantic_findings(&first).is_empty(), "nor what it found");
+
+    let second = agent.doctor(&root, &semantic());
+    assert!(left.iter().all(|n| sent(&agent, *n)), "what was left goes");
+    let status = second.semantic.as_ref().unwrap();
+    assert_eq!(status.covered, status.total);
+
+    let third = agent.doctor(&root, &semantic());
+    assert!(third.semantic.as_ref().unwrap().cached());
+    assert_eq!(agent.runs(), 4);
+}
+
+#[test]
+fn a_batch_whose_proposals_were_not_saved_is_sent_again() {
+    let (_guard, root) = hall();
+    let proposals = Layout::at(root.clone()).context_proposals_dir();
+    std::fs::create_dir_all(proposals.parent().unwrap()).unwrap();
+    std::fs::write(&proposals, "not a directory").unwrap();
+    let agent = Agent::install(&root, &stale_and_conflict());
+
+    let first = agent.doctor(&root, &semantic());
+
+    let status = first.semantic.as_ref().unwrap();
+    assert_eq!(status.covered, 0);
+    assert!(status.proposals.is_empty());
+    assert_eq!(semantic_findings(&first).len(), 2);
+
+    std::fs::remove_file(&proposals).unwrap();
+    let second = agent.doctor(&root, &semantic());
+
+    assert_eq!(agent.runs(), 2);
+    let status = second.semantic.as_ref().unwrap();
+    assert_eq!(status.covered, status.total);
+    assert_eq!(stored_proposals(&root), 1);
+}
+
+#[test]
+fn a_source_too_long_for_one_prompt_is_reported_as_read_in_part() {
+    let (_guard, root) = hall();
+    std::fs::write(root.join(page(0)), "A long line.\n".repeat(10_000)).unwrap();
+    let agent = Agent::install(&root, &response("", ""));
+
+    let outcome = agent.doctor(&root, &semantic());
+
+    let json = serde_json::to_value(&outcome).unwrap();
+    assert_eq!(json["semantic"]["clipped"], 1, "{}", json["semantic"]);
+    let total = outcome.semantic.as_ref().unwrap().total;
+    let expected =
+        format!("Covered all {total} canonical sources (1 only in part: too long for one prompt).");
+    assert!(human(&outcome).contains(&expected), "{}", human(&outcome));
 }
