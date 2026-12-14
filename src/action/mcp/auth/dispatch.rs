@@ -5,10 +5,9 @@
 //! this path after ivar's own flow was refused, and an `oauth` block written
 //! now would make it proxied, with no token and no way back to this path.
 //!
-//! Additionally, this module owns the internal-flow path for OpenCode + Figma:
-//! [`attempt`] dispatches to [`flow::run_internal_flow_inner`] instead of
-//! `proc::inherit` when the provider is OpenCode and the server host is on
-//! Figma's pre-registration allowlist.
+//! Where ivar's own flow is a provider's login
+//! ([`provider_is_internal_flow`]), nothing runs here: the single login
+//! already failed before a browser, and [`attempt`] answers with that failure.
 
 use crate::domain::mcp::McpServerDef;
 use crate::domain::provider::Provider;
@@ -19,8 +18,6 @@ use crate::store::layout::Layout;
 
 use super::preregister::host_of;
 use super::{AuthMethod, Preregistration, ProviderRun};
-
-use super::flow;
 
 /// Steps 2 and 3 for one provider, run exactly once. Both
 /// [`try_run_provider`] (the single-provider path, which propagates a
@@ -63,18 +60,17 @@ fn attempt(
     refusal: Option<&Failure>,
     inherit: impl Fn(&proc::Command) -> Result<Option<i32>, proc::Error>,
 ) -> Attempt {
-    if provider_is_internal_flow(provider, server) {
-        // The single login already failed before any browser: that is this
-        // provider's answer, with no second discovery.
-        if let Some(refusal) = refusal {
-            return Attempt {
-                preregistration: Preregistration::NotNeeded,
-                command: String::new(),
-                auth_method: AuthMethod::InternalOAuthFlow,
-                outcome: Err(refusal.clone()),
-            };
-        }
-        return attempt_internal_flow(layout, server, materialised_name, provider);
+    // ivar's own flow already ran for this server and failed before a browser
+    // opened. A server with a `url` only gets here with that failure.
+    if let Some(refusal) = refusal
+        && provider_is_internal_flow(provider, server)
+    {
+        return Attempt {
+            preregistration: Preregistration::NotNeeded,
+            command: String::new(),
+            auth_method: AuthMethod::InternalOAuthFlow,
+            outcome: Err(refusal.clone()),
+        };
     }
 
     // `codex mcp login` finds the server only in a hall Codex trusts.
@@ -97,10 +93,9 @@ fn attempt(
     }
 
     // A provider with no MCP login command cannot be driven through this
-    // path at all. `omp` is the case today: it has no `mcp` subcommand, and
-    // its credential surface is `omp auth-broker` (measured against
-    // omp/18.1.8). Refuse before spawning rather than build a command whose
-    // binary would reject the arguments.
+    // path. `omp` is the case today (measured against omp/18.1.8), and only a
+    // server with no `url` gets this far under it. Refuse before spawning
+    // rather than build a command whose binary would reject the arguments.
     let subcommand = match crate::providers::login_subcommand(provider) {
         Some(subcommand) => subcommand,
         None => {
@@ -147,33 +142,6 @@ fn require_codex_trust(
         trust()
     } else {
         Ok(())
-    }
-}
-
-fn attempt_internal_flow(
-    layout: &Layout,
-    server: &McpServerDef,
-    materialised_name: &str,
-    provider: Provider,
-) -> Attempt {
-    let run = crate::action::read_manifest(layout)
-        .map_err(flow::FlowFailure::from)
-        .and_then(|manifest| {
-            flow::run_internal_flow_inner(layout, &manifest, server, materialised_name, provider)
-        });
-    match run {
-        Ok(run) => Attempt {
-            preregistration: run.preregistration.clone(),
-            command: run.command.clone(),
-            auth_method: run.auth_method,
-            outcome: Ok(()),
-        },
-        Err(flow::FlowFailure { failure, .. }) => Attempt {
-            preregistration: Preregistration::NotNeeded,
-            command: String::new(),
-            auth_method: AuthMethod::InternalOAuthFlow,
-            outcome: Err(failure),
-        },
     }
 }
 

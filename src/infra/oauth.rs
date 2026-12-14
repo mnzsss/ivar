@@ -1,10 +1,10 @@
 //! OAuth 2.0 primitives for Ivar's own authorization-code + PKCE flow.
 //!
-//! Ivar performs this exchange itself for Figma on OpenCode (`R-FIGMA-FLOW`)
-//! instead of delegating to `opencode mcp auth`. This module is the
-//! network-adjacent half: PKCE, OAuth `state`, the authorize-URL builder, and
-//! the code-for-token exchange. It holds no provider or domain knowledge — the
-//! server name, client id, and redirect URI all arrive as arguments.
+//! Ivar performs this exchange itself for a server it logs in to, and renews
+//! the token with the refresh grant. This module is the network-adjacent
+//! half: PKCE, OAuth `state`, the authorize-URL builder and the two token
+//! requests. It holds no provider or domain knowledge — the server name,
+//! client id, and redirect URI all arrive as arguments.
 //!
 //! # Module boundary
 //!
@@ -60,18 +60,13 @@ impl std::fmt::Debug for State {
     }
 }
 
-/// Tokens returned by a token exchange, in the shape OpenCode's
-/// `mcp-auth.json` store expects (`accessToken`, `refreshToken?`, `expiresAt?`,
-/// `scope?`). `expiresAt` is absolute Unix seconds. Redacted from `Debug`.
-#[derive(Clone, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+/// Tokens returned by a token request. `expires_at` is absolute Unix seconds.
+/// Redacted from `Debug`.
+#[derive(Clone, PartialEq)]
 pub struct Tokens {
     pub access_token: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
 }
 

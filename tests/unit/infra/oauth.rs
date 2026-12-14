@@ -278,49 +278,6 @@ fn tokens_redact_their_value_in_debug() {
     assert_eq!(rendered, "Tokens(<redacted>)");
 }
 
-// -- Tokens serialization (store shape) ---------------------------------
-
-#[test]
-fn tokens_serialize_to_opencode_camel_case() {
-    let tokens = Tokens {
-        access_token: "at".to_owned(),
-        refresh_token: Some("rt".to_owned()),
-        expires_at: Some(1_000.0),
-        scope: Some("files:read".to_owned()),
-    };
-    let value = serde_json::to_value(&tokens).unwrap();
-    assert_eq!(
-        value.get("accessToken").and_then(|v| v.as_str()),
-        Some("at")
-    );
-    assert_eq!(
-        value.get("refreshToken").and_then(|v| v.as_str()),
-        Some("rt")
-    );
-    assert_eq!(
-        value.get("expiresAt").and_then(|v| v.as_f64()),
-        Some(1_000.0)
-    );
-    assert_eq!(
-        value.get("scope").and_then(|v| v.as_str()),
-        Some("files:read")
-    );
-}
-
-#[test]
-fn tokens_omit_none_fields_when_serializing() {
-    let tokens = Tokens {
-        access_token: "at".to_owned(),
-        refresh_token: None,
-        expires_at: None,
-        scope: None,
-    };
-    let value = serde_json::to_value(&tokens).unwrap();
-    assert!(value.get("refreshToken").is_none());
-    assert!(value.get("expiresAt").is_none());
-    assert!(value.get("scope").is_none());
-}
-
 #[test]
 fn exchange_code_captures_oauth_error() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

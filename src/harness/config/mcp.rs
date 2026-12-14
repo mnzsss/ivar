@@ -12,9 +12,11 @@
 //! A server ivar holds the tokens of (`McpServerDef::is_proxied`: a `url` with
 //! an `oauth` block) is written, for every provider, as the stdio entry of
 //! `McpServerDef::proxy_entry` under its usual `<hall>-<name>`; its URL and
-//! client stay out of the provider's file. The one `oauth` block written here
-//! is Slack's partner client, which `providers::claude_code::mcp` adds to a
-//! Slack server with no `oauth` block of its own, from the URL alone.
+//! client stay out of the provider's file.
+//! The `oauth` objects written here are Slack's partner client, which
+//! `providers::claude_code::mcp` adds to a Slack server with no `oauth` block
+//! of its own, from the URL alone, and the one `providers::opencode::mcp`
+//! writes for a `local` server that carries an `oauth` block by hand.
 
 use camino::Utf8Path;
 

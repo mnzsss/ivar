@@ -16,7 +16,6 @@ use crate::domain::mcp::{CredentialState, McpServerDef, McpTransport};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
 use crate::infra::fs;
-use crate::infra::oauth::Tokens;
 use crate::infra::proc::Command;
 use camino::Utf8PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -350,56 +349,6 @@ pub fn render_context(provider: Provider, context: Option<&str>) -> GuardOutcome
     }
 }
 
-/// One server's freshly-exchanged OAuth credential, before any provider
-/// has decided how to store it.
-///
-/// This is what crosses the provider boundary. The on-disk record is a
-/// provider's own business: OpenCode turns this into an `mcp-auth.json`
-/// entry, and another provider need not have a file at all. `Debug` is
-/// redacted — `Tokens` and `ClientInfo` both redact themselves, and this
-/// must not become the one place a secret prints.
-#[derive(Clone)]
-pub struct Credential<'a> {
-    pub server_url: &'a str,
-    pub client_id: &'a str,
-    pub client_secret: Option<&'a str>,
-    pub tokens: &'a Tokens,
-}
-
-impl std::fmt::Debug for Credential<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Credential")
-            .field("server_url", &self.server_url)
-            .field("client_id", &"<redacted>")
-            .field("client_secret", &"<redacted>")
-            .field("tokens", &"<redacted>")
-            .finish()
-    }
-}
-
-/// Persist a credential in the provider's own store.
-///
-/// `Ok(false)` means the provider keeps no store of its own and relies on
-/// its login command — not a failure, and not something the caller should
-/// have to distinguish by provider id.
-///
-/// # Errors
-///
-/// Returns [`Failure`] if the provider's credential store cannot be
-/// written.
-pub fn install_credentials(
-    provider: Provider,
-    name: &str,
-    credential: &Credential<'_>,
-) -> Result<bool, Failure> {
-    match provider {
-        Provider::ClaudeCode | Provider::T3 => Ok(false),
-        Provider::OpenCode => opencode::auth::install_credentials(name, credential).map(|()| true),
-        Provider::Omp => omp::auth::install_credentials(name, credential).map(|()| true),
-        Provider::Codex => Ok(false),
-    }
-}
-
 /// Keychain fallback for Claude Code credentials: macOS only, and not when
 /// `CLAUDE_CONFIG_DIR` is set.
 fn claude_keychain_reader() -> Option<String> {
@@ -511,9 +460,8 @@ pub fn live_states(
 /// `launch_contract(provider.config_owner()).binary`, so a hosted provider
 /// logs in through its host's CLI — this returns only the part that
 /// differs, so the binary keeps one home.
-/// `omp` has no `mcp` subcommand (measured against omp/18.1.8; its auth
-/// surface is `omp auth-broker`, which Task 10 owns), so it returns `None`
-/// rather than a command that would fail at spawn.
+/// `omp` has no `mcp` subcommand (measured against omp/18.1.8), so it returns
+/// `None` rather than a command that would fail at spawn.
 pub fn login_subcommand(provider: Provider) -> Option<[&'static str; 2]> {
     match provider {
         Provider::ClaudeCode | Provider::T3 => Some(claude_code::auth::LOGIN_SUBCOMMAND),
