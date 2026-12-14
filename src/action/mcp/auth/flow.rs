@@ -5,7 +5,9 @@
 //! `flow.*` — the flow is generic, and only the Figma exception in
 //! `infra::figma` raises `figma.*`.
 //!
-//! 1. **Endpoint discovery** — \[`mcp_oauth::discover_oauth_endpoints`\].
+//! 1. **Endpoint discovery** — \[`mcp_oauth::discover_oauth_endpoints`\]. A
+//!    server with an `oauth` block that challenges nothing is asked for its
+//!    well-known metadata.
 //! 2. **Pre-registration** — reuse [`preregister_if_needed`] for
 //!    client_id / client_secret.
 //! 3. **PKCE + state** — [`oauth::pkce_pair`] and [`oauth::state`].
@@ -65,6 +67,7 @@ pub(super) trait FlowOps {
         endpoints: &OAuthEndpoints,
     ) -> Result<Preregistered, FlowFailure>;
     fn discover(&self, url: &str) -> Result<DiscoveryOutcome, Failure>;
+    fn discover_unchallenged(&self, url: &str) -> Result<OAuthEndpoints, Failure>;
     fn bind(&self, state: &str) -> Result<CallbackServer, Failure>;
     fn output_url(&self, url: &str);
     fn wait_code(&self, listener: CallbackServer) -> Result<AuthorizationCode, Failure>;
@@ -123,6 +126,9 @@ impl FlowOps for RealFlowOps {
     }
     fn discover(&self, url: &str) -> Result<DiscoveryOutcome, Failure> {
         mcp_oauth::discover_oauth_endpoints(url)
+    }
+    fn discover_unchallenged(&self, url: &str) -> Result<OAuthEndpoints, Failure> {
+        mcp_oauth::discover_unchallenged_endpoints(url)
     }
     fn bind(&self, state: &str) -> Result<CallbackServer, Failure> {
         CallbackServer::bind(state, CALLBACK_TIMEOUT)
@@ -274,6 +280,11 @@ pub(super) fn run_internal_flow_pipeline(
     // Step 1: Discover endpoints
     let endpoints = match ops.discover(server_url).map_err(FlowFailure::refusal)? {
         DiscoveryOutcome::Endpoints(endpoints) => endpoints,
+        // The proxy demands a stored token for a server with an `oauth` block,
+        // so there is a login to complete whatever `initialize` answered.
+        DiscoveryOutcome::NoAuthRequired if server.is_proxied() => ops
+            .discover_unchallenged(server_url)
+            .map_err(|cause| no_login_found(&server.name, &cause))?,
         DiscoveryOutcome::NoAuthRequired => {
             return Ok(ProviderRun {
                 provider,
@@ -374,6 +385,19 @@ pub(super) fn run_internal_flow_pipeline(
         authenticated: true,
         error: None,
     })
+}
+
+fn no_login_found(server: &str, cause: &Failure) -> Failure {
+    Failure::failed(
+        "flow.no_login_challenge",
+        format!(
+            "the server asked for no login, but `{server}` has an `oauth` block in ivar.json \
+             and ivar found nowhere to log in ({}: {}); if the server needs no login, remove \
+             the block",
+            cause.code, cause.what
+        ),
+    )
+    .expected("OAuth metadata at the server's well-known locations")
 }
 
 /// Steps 8 and 9: store the token and read it back.

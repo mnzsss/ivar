@@ -97,6 +97,9 @@ impl FlowOps for HallOps<'_> {
             client_id_metadata_document_supported: self.fake.cimd,
         }))
     }
+    fn discover_unchallenged(&self, _: &str) -> Result<OAuthEndpoints, Failure> {
+        unreachable!("the fake always challenges")
+    }
     fn bind(&self, _: &str) -> Result<CallbackServer, Failure> {
         CallbackServer::bind_on("state", Duration::from_secs(1))
     }

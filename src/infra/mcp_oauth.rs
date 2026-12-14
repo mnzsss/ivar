@@ -399,6 +399,18 @@ pub fn discover_oauth_endpoints(server_url: &str) -> Result<DiscoveryOutcome, Fa
     endpoints_from_challenge(server_url, challenge, &get_ok).map(DiscoveryOutcome::Endpoints)
 }
 
+/// Discovery for a server that served `initialize` with no challenge and is
+/// known to want a login all the same: the metadata at its well-known
+/// locations.
+///
+/// # Errors
+///
+/// Returns [`Failure`] if the resource or its issuer publishes no usable
+/// metadata.
+pub fn discover_unchallenged_endpoints(server_url: &str) -> Result<OAuthEndpoints, Failure> {
+    endpoints_from_challenge(server_url, "", &get_ok)
+}
+
 /// Register an OAuth client at `registration_endpoint` (RFC 7591).
 ///
 /// The endpoint is what the authorization server advertised in its RFC 8414
