@@ -16,8 +16,6 @@ use super::*;
 
 #[path = "proxy/errors.rs"]
 mod errors;
-#[path = "proxy/hall_tokens.rs"]
-mod hall_tokens;
 #[path = "proxy/session.rs"]
 mod session;
 
