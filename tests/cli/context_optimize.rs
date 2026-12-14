@@ -500,12 +500,24 @@ fn apply_flags_need_apply() {
 #[test]
 fn a_duplicate_in_the_home_is_proposed_and_a_finding_without_one_is_listed() {
     let fixture = Fixture::new();
+    let mut manifest: Value = serde_json::from_str(&fixture.read("ivar.json")).unwrap();
     for dir in [".claude/skills", ".agents/skills"] {
         let path = fixture.home.join(dir).join("x/SKILL.md");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "---\nname: x\n---\nBody\n").unwrap();
     }
 
+    manifest["providers"]["available"] = json!(["claude-code", "codex"]);
+    fixture.write("ivar.json", &manifest.to_string());
+    let (code, report) = fixture.json(&["context", "optimize"]);
+    assert_eq!(code, 0, "{report}");
+    assert!(
+        !report.to_string().contains("context.duplicate"),
+        "{report}"
+    );
+
+    manifest["providers"]["available"] = json!(["claude-code", "codex", "opencode"]);
+    fixture.write("ivar.json", &manifest.to_string());
     let (code, report) = fixture.json(&["context", "optimize"]);
 
     assert_eq!(code, 0, "{report}");

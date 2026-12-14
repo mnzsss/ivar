@@ -175,9 +175,94 @@ fn identical_sources_are_duplicates_but_generated_copies_are_not() {
     let other = source(SourceClass::Skill, "c/SKILL.md", Owner::User, b"other");
     let generated = source(SourceClass::Instruction, "AGENTS.md", Owner::Ivar, b"same");
 
-    let groups = duplicates(&[&a, &b, &other, &generated]);
+    let groups = duplicates(&[&a, &b, &other, &generated], &[Provider::T3]);
 
     assert_eq!(groups, [vec![a.id.clone(), b.id.clone()]]);
+}
+
+#[test]
+fn provider_instruction_files_do_not_duplicate_each_other() {
+    let claude = source(
+        SourceClass::External,
+        "~/.claude/CLAUDE.md",
+        Owner::User,
+        b"same",
+    );
+    let codex = source(
+        SourceClass::External,
+        "~/.codex/AGENTS.md",
+        Owner::User,
+        b"same",
+    );
+    let repo = source(
+        SourceClass::Instruction,
+        "repo/AGENTS.md",
+        Owner::Project,
+        b"same",
+    );
+    let providers = [Provider::ClaudeCode, Provider::Codex];
+
+    assert!(duplicates(&[&claude, &codex], &providers).is_empty());
+    assert_eq!(
+        duplicates(&[&claude, &codex, &repo], &providers),
+        [vec![codex.id.clone(), repo.id.clone()]]
+    );
+}
+
+#[test]
+fn local_marketplace_skills_follow_plugin_provenance() {
+    let plugin = source(
+        SourceClass::External,
+        "~/local-plugins/p/skills/x/SKILL.md",
+        Owner::Vendor,
+        b"same",
+    );
+    let codex = source(
+        SourceClass::External,
+        "~/.agents/skills/x/SKILL.md",
+        Owner::User,
+        b"same",
+    );
+    let claude = source(
+        SourceClass::External,
+        "~/.claude/skills/x/SKILL.md",
+        Owner::User,
+        b"same",
+    );
+
+    assert!(duplicates(&[&plugin, &codex], &[Provider::Codex]).is_empty());
+    assert_eq!(
+        duplicates(&[&plugin, &claude], &[Provider::ClaudeCode]),
+        [vec![claude.id.clone(), plugin.id.clone()]]
+    );
+}
+
+#[test]
+fn only_sources_that_share_a_loader_with_another_copy_are_returned() {
+    let a = source(
+        SourceClass::Skill,
+        "a/.claude/skills/x/SKILL.md",
+        Owner::Project,
+        b"same",
+    );
+    let b = source(
+        SourceClass::Skill,
+        "b/.claude/skills/x/SKILL.md",
+        Owner::Project,
+        b"same",
+    );
+    let codex = source(
+        SourceClass::External,
+        "~/.agents/skills/x/SKILL.md",
+        Owner::User,
+        b"same",
+    )
+    .derived_from(a.id.clone());
+
+    assert_eq!(
+        duplicates(&[&a, &b, &codex], &[Provider::ClaudeCode, Provider::Codex]),
+        [vec![a.id.clone(), b.id.clone()]]
+    );
 }
 
 #[test]
@@ -197,7 +282,7 @@ fn import_only_instruction_files_are_excluded_from_duplicates() {
     a.import_only = true;
     b.import_only = true;
 
-    assert!(duplicates(&[&a, &b]).is_empty());
+    assert!(duplicates(&[&a, &b], &Provider::SELECTABLE).is_empty());
 }
 
 #[test]

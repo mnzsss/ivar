@@ -28,8 +28,6 @@ mod plugins;
 pub(super) const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// How many `@import` levels are followed.
 pub(super) const MAX_IMPORT_DEPTH: usize = 4;
-/// How deep the plugin tree is searched for skills.
-const MAX_PLUGIN_DEPTH: usize = 6;
 /// Allowed for user files only, beside the hall, repo and home roots:
 /// home-manager links them into it.
 const NIX_STORE: &str = "/nix/store";
@@ -412,44 +410,7 @@ impl Walker {
         }
         self.mark_copies(first);
         for plugin in self.plugin_roots(hall, home) {
-            let mut found = Vec::new();
-            self.find_skills(&plugin, 0, &mut found);
-            for path in found {
-                let shown = format!("~/{}", logical(home, &path));
-                self.skill_file(
-                    &path,
-                    &shown,
-                    &Scope::User,
-                    SourceClass::External,
-                    Owner::Vendor,
-                );
-            }
-        }
-    }
-
-    fn find_skills(&mut self, dir: &Utf8Path, depth: usize, found: &mut Vec<Utf8PathBuf>) {
-        if depth > MAX_PLUGIN_DEPTH || !matches!(fs::is_dir(dir), Ok(true)) {
-            return;
-        }
-        let real = canon(dir);
-        if !self.roots.iter().any(|r| real.starts_with(r)) {
-            self.exclude(dir.as_str(), Why::OutsideRoots);
-            return;
-        }
-        if !self.visited.insert(real) {
-            self.exclude(dir.as_str(), Why::Cycle);
-            return;
-        }
-        let Ok(entries) = fs::read_dir(dir) else {
-            self.exclude(dir.as_str(), Why::Unreadable);
-            return;
-        };
-        for entry in entries {
-            if entry.file_name() == Some("SKILL.md") {
-                found.push(entry);
-            } else {
-                self.find_skills(&entry, depth + 1, found);
-            }
+            self.plugin_skills(&plugin, home);
         }
     }
 
@@ -489,16 +450,32 @@ impl Walker {
         class: SourceClass,
         owner: Owner,
     ) {
+        if let Some(text) = self.read_skill(path, shown) {
+            self.record_skill(path, shown, scope, class, owner, &text);
+        }
+    }
+
+    fn read_skill(&mut self, path: &Utf8Path, shown: &str) -> Option<String> {
         // Two skill dirs linked to one another hold one skill.
         let real = canon(path);
         if self.visited.contains(&real) {
-            return;
+            return None;
         }
-        let Some(text) = self.read(path, shown) else {
-            return;
-        };
+        let text = self.read(path, shown)?;
         self.visited.insert(real);
-        let (catalog, body) = split_front_matter(&text);
+        Some(text)
+    }
+
+    fn record_skill(
+        &mut self,
+        path: &Utf8Path,
+        shown: &str,
+        scope: &Scope,
+        class: SourceClass,
+        owner: Owner,
+        text: &str,
+    ) {
+        let (catalog, body) = split_front_matter(text);
         let source = ContextSource::new(
             class,
             shown,
@@ -548,3 +525,7 @@ fn split_front_matter(text: &str) -> (String, String) {
         None => (String::new(), text.to_owned()),
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/context/scan/plugins.rs"]
+mod plugin_tests;

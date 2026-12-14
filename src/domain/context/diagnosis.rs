@@ -4,10 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use camino::Utf8Path;
 use serde::Deserialize;
 
 use super::source::{ContextSource, Delivery, Owner, Scope, SourceClass, SourceId};
 use crate::domain::finding::Finding;
+use crate::domain::provider::Provider;
 
 /// The share of the model's context window the initial context may take before
 /// `context.budget` is raised, when the hall declares no other.
@@ -269,29 +271,32 @@ pub fn imperative_lines(text: &str) -> u64 {
 /// Groups of sources that carry the same content: the same hash, or copies of
 /// one canonical source. A copy ivar generates itself (`Owner::Ivar`) is never
 /// reported: `context.generated_drift` covers it. Import-only instruction files
-/// are also excluded.
+/// are also excluded. Each returned member shares its content with another
+/// source loaded by the same available provider.
 #[must_use]
-pub fn duplicates(sources: &[&ContextSource]) -> Vec<Vec<SourceId>> {
+pub fn duplicates(sources: &[&ContextSource], providers: &[Provider]) -> Vec<Vec<SourceId>> {
     let mut groups: BTreeMap<String, BTreeSet<SourceId>> = BTreeMap::new();
-    let mut by_id: BTreeMap<&SourceId, &str> = BTreeMap::new();
+    let mut by_id = BTreeMap::new();
     let comparable = sources
         .iter()
         .filter(|s| s.owner != Owner::Ivar && !s.import_only);
     for source in comparable.clone() {
-        by_id.insert(&source.id, &source.version);
+        by_id.insert(&source.id, *source);
     }
     for source in comparable {
         let key = source
             .derived_from
             .as_ref()
             .and_then(|from| by_id.get(from))
-            .map_or_else(|| source.version.clone(), |v| (*v).to_owned());
+            .unwrap_or(source)
+            .version
+            .clone();
         groups.entry(key).or_default().insert(source.id.clone());
         if let Some(from) = &source.derived_from
-            && let Some(version) = by_id.get(from)
+            && let Some(original) = by_id.get(from)
         {
             groups
-                .entry((*version).to_owned())
+                .entry(original.version.clone())
                 .or_default()
                 .insert(from.clone());
         }
@@ -299,8 +304,52 @@ pub fn duplicates(sources: &[&ContextSource]) -> Vec<Vec<SourceId>> {
     groups
         .into_values()
         .filter(|ids| ids.len() > 1)
-        .map(|ids| ids.into_iter().collect())
+        .filter_map(|ids| {
+            let mut participants = BTreeSet::new();
+            for provider in providers {
+                let mut loaded = ids.iter().filter(|id| {
+                    by_id
+                        .get(*id)
+                        .is_some_and(|source| loads(source, *provider))
+                });
+                if let Some(first) = loaded.next()
+                    && let Some(second) = loaded.next()
+                {
+                    participants.extend([first, second].into_iter().chain(loaded).cloned());
+                }
+            }
+            (!participants.is_empty()).then(|| participants.into_iter().collect())
+        })
         .collect()
+}
+
+fn loads(source: &ContextSource, provider: Provider) -> bool {
+    use Provider::{ClaudeCode, Codex, Omp, OpenCode, T3};
+
+    let claude_skill_loader = matches!(provider, ClaudeCode | T3 | OpenCode | Omp);
+    // The scanner records enabled Claude plugin skills as vendor sources,
+    // including installations outside the native plugin directory.
+    if source.class == SourceClass::External && source.owner == Owner::Vendor {
+        return claude_skill_loader;
+    }
+
+    let path = Utf8Path::new(&source.origin);
+    let components = path.iter();
+    for pair in components.clone().zip(components.skip(1)) {
+        match pair {
+            (".claude", "skills" | "plugins") => return claude_skill_loader,
+            (".agents" | ".codex", "skills") => return matches!(provider, Codex | OpenCode | Omp),
+            _ => {}
+        }
+    }
+    if let Some(file) = path.file_name()
+        && Provider::SELECTABLE
+            .iter()
+            .any(|p| p.instruction_file() == file)
+    {
+        return provider.instruction_file() == file;
+    }
+    Provider::SELECTABLE.contains(&provider)
 }
 
 /// Scopes and classes holding two or more authored instruction files that load
