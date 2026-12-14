@@ -209,7 +209,7 @@ The tools are in [MCP tools](mcp-tools.md).
 ## Read-only status and review
 
 `ivar memory status --read-only` and `ivar memory review <feature> --read-only` are for a
-session that cannot write the hall's `.ivar/`, such as a `runtime: host` agent. They are
+session that cannot write `memory.db`, such as a `runtime: host` agent. They are
 a read, not a degraded run of the same command.
 
 - They take no `memory.lock`, drain nothing and migrate nothing. Observations still in the

@@ -105,7 +105,13 @@ impl Sandbox {
         let cache_dir = layout.root().join(".ivar").join("cache");
         candidate_roots.push(cache_dir);
 
-        // 6. Provider runtime directories.
+        // 6. Hall MCP tokens: the MCP proxy runs under this ruleset, and it
+        // locks and rewrites a token there. Granted here and not in the
+        // `WritableSet`, so `ivar guard` still refuses a file tool.
+        crate::infra::fs::ensure_dir(&layout.mcp_tokens_dir())?;
+        candidate_roots.push(layout.mcp_tokens_dir());
+
+        // 7. Provider runtime directories.
         for p_root in provider_runtime_roots(provider) {
             candidate_roots.push(p_root);
         }
@@ -418,3 +424,7 @@ fn create_private_dir(dir: &Utf8Path, _hall_root: &Utf8Path) -> Result<(), Failu
 #[cfg(test)]
 #[path = "../../../tests/unit/action/session/sandbox.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/session/sandbox_mcp_tokens.rs"]
+mod mcp_tokens_tests;

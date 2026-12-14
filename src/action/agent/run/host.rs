@@ -294,6 +294,11 @@ pub(super) fn execute_host(
     ];
     roots.extend(writable);
     roots.extend(extra);
+    // The tool may start the hall's MCP proxy, which locks and rewrites a
+    // token here. Created first: the launcher drops a root that does not exist.
+    let tokens = Layout::at(hall.to_path_buf()).mcp_tokens_dir();
+    fs::ensure_dir(&tokens)?;
+    roots.push(tokens);
     let mut command = Command::new(host.launcher.as_str()).args(["agent", "sandbox"]);
     for root in &roots {
         command = command.arg("--write").arg(root.as_str());

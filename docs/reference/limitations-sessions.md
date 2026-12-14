@@ -14,7 +14,11 @@ dynamic child feature creation and promotion mid-session. The cost: Bash inside 
 feature session can, at the kernel level, write any feature's record under
 `.ivar/features/` and any worktree of those repos, including the read-only
 default-branch checkout, whose write bits are cleared on its root only. Edit and Write
-stay limited to the feature's subtree by `ivar guard`. On non-Linux platforms (such as
+stay limited to the feature's subtree by `ivar guard`. Every sandboxed session is also
+granted `.ivar/secrets/mcp-tokens/`, and nothing else under `.ivar/secrets/`, so that the
+MCP proxy can lock and store a refreshed token. The consequence: the session's processes,
+which can already read `.ivar/secrets/`, can also change a token file. `ivar guard` still
+refuses a file tool there. On non-Linux platforms (such as
 macOS) or older kernels, Ivar runs without kernel sandboxing and relies on the advisory
 tool guard. A session opened with the `t3` provider never has the Landlock sandbox on any platform: its agent is a child of T3 Code, not of Ivar, so only the tool guard hook enforces the writable set.
 Ivar does not control or schedule native provider subagents. The active provider
@@ -38,7 +42,9 @@ writes nor reverts them.
   read and reaches any host on the network. Git gets no credential helper
   and no credential variables, but SSH keys, `~/.config/gh` and the sockets
   in `/run/user/<uid>` stay reachable, so an agent could push with a key it
-  can read. Linux with Landlock (5.13+) only.
+  can read. Every host run, unattended ones included, can also change a token
+  file under `.ivar/secrets/mcp-tokens/`, which it is granted for the MCP
+  proxy. Linux with Landlock (5.13+) only.
 - A `runtime: host` agent uses a private copy of the tool's login under
   `.ivar/agents/state/`. Your own tool config is never writable from the
   run; only a refreshed login file is written back to it after the run.
