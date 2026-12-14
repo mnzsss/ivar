@@ -161,11 +161,19 @@ pub(super) fn tool_body_at(
     };
     let skill_paths = tool_file_path(input)
         .into_iter()
-        .chain(shell_paths.iter().map(String::as_str))
-        .map(Utf8Path::new)
-        .filter(|path| path.file_name() == Some("SKILL.md"))
-        .filter_map(|path| {
-            let absolute = if path.is_absolute() {
+        .map(|path| (path, None))
+        .chain(
+            shell_paths
+                .iter()
+                .map(|path| (path.as_str(), path.strip_prefix("~/"))),
+        )
+        .filter(|(path, _)| Utf8Path::new(path).file_name() == Some("SKILL.md"))
+        .filter_map(|(path, home_relative)| {
+            let path = Utf8Path::new(path);
+            let absolute = if let Some(relative) = home_relative {
+                let home = std::env::var("HOME").ok()?;
+                Utf8Path::new(&home).join(relative.trim_start_matches('/'))
+            } else if path.is_absolute() {
                 path.to_owned()
             } else {
                 cwd?.join(path)

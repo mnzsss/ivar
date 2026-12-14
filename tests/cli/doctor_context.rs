@@ -750,14 +750,25 @@ fn enable_review_plugins(fixture: &Fixture) -> [Utf8PathBuf; 2] {
 
 #[test]
 fn a_plain_bash_cat_read_is_seen_by_doctor() {
+    for home_relative in [false, true] {
+        check_bash_cat_read(home_relative);
+    }
+}
+
+fn check_bash_cat_read(home_relative: bool) {
     let fixture = Fixture::new("claude-code");
     let [first, _] = enable_review_plugins(&fixture);
+    let operand = if home_relative {
+        format!("~/{}", first.strip_prefix(&fixture.home).unwrap())
+    } else {
+        format!("'{first}'")
+    };
     observe(&fixture, 0, 9, r#"{"tool":"Read"}"#);
     capture_tool(
         &fixture,
         9,
         "Bash",
-        &json!({ "command": format!("cat '{first}'") }),
+        &json!({ "command": format!("cat {operand}") }),
     );
 
     let (_, doctor) = fixture.doctor(&[]);
