@@ -1,0 +1,130 @@
+//! Instruction files: what a harness reads as instructions, and the files
+//! they `@import`.
+
+use camino::Utf8Path;
+
+use super::{BrokenImport, MAX_IMPORT_DEPTH, Placement, Walker, Why, canon};
+use crate::domain::context::{
+    ContextSource, Delivery, ObservabilityState, Owner, Part, Scope, SourceClass,
+};
+use crate::infra::fs;
+
+fn import_path(line: &str) -> Option<&str> {
+    line.trim()
+        .strip_prefix('@')
+        .filter(|path| !path.is_empty() && !path.contains(char::is_whitespace))
+}
+
+fn non_blank_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter(|line| !line.trim().is_empty())
+}
+
+fn is_import_only(text: &str) -> bool {
+    let mut lines = non_blank_lines(text).peekable();
+    lines.peek().is_some() && lines.all(|line| import_path(line).is_some())
+}
+
+impl Walker {
+    /// An instruction file, then the files it `@import`s, up to
+    /// [`MAX_IMPORT_DEPTH`] levels.
+    pub(super) fn instruction(
+        &mut self,
+        origin: &str,
+        placement: &Placement,
+        path: &Utf8Path,
+        text: String,
+        depth: usize,
+    ) {
+        let real = canon(path);
+        if self.importing.contains(&real) {
+            self.exclude(origin, Why::Cycle);
+            return;
+        }
+        // Already a source: `CLAUDE.md` importing `AGENTS.md` leaves nothing out.
+        if !self.visited.insert(real.clone()) {
+            return;
+        }
+        let imports: Vec<String> = text
+            .lines()
+            .filter_map(import_path)
+            .map(str::to_owned)
+            .collect();
+        let mut source = ContextSource::new(
+            placement.class,
+            origin,
+            placement.scope.clone(),
+            placement.owner,
+            placement.delivery,
+            placement.observability.clone(),
+            text.as_bytes(),
+        );
+        source.import_only = !imports.is_empty() && imports.len() == non_blank_lines(&text).count();
+        self.push(source, path, vec![(placement.part, text)]);
+        let dir = path.parent().map(Utf8Path::to_owned).unwrap_or_default();
+        self.importing.push(real);
+        for import in imports {
+            // Claude Code resolves `@~/x` against the home. With no home the
+            // import cannot be resolved: skip it rather than call it broken.
+            let target = match (import.strip_prefix("~/"), self.home.as_deref()) {
+                (Some(rest), Some(home)) => home.join(rest),
+                (Some(_), None) => continue,
+                (None, _) => dir.join(&import),
+            };
+            // An id never carries an absolute path; `~/x` keeps its spelling.
+            let named = match Utf8Path::new(&import) {
+                p if p.is_absolute() => p.file_name().unwrap_or_default(),
+                p => p.as_str(),
+            };
+            let shown = format!("{origin}@{named}");
+            if depth + 1 > MAX_IMPORT_DEPTH {
+                self.exclude(&shown, Why::ImportDepth);
+                continue;
+            }
+            if let Some(t) = self.read(&target, &shown) {
+                self.instruction(&shown, placement, &target, t, depth + 1);
+            } else if matches!(fs::exists(&target), Ok(false)) {
+                self.scan.broken_imports.push(BrokenImport {
+                    origin: origin.to_owned(),
+                    target: named.to_owned(),
+                });
+            }
+        }
+        self.importing.pop();
+    }
+
+    /// Instruction files in the directories above the hall: they are loaded by
+    /// the harness, but are not the hall's.
+    pub(super) fn parents(&mut self, hall: &Utf8Path) {
+        let mut dir = hall.parent();
+        let mut up = String::new();
+        while let Some(d) = dir {
+            up.push_str("../");
+            for file in ["AGENTS.md", "CLAUDE.md"] {
+                let path = d.join(file);
+                // Relative to the hall: an id never carries an absolute path.
+                let shown = format!("{up}{file}");
+                let in_place = canon(d).join(file);
+                if let Some(text) = self.read_allowing(&path, &shown, Some(&in_place)) {
+                    let mut source = ContextSource::new(
+                        SourceClass::External,
+                        &shown,
+                        Scope::User,
+                        Owner::User,
+                        Delivery::Always,
+                        ObservabilityState::Unknown {
+                            reason: "outside the hall: delivery depends on the harness".to_owned(),
+                        },
+                        text.as_bytes(),
+                    );
+                    source.import_only = is_import_only(&text);
+                    self.push(source, &path, vec![(Part::Whole, text)]);
+                }
+            }
+            dir = d.parent();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/context/scan/instructions.rs"]
+mod tests;
