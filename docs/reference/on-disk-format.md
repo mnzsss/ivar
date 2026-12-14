@@ -40,6 +40,7 @@ half-understood state file is worse than no state file.
   .ivar/agents/state/<agent>/<tool>/ local   a host agent's private copy of the tool's login, mode 700
   .ivar/secrets/agents.env      local        agent secrets, NAME=value, mode 600
   .ivar/secrets/                local        secret material (hand-maintained files, plus mcp.env)
+  .ivar/secrets/mcp-tokens/     local        one token file per proxied MCP server, mode 600
   .ivar/graph.db                local        codebase dependency graph and text FTS index (derived)
   .ivar/graph.lock              local        graph index writer lock
   .ivar/memory.db               local        hall memory (primary data; only `ivar memory clean` deletes it)

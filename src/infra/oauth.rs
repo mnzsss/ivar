@@ -163,7 +163,8 @@ pub fn authorize_url(
 }
 
 /// Token endpoint authentication method.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum AuthMode {
     None,
     ClientSecretPost,
@@ -212,11 +213,111 @@ pub fn exchange_code(
         params.push(("resource", resource.to_owned()));
     }
 
-    if let Some(secret) = client_secret
-        && auth_mode == AuthMode::ClientSecretPost
-    {
-        params.push(("client_secret", secret.to_owned()));
+    request_tokens(
+        // A refused code has no code of its own: the login fails either way.
+        (
+            "oauth.exchange_code",
+            "oauth.exchange_code_http",
+            "oauth.exchange_code_http",
+        ),
+        token_endpoint,
+        params,
+        client_id,
+        client_secret,
+        auth_mode,
+        TOKEN_REQUEST_TIMEOUT,
+    )
+}
+
+/// [`refresh_tokens`]'s failure code when the token endpoint refuses the grant
+/// with a 400 or a 401 (RFC 6749 §5.2): the same request can never succeed.
+pub const REFRESH_REJECTED: &str = "oauth.refresh_tokens_rejected";
+
+/// Exchange a refresh token for new tokens at `token_endpoint`, authenticating
+/// the client as [`exchange_code`] does.
+///
+/// # Errors
+///
+/// Returns [`Failure`] if the token request fails or the response cannot be
+/// parsed; its code is [`REFRESH_REJECTED`] for a 400 or a 401.
+pub fn refresh_tokens(
+    token_endpoint: &str,
+    refresh_token: &str,
+    client_id: &str,
+    client_secret: Option<&str>,
+    auth_mode: AuthMode,
+    resource: Option<&str>,
+) -> Result<Tokens, Failure> {
+    request_tokens(
+        (
+            "oauth.refresh_tokens",
+            "oauth.refresh_tokens_http",
+            REFRESH_REJECTED,
+        ),
+        token_endpoint,
+        refresh_params(refresh_token, client_id, resource),
+        client_id,
+        client_secret,
+        auth_mode,
+        TOKEN_REQUEST_TIMEOUT,
+    )
+}
+
+fn refresh_params(
+    refresh_token: &str,
+    client_id: &str,
+    resource: Option<&str>,
+) -> Vec<(&'static str, String)> {
+    let mut params = vec![
+        ("grant_type", "refresh_token".to_owned()),
+        ("refresh_token", refresh_token.to_owned()),
+        ("client_id", client_id.to_owned()),
+    ];
+    if let Some(resource) = resource {
+        params.push(("resource", resource.to_owned()));
     }
+    params
+}
+
+/// Authenticate the client on one token request: `client_secret_post` adds the
+/// secret to the form, `client_secret_basic` returns the `Authorization` value.
+fn client_authentication(
+    params: &mut Vec<(&'static str, String)>,
+    client_id: &str,
+    client_secret: Option<&str>,
+    auth_mode: AuthMode,
+) -> Option<String> {
+    let secret = client_secret?;
+    match auth_mode {
+        AuthMode::None => None,
+        AuthMode::ClientSecretPost => {
+            params.push(("client_secret", secret.to_owned()));
+            None
+        }
+        AuthMode::ClientSecretBasic => {
+            let pair = format!("{client_id}:{secret}");
+            let encoded = base64::engine::general_purpose::STANDARD.encode(pair);
+            Some(format!("Basic {encoded}"))
+        }
+    }
+}
+
+/// A refresh runs under the token file's lock, so a silent endpoint must not
+/// hold it forever.
+const TOKEN_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// `codes` are the failure codes for no response, for an HTTP error, and for
+/// the HTTP errors 400 and 401.
+fn request_tokens(
+    (code, http_code, refused_code): (&'static str, &'static str, &'static str),
+    token_endpoint: &str,
+    mut params: Vec<(&'static str, String)>,
+    client_id: &str,
+    client_secret: Option<&str>,
+    auth_mode: AuthMode,
+    timeout: std::time::Duration,
+) -> Result<Tokens, Failure> {
+    let authorization = client_authentication(&mut params, client_id, client_secret, auth_mode);
 
     let form = params
         .iter()
@@ -229,26 +330,20 @@ pub fn exchange_code(
     let mut request = ureq::post(token_endpoint)
         .config()
         .http_status_as_error(false)
+        .timeout_global(Some(timeout))
         .build();
 
-    if auth_mode == AuthMode::ClientSecretBasic
-        && let Some(secret) = client_secret
-    {
-        let auth = format!("{}:{}", client_id, secret);
-        let b64 = base64::engine::general_purpose::STANDARD.encode(auth);
-        request = request.header("Authorization", &format!("Basic {}", b64));
+    if let Some(authorization) = authorization {
+        request = request.header("Authorization", &authorization);
     }
 
     let response = request
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(form)
         .map_err(|e| {
-            Failure::failed(
-                "oauth.exchange_code",
-                format!("token exchange request failed: {e}"),
-            )
-            .expected("the OAuth token endpoint to respond")
-            .actual(format!("HTTP transport error: {e}"))
+            Failure::failed(code, format!("token request failed: {e}"))
+                .expected("the OAuth token endpoint to respond")
+                .actual(format!("HTTP transport error: {e}"))
         })?;
 
     let status = response.status();
@@ -273,7 +368,11 @@ pub fn exchange_code(
             let _ = write!(oauth_err, ", {detail}");
         }
 
-        return Err(Failure::failed("oauth.exchange_code_http", oauth_err)
+        let code = match status.as_u16() {
+            400 | 401 => refused_code,
+            _ => http_code,
+        };
+        return Err(Failure::failed(code, oauth_err)
             .expected("HTTP 2xx")
             .actual(format!(
                 "HTTP {status}, endpoint: {token_endpoint}, content-type: {}, body-len: {}, \
@@ -333,8 +432,8 @@ fn summarize_error_body(body: &str) -> ErrorSummary {
     for key in &["error", "reason", "message", "err"] {
         if let Some(serde_json::Value::String(s)) = obj.get(*key) {
             let sanitized = s.replace(|c: char| c.is_control() || c == '\n' || c == '\r', " ");
-            let truncated = if sanitized.len() > 200 {
-                format!("{}…", &sanitized[..200])
+            let truncated = if sanitized.chars().count() > 200 {
+                format!("{}…", sanitized.chars().take(200).collect::<String>())
             } else {
                 sanitized
             };
@@ -425,3 +524,7 @@ fn form_encode(s: &str) -> String {
 #[cfg(test)]
 #[path = "../../tests/unit/infra/oauth.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/infra/oauth_refresh.rs"]
+mod refresh_tests;

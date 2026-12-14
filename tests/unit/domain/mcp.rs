@@ -393,3 +393,30 @@ fn mcp_presets_constant_contains_valid_http_definitions() {
         );
     }
 }
+
+// -- proxied -------------------------------------------------------------
+
+#[test]
+fn a_url_server_with_an_oauth_block_is_proxied() {
+    let def = McpServerDef::new("linear", "http")
+        .url("https://mcp.linear.app/mcp")
+        .oauth(McpOauth::public("client"));
+
+    assert!(def.is_proxied());
+}
+
+#[test]
+fn a_url_server_without_an_oauth_block_is_not_proxied() {
+    let def = McpServerDef::new("slack", "http")
+        .url("https://mcp.slack.com/mcp")
+        .auth(McpAuth::Oauth);
+
+    assert!(!def.is_proxied());
+}
+
+#[test]
+fn a_local_server_with_an_oauth_block_is_not_proxied() {
+    let def = stdio_server().oauth(McpOauth::public("client"));
+
+    assert!(!def.is_proxied());
+}

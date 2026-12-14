@@ -37,7 +37,8 @@
 //!     sessions/<id>/                   discovery-session view dirs
 //!     secrets/                         secret material (gitignored — see below):
 //!                                      hand-maintained per-repo secrets, plus
-//!                                      mcp.env for Ivar-managed MCP credentials
+//!                                      mcp.env and mcp-tokens/ for Ivar-managed
+//!                                      MCP credentials
 //!     setups/<repo>.sh                 per-repo setup scripts — COMMITTED
 //!     setups/<repo>.session.sh         per-repo session hooks — COMMITTED
 //!     skills/                          hall-scoped skills — COMMITTED

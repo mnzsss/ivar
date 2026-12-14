@@ -364,6 +364,13 @@ impl McpServerDef {
             AuthRequirement::NotRequired
         }
     }
+
+    /// Whether ivar holds this server's tokens and every provider reaches it
+    /// through `ivar mcp proxy`: a url server with an `oauth` block.
+    #[must_use]
+    pub fn is_proxied(&self) -> bool {
+        self.transport() == Ok(McpTransport::Http) && self.oauth.is_some()
+    }
 }
 
 /// The hall-qualified names of `servers`, sorted and deduplicated: the
