@@ -32,6 +32,19 @@ fn path_is_decoded_for_routing() {
 // -- bind tests ----------------------------------------------------------
 
 #[test]
+fn bind_port_binds_the_given_loopback_port() {
+    // Port 0 lets the OS choose, so the test never races another listener.
+    let server = CallbackServer::bind_port("test-state", Duration::from_secs(10), 0).unwrap();
+    assert_eq!(server.addr().ip(), std::net::Ipv4Addr::LOCALHOST);
+    assert!(server.addr().port() > 0);
+}
+
+#[test]
+fn the_default_callback_port_matches_the_default_redirect_uri() {
+    assert!(OAUTH_REDIRECT_URI.contains(&format!(":{OAUTH_CALLBACK_PORT}/")));
+}
+
+#[test]
 fn bind_binds_to_loopback() {
     let server = CallbackServer::bind_on("test-state", Duration::from_secs(10)).unwrap();
     let addr = server.addr();
