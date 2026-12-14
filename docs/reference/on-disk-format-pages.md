@@ -101,7 +101,7 @@ The hourly sweep of the `ivar graph mcp` leader deletes a `session` page 30 days
 the conversation's last observation, read from the marker in
 `.ivar/spool/memory/_consolidate.json` or, without one, from the file's mtime.
 `pinned: true` exempts the page from the 30 days, and an explicit `expires_at` always
-applies. See [limitations](limitations-memory.md#session-pages).
+applies. See [limitations](limitations-capture.md#session-pages).
 
 ## Links
 

@@ -196,7 +196,7 @@ and T3 records its session end when a thread is closed (archived), not when a tu
 finishes. The binary also records delivery events (push, pull request, rebase, integrate,
 merge, cleanup, close, delete) into the same database. Session events are deleted 30 days
 after the session's last observation; delivery events are kept. See the
-[limitations of session capture](docs/reference/limitations-memory.md).
+[limitations of session capture](docs/reference/limitations-capture.md).
 
 `ivar memory query <text>` searches the markdown pages under `docs/memory/` (`product`,
 `update`, `decision`, `gotcha`, `procedure`, `concept`), with `--kind`, `--tier` and
