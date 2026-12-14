@@ -55,7 +55,7 @@ by git. Writing them is not a workspace, memory or config change.
 | `schema_version` | `1` |
 | `id` | first 12 hex characters of the sha256 of the canonical JSON of `origin`, `destination` and `edit` |
 | `layer` | `deterministic` (the binary) or `semantic` (the `ivar-context` skill) |
-| `origin`, `destination` | hall-relative `path` and the inventory `source` id when there is one; `destination` adds `kind` (`policy`, `instruction`, `skill`, `memory`, `automation` or `repo_file`) and `exists` |
+| `origin`, `destination` | hall-relative `path` and the inventory `source` id when there is one; `destination` adds `kind` (`policy`, `instruction`, `skill`, `memory`, `automation`, `config` or `repo_file`) and `exists` |
 | `reason` | text, ending in the usage that ranks it |
 | `evidence` | finding codes and source ids, never content |
 | `edit` | a unified diff against the hashed files; absent when `applicable` is false |

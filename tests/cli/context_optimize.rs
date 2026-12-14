@@ -540,3 +540,112 @@ fn a_duplicate_in_the_home_is_proposed_and_a_finding_without_one_is_listed() {
         "{report}"
     );
 }
+
+/// One `session.tool` observation in each of `count` sessions.
+fn observe_sessions(fixture: &Fixture, count: usize, body: &str) {
+    let db =
+        ivar::store::memory::db::MemoryDb::open(fixture.root.join(".ivar/memory.db").as_std_path())
+            .unwrap();
+    let now = ivar::domain::session::rfc3339_now();
+    for n in 0..count {
+        db.conn()
+            .execute(
+                "INSERT INTO observations
+                   (event_id, source_event, occurred_at, session_id, native_session_id, provider,
+                    ivar_version, feature, parent_feature, repo, origin, importance, attempt_id, body)
+                 VALUES (?1, 'session.tool', ?2, '', ?3, 'claude-code', '', '', '', '', 'harness', 1, '', ?4)",
+                rusqlite::params![format!("opt-{n}"), now, format!("native-{n}"), body],
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn an_unused_server_gets_a_config_recommendation_and_never_an_edit() {
+    let fixture = Fixture::new();
+    let added = fixture.run(&["mcp", "add", "idle", "--command", "npx"]);
+    assert!(added.status.success(), "{added:?}");
+    fixture.run(&["sync"]);
+    observe_sessions(&fixture, 10, r#"{"input":{},"tool":"Read"}"#);
+
+    let (code, report) = fixture.json(&["context", "optimize"]);
+
+    assert_eq!(code, 0, "{report}");
+    let proposal = report["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["destination"]["source"] == "tool_schema:idle")
+        .unwrap_or_else(|| panic!("no proposal for the idle server: {report}"));
+    assert_eq!(proposal["origin"]["path"], "ivar.json");
+    assert_eq!(proposal["destination"]["path"], "ivar.json");
+    assert_eq!(proposal["destination"]["kind"], "config");
+    assert_eq!(proposal["applicable"], false);
+    assert!(
+        proposal.get("edit").is_none_or(Value::is_null),
+        "{proposal}"
+    );
+    assert!(
+        proposal["evidence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e == "context.unused"),
+        "{proposal}"
+    );
+    assert!(
+        !report
+            .to_string()
+            .contains("no proposal for context.unused"),
+        "{report}"
+    );
+}
+
+#[test]
+fn each_unused_home_skill_copy_gets_a_skill_recommendation() {
+    let fixture = Fixture::new();
+    let paths = [
+        ".claude/skills/shared/SKILL.md",
+        ".codex/skills/shared/SKILL.md",
+    ];
+    for path in paths {
+        fixture.write(
+            fixture.home.join(path).as_str(),
+            "---\nname: shared\ndescription: a personal skill\n---\nDo the thing.\n",
+        );
+    }
+    observe_sessions(&fixture, 10, r#"{"input":{},"tool":"Read"}"#);
+
+    let (code, report) = fixture.json(&["context", "optimize"]);
+
+    assert_eq!(code, 0, "{report}");
+    let proposals: Vec<_> = report["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| {
+            p["evidence"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e == "context.unused")
+        })
+        .collect();
+    for path in paths {
+        let proposal = proposals
+            .iter()
+            .find(|p| p["destination"]["path"] == format!("~/{path}"))
+            .unwrap_or_else(|| panic!("no unused skill proposal for {path}: {report}"));
+        assert_eq!(proposal["destination"]["kind"], "skill");
+        assert_eq!(proposal["applicable"], false);
+        for copy in paths {
+            assert!(
+                proposal["evidence"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(format!("external:{copy}"))),
+                "{proposal}"
+            );
+        }
+    }
+}
