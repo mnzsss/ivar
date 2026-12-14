@@ -1,6 +1,6 @@
 //! `ivar mcp` — declare, authenticate and inspect hall MCP servers.
 //!
-//! [`auth`]'s module doc explains the three steps and why a registration is never reported as an authentication.
+//! [`auth`]'s module doc explains the single login, the login per provider, and why a registration is never reported as an authentication.
 
 pub mod add;
 pub mod auth;
@@ -13,14 +13,19 @@ pub mod proxy;
 pub mod remove;
 pub mod status;
 
-use crate::domain::mcp::{MCP_PRESETS, McpServerDef, McpValidationError, mcp_preset};
+use crate::domain::mcp::{
+    CredentialState, MCP_PRESETS, McpServerDef, McpValidationError, mcp_preset,
+};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
 use crate::harness::config;
 use crate::infra::proc::Command;
+use crate::providers;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::mcp_secrets::McpSecrets;
+use crate::store::mcp_tokens;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) fn resolve_server<'a>(
     manifest: &'a Manifest,
@@ -139,6 +144,37 @@ pub(crate) fn client_secret_env(server: &McpServerDef) -> Option<&String> {
     server.oauth.as_ref()?.client_secret_env.as_ref()
 }
 
+/// The credential state of `server` under `provider`. A proxied server's token
+/// is the hall's, so every provider reads the same value; any other server's is
+/// in the provider's own store.
+pub(crate) fn server_credential_state(
+    layout: &Layout,
+    server: &McpServerDef,
+    provider: Provider,
+    materialised_name: &str,
+) -> CredentialState {
+    if !server.is_proxied() {
+        return providers::credential_state(
+            provider,
+            materialised_name,
+            server.url.as_deref().unwrap_or_default(),
+        );
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64();
+    match mcp_tokens::read(layout, &server.name) {
+        Ok(token) => mcp_tokens::state(
+            token.as_ref(),
+            server.url.as_deref().unwrap_or_default(),
+            now,
+        ),
+        // An unreadable file is not a missing one; a new login replaces it.
+        Err(_) => CredentialState::Unknown,
+    }
+}
+
 /// The client secret `gone` referenced, when no `remaining` server shares it and it is stored.
 pub(crate) fn orphan_secret(
     gone: &McpServerDef,
@@ -225,3 +261,7 @@ pub fn inject_session_mcp_secrets(
 
     command
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/mcp/credential_state.rs"]
+mod credential_state_tests;

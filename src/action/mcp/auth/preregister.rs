@@ -1,9 +1,10 @@
 //! Step 2 of `ivar mcp auth`: pre-register an OAuth client when the
 //! manifest's entry has no usable registration yet. See `auth/mod.rs`'s
-//! module doc comment for how this fits into the three-step narrative and the
+//! module doc comment for how this fits into the login and the
 //! secret-handoff contract (`R-SECRET-HANDOFF`).
 
 use super::Preregistration;
+use super::flow::FlowFailure;
 use crate::domain::mcp::{McpOauth, McpServerDef};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
@@ -60,8 +61,8 @@ const CLIENT_NAME: &str = "ivar";
 /// Every other combination is [`Preregistration::NotNeeded`] — including a
 /// server with no `url`, or a call without discovered endpoints.
 ///
-/// A new client is written back to `ivar.json` and re-materialised into the
-/// provider's config before returning; a registration's secret goes to
+/// A new client is written back to `ivar.json` and re-materialised into every
+/// listed provider's config before returning; a registration's secret goes to
 /// `.ivar/secrets/mcp.env`, and a metadata document client has none.
 pub(super) fn preregister_if_needed(
     layout: &Layout,
@@ -70,7 +71,7 @@ pub(super) fn preregister_if_needed(
     server: &McpServerDef,
     materialised_name: &str,
     endpoints: Option<&crate::infra::mcp_oauth::OAuthEndpoints>,
-) -> Result<Preregistered, Failure> {
+) -> Result<Preregistered, FlowFailure> {
     // A usable client registration already on the manifest: skip outright,
     // never re-register (`R-IDEMPOTENT`) — a second run must leave a working
     // registration alone. Resolve the secret from environment or local store.
@@ -100,7 +101,7 @@ pub(super) fn preregister_if_needed(
     // Figma refuses a generic registration: its allowlist checks
     // `client_name`, so it gets its own registrar.
     let registered = if figma::needs_preregistration(host) {
-        figma::register_client(OAUTH_REDIRECT_URI)?
+        figma::register_client(OAUTH_REDIRECT_URI).map_err(FlowFailure::refusal)?
     } else if endpoints.is_some_and(|ep| ep.client_id_metadata_document_supported) {
         persist_oauth(
             layout,
@@ -121,7 +122,8 @@ pub(super) fn preregister_if_needed(
         let Some(endpoint) = endpoints.and_then(|ep| ep.registration_endpoint.as_deref()) else {
             return Ok(Preregistered::not_needed());
         };
-        crate::infra::mcp_oauth::register_client(endpoint, OAUTH_REDIRECT_URI, CLIENT_NAME)?
+        crate::infra::mcp_oauth::register_client(endpoint, OAUTH_REDIRECT_URI, CLIENT_NAME)
+            .map_err(FlowFailure::refusal)?
     };
 
     let auth_mode = registered.auth_mode();
@@ -176,12 +178,18 @@ fn persist_oauth(
         .collect();
     let updated_manifest = manifest.with_mcp_servers(updated_servers)?;
     Manifest::write(layout, &updated_manifest)?;
-    config::materialise_mcp(
-        &layout.mcp_config(&provider),
-        provider,
-        updated_manifest.mcp_servers(),
-        updated_manifest.name(),
-    )?;
+    // Every listed provider, not only the flow's: a login killed before it
+    // ends must not leave the others on the HTTP entry. `provider` is chained
+    // for a caller whose provider the hall does not list.
+    let listed = updated_manifest.providers().config_owners();
+    for owner in listed.chain([provider]) {
+        config::materialise_mcp(
+            &layout.mcp_config(&owner),
+            owner,
+            updated_manifest.mcp_servers(),
+            updated_manifest.name(),
+        )?;
+    }
     Ok(())
 }
 

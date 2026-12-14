@@ -94,11 +94,7 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<McpAdded> {
 
     let next = match new_def.transport() {
         Ok(McpTransport::Local) => format!("ivar mcp status {}", input.name),
-        _ => format!(
-            "ivar mcp auth {} --provider {}",
-            input.name,
-            manifest.providers().default_provider()
-        ),
+        _ => format!("ivar mcp auth {}", input.name),
     };
 
     Ok(Report::new(McpAdded {

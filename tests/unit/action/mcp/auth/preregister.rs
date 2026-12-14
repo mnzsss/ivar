@@ -251,7 +251,8 @@ fn preregistration_skipped_path_fails_naming_the_variable_when_it_is_unset() {
         "acme-figma",
         None,
     )
-    .unwrap_err();
+    .unwrap_err()
+    .failure;
     assert_eq!(failure.code, "mcp.missing_client_secret_env");
     assert!(
         failure
@@ -468,7 +469,7 @@ fn dynamic_registration_still_runs_when_metadata_documents_are_not_advertised() 
     let mut endpoints = prisda_endpoints(Some("http://127.0.0.1:9/register"));
     endpoints.client_id_metadata_document_supported = false;
 
-    let failure = preregister_if_needed(
+    let refused = preregister_if_needed(
         &layout,
         &manifest,
         Provider::Omp,
@@ -477,6 +478,8 @@ fn dynamic_registration_still_runs_when_metadata_documents_are_not_advertised() 
         Some(&endpoints),
     )
     .expect_err("without CIMD the registration endpoint is tried, and nothing listens on port 9");
+    assert!(refused.falls_back);
+    let failure = refused.failure;
 
     assert_eq!(failure.code, "mcp_oauth.register_client");
     assert!(

@@ -87,9 +87,9 @@ pub enum AuthMethod {
 pub struct AuthOutcome {
     /// The server that was authenticated.
     pub server: String,
-    /// One entry per provider attempted — a single-element list for the
-    /// default and `--provider` forms, one per hall provider for
-    /// `--all-providers`.
+    /// One entry per provider: every provider the hall lists after the single
+    /// login of a `url` server; otherwise one for the default and `--provider`
+    /// forms, and one per hall provider for `--all-providers`.
     pub runs: Vec<ProviderRun>,
 }
 
@@ -149,8 +149,8 @@ impl ProviderRun {
             )?,
             Preregistration::Registered { client_id } => writeln!(
                 w,
-                "[{provider}] pre-registered an OAuth client (`{client_id}`) for `{server}` with \
-                 Figma. That only clears the registration allowlist — it is not authentication."
+                "[{provider}] registered an OAuth client (`{client_id}`) for `{server}`. A \
+                 registration is not an authentication."
             )?,
             Preregistration::MetadataDocument { client_id } => writeln!(
                 w,
