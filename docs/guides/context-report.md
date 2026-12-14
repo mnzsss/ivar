@@ -35,9 +35,12 @@ columns read `unknown`; retries of Codex and the gateway are `unknown` too.
 ## Is the task's context stale?
 
 `ivar context check <feature>/<task>` hashes every source of the task's
-`agent:<feature>/<task>` snapshot again. It prints `context: fresh`, `stale`
-(a source changed or no longer resolves; a changed policy names the action:
-re-dispatch the task) or `unknown` (an include the snapshot never recorded).
+`agent:<feature>/<task>` snapshot again. `ivar feature execute start` saves that
+snapshot for every packet of the plan, with the packet's `include` ids;
+`--resume` saves it only for packets that have none. `check` prints
+`context: fresh`, `stale` (a source changed or no longer resolves; a changed
+policy names the action: re-dispatch the task) or `unknown` (an include the
+snapshot never recorded).
 
 [Command reference](../reference/commands/context.md#ivar-context-report) ·
 [Session usage and gateway coverage](context-inspect.md#session-usage)

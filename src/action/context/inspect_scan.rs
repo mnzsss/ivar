@@ -221,6 +221,54 @@ fn save_snapshot(
     Ok(warnings)
 }
 
+/// Keep the `agent:<feature>/<task>` snapshot of one packet, as
+/// `ivar context inspect --save <name> --include <id>` does, and return what
+/// the save warned about.
+pub(crate) fn save_task_snapshot(
+    ctx: &Ctx,
+    layout: &Layout,
+    name: &str,
+    includes: &[String],
+    keep_existing: bool,
+) -> Result<Vec<Warning>, Failure> {
+    if keep_existing && task_snapshot_exists(layout, name) {
+        return Ok(Vec::new());
+    }
+    let input = InspectInput {
+        include: includes.to_vec(),
+        // Unit tests start many runs and must not walk the developer's home.
+        hall_only: cfg!(test),
+        ..InspectInput::default()
+    };
+    // ponytail: one walk per packet; share it if plans grow to many packets.
+    let Gathered { scan, measured, .. } =
+        gather(ctx, layout, &input, DEFAULT_MODEL).map_err(safe_config_error)?;
+    let catalogs = catalog::collect(layout, DEFAULT_MODEL, false, catalog::connect)
+        .map_err(safe_config_error)?;
+    save_snapshot(
+        layout,
+        name,
+        DEFAULT_MODEL,
+        &input,
+        &scan,
+        &measured,
+        &catalogs,
+    )
+}
+
+/// Whether `name` is already kept. An unreadable or outdated store counts as
+/// absent, so the caller saves again, as `ivar context check` reads it.
+fn task_snapshot_exists(layout: &Layout, name: &str) -> bool {
+    use crate::store::memory::context as snapshots;
+    use crate::store::memory::db::{ReadOnlyOpen, open_current_read_only};
+    let path = layout.memory_db();
+    path.exists()
+        && matches!(
+            open_current_read_only(path.as_std_path()),
+            Ok(ReadOnlyOpen::Current(conn)) if matches!(snapshots::load(&conn, name), Ok(Some(_)))
+        )
+}
+
 pub(super) fn inspect_with(
     ctx: &Ctx,
     input: &InspectInput,

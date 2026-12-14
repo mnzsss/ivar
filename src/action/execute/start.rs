@@ -4,17 +4,19 @@ use std::io;
 use camino::Utf8PathBuf;
 use serde::Serialize;
 
+use crate::action::context::inspect::save_task_snapshot;
+use crate::action::plan::identity::{PlanIdentity, read_packets};
 use crate::action::session::lookup;
 use crate::action::{Ctx, discover_hall};
 use crate::domain::feature::{Feature, RunReceipt};
 use crate::domain::name::FeatureName;
+use crate::domain::plan_lint::context_entries;
 use crate::domain::session::rfc3339_now;
-use crate::error::{Failure, Outcome, Report, WriteHuman};
+use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::store::feature::run;
 use crate::store::layout::Layout;
 
 use super::snapshot;
-use crate::action::plan::identity::PlanIdentity;
 
 #[derive(Debug, Clone)]
 pub struct StartInput {
@@ -96,7 +98,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
             receipt.change_mode(mode, session.id, state.provider, now)?;
         }
         receipt.write(&layout)?;
-        return Ok(started(&layout, receipt));
+        return Ok(started(ctx, &layout, receipt, true));
     }
     if !input.restart
         && let Some(receipt) = current.as_ref().filter(|receipt| receipt.holds_lock())
@@ -139,15 +141,64 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     )
     .with_mode(mode.unwrap_or_default());
     receipt.write(&layout)?;
-    Ok(started(&layout, receipt))
+    Ok(started(ctx, &layout, receipt, false))
 }
 
-fn started(layout: &Layout, receipt: RunReceipt) -> Report<StartOutcome> {
-    Report::new(StartOutcome {
-        receipt_path: run::current_path(layout, &receipt.feature),
-        feature: receipt.feature.clone(),
-        receipt,
-    })
+/// `resuming` keeps the snapshot of a packet that already has one: its agent
+/// may have run, and overwriting would hide a change it never saw. A new run
+/// (including `--restart`) saves every packet again.
+fn started(
+    ctx: &Ctx,
+    layout: &Layout,
+    receipt: RunReceipt,
+    resuming: bool,
+) -> Report<StartOutcome> {
+    let warnings = save_task_snapshots(ctx, layout, &receipt, resuming);
+    Report::with_warnings(
+        StartOutcome {
+            receipt_path: run::current_path(layout, &receipt.feature),
+            feature: receipt.feature.clone(),
+            receipt,
+        },
+        warnings,
+    )
+}
+
+/// Keep each packet's `agent:<feature>/<task>` snapshot, so `ivar context
+/// check` can answer. Nothing here stops the run.
+fn save_task_snapshots(
+    ctx: &Ctx,
+    layout: &Layout,
+    receipt: &RunReceipt,
+    resuming: bool,
+) -> Vec<Warning> {
+    let feature = &receipt.feature;
+    let failed =
+        |subject: &str, what: String| Warning::new("execute.task_snapshot_failed", subject, what);
+    let tasks = ctx.resolve(&receipt.plan_path).with_file_name("tasks");
+    let packets = match read_packets(&tasks) {
+        Ok(packets) => packets,
+        Err(failure) => return vec![failed(feature.as_str(), failure.what)],
+    };
+    let mut warnings = Vec::new();
+    for packet in packets {
+        let task = packet.file.strip_suffix(".md").unwrap_or(&packet.file);
+        let name = format!("agent:{feature}/{task}");
+        let includes: Vec<String> = context_entries(&packet.text)
+            .into_iter()
+            .filter(|(kind, _, _)| kind == "include")
+            .map(|(_, id, _)| id)
+            .collect();
+        match save_task_snapshot(ctx, layout, &name, &includes, resuming) {
+            Ok(saved) => warnings.extend(
+                saved
+                    .iter()
+                    .map(|w| failed(&name, format!("{} {}", w.subject, w.what))),
+            ),
+            Err(failure) => warnings.push(failed(&name, failure.what)),
+        }
+    }
+    warnings
 }
 
 #[cfg(test)]
