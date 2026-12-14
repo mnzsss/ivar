@@ -241,7 +241,7 @@ pub(crate) fn for_layout(layout: &Layout, input: SuggestInput) -> Result<Suggest
     related::memory(&mut report, layout, &paths);
     related::graph(&mut report, layout, &roots, &paths);
     skills(&mut report, &scan.items, &paths);
-    apply_exclusions(&mut report, entries);
+    apply_packet_entries(&mut report, entries);
     apply_budget(&mut report, &manifest);
     Ok(report)
 }
@@ -273,7 +273,7 @@ pub(super) fn read_task(
     Ok((file, packet))
 }
 
-fn apply_exclusions(report: &mut SuggestReport, entries: Vec<(String, String, String)>) {
+fn apply_packet_entries(report: &mut SuggestReport, entries: Vec<(String, String, String)>) {
     for (kind, id, why) in entries {
         if kind != "exclude" && kind != "include" {
             continue;
