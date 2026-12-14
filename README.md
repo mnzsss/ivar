@@ -255,6 +255,10 @@ Please open an issue before a pull request — see [CONTRIBUTING.md](CONTRIBUTIN
 Commits must be signed off under the [DCO](https://developercertificate.org/):
 `git commit -s`.
 
+## Author
+
+Built by [Gabriel Menezes](https://mnzs.dev). Why it exists: [Building my own tool for AI agents](https://mnzs.dev/en/blog/construindo-minha-propria-ferramenta-para-agentes-de-ai/).
+
 ## License
 
 Apache License, Version 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
