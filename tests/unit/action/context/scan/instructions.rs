@@ -4,6 +4,8 @@
 use camino::Utf8Path;
 
 use crate::action::context::scan::walk;
+use crate::domain::context::diagnosis::scope_overlaps;
+use crate::domain::context::{ContextSource, Entry, TokenRange, by_class};
 use crate::domain::context::{Delivery, Part, Scope, SourceClass};
 use crate::store::layout::Layout;
 use crate::test_support::hall_root;
@@ -101,4 +103,42 @@ fn a_home_relative_import_resolves_against_the_home() {
         "{:?}",
         hall_only.broken_imports
     );
+}
+
+#[test]
+fn repo_instruction_files_are_loaded_on_use_and_still_overlap() {
+    let (_g, root) = hall_root();
+    let worktree = root.join(".ivar/repos/api/main");
+    write(&worktree.join("AGENTS.md"), "Repo rules.\n");
+    write(&worktree.join("CLAUDE.md"), "Claude rules.\n");
+
+    let scan = walk(&Layout::at(root), &[("api".to_owned(), worktree)], None);
+
+    let items: Vec<_> = scan
+        .items
+        .iter()
+        .filter(|i| i.source.origin.starts_with("api/"))
+        .collect();
+    assert_eq!(items.len(), 2);
+    for item in &items {
+        assert_eq!(item.source.delivery, Delivery::PathScoped);
+        assert_eq!(item.parts[0].0, Part::Body);
+    }
+
+    let entries: Vec<Entry> = items
+        .iter()
+        .map(|i| Entry {
+            source: i.source.clone(),
+            part: i.parts[0].0,
+            bytes: i.parts[0].1.len() as u64,
+            tokens: TokenRange::ZERO,
+        })
+        .collect();
+    let total = by_class(&entries)[0];
+    assert_eq!((total.bytes, total.on_demand_bytes), (0, 26));
+
+    let sources: Vec<&ContextSource> = items.iter().map(|i| &i.source).collect();
+    let overlaps = scope_overlaps(&sources);
+    assert_eq!(overlaps.len(), 1);
+    assert_eq!(overlaps[0].2, ["api/AGENTS.md", "api/CLAUDE.md"]);
 }

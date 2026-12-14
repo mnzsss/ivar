@@ -27,7 +27,7 @@ Every source belongs to one class.
 | Class | What lands there |
 | --- | --- |
 | `policy` | `ivar:policy` blocks in `HALL.md`. Never cut. |
-| `instruction` | the rest of `HALL.md`, the provider aliases, repo `AGENTS.md`/`CLAUDE.md` and what they `@import` |
+| `instruction` | the rest of `HALL.md`, the provider aliases, repo `AGENTS.md`/`CLAUDE.md` and what they `@import`. Repo files are loaded on use, not at session start. |
 | `skill` | hall and repo skills, as two parts: the catalog entry that is always loaded and the body loaded on use |
 | `tool_schema` | One source per MCP server declared in `ivar.json`. Catalog cost is `unknown` by default. |
 | `memory` | the memory brief injected at session start |

@@ -132,8 +132,8 @@ impl Placement {
             class: SourceClass::Instruction,
             owner: Owner::Project,
             scope: Scope::Repo(name.to_owned()),
-            delivery: Delivery::Always,
-            part: Part::Whole,
+            delivery: Delivery::PathScoped,
+            part: Part::Body,
             observability: ObservabilityState::Known(Observability::Inferred),
         }
     }
