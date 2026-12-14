@@ -42,3 +42,32 @@ fn a_home_source_never_resolves_to_a_hall_file_of_the_same_path() {
 
     assert_eq!(ground.resolve(".claude/CLAUDE.md"), None);
 }
+
+#[test]
+fn only_a_file_of_the_home_is_shown_with_a_tilde() {
+    let (_g, root) = hall_root();
+    let layout = Layout::at(root);
+    let ground = Ground {
+        layout: &layout,
+        repos: Vec::new(),
+        sources: BTreeMap::new(),
+    };
+    let shown = |origin: &str| {
+        ground.path_of(&ContextSource::new(
+            SourceClass::External,
+            origin,
+            Scope::User,
+            Owner::User,
+            Delivery::Always,
+            ObservabilityState::Known(Observability::Inferred),
+            b"x",
+        ))
+    };
+
+    assert_eq!(shown(".claude/CLAUDE.md"), "~/.claude/CLAUDE.md");
+    assert_eq!(shown("../AGENTS.md"), "../AGENTS.md");
+    assert_eq!(
+        shown("~/.claude/plugins/x/SKILL.md"),
+        "~/.claude/plugins/x/SKILL.md"
+    );
+}

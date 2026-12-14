@@ -515,8 +515,11 @@ fn a_duplicate_in_the_home_is_proposed_and_a_finding_without_one_is_listed() {
         .iter()
         .find(|p| p["evidence"][0] == "context.duplicate")
         .unwrap_or_else(|| panic!("no duplicate proposal: {report}"));
-    assert_eq!(proposal["origin"]["path"], ".agents/skills/x/SKILL.md");
-    assert_eq!(proposal["destination"]["path"], ".claude/skills/x/SKILL.md");
+    assert_eq!(proposal["origin"]["path"], "~/.agents/skills/x/SKILL.md");
+    assert_eq!(
+        proposal["destination"]["path"],
+        "~/.claude/skills/x/SKILL.md"
+    );
     assert_eq!(proposal["destination"]["exists"], true);
     assert!(
         report["missing_evidence"]

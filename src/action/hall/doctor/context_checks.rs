@@ -41,13 +41,7 @@ fn evaluate_checks(
             inventory_ran: false,
         };
     }
-    // Unit tests must not walk the developer's home, as in `snapshot`.
-    let home = if cfg!(test) {
-        None
-    } else {
-        std::env::var("HOME").ok().map(Utf8PathBuf::from)
-    };
-    let Ok(scan) = scan_for_doctor(ctx, layout, home) else {
+    let Ok(scan) = scan_for_doctor(ctx, layout, doctor_home()) else {
         return Evaluation {
             findings,
             inventory_ran: false,

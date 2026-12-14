@@ -18,12 +18,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::Ctx;
-use crate::action::context::inspect::{repo_worktrees, scan_for_doctor};
+use crate::action::context::inspect::{doctor_home, repo_worktrees, scan_for_doctor};
 use crate::action::hall::{DoctorInput, GhLookup, doctor_with};
 use crate::domain::context::proposal::{
     Destination, Layer, Origin, Proposal, SCHEMA_VERSION, SourceHash, proposal_id, unified_diff,
 };
-use crate::domain::context::{ContextSource, SourceClass, SourceId, content_hash};
+use crate::domain::context::{ContextSource, Scope, SourceClass, SourceId, content_hash};
 use crate::domain::finding::Finding;
 use crate::error::Failure;
 use crate::infra::fs;
@@ -46,13 +46,9 @@ pub(super) fn propose(ctx: &Ctx, layout: &Layout) -> Result<Built, Failure> {
     };
     let findings = doctor_with(ctx, &input, &GhLookup)?.value.findings;
     let mut missing_evidence = Vec::new();
-    // The sources the doctor reads; unit tests must not walk the developer's home.
-    let home = if cfg!(test) {
-        None
-    } else {
-        std::env::var("HOME").ok().map(Utf8PathBuf::from)
-    };
-    let sources: BTreeMap<String, ContextSource> = match scan_for_doctor(ctx, layout, home) {
+    // The sources the doctor reads.
+    let sources: BTreeMap<String, ContextSource> = match scan_for_doctor(ctx, layout, doctor_home())
+    {
         Ok(scan) => scan
             .entries
             .into_iter()
@@ -427,12 +423,9 @@ impl Ground<'_> {
         let Some(source) = self.sources.get(&finding.subject) else {
             return Vec::new();
         };
-        let path = self
-            .resolve(&source.origin)
-            .unwrap_or_else(|| source.origin.clone());
         vec![recommendation(
             Origin {
-                path,
+                path: self.path_of(source),
                 source: Some(source.id.to_string()),
             },
             Destination {
@@ -449,19 +442,31 @@ impl Ground<'_> {
         )]
     }
 
+    /// The path a proposal shows for `source`. A file of the home gets `~/`,
+    /// so it never reads as a hall file.
+    fn path_of(&self, source: &ContextSource) -> String {
+        self.resolve(&source.origin).unwrap_or_else(|| {
+            let origin = &source.origin;
+            let in_home = source.class == SourceClass::External
+                && source.scope == Scope::User
+                && !["~/", "../", "/"].iter().any(|p| origin.starts_with(p));
+            if in_home {
+                format!("~/{origin}")
+            } else {
+                origin.clone()
+            }
+        })
+    }
+
     fn origin_of(&self, source: &ContextSource) -> Origin {
         Origin {
-            path: self
-                .resolve(&source.origin)
-                .unwrap_or_else(|| source.origin.clone()),
+            path: self.path_of(source),
             source: Some(source.id.to_string()),
         }
     }
 
     fn destination_of(&self, source: &ContextSource) -> Destination {
-        let path = self
-            .resolve(&source.origin)
-            .unwrap_or_else(|| source.origin.clone());
+        let path = self.path_of(source);
         let kind = match source.class {
             SourceClass::Policy => "policy",
             SourceClass::Skill => "skill",

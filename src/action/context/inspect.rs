@@ -248,6 +248,16 @@ fn resolve_target(
     Ok((target, repos))
 }
 
+/// The home `ivar doctor` and `optimize` read. Unit tests must not walk the
+/// developer's.
+pub(crate) fn doctor_home() -> Option<Utf8PathBuf> {
+    if cfg!(test) {
+        None
+    } else {
+        std::env::var("HOME").ok().map(Utf8PathBuf::from)
+    }
+}
+
 fn home_of(input: &InspectInput) -> Option<Utf8PathBuf> {
     if input.hall_only {
         return None;
