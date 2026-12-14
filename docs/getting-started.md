@@ -183,7 +183,8 @@ the server's `oauth` block in `ivar.json`, keeps the tokens in
 with no `oauth` block that `ivar` cannot start a login for, because it offers
 `ivar` no client (Slack today), its OAuth metadata cannot be reached or read,
 or its client registration is refused, still takes a login per provider, and
-`ivar mcp auth` says so and why.
+`ivar mcp auth` says so and why. OMP has no login command, so
+`ivar mcp auth` refuses there; the same happens under OpenCode for Figma.
 Tokens and client secrets stay under `.ivar/secrets/`, outside git.
 `ivar mcp edit` replaces a server's URL or command, and `ivar mcp remove`
 takes it out of `ivar.json` and every provider config. `ivar mcp remove` also

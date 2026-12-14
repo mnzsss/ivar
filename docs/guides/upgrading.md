@@ -323,24 +323,24 @@ upgrade teammates before committing it.
 
 `ivar` keeps one OAuth login per MCP server in the hall, and every provider
 reaches that server through `ivar mcp proxy <server>`. The `ivar.json` version
-does not change. In a hall created before this, on each machine:
-
-1. Run `ivar sync`. It rewrites to the proxy the entry of every server that
-   already has an `oauth` block, and warns about each one with no stored token,
-   so it exits `1`.
-2. Run `ivar mcp auth <server>` once for each of those servers. A server with
-   no `oauth` block switches at its first `ivar mcp auth`. A block that names a
-   `client_secret_env` needs that secret in the environment or in
-   `.ivar/secrets/mcp.env`.
+does not change. In a hall created before this, on each machine, ask your agent,
+for example: "move this hall to the single MCP login". The agent runs
+`ivar sync`, which rewrites to the proxy the entry of every server that already
+has an `oauth` block, warns about each one with no stored token and so exits `1`.
+The agent then runs `ivar mcp auth <server>` once for each of those servers, and
+you approve each login in the browser. A server with no `oauth` block switches at
+its first `ivar mcp auth`. A block that names a `client_secret_env` needs that
+secret in the environment or in `.ivar/secrets/mcp.env`.
 
 Tokens your harnesses already stored are left untouched and are not used for a
-proxied server. Until step 2, such a server answers each call with an error
+proxied server. Until its login, such a server answers each call with an error
 naming `ivar mcp auth <server>`, even where the harness still holds a valid
 token. Restart running sessions so they load the new entry. A server with no
 `oauth` block that `ivar` cannot start a login for, because it offers `ivar` no
 client (Slack today), its OAuth metadata cannot be reached or read, or its
 client registration is refused, keeps its entry and its login per provider, and
-`ivar mcp auth` says so and why.
+`ivar mcp auth` says so and why. OMP has no login command, so `ivar mcp auth`
+refuses there; the same happens under OpenCode for Figma.
 
 ## MCP transport rename is a content edit, not a migration
 

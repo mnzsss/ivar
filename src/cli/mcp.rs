@@ -38,7 +38,10 @@ pub enum McpCommand {
     /// the token in `.ivar/secrets/mcp-tokens/`, records the client it used as
     /// the server's `oauth` block in `ivar.json` and writes every provider's
     /// MCP config again; each provider then reaches the server through ivar's
-    /// proxy with that one token. The client is the `oauth` block already in
+    /// proxy with that one token. A server with an `oauth` block that serves
+    /// `initialize` with no challenge is logged in from the metadata at its
+    /// well-known locations; with none there the run fails
+    /// (`flow.no_login_challenge`). The client is the `oauth` block already in
     /// `ivar.json`, else Figma's registrar, ivar's client metadata document or
     /// dynamic registration; a client secret is stored with the token. A stored
     /// token that is still valid or can be refreshed opens no browser, unless
@@ -55,8 +58,8 @@ pub enum McpCommand {
     /// `--provider`, or — with `--all-providers` — every provider the hall
     /// lists, one at a time, all attempted even after one fails. OMP has no
     /// login command, so there the run is refused with ivar's own failure
-    /// (`flow.no_client_id` for Slack). A provider that already holds a valid
-    /// token is skipped unless `--force` is given. A local failure, a login
+    /// (`flow.no_client_id` for Slack); the same happens under OpenCode for
+    /// Figma. A provider that already holds a valid token is skipped unless `--force` is given. A local failure, a login
     /// that fails after the browser opened, or any failure for a server with
     /// an `oauth` block is a failure.
     Auth(McpAuthArgs),
