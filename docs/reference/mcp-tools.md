@@ -41,13 +41,12 @@ provider's permission mode decides whether it asks before a call.
 
 ## Context inventory
 
-Call the read-only `context_inspect` tool to list source stubs with their IDs
-and classes. The default page has 20 stubs. Set `limit` from 1 to 50 and pass
-`next_cursor` as `cursor` when `truncated` is true. Pass a stub's ID as
-`source_id` to open its measurement evidence. `fields` selects `origin` and
-`scope` on either call, plus `cost` and `evidence` when opening a stub. Opening
-a stub defaults to all four fields. This tool uses the static inventory, where
-MCP catalog costs are unknown.
+Call the read-only `context_inspect` tool to list source stubs (ID and class).
+A page has 20: `limit` takes 1 to 50; pass `next_cursor` as `cursor` while
+`truncated`. `class` keeps one class; `sort: "bytes"` lists the largest first.
+Pass an ID as `source_id` for its evidence. `fields` selects `origin` and
+`scope`, plus `cost` and `evidence` when opening (all four by default). The
+inventory is static: MCP catalog costs are unknown.
 
 A source the user deferred on demand (see
 [Deferring an instruction on demand](../guides/context-inspect.md#deferring-an-instruction-on-demand))

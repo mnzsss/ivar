@@ -450,6 +450,21 @@ pub(crate) fn deferred_sources(
     };
     let (_, mut scan) = scan_target(ctx, layout, &input)?;
     let catalogs = catalog::collect(layout, DEFAULT_MODEL, false, catalog::connect)?;
+    let Some(requested) = requested else {
+        let stubs = scan
+            .items
+            .iter()
+            .map(|item| {
+                let bytes = item.parts.iter().map(|(_, text)| text.len() as u64).sum();
+                (item.source.clone(), Some(bytes))
+            })
+            .chain(catalogs.iter().map(|catalog| {
+                let bytes = catalog.tokens.as_ref().map(|tokens| tokens.bytes);
+                (catalog.source.clone(), bytes)
+            }))
+            .collect();
+        return Ok(DeferredSources::Stubs(stubs));
+    };
     let sources: Vec<_> = scan
         .items
         .iter()
@@ -457,9 +472,6 @@ pub(crate) fn deferred_sources(
         .chain(catalogs.iter().map(|catalog| &catalog.source))
         .cloned()
         .collect();
-    let Some(requested) = requested else {
-        return Ok(DeferredSources::Stubs(sources));
-    };
     let counted_ids = crate::domain::context::source::counted(&sources)
         .into_iter()
         .map(|source| source.id.clone())
@@ -486,6 +498,7 @@ pub(crate) fn deferred_sources(
 
 #[derive(Debug)]
 pub(crate) enum DeferredSources {
-    Stubs(Vec<crate::domain::context::ContextSource>),
+    /// Each source with its size; `None` when it was not measured.
+    Stubs(Vec<(crate::domain::context::ContextSource, Option<u64>)>),
     Evidence(Vec<SourceRow>),
 }
