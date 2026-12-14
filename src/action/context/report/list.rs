@@ -29,7 +29,7 @@ pub struct SessionLine {
     pub cost_usd: Option<f64>,
 }
 
-/// A field is unknown when any session did not report it.
+/// A field is unknown when any session with requests did not report it; a session with none adds zero.
 #[derive(Debug, Clone, Serialize)]
 pub struct ListTotal {
     pub requests: u64,
@@ -54,15 +54,15 @@ pub(super) fn read(conn: &Connection) -> rusqlite::Result<SessionList> {
             cost_usd: t.cost_usd,
         })
         .collect();
+    // A session with no request spent nothing: it adds zero, never `unknown`.
+    let spent = || sessions.iter().filter(|s| s.requests > 0);
     let total = ListTotal {
-        requests: sessions.iter().map(|s| s.requests).sum(),
-        observed_input: sessions.iter().map(|s| s.observed_input).sum(),
-        cached: Count(sessions.iter().map(|s| s.cached.0).sum()),
-        output: sessions.iter().map(|s| s.output).sum(),
+        requests: spent().map(|s| s.requests).sum(),
+        observed_input: spent().map(|s| s.observed_input).sum(),
+        cached: Count(spent().map(|s| s.cached.0).sum()),
+        output: spent().map(|s| s.output).sum(),
         // Not `sum`: an empty float sum is -0.0.
-        cost_usd: sessions
-            .iter()
-            .try_fold(0.0, |sum, s| s.cost_usd.map(|cost| sum + cost)),
+        cost_usd: spent().try_fold(0.0, |sum, s| s.cost_usd.map(|cost| sum + cost)),
     };
     Ok(SessionList { sessions, total })
 }
