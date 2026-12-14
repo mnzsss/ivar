@@ -3,7 +3,7 @@
 
 use camino::Utf8Path;
 
-use crate::action::context::scan::walk;
+use crate::action::context::scan::{Why, walk, walk_with_store};
 use crate::domain::context::diagnosis::scope_overlaps;
 use crate::domain::context::{ContextSource, Entry, TokenRange, by_class};
 use crate::domain::context::{Delivery, Part, Scope, SourceClass};
@@ -103,6 +103,57 @@ fn a_home_relative_import_resolves_against_the_home() {
         "{:?}",
         hall_only.broken_imports
     );
+}
+
+/// home-manager links user files into the store: those are read, every other
+/// outside target is still left out.
+#[cfg(unix)]
+#[test]
+fn user_files_linked_into_the_store_are_read_and_other_outside_links_are_not() {
+    use std::os::unix::fs::symlink;
+    let (_g, root) = hall_root();
+    let (_h, home) = hall_root();
+    let (_s, store) = hall_root();
+    let (_o, outside) = hall_root();
+    write(&store.join("abc-CLAUDE.md"), "Mine.\n");
+    write(&store.join("abc-skill/SKILL.md"), "---\nname: a\n---\nA\n");
+    write(&store.join("abc-SKILL.md"), "---\nname: b\n---\nB\n");
+    write(&outside.join("AGENTS.md"), "Elsewhere.\n");
+    std::fs::create_dir_all(home.join(".claude/skills/b")).unwrap();
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    symlink(store.join("abc-CLAUDE.md"), home.join(".claude/CLAUDE.md")).unwrap();
+    symlink(store.join("abc-skill"), home.join(".claude/skills/a")).unwrap();
+    symlink(
+        store.join("abc-SKILL.md"),
+        home.join(".claude/skills/b/SKILL.md"),
+    )
+    .unwrap();
+    symlink(outside.join("AGENTS.md"), home.join(".codex/AGENTS.md")).unwrap();
+
+    let scan = walk_with_store(&Layout::at(root), &[], Some(&home), &store);
+
+    let mut origins: Vec<_> = scan
+        .items
+        .iter()
+        .filter(|i| i.source.scope == Scope::User && !i.source.origin.starts_with("../"))
+        .map(|i| i.source.origin.as_str())
+        .collect();
+    origins.sort_unstable();
+    assert_eq!(
+        origins,
+        [
+            ".claude/CLAUDE.md",
+            ".claude/skills/a/SKILL.md",
+            ".claude/skills/b/SKILL.md"
+        ]
+    );
+    let excluded: Vec<_> = scan
+        .exclusions
+        .iter()
+        .filter(|e| !e.path.starts_with("../"))
+        .map(|e| (e.path.as_str(), e.why))
+        .collect();
+    assert_eq!(excluded, [(".codex/AGENTS.md", Why::OutsideRoots)]);
 }
 
 #[test]

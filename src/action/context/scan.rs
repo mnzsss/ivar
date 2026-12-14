@@ -30,6 +30,9 @@ pub(super) const MAX_FILE_BYTES: u64 = 1024 * 1024;
 pub(super) const MAX_IMPORT_DEPTH: usize = 4;
 /// How deep the plugin tree is searched for skills.
 const MAX_PLUGIN_DEPTH: usize = 6;
+/// Allowed beside the hall, repo and home roots: home-manager links user files
+/// into it.
+const NIX_STORE: &str = "/nix/store";
 
 /// Why something was left out of the inventory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,7 +161,17 @@ pub(super) fn walk(
     repos: &[(String, Utf8PathBuf)],
     home: Option<&Utf8Path>,
 ) -> Scan {
-    let mut roots = vec![canon(layout.root())];
+    walk_with_store(layout, repos, home, Utf8Path::new(NIX_STORE))
+}
+
+/// [`walk`] with the store root as a parameter: tests cannot write to the real one.
+fn walk_with_store(
+    layout: &Layout,
+    repos: &[(String, Utf8PathBuf)],
+    home: Option<&Utf8Path>,
+    store: &Utf8Path,
+) -> Scan {
+    let mut roots = vec![canon(layout.root()), canon(store)];
     roots.extend(repos.iter().map(|(_, wt)| canon(wt)));
     if let Some(home) = home {
         roots.push(canon(home));

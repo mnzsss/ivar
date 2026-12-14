@@ -196,7 +196,7 @@ impl<'a> Inventory<'a> {
                     "context.symlink_outside",
                     path.clone(),
                     format!(
-                        "{path} resolves outside the hall, its repos and the home directory, so ivar did not read it and a harness may load a file ivar cannot account for"
+                        "{path} resolves outside the hall, its repos, the home directory and /nix/store, so ivar did not read it and a harness may load a file ivar cannot account for"
                     ),
                     "Replace the link with a file inside the hall, or remove it.",
                 )
