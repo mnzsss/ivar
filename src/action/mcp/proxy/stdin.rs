@@ -12,7 +12,7 @@ use crate::error::Failure;
 // ponytail: a refresh slower than this is cut off, and if the server had already
 // rotated the refresh token the next call asks for a login. Wait for the token
 // lock here if that is ever seen.
-pub(super) const GRACE: Duration = Duration::from_secs(5);
+pub(super) const GRACE: Duration = Duration::from_millis(4500);
 
 pub(super) enum Event {
     /// stdin reached its end, or could not be read.

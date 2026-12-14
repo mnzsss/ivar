@@ -127,3 +127,8 @@ fn stdin_closing_while_a_handshake_is_unanswered_ends_the_proxy() {
 
     waited(received).unwrap();
 }
+
+#[test]
+fn the_grace_period_leaves_room_to_exit_within_five_seconds() {
+    assert!(GRACE <= Duration::from_millis(4500), "{GRACE:?}");
+}
