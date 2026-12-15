@@ -136,7 +136,7 @@ impl FlowOps for MockOps {
         if self.invalid_client.get() > 0 {
             self.invalid_client.set(self.invalid_client.get() - 1);
             return Err(Failure::failed(
-                "oauth.exchange_code",
+                "oauth.exchange_code_refused",
                 "token endpoint returned 401 Unauthorized: invalid_client",
             ));
         }

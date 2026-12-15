@@ -440,7 +440,7 @@ fn a_second_invalid_client_is_reported_after_one_retry() {
 
     let failure = flow::run_internal_flow_pipeline(&ops, &server, "figma").unwrap_err();
 
-    assert_eq!(failure.failure.code, "oauth.exchange_code");
+    assert_eq!(failure.failure.code, "oauth.exchange_code_refused");
     let registrations = ops
         .events
         .borrow()
