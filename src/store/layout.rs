@@ -196,6 +196,7 @@ impl Layout {
 
 mod features;
 mod hall;
+mod secrets;
 
 pub use self::features::PORTABLE_PATHS;
 
