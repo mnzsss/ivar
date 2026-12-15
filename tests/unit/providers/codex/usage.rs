@@ -11,7 +11,7 @@ fn lines(text: &[&str]) -> impl Iterator<Item = io::Result<String>> {
 }
 
 const META: &str =
-    r#"{"type":"session_meta","payload":{"cli_version":"0.174.0","originator":"T3 Code"}}"#;
+    r#"{"type":"session_meta","payload":{"cli_version":"0.177.4","originator":"T3 Code"}}"#;
 const TURN: &str = r#"{"type":"turn_context","payload":{"model":"gpt-x"}}"#;
 const CALL: &str = r#"{"type":"response_item","payload":{"type":"function_call"}}"#;
 

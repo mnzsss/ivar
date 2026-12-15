@@ -1,7 +1,7 @@
 Context capabilities for codex (harness codex)
   Gateway: OmniRouter: partial — opt-in, unattributed totals
   Static inventory: verified — Static inventory of visible context sources
-  Telemetry import: verified (harness 0.174.0) — Rollout token_count
+  Telemetry import: verified (harness 0.177.4) — Rollout token_count
   Gateway importer: partial — opt-in, unattributed totals
   Skill filters: partial — hall skills are linked into the session's `.agents/skills` and none at the hall root; user-level (`~/.agents/skills`) and plugin skills are external and never filtered
   MCP tool filters: partial — per-server `tools.allow` / `tools.deny` become `enabled_tools` / `disabled_tools` in the session's `.codex/config.toml`; they need a trusted project, otherwise the filter is reported as not applied; hidden is not blocked, the guard still decides; not runtime-verified

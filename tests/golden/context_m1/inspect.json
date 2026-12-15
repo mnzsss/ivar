@@ -192,7 +192,7 @@
           "detail": "Rollout token_count",
           "state": "verified"
         },
-        "verified_telemetry_version": "0.174.0"
+        "verified_telemetry_version": "0.177.4"
       },
       "gateway": "OmniRouter",
       "harness": "codex",

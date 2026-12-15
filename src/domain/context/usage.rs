@@ -12,8 +12,8 @@ impl Harness {
     #[must_use]
     pub const fn verified_telemetry_version(self) -> &'static str {
         match self {
-            Self::ClaudeCode => "2.1.337",
-            Self::Codex => "0.174.0",
+            Self::ClaudeCode => "2.1.347",
+            Self::Codex => "0.177.4",
         }
     }
 
