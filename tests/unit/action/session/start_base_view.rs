@@ -241,7 +241,7 @@ fn session_start_warns_and_links_the_default_when_the_base_is_absent() {
 }
 
 #[test]
-fn a_t3_session_opens_its_view_dir_in_t3_even_without_a_tty() {
+fn a_t3_session_opens_a_thread_in_the_hall_project_even_without_a_tty() {
     let (_guard, root) = hall_with_promoted_feature();
     enable_t3_host(&root, Provider::ClaudeCode);
     let fake = FakeT3::install(&root);
@@ -249,23 +249,59 @@ fn a_t3_session_opens_its_view_dir_in_t3_even_without_a_tty() {
 
     let report = start(&Ctx::new(root), t3_input("checkout")).unwrap();
     let outcome = report.value;
+    // <hall>/.ivar/features/checkout/sessions/<id>
+    let hall = outcome.view_dir.ancestors().nth(5).unwrap();
 
     assert_eq!(outcome.provider, Provider::T3);
     assert!(outcome.opened_in_host);
     assert!(!outcome.detached);
     assert_eq!(
         fake.log(),
-        format!("--version\n--version\napp {}\n", outcome.view_dir)
+        format!("--version\n--version\napp {hall}\nthread start {hall} --title checkout\n")
     );
+    assert_eq!(fake.projects(), vec![hall.to_string()]);
+    assert!(
+        fake.messages()
+            .contains(&format!("Session path: {}\n", outcome.view_dir))
+    );
+    assert!(!fake.log().contains(&format!("app {}", outcome.view_dir)));
     assert!(
         report
             .warnings
             .iter()
             .any(|warning| warning.code == "session.no_kernel_sandbox")
     );
-    assert!(outcome.view_dir.join(".claude/settings.json").exists());
     let state = SessionState::read(&outcome.view_dir).unwrap().unwrap();
     assert_eq!(state.provider(), Provider::T3);
+}
+
+#[test]
+fn a_detached_t3_session_prints_the_hall_thread_commands_and_spawns_nothing() {
+    let (_guard, root) = hall_with_promoted_feature();
+    enable_t3_host(&root, Provider::ClaudeCode);
+    let fake = FakeT3::install(&root);
+    let _t3 = fake_t3_on_this_thread(&fake);
+
+    let outcome = start(
+        &Ctx::new(root),
+        StartInput {
+            detached: true,
+            ..t3_input("checkout")
+        },
+    )
+    .unwrap()
+    .value;
+    let hall = outcome.view_dir.ancestors().nth(5).unwrap();
+    let hint = outcome.launch_command.unwrap();
+
+    assert_eq!(fake.log(), "");
+    assert!(hint.contains(&format!(" app '{hall}' && ")), "{hint}");
+    assert!(hint.contains(&format!(" thread start '{hall}' ")), "{hint}");
+    assert!(hint.ends_with(" --title 'checkout'"), "{hint}");
+    assert!(
+        !hint.contains(&format!("app {}", outcome.view_dir)),
+        "{hint}"
+    );
 }
 
 #[test]
@@ -342,14 +378,9 @@ fn a_detached_t3_start_opens_nothing_and_reports_the_t3_command() {
     assert!(outcome.detached);
     assert!(!outcome.opened_in_host);
     assert_eq!(fake.log(), "");
-    assert_eq!(
-        outcome.launch_command,
-        Some(format!(
-            "{} app {}",
-            crate::providers::t3::host::program(),
-            outcome.view_dir
-        ))
-    );
+    let hint = outcome.launch_command.unwrap();
+    assert!(hint.starts_with(&format!("{} app '", crate::providers::t3::host::program())));
+    assert!(!hint.contains(&format!("app {}", outcome.view_dir)));
 }
 
 #[test]

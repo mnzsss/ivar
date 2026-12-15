@@ -1,8 +1,8 @@
 //! The only place ivar runs `t3`. The contract is measured against `t3` 0.1.0 with the
 //! desktop app running. The `t3` run is the one named by `T3CODE_CLI_PATH` (T3 Code sets it
 //! for its agents) and otherwise the first `t3` on PATH, which can be an older, stale install:
-//! the `project` commands of 0.0.45 do not reach the running server. `t3 app <dir>` registers
-//! and opens a project in one idempotent call and exits 1 for a directory it cannot open;
+//! the `project` commands of 0.0.45 do not reach the running server. `t3 app <dir>` (run on the hall root)
+//! registers and opens a project in one idempotent call and exits 1 for a directory it cannot open;
 //! `t3 project remove <path>` exits 0 for a project and 1 with `ProjectNotFoundError` for an
 //! unknown one. Without `--force`, removing a project that holds threads exits 1 with
 //! `ProjectLiveServerDeclaredResponseError`, so every failure other than `ProjectNotFoundError`
@@ -134,13 +134,6 @@ fn ensure_supported() -> Result<(), String> {
         };
         format!("{summary}; skipped")
     })
-}
-
-/// # Errors
-/// Why `t3` was skipped as unusable, the first line of what `t3 app` said, or why it could not run.
-pub fn open(view_dir: &Utf8Path) -> Result<(), String> {
-    ensure_supported()?;
-    run(&t3().arg("app").arg(view_dir.as_str()))
 }
 
 /// Registers the hall as a T3 project (`t3 app`, idempotent), then starts one
