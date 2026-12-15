@@ -1,4 +1,4 @@
-//! The hall's OAuth tokens for proxied MCP servers.
+//! The hall's OAuth tokens for its MCP servers.
 //!
 //! One file per server, `.ivar/secrets/mcp-tokens/<server>.json`, owner-only
 //! (`0600` on Unix). [`McpToken`] redacts its `Debug`, and no failure here
@@ -16,7 +16,7 @@ use crate::store::layout::Layout;
 /// Seconds an access token must have left to be used without a refresh.
 const EXPIRY_MARGIN_S: f64 = 60.0;
 
-/// What ivar keeps for one proxied server.
+/// What ivar keeps for one MCP server it logged in to.
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct McpToken {
     pub server_url: String,

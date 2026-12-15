@@ -26,7 +26,7 @@ impl Layout {
         self.secrets_dir().join("mcp.env")
     }
 
-    /// `<hall>/.ivar/secrets/mcp-tokens/` — one token file per proxied server.
+    /// `<hall>/.ivar/secrets/mcp-tokens/` — one token file per MCP server ivar logged in to.
     #[must_use]
     pub fn mcp_tokens_dir(&self) -> Utf8PathBuf {
         self.secrets_dir().join("mcp-tokens")

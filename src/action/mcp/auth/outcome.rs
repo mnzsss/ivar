@@ -25,13 +25,13 @@ pub enum Preregistration {
     /// A usable client registration was already on the manifest; nothing was
     /// registered or touched (`R-IDEMPOTENT`).
     Skipped,
-    /// A new client was registered (Figma's registrar or the server's
-    /// `registration_endpoint`), written into `ivar.json` and materialised
-    /// into the provider config.
+    /// A new public client was registered (Figma's registrar or the
+    /// server's `registration_endpoint`), written into `ivar.json` and
+    /// materialised into the provider config. A client issued with a secret
+    /// is [`Self::RegisteredLocally`] instead.
     Registered {
-        /// The `client_id` the server issued. Not a secret by itself, but never
-        /// reported alongside the client secret either — which is saved
-        /// locally to `.ivar/secrets/mcp.env` and passed to the child process environment.
+        /// The `client_id` the server issued: public, and shared through
+        /// `ivar.json`.
         client_id: String,
     },
     /// The authorization server accepts Client ID Metadata Documents: ivar
@@ -67,12 +67,8 @@ pub struct ProviderRun {
     pub preregistration: Preregistration,
     /// How authentication was performed.
     pub auth_method: AuthMethod,
-    /// The harness's own command that ran for this provider — the whole of
-    /// its login, rendered exactly as
-    /// [`proc::Command::display`](crate::infra::proc::Command::display) would
-    /// show it in an error. Empty when pre-registration failed and the login never ran.
-    /// For [`AuthMethod::InternalOAuthFlow`], contains a descriptive label
-    /// instead of a command line.
+    /// What ran for this provider: a label for ivar's own OAuth flow (no
+    /// provider's login command ever runs), empty when no login ran.
     pub command: String,
     /// Whether this provider's harness reported success (exit 0). `false`
     /// means this leg failed — at pre-registration or at login — and
