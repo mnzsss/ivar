@@ -197,7 +197,48 @@ fn proxy_reports_a_stdio_command_that_cannot_start() {
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("could not start `ivar-test-no-such-binary` for `ghost`"),
+        stderr.contains("could not start `ivar-test-no-such-binary` for `ghost`: "),
         "{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("ivar-test-no-such-binary").count(),
+        2,
+        "the command is named once in the sentence and once in the fix: {stderr}"
+    );
+}
+
+/// On Linux the proxy is replaced by the stdio server: the server's PID is
+/// the one the provider spawned.
+#[cfg(target_os = "linux")]
+#[test]
+fn proxy_is_replaced_by_the_stdio_server_on_linux() {
+    let (_guard, root) = hall();
+    let path = root.join("ivar.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["mcp"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "pid", "type": "local", "command": "sh", "args": ["-c", "echo $$"]}));
+    std::fs::write(&path, manifest.to_string()).unwrap();
+
+    let child = std::process::Command::new(env!("CARGO_BIN_EXE_ivar"))
+        .current_dir(&root)
+        .env("IVAR_NO_UPDATE_CHECK", "1")
+        .env("HOME", crate::common::test_home())
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("IVAR_FEATURE")
+        .args(["mcp", "proxy", "pid"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let spawned = child.id();
+    let output = child.wait_with_output().unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        spawned.to_string()
     );
 }
