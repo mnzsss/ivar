@@ -48,6 +48,45 @@ fn write_capture(
     }
 }
 
+fn write_tagged_capture(layout: &Layout, id: &SessionId, base: &str, request_id: Option<&str>) {
+    let mut meta = json!({"provider": "anthropic", "complete": true, "status": 200,
+                 "ivar_session_id": id.as_str(), "method": "POST", "path": "/v1/messages",
+                 "schema_version": 1, "upstream": "u", "header_names": []});
+    if let Some(request_id) = request_id {
+        meta["response_request_id"] = json!(request_id);
+    }
+    let envelope = json!({
+        "meta": meta, "encoding": null, "decoded": true,
+        "body": {"model": "claude-sonnet-4-5", "messages": []}, "body_text": null
+    });
+    for (ext, text) in [
+        ("request.json", envelope.to_string()),
+        ("response.txt", anthropic_response(1, 0, 0)),
+    ] {
+        captures::create_file(layout, id, &format!("{base}.{ext}"))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_native_session_gets_only_the_captures_of_its_own_requests() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    let proxy = SessionId::new("0b6c9c1e-3b1f-4c9b-9d6e-1f2a3b4c5d6e").unwrap();
+    write_tagged_capture(&layout, &proxy, "1-mine", Some("req_mine"));
+    write_tagged_capture(&layout, &proxy, "2-other", Some("req_other"));
+    write_tagged_capture(&layout, &proxy, "3-none", None);
+
+    let ids: std::collections::BTreeSet<String> = ["req_mine".to_owned()].into();
+    let section = super::section_for_requests(&layout, &ids).unwrap();
+
+    assert_eq!(section.requests.len(), 1);
+    assert!(section.requests[0].capture.starts_with("1-mine"));
+    assert!(super::section_for_requests(&layout, &Default::default()).is_none());
+}
+
 fn anthropic_response(input: u64, read: u64, created: u64) -> String {
     format!(
         "event: message_start\ndata: {{\"type\":\"message_start\",\"message\":{{\"usage\":{{\"input_tokens\":{input},\"cache_read_input_tokens\":{read},\"cache_creation_input_tokens\":{created},\"output_tokens\":1}}}}}}\n\nevent: message_delta\ndata: {{\"type\":\"message_delta\",\"delta\":{{}},\"usage\":{{\"output_tokens\":20}}}}\n\n"

@@ -384,3 +384,26 @@ fn request_with_the_token_is_forwarded_without_the_prefix() {
     assert_eq!(exchange.path, "/v1/messages?beta=true");
     assert!(!format!("{exchange:?}").contains("test-token"));
 }
+
+#[test]
+fn the_upstream_request_id_header_is_delivered_when_present() {
+    for (head, expected) in [("request-id: req_x\r\n", Some("req_x")), ("", None)] {
+        let upstream = upstream();
+        let (output, captures) = mpsc::channel();
+        let proxy = Proxy::start_test(
+            Upstream::Anthropic,
+            upstream.local_addr().unwrap(),
+            move |exchange| output.send(exchange).map_err(io::Error::other),
+        )
+        .unwrap();
+        let mut client = request(&proxy, "/v1/messages");
+        let mut server = accept(&upstream);
+        server
+            .write_all(format!("HTTP/1.1 200 OK\r\n{head}Content-Length: 2\r\n\r\nok").as_bytes())
+            .unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        let exchange = captures.recv_timeout(TEST_TIMEOUT).unwrap();
+        assert_eq!(exchange.response_request_id.as_deref(), expected);
+    }
+}

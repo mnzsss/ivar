@@ -333,10 +333,21 @@ fn captured_sections(
         .collect();
     ids.sort();
     ids.dedup();
-    ids.iter()
+    let mut sections: Vec<CapturedSession> = ids
+        .iter()
         .filter_map(|id| SessionId::new(id).ok())
         .filter_map(|id| request_capture::section(layout, manifest, conn, &id))
-        .collect()
+        .collect();
+    for total in found.iter().filter(|t| t.session_id.is_empty()) {
+        let request_ids: std::collections::BTreeSet<String> =
+            telemetry::requests(conn, &total.harness, &total.native_session_id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|r| r.request_id)
+                .collect();
+        sections.extend(request_capture::section_for_requests(layout, &request_ids));
+    }
+    sections
 }
 
 fn session(

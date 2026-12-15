@@ -6,6 +6,7 @@
 //! capture of memory observations. Content is read for the moment of the
 //! comparison and never stored: only numbers and tool names leave this module.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
 
@@ -160,13 +161,25 @@ pub(crate) fn samples(layout: &Layout, id: &SessionId) -> Vec<(PathBuf, Sample)>
 /// Like [`samples`], but parses one capture at a time, so a caller that keeps
 /// only a summary never holds more than one body.
 fn sample_iter(layout: &Layout, id: &SessionId) -> impl Iterator<Item = (PathBuf, Sample)> {
+    sample_iter_where(layout, id, |_| true)
+}
+
+/// [`sample_iter`] for the captures whose envelope `keep` accepts.
+fn sample_iter_where(
+    layout: &Layout,
+    id: &SessionId,
+    keep: impl Fn(&Value) -> bool + 'static,
+) -> impl Iterator<Item = (PathBuf, Sample)> {
     captures::list_files(layout, id)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|path| {
+        .filter_map(move |path| {
             let name = path.file_name()?.to_str()?;
             let stem = name.strip_suffix(".request.json")?.to_owned();
             let envelope: Value = serde_json::from_slice(&captures::read_file(&path).ok()?).ok()?;
+            if !keep(&envelope) {
+                return None;
+            }
             let response = path.with_file_name(format!("{stem}.response.txt"));
             let response = captures::read_file(&response).ok();
             Some((path, parse(&stem, &envelope, response.as_deref())))
@@ -463,15 +476,11 @@ fn denied(profile: &Resolved, manifest: &Manifest, tool_names: &[String]) -> Vec
     found
 }
 
-/// The captured section of `id`, or `None` when it has no request captures.
-pub(crate) fn section(
-    layout: &Layout,
-    manifest: &Manifest,
-    conn: &rusqlite::Connection,
-    id: &SessionId,
-) -> Option<CapturedSession> {
-    // Summarize each capture as it is parsed and drop its body.
-    let parsed: Vec<(String, Vec<String>, CapturedRequest)> = sample_iter(layout, id)
+/// Summarize each capture as it is parsed and drop its body.
+fn summarize(
+    samples: impl Iterator<Item = (PathBuf, Sample)>,
+) -> Vec<(String, Vec<String>, CapturedRequest)> {
+    samples
         .map(|(path, sample)| {
             let file = path
                 .file_name()
@@ -480,7 +489,53 @@ pub(crate) fn section(
                 .to_owned();
             (file, sample.tool_names.clone(), request(&sample))
         })
-        .collect();
+        .collect()
+}
+
+/// The captured section of a native session: the captures of every retained
+/// proxy directory whose response `request-id` is one of `request_ids`.
+/// No ivar session owns them, so the profile comparison is unavailable.
+pub(crate) fn section_for_requests(
+    layout: &Layout,
+    request_ids: &BTreeSet<String>,
+) -> Option<CapturedSession> {
+    if request_ids.is_empty() {
+        return None;
+    }
+    let mut parsed = Vec::new();
+    for id in retained_sessions(layout) {
+        let wanted = request_ids.clone();
+        parsed.extend(summarize(sample_iter_where(layout, &id, move |envelope| {
+            envelope
+                .pointer("/meta/response_request_id")
+                .and_then(Value::as_str)
+                .is_some_and(|rid| wanted.contains(rid))
+        })));
+    }
+    if parsed.is_empty() {
+        return None;
+    }
+    parsed.sort_by(|a, b| a.0.cmp(&b.0));
+    Some(CapturedSession {
+        session: String::new(),
+        approximate: true,
+        requests: parsed.into_iter().map(|(_, _, r)| r).collect(),
+        denied_tools: DeniedTools {
+            status: "unavailable: no ivar session owns the profile".to_owned(),
+            tools: Vec::new(),
+        },
+        findings: Vec::new(),
+    })
+}
+
+/// The captured section of `id`, or `None` when it has no request captures.
+pub(crate) fn section(
+    layout: &Layout,
+    manifest: &Manifest,
+    conn: &rusqlite::Connection,
+    id: &SessionId,
+) -> Option<CapturedSession> {
+    let parsed = summarize(sample_iter(layout, id));
     if parsed.is_empty() {
         return None;
     }
