@@ -444,3 +444,53 @@ fn problems(outcome: &DoctorOutcome) -> Vec<&'static str> {
         .map(|f| f.code)
         .collect()
 }
+
+#[test]
+fn a_dead_capture_proxy_still_wired_into_settings_is_an_error() {
+    use crate::domain::finding::Severity;
+    use crate::store::capture_proxy_state::{self, ProxyState};
+    let (_guard, root) = hall_with_repo();
+    let ctx = Ctx::new(root.clone());
+    crate::action::sync::sync(&ctx, &Default::default()).unwrap();
+    let layout = Layout::at(root.clone());
+    let url = "http://127.0.0.1:4242/tok";
+    capture_proxy_state::write(
+        &layout,
+        &ProxyState {
+            proxy_id: "0b6c9c1e-3b1f-4c9b-9d6e-1f2a3b4c5d6e".to_owned(),
+            pid: u32::MAX,
+            pid_start: None,
+            port: 4242,
+            base_url: url.to_owned(),
+            started_at: "2026-12-14T00:00:00Z".to_owned(),
+        },
+    )
+    .unwrap();
+    let settings = root.join(".claude/settings.local.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(
+        &settings,
+        format!(r#"{{"env":{{"ANTHROPIC_BASE_URL":"{url}"}}}}"#),
+    )
+    .unwrap();
+
+    let report = doctor(&ctx).unwrap();
+    let finding = report
+        .value
+        .findings
+        .iter()
+        .find(|f| f.code == "context.capture_proxy_down")
+        .unwrap();
+    assert_eq!(finding.severity, Severity::Error);
+    assert!(!finding.message.contains("tok"));
+
+    std::fs::write(&settings, "{}").unwrap();
+    let report = doctor(&ctx).unwrap();
+    assert!(
+        report
+            .value
+            .findings
+            .iter()
+            .all(|f| f.code != "context.capture_proxy_down")
+    );
+}

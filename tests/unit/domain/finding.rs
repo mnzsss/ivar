@@ -130,6 +130,7 @@ const TABLE: &[(&str, Severity)] = &[
     ("context.suppression_invalid", Severity::Error),
     ("context.suppression_unused", Severity::Warning),
     ("context.unused", Severity::Info),
+    ("context.capture_proxy_down", Severity::Error),
     ("context.symlink_outside", Severity::Error),
     ("t3.binary_missing", Severity::Error),
     ("t3.server_unreachable", Severity::Error),
