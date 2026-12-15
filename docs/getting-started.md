@@ -175,30 +175,28 @@ ivar mcp auth figma
 
 `ivar mcp add` writes the server into `ivar.json` and into each provider's
 MCP config (`.mcp.json`, `opencode.json`, `.omp/mcp.json`,
-`.codex/config.toml`). `ivar mcp auth` then opens your browser once per server,
-and every provider the hall lists can use it. `ivar` records the OAuth client as
-the server's `oauth` block in `ivar.json`, keeps the tokens in
-`.ivar/secrets/mcp-tokens/`, and puts the entry
-`ivar mcp proxy <server>` in each provider's config in place of the URL. A server
-with no `oauth` block that `ivar` cannot start a login for, because it offers
-`ivar` no client, its OAuth metadata cannot be reached or read, or its client
-registration is refused, still takes a login per provider. `ivar mcp auth`
-reports why. OMP has no login command, so `ivar mcp auth` refuses there. The
-same happens under OpenCode for Figma.
-Slack is logged in with its partner client for Claude Code, so it is proxied
-like any other server.
-Tokens and client secrets stay under `.ivar/secrets/`, outside git.
+`.codex/config.toml`). Every server, stdio included, reaches every provider
+through the entry `ivar mcp proxy <server>`, so no provider logs in by itself.
+`ivar mcp auth` then opens your browser once per server, and every provider the
+hall lists can use the login. `ivar` keeps the tokens in
+`.ivar/secrets/mcp-tokens/`. A client issued with a secret belongs to this
+machine and stays in `.ivar/secrets/mcp-clients/`; only a public client is
+recorded as the server's `oauth` block in `ivar.json`. When a server has no
+client for this machine, `ivar mcp auth` registers one; a server that refuses
+the client gets a new registration and one retry. A server `ivar` finds no
+client for fails with `mcp.no_client`. A stdio server needs no login.
+Slack is logged in with its partner client for Claude Code.
+Tokens, clients and client secrets stay under `.ivar/secrets/`, outside git.
 `ivar mcp edit` replaces a server's URL or command, and `ivar mcp remove`
 takes it out of `ivar.json` and every provider config. `ivar mcp remove` also
-deletes the stored tokens, and so does `ivar mcp edit` when the URL or the
-transport changes. A token goes only to the URL it was issued for: after a
-server's `url` changes in `ivar.json` by hand or by a pull, run
-`ivar mcp auth <server>` again.
+deletes the stored tokens and this machine's client, and so does `ivar mcp edit`
+when the URL or the transport changes. A token goes only to the URL it was
+issued for: after a server's `url` changes in `ivar.json` by hand or by a pull,
+run `ivar mcp auth <server>` again.
 
-Tokens are never committed or shared: a teammate who clones a hall that already
-has `oauth` blocks runs `ivar mcp auth <server>` once for each of those servers.
-Where a block names a `client_secret_env`, the teammate first needs that secret,
-in the environment or in `.ivar/secrets/mcp.env`.
+Tokens and confidential clients are never committed or shared: a teammate who
+clones the hall runs `ivar mcp auth <server>` once for each server that needs a
+login, and gets a client of their own where the server issues one.
 
 Then commit and push the hall:
 

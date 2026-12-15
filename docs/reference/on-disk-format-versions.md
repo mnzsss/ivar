@@ -114,7 +114,9 @@ place of the URL, and the hall holds the tokens.
 }
 ```
 
-`client_id` is not a secret. `client_secret_env` is the *name* of an
+Since confidential clients moved to `.ivar/secrets/mcp-clients/`, `ivar` no longer writes
+`client_secret_env`; a block that names one is moved off `ivar.json` by the next `ivar sync`
+or `ivar mcp auth` on a machine holding the secret. `client_id` is not a secret. `client_secret_env` is the *name* of an
 environment variable — never a value — the same reference convention `env`
 already follows elsewhere in an `mcp` entry. It is optional: a public OAuth
 client that was issued no secret omits `client_secret_env` entirely. The
@@ -138,13 +140,13 @@ will not rewrite a committed, hand-edited file by guessing at intent.
 ### `ivar.json` `mcp[].auth` key
 
 `auth` is an optional field on an `http` `mcp` entry. Its only value is `"oauth"`: the
-server is known to require OAuth. `ivar mcp auth` writes it after a login that left a
-credential in the provider's store, so `ivar mcp status` and `ivar doctor` report the
-server as `authenticated`, `expired` or `missing` instead of `not-required`.
+server is known to require OAuth. `ivar` writes it when the server's client is kept on this
+machine only (a client issued with a secret, in `.ivar/secrets/mcp-clients/`), so the proxy,
+`ivar mcp status` and `ivar doctor` treat the server as needing a login and report it as
+`authenticated`, `expired` or `missing` instead of `not-required`.
 
-It is separate from `oauth`. `oauth` is the client `ivar` logs in with (`client_id`); `auth`
-carries no client and no secret, and exists for servers `ivar` cannot start a login for, whose
-login is each provider's own, and so never get an `oauth` block. A server that carries
+It is separate from `oauth`. `oauth` is a public client `ivar` logs in with (`client_id`),
+shared through `ivar.json`; `auth` carries no client and no secret. A server that carries
 `oauth` is already treated as requiring auth.
 
 ```json

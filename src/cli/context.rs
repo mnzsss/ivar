@@ -296,9 +296,9 @@ pub struct InspectArgs {
     #[arg(long, value_name = "id", requires = "save")]
     pub include: Vec<String>,
 
-    /// Connect to each hall MCP server to measure its tool catalog. A proxied
-    /// server is measured with the hall token `ivar mcp auth` stored; without
-    /// one it stays unknown and is not contacted.
+    /// Connect to each hall MCP server to measure its tool catalog. A server
+    /// that needs a login is measured with the hall token `ivar mcp auth`
+    /// stored; without one it stays unknown and is not contacted.
     #[arg(long)]
     pub live_mcp: bool,
 

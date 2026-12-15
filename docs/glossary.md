@@ -177,8 +177,7 @@ and references secrets through env vars rather than holding them. The name
 stored in `ivar.json` is canonical and unqualified — `figma`, say — and
 reusable across halls; at each provider boundary `ivar` derives a materialised
 name, `<hall>-<server>`, so `acme-figma` is what actually reaches `.mcp.json`,
-`opencode.json`, `claude mcp login`, `codex mcp login`, and the OAuth secret
-variable name. The materialised name is never stored back into `ivar.json`.
+`opencode.json`, `.omp/mcp.json` and `.codex/config.toml`. The materialised name is never stored back into `ivar.json`.
 
 **Skill** — a reusable instruction bundle (a folder with a `SKILL.md`) shared
 across the hall from `.ivar/skills/` and materialised into each harness's native
