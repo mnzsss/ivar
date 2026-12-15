@@ -177,17 +177,54 @@ fn sample_iter_where(
     captures::list_files(layout, id)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(move |path| {
-            let name = path.file_name()?.to_str()?;
-            let stem = name.strip_suffix(".request.json")?.to_owned();
-            let envelope: Value = serde_json::from_slice(&captures::read_file(&path).ok()?).ok()?;
-            if !keep(&envelope) {
-                return None;
+        .filter_map(move |path| load_sample(path, &keep))
+}
+
+/// The sample of one `*.request.json` capture whose envelope `keep` accepts.
+fn load_sample(path: PathBuf, keep: &impl Fn(&Value) -> bool) -> Option<(PathBuf, Sample)> {
+    let name = path.file_name()?.to_str()?;
+    let stem = name.strip_suffix(".request.json")?.to_owned();
+    let envelope: Value = serde_json::from_slice(&captures::read_file(&path).ok()?).ok()?;
+    if !keep(&envelope) {
+        return None;
+    }
+    let response = path.with_file_name(format!("{stem}.response.txt"));
+    let response = captures::read_file(&response).ok();
+    Some((path, parse(&stem, &envelope, response.as_deref())))
+}
+
+/// The response `request-id` of every retained capture, in directory order.
+/// Built once per report so each native session is a lookup, not a rescan.
+pub(crate) struct RequestIndex(Vec<(String, PathBuf)>);
+
+impl RequestIndex {
+    pub(crate) fn build(layout: &Layout) -> Self {
+        let mut entries = Vec::new();
+        for id in retained_sessions(layout) {
+            for path in captures::list_files(layout, &id).unwrap_or_default() {
+                let is_request = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with(".request.json"));
+                if !is_request {
+                    continue;
+                }
+                let Some(envelope) = captures::read_file(&path)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                else {
+                    continue;
+                };
+                if let Some(rid) = envelope
+                    .pointer("/meta/response_request_id")
+                    .and_then(Value::as_str)
+                {
+                    entries.push((rid.to_owned(), path));
+                }
             }
-            let response = path.with_file_name(format!("{stem}.response.txt"));
-            let response = captures::read_file(&response).ok();
-            Some((path, parse(&stem, &envelope, response.as_deref())))
-        })
+        }
+        Self(entries)
+    }
 }
 
 fn parse(stem: &str, envelope: &Value, response: Option<&[u8]>) -> Sample {
@@ -500,24 +537,20 @@ fn summarize(
 /// proxy directory whose response `request-id` is one of `request_ids`.
 /// No ivar session owns them, so the profile comparison is unavailable.
 pub(crate) fn section_for_requests(
-    layout: &Layout,
+    index: &RequestIndex,
     native_session: &str,
     request_ids: &BTreeSet<String>,
 ) -> Option<CapturedSession> {
     if request_ids.is_empty() {
         return None;
     }
-    let request_ids = std::rc::Rc::new(request_ids.clone());
-    let mut parsed = Vec::new();
-    for id in retained_sessions(layout) {
-        let wanted = std::rc::Rc::clone(&request_ids);
-        parsed.extend(summarize(sample_iter_where(layout, &id, move |envelope| {
-            envelope
-                .pointer("/meta/response_request_id")
-                .and_then(Value::as_str)
-                .is_some_and(|rid| wanted.contains(rid))
-        })));
-    }
+    let parsed = summarize(
+        index
+            .0
+            .iter()
+            .filter(|(rid, _)| request_ids.contains(rid))
+            .filter_map(|(_, path)| load_sample(path.clone(), &|_| true)),
+    );
     if parsed.is_empty() {
         return None;
     }

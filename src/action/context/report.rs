@@ -339,6 +339,7 @@ fn captured_sections(
         .filter_map(|id| request_capture::section(layout, manifest, conn, &id))
         .collect();
     let mut seen = std::collections::BTreeSet::new();
+    let mut index = None;
     for total in found.iter().filter(|t| t.session_id.is_empty()) {
         let request_ids: std::collections::BTreeSet<String> =
             telemetry::requests(conn, &total.harness, &total.native_session_id)
@@ -349,8 +350,9 @@ fn captured_sections(
         if !seen.insert(request_ids.clone()) {
             continue;
         }
+        let index = index.get_or_insert_with(|| request_capture::RequestIndex::build(layout));
         sections.extend(request_capture::section_for_requests(
-            layout,
+            index,
             &total.native_session_id,
             &request_ids,
         ));

@@ -108,21 +108,22 @@ pub(crate) fn on_native_session_start(
     harness: Harness,
     native_session_id: &str,
 ) -> Result<(), Failure> {
+    let key = native_key(harness, native_session_id);
+    // `SessionStart` fires again when a session resumes: keep the first one.
+    let existing = MemoryDb::open(layout.memory_db().as_std_path())
+        .ok()
+        .and_then(|db| store::load(db.conn(), &key).ok().flatten());
+    if existing.is_some() {
+        return Ok(());
+    }
     let input = InspectInput {
         hall_only: cfg!(test),
         ..InspectInput::default()
     };
     let ctx = Ctx::new(layout.root().to_owned());
     let records = inventory(&ctx, layout, &input, DEFAULT_MODEL)?;
-    write(
-        layout,
-        None,
-        native_key(harness, native_session_id),
-        DEFAULT_MODEL,
-        &implicit_hash(),
-        &records,
-    )
-    .map_err(|e| Failure::failed("context.snapshot_failed", e))
+    write(layout, None, key, DEFAULT_MODEL, &implicit_hash(), &records)
+        .map_err(|e| Failure::failed("context.snapshot_failed", e))
 }
 
 pub(crate) fn run_native(ctx: &Ctx, native: &str) -> Result<(), Failure> {

@@ -100,7 +100,7 @@ fn snapshot_detached(layout: &Layout, provider: Provider, id: &str) {
         .cwd(layout.root());
     let log = layout.context_snapshot_log();
     if let Some(parent) = log.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = crate::infra::fs::ensure_dir(parent);
     }
     let _ = proc::detach_to_log(&command, &log);
 }

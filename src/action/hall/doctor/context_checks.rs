@@ -6,12 +6,16 @@ fn evaluate_checks(
     now_epoch_secs: u64,
 ) -> Evaluation {
     let mut findings = Vec::new();
-    if let (Ok(Some(state)), Ok(Some(url))) = (
+    // With the state file gone, a dead URL of ivar's shape still counts.
+    let proxy_down = match (
         crate::store::capture_proxy_state::read(layout),
         crate::action::context::capture::settings_base_url(layout),
-    ) && url == state.base_url
-        && !state.is_alive()
-    {
+    ) {
+        (Ok(Some(state)), Ok(Some(url))) => url == state.base_url && !state.is_alive(),
+        (Ok(None), Ok(Some(url))) => crate::action::context::capture::is_dead_ivar_url(&url),
+        _ => false,
+    };
+    if proxy_down {
         findings.push(
             Finding::new(
                 "context.capture_proxy_down",

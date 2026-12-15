@@ -80,11 +80,19 @@ fn a_native_session_gets_only_the_captures_of_its_own_requests() {
     write_tagged_capture(&layout, &proxy, "3-none", None);
 
     let ids: std::collections::BTreeSet<String> = ["req_mine".to_owned()].into();
-    let section = super::section_for_requests(&layout, "native", &ids).unwrap();
+    let section =
+        super::section_for_requests(&super::RequestIndex::build(&layout), "native", &ids).unwrap();
 
     assert_eq!(section.requests.len(), 1);
     assert!(section.requests[0].capture.starts_with("1-mine"));
-    assert!(super::section_for_requests(&layout, "native", &Default::default()).is_none());
+    assert!(
+        super::section_for_requests(
+            &super::RequestIndex::build(&layout),
+            "native",
+            &Default::default()
+        )
+        .is_none()
+    );
 }
 
 fn anthropic_response(input: u64, read: u64, created: u64) -> String {

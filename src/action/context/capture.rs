@@ -13,6 +13,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::action::session::request_capture;
 use crate::action::{Ctx, discover_hall};
 use crate::domain::name::SessionId;
 use crate::domain::session::rfc3339_now;
@@ -187,15 +188,19 @@ fn clear_base_url(layout: &Layout, expected: &str) -> Result<bool, Failure> {
     Ok(true)
 }
 
-/// Whether `url` is a loopback URL whose port nothing listens on: what a
-/// proxy ivar started and lost leaves behind in the settings.
-fn is_dead_loopback(url: &str) -> bool {
+/// The port of a URL of the shape `on` writes: loopback, then the 64-hex token
+/// of [`request_capture::new_token`]. A gateway of the user's does not look so.
+fn ivar_url_port(url: &str) -> Option<u16> {
+    let (port, token) = url.strip_prefix("http://127.0.0.1:")?.split_once('/')?;
+    let hex = token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit());
+    hex.then(|| port.parse().ok()).flatten()
+}
+
+/// Whether `url` is one ivar wrote whose port nothing listens on: what a proxy
+/// ivar started and lost leaves behind in the settings.
+pub(crate) fn is_dead_ivar_url(url: &str) -> bool {
     use std::net::{SocketAddr, TcpStream};
-    let Some(rest) = url.strip_prefix("http://127.0.0.1:") else {
-        return false;
-    };
-    let port = rest.split('/').next().unwrap_or_default();
-    let Ok(port) = port.parse::<u16>() else {
+    let Some(port) = ivar_url_port(url) else {
         return false;
     };
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -203,7 +208,15 @@ fn is_dead_loopback(url: &str) -> bool {
 }
 
 /// Send SIGTERM (then SIGKILL) and wait for the process to exit.
+///
+/// Without a recorded start time the pid may belong to an unrelated process
+/// by now, so nothing is signalled.
 fn terminate(pid: u32, start: Option<&str>) -> Result<(), String> {
+    if start.is_none() {
+        return Err(format!(
+            "the start time of process {pid} was not recorded, so it is not signalled"
+        ));
+    }
     let signal = |name: &str| {
         proc::capture(&proc::Command::new("kill").args([name, &pid.to_string()]))
             .map_err(|e| format!("could not run kill: {e}"))
@@ -249,7 +262,8 @@ fn foreign_base_url(layout: &Layout) -> Result<Option<String>, Failure> {
         let Some(url) = read_object(&path)?.and_then(|m| base_url_in(&m)) else {
             continue;
         };
-        if path == settings_local(layout) && is_dead_loopback(&url) {
+        // The hall's own file may hold what an earlier `on` wrote.
+        if path == settings_local(layout) && ivar_url_port(&url).is_some() {
             continue;
         }
         return Ok(Some(path.to_string()));
@@ -354,13 +368,22 @@ pub fn off(layout: &Layout) -> Outcome<CaptureReport> {
     let Some(state) = capture_proxy_state::read(layout)? else {
         return Ok(Report::new(CaptureReport::new("off", None)));
     };
-    if let Err(what) = terminate(state.pid, state.pid_start.as_deref()) {
+    let mut warnings = Vec::new();
+    if state.pid_start.is_none() {
+        warnings.push(Warning::new(
+            "context.capture_proxy_not_signalled",
+            layout.capture_proxy_state().into_string(),
+            format!(
+                "the start time of process {} was not recorded; it was not signalled and may still run",
+                state.pid
+            ),
+        ));
+    } else if let Err(what) = terminate(state.pid, state.pid_start.as_deref()) {
         return Err(Failure::failed(
             "context.capture_stop_failed",
             format!("could not stop the capture proxy: {what}"),
         ));
     }
-    let mut warnings = Vec::new();
     if !clear_base_url(layout, &state.base_url)? {
         warnings.push(Warning::new(
             "context.capture_base_url_changed",
@@ -413,7 +436,6 @@ pub fn status(layout: &Layout) -> Outcome<CaptureReport> {
 /// A [`Failure`] when the id is not a UUID, no port can be bound, the state
 /// cannot be written or the listener cannot start.
 pub fn serve(ctx: &Ctx, proxy_id: &str) -> Result<(), Failure> {
-    use crate::action::session::request_capture;
     use crate::infra::capture_proxy::Upstream;
 
     let layout = discover_hall(ctx)?;
