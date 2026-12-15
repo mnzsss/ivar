@@ -104,61 +104,59 @@ fn collect_one(
         },
         &[],
     );
-    let mut tokens = None;
-    let mut finding = None;
-    if live {
-        let env = local_env(layout, server);
-        let bearer = match hall_bearer(layout, server) {
-            Ok(bearer) => bearer,
-            Err(reason) => {
-                source.observability = ObservabilityState::Unknown {
-                    reason: reason.clone(),
-                };
-                finding = Some(Finding::new(
-                    "context.measurement_gap",
-                    source.id.to_string(),
-                    format!("{reason}; tool schema cost is unknown."),
-                    "",
-                ));
-                return Catalog {
-                    source,
-                    evidence,
-                    tokens,
-                    finding,
-                };
-            }
+    if !live {
+        return Catalog {
+            source,
+            evidence,
+            tokens: None,
+            finding: None,
         };
-        match connect(layout, server, &env, bearer.as_deref(), TIMEOUT)
-            .and_then(|tools| summarize(model, &tools, &env))
-        {
-            Ok((tools, measured, version)) => {
-                source.observability = ObservabilityState::Known(Observability::Reported);
-                source.version = version;
-                evidence.tools = Some(tools);
-                tokens = Some(measured);
-            }
-            Err(error) => {
-                let reason = match error {
-                    mcp_catalog::Error::Failed => "MCP catalog unavailable",
-                    mcp_catalog::Error::Timeout => "MCP catalog request timed out",
-                };
-                source.observability = ObservabilityState::Unknown {
-                    reason: reason.to_owned(),
-                };
-                finding = Some(Finding::new(
-                    "context.measurement_gap",
-                    source.id.to_string(),
-                    format!("{reason}; tool schema cost is unknown."),
-                    "",
-                ));
+    }
+    let env = local_env(layout, server);
+    let bearer = match hall_bearer(layout, server) {
+        Ok(bearer) => bearer,
+        Err(reason) => return gap(source, evidence, &reason),
+    };
+    match connect(layout, server, &env, bearer.as_deref(), TIMEOUT)
+        .and_then(|tools| summarize(model, &tools, &env))
+    {
+        Ok((tools, measured, version)) => {
+            source.observability = ObservabilityState::Known(Observability::Reported);
+            source.version = version;
+            evidence.tools = Some(tools);
+            Catalog {
+                source,
+                evidence,
+                tokens: Some(measured),
+                finding: None,
             }
         }
+        Err(error) => {
+            let reason = match error {
+                mcp_catalog::Error::Failed => "MCP catalog unavailable",
+                mcp_catalog::Error::Timeout => "MCP catalog request timed out",
+            };
+            gap(source, evidence, reason)
+        }
     }
+}
+
+/// A catalog whose tool schema cost could not be measured, with its finding.
+fn gap(mut source: ContextSource, evidence: Evidence, reason: &str) -> Catalog {
+    source.observability = ObservabilityState::Unknown {
+        reason: reason.to_owned(),
+    };
+    let finding = Finding::new(
+        "context.measurement_gap",
+        source.id.to_string(),
+        format!("{reason}; tool schema cost is unknown."),
+        "",
+    );
     Catalog {
         source,
         evidence,
-        tokens,
-        finding,
+        tokens: None,
+        finding: Some(finding),
     }
 }
 
@@ -178,8 +176,12 @@ fn hall_bearer(layout: &Layout, server: &McpServerDef) -> Result<Option<String>,
         &crate::action::mcp::proxy::refresh,
     ) {
         Ok(Some(token)) => Ok(Some(token)),
-        Ok(None) | Err(_) => Err(format!(
+        Ok(None) => Err(format!(
             "no hall token; run `ivar mcp auth {}`",
+            server.name
+        )),
+        Err(_) => Err(format!(
+            "hall token unusable; run `ivar mcp auth {}` if it persists",
             server.name
         )),
     }
