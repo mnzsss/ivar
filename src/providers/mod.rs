@@ -12,7 +12,7 @@ pub mod t3;
 pub mod usage;
 
 use crate::domain::guard::{GuardDecision, GuardOutcome, ToolRequest};
-use crate::domain::mcp::{McpServerDef, McpTransport};
+use crate::domain::mcp::McpServerDef;
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
 use crate::infra::proc::Command;
@@ -224,25 +224,17 @@ pub fn legacy_mcp_config(provider: Provider) -> Option<&'static str> {
     }
 }
 
-/// Renders a single MCP server definition into provider-native JSON shape.
+/// Renders the stdio entry a server gets (its [`McpServerDef::proxy_entry`])
+/// into provider-native JSON shape.
 ///
-/// `transport` is the canonical interpretation of the manifest's `type`,
-/// already validated by the caller, so each provider renders its own
-/// spelling of a value that cannot be anything but `http` or `local`.
+/// [`McpServerDef::proxy_entry`]: crate::domain::mcp::McpServerDef::proxy_entry
 #[must_use]
-pub fn mcp_server_doc(
-    provider: Provider,
-    name: &str,
-    server: &McpServerDef,
-    transport: McpTransport,
-) -> serde_json::Value {
+pub fn mcp_server_doc(provider: Provider, server: &McpServerDef) -> serde_json::Value {
     match provider {
-        Provider::ClaudeCode | Provider::T3 => {
-            claude_code::mcp::server_doc(name, server, transport)
-        }
-        Provider::OpenCode => opencode::mcp::server_doc(name, server, transport),
-        Provider::Omp => omp::mcp::server_doc(name, server, transport),
-        Provider::Codex => codex::mcp::server_doc(name, server, transport),
+        Provider::ClaudeCode | Provider::T3 => claude_code::mcp::server_doc(server),
+        Provider::OpenCode => opencode::mcp::server_doc(server),
+        Provider::Omp => omp::mcp::server_doc(server),
+        Provider::Codex => codex::mcp::server_doc(server),
     }
 }
 
