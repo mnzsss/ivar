@@ -65,3 +65,37 @@ fn sync_leaves_a_confidential_client_whose_secret_is_elsewhere() {
     assert_eq!(after.mcp_servers()[0].oauth.as_ref(), Some(&oauth));
     assert_eq!(mcp_clients::read(&layout, "figma").unwrap(), None);
 }
+
+/// This machine's own client wins: sync drops the block and its orphaned
+/// `mcp.env` line but leaves `mcp-clients/<server>.json` as it was.
+#[test]
+fn sync_keeps_this_machines_client_when_it_migrates() {
+    let (_guard, root) = hall_with(&[]);
+    let layout = Layout::at(root.clone());
+    let own = mcp_clients::McpClient {
+        client_id: "mine".to_owned(),
+        client_secret: Some("my-secret".to_owned()),
+        auth_mode: crate::infra::oauth::AuthMode::ClientSecretBasic,
+    };
+    mcp_clients::write(&layout, "figma", &own).unwrap();
+    let path = layout.mcp_clients_dir().join("figma.json");
+    let before = std::fs::read(&path).unwrap();
+    McpSecrets::set_and_write(&layout, "IVAR_MCP_ACME_FIGMA_SECRET", "s3cret").unwrap();
+    declare(
+        &layout,
+        vec![
+            McpServerDef::new("figma", "http")
+                .url("https://mcp.figma.com/mcp")
+                .oauth(McpOauth::new("cid", "IVAR_MCP_ACME_FIGMA_SECRET")),
+        ],
+    );
+
+    sync(&Ctx::new(root.clone()), &SyncInput::default()).unwrap();
+
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let after = Manifest::read(&layout).unwrap().unwrap();
+    assert!(after.mcp_servers()[0].oauth.is_none());
+    assert_eq!(after.mcp_servers()[0].auth, Some(McpAuth::Oauth));
+    let secrets = McpSecrets::read(&layout).unwrap();
+    assert!(secrets.get("IVAR_MCP_ACME_FIGMA_SECRET").is_none());
+}
