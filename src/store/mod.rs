@@ -20,6 +20,7 @@ pub mod graph;
 pub mod layout;
 pub mod local_overlay;
 pub mod manifest;
+pub mod mcp_clients;
 pub mod mcp_secrets;
 pub mod mcp_tokens;
 pub mod memory;
