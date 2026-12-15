@@ -59,8 +59,11 @@ pub fn agent_run_args(plan: &ContainerPlan) -> Vec<String> {
         "/tmp",
     ]));
     for (key, value) in &plan.env {
-        args.extend(["-e".to_owned(), format!("{key}={value}")]);
+        if key != "IVAR_NO_UPDATE_CHECK" {
+            args.extend(["-e".to_owned(), format!("{key}={value}")]);
+        }
     }
+    args.extend(owned(&["-e", "IVAR_NO_UPDATE_CHECK=1"]));
     for m in &plan.mounts {
         let suffix = if m.read_only { ":ro" } else { "" };
         args.extend([

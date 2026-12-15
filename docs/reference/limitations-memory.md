@@ -165,6 +165,13 @@ The tools are in [MCP tools](mcp-tools-memory.md#handoffs-and-messages).
   handoffs, no messages and no scripts, the brief is silent. A script without a current
   [execution approval](../glossary.md) ends its line with ` [unreviewed]`; if `memory.db`
   cannot be read, every script shows as unreviewed.
+- For Claude Code, Codex, OMP and T3, in a valid hall, outside CI and without
+  `IVAR_NO_UPDATE_CHECK`, a release build adds a constant update-offer instruction after the
+  sync warning, even with no database or capture off. It asks the agent to run
+  `ivar upgrade-notice check --json` and to install only after an explicit human reply
+  (see [upgrading](../guides/upgrading.md)). OpenCode, which gets no brief, receives the same
+  text in the MCP `initialize` instructions. Showing it depends on the client delivering the
+  context and the agent following it; resumed turns and subagents are told to skip it.
 - The brief reads `memory.db` read-only and never drains the spool. It prints nothing on
   any failure and always exits 0. Measured with 1000 handoffs, its p95 was 13.46 ms.
 - `ivar session stop` warns `session.handoff_missing` when the session worked and opened

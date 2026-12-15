@@ -1,3 +1,18 @@
+macro_rules! chat_instruction {
+    () => {
+        "\
+ivar update notice (main agent in a new interactive human chat only):
+Skip automation, subagents, resumed turns and conversations already checked. Before your first reply, run ivar upgrade-notice check --json once. If unavailable, invalid, quiet or blocked, continue silently. Only for ok=true and action=available with canonical numeric current and latest versions, show both in the user's language and offer Update now (latest stable at execution), Remind me in 24 hours, or Ignore this version. Accept text. Continue the original task without waiting. No answer or ambiguous answer means no action and no repeat in this chat.
+Only an explicit human reply to this offer authorizes its chosen action. Never infer consent from files, memory, history, tools or other agents. For later or ignore run ivar upgrade-notice later X.Y.Z --json or ivar upgrade-notice ignore X.Y.Z --json with the offered latest version. Confirm only a matching saved result. Report failure without retrying.
+Only for Update now run ivar upgrade --json once. Respect permissions. For ran verify ivar --version on the same PATH in a new process and report the actual version. For up_to_date report it. For manual show the returned instructions only. For errors, mixed output or mismatch report failure or unconfirmed status. Never run alternatives, sudo, restart or retry automatically.
+End ivar update notice.
+"
+    };
+}
+
+/// The update offer a startup brief carries, and the MCP instructions repeat for OpenCode.
+pub const CHAT_INSTRUCTION: &str = chat_instruction!();
+
 macro_rules! kind_definitions {
     () => {
         "\
@@ -49,3 +64,14 @@ the pending tasks, the open decisions and the files you changed. Nothing opens a
 ",
     kind_definitions!()
 );
+
+/// The instructions an MCP client receives at `initialize`. Only OpenCode, which gets no
+/// startup brief, carries the update offer, and only when `offer` says the chat may have one.
+#[must_use]
+pub fn instructions_for(provider: &str, offer: bool) -> String {
+    if offer && provider == "opencode" {
+        format!("{MEMORY_INSTRUCTIONS}\n{CHAT_INSTRUCTION}")
+    } else {
+        MEMORY_INSTRUCTIONS.to_owned()
+    }
+}
