@@ -2,6 +2,7 @@
 //! confidential client has no secret here.
 
 use super::*;
+use crate::domain::mcp::McpAuth;
 use crate::store::mcp_clients;
 
 /// The reported bug: a hall cloned with a confidential client in
@@ -80,7 +81,7 @@ fn a_local_client_wins_over_the_manifest_client() {
 }
 
 #[test]
-fn a_found_secret_keeps_the_manifest_client_untouched() {
+fn a_manifest_client_whose_secret_is_here_moves_to_this_machine() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root.clone());
     McpSecrets::set_and_write(&layout, "IVAR_MCP_ACME_ACME_SECRET", "s3cret").unwrap();
@@ -103,7 +104,89 @@ fn a_found_secret_keeps_the_manifest_client_untouched() {
     )
     .unwrap();
 
-    assert!(matches!(result.report, Preregistration::Skipped));
+    assert!(matches!(result.report, Preregistration::Migrated));
     assert_eq!(result.client_id.as_deref(), Some("manifest-client"));
-    assert_eq!(mcp_clients::read(&layout, "acme").unwrap(), None);
+    let local = mcp_clients::read(&layout, "acme").unwrap().unwrap();
+    assert_eq!(local.client_id, "manifest-client");
+    assert_eq!(local.client_secret.as_deref(), Some("s3cret"));
+    let after = Manifest::read(&layout).unwrap().unwrap();
+    assert!(after.mcp_servers()[0].oauth.is_none());
+    // Still a login server: the proxy keeps asking for a token.
+    assert_eq!(after.mcp_servers()[0].auth, Some(McpAuth::Oauth));
+    assert!(
+        McpSecrets::read(&layout)
+            .unwrap()
+            .get("IVAR_MCP_ACME_ACME_SECRET")
+            .is_none()
+    );
+}
+
+/// Answer one dynamic client registration with a confidential client.
+fn confidential_registrar() -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = v.trim().parse().unwrap();
+            }
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        let reply = r#"{"client_id":"fresh-client","client_secret":"shh","token_endpoint_auth_method":"client_secret_post"}"#;
+        write!(
+            stream,
+            "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            reply.len()
+        )
+        .unwrap();
+    });
+    format!("http://127.0.0.1:{port}/register")
+}
+
+#[test]
+fn a_fresh_confidential_registration_stays_on_this_machine() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let server = McpServerDef::new("acme", "http").url("https://mcp.acme.test/mcp");
+    declare_server(&root, server.clone());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let mut endpoints = prisda_endpoints(Some(&confidential_registrar()));
+    endpoints.client_id_metadata_document_supported = false;
+
+    let result = preregister_if_needed(
+        &layout,
+        &manifest,
+        Provider::ClaudeCode,
+        &server,
+        "acme-acme",
+        Some(&endpoints),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        result.report,
+        Preregistration::RegisteredLocally { .. }
+    ));
+    let local = mcp_clients::read(&layout, "acme").unwrap().unwrap();
+    assert_eq!(local.client_id, "fresh-client");
+    assert_eq!(local.client_secret.as_deref(), Some("shh"));
+    let after = Manifest::read(&layout).unwrap().unwrap();
+    assert!(after.mcp_servers()[0].oauth.is_none());
+    assert_eq!(after.mcp_servers()[0].auth, Some(McpAuth::Oauth));
+    assert!(
+        McpSecrets::read(&layout)
+            .unwrap()
+            .get("IVAR_MCP_ACME_ACME_SECRET")
+            .is_none()
+    );
 }

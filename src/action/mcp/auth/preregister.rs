@@ -89,7 +89,7 @@ pub(super) fn preregister_if_needed(
     }
 
     if let Some(oauth) = &server.oauth {
-        return manifest_client(layout, server, oauth, endpoints);
+        return manifest_client(layout, manifest, server, oauth, endpoints);
     }
 
     let Some(url) = server.url.as_deref() else {
@@ -146,26 +146,19 @@ pub(super) fn preregister_if_needed(
             .map_err(FlowFailure::refusal)?
     };
 
-    let auth_mode = registered.auth_mode();
-    let secret_env = match &registered.client_secret {
-        Some(secret) => {
-            let var = secret_env_var(materialised_name);
-            McpSecrets::set_and_write(layout, &var, secret)?;
-            Some((var, secret.clone()))
-        }
-        None => None,
-    };
-
+    // A client issued with a secret is this machine's (`R-LOCAL-CLIENT`);
+    // only a public one is shared through `ivar.json` (`R-PUBLIC-SHARED`).
+    if registered.client_secret.is_some() {
+        let kept = keep_local(layout, &server.name, registered)?;
+        crate::action::mcp::drop_confidential_block(layout, manifest, &server.name)?;
+        return Ok(kept);
+    }
     persist_oauth(
         layout,
         manifest,
         provider,
         &server.name,
-        &oauth_registration(
-            &registered.client_id,
-            secret_env.as_ref().map(|(var, _)| var.as_str()),
-            endpoints,
-        ),
+        &oauth_registration(&registered.client_id, None, endpoints),
     )?;
 
     Ok(Preregistered {
@@ -173,8 +166,8 @@ pub(super) fn preregister_if_needed(
             client_id: registered.client_id.clone(),
         },
         client_id: Some(registered.client_id),
-        secret: secret_env,
-        auth_mode,
+        secret: None,
+        auth_mode: AuthMode::None,
     })
 }
 
@@ -183,6 +176,7 @@ pub(super) fn preregister_if_needed(
 /// registration alone. The secret comes from the environment or the local store.
 fn manifest_client(
     layout: &Layout,
+    manifest: &Manifest,
     server: &McpServerDef,
     oauth: &McpOauth,
     endpoints: Option<&OAuthEndpoints>,
@@ -196,9 +190,17 @@ fn manifest_client(
         });
     };
     if let Some(val) = resolve_secret(layout, var, std::env::var(var).ok())? {
+        // The secret is here, so the client is this machine's: it leaves
+        // `ivar.json` for `.ivar/secrets/mcp-clients/` (`R-MIGRATE`).
+        let client = McpClient {
+            client_id: oauth.client_id.clone(),
+            client_secret: Some(val.clone()),
+            auth_mode: AuthMode::ClientSecretPost,
+        };
+        crate::action::mcp::migrate_one(layout, manifest, &server.name, var, &client)?;
         return Ok(Preregistered {
-            report: Preregistration::Skipped,
-            client_id: Some(oauth.client_id.clone()),
+            report: Preregistration::Migrated,
+            client_id: Some(client.client_id),
             secret: Some((var.clone(), val)),
             auth_mode: AuthMode::ClientSecretPost,
         });
@@ -295,12 +297,21 @@ pub(super) fn register_local(
         crate::infra::mcp_oauth::register_client(endpoint, OAUTH_REDIRECT_URI, CLIENT_NAME)
             .map_err(FlowFailure::refusal)?
     };
+    Ok(keep_local(layout, &server.name, registered)?)
+}
+
+/// Keep a registered client in `.ivar/secrets/mcp-clients/`.
+fn keep_local(
+    layout: &Layout,
+    server: &str,
+    registered: crate::infra::mcp_oauth::ClientInfo,
+) -> Result<Preregistered, Failure> {
     let client = McpClient {
         auth_mode: registered.auth_mode(),
         client_id: registered.client_id,
         client_secret: registered.client_secret,
     };
-    mcp_clients::write(layout, &server.name, &client)?;
+    mcp_clients::write(layout, server, &client)?;
     Ok(Preregistered {
         report: Preregistration::RegisteredLocally {
             client_id: client.client_id.clone(),

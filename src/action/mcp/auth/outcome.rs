@@ -48,6 +48,10 @@ pub enum Preregistration {
     /// This machine's client from `.ivar/secrets/mcp-clients/` was used; it
     /// wins over the manifest's `client_id`.
     ReusedLocal,
+    /// The manifest's confidential client had its secret on this machine, so
+    /// it moved to `.ivar/secrets/mcp-clients/` and left `ivar.json`; nothing
+    /// was registered.
+    Migrated,
 }
 
 /// One provider's leg of an `ivar mcp auth` run — one entry per provider
@@ -181,6 +185,11 @@ impl ProviderRun {
             Preregistration::ReusedLocal => writeln!(
                 w,
                 "[{provider}] reused this machine's client for `{server}`."
+            )?,
+            Preregistration::Migrated => writeln!(
+                w,
+                "[{provider}] moved the OAuth client of `{server}` from ivar.json to this \
+                 machine; nothing was registered."
             )?,
             // No login ran, so nothing below applies.
             Preregistration::NoAuthRequired => {

@@ -310,8 +310,8 @@ pub(super) fn run_internal_flow_pipeline(
         DiscoveryOutcome::NoAuthRequired => match ops.discover_unchallenged(server_url) {
             Ok(endpoints) => endpoints,
             // The proxy demands a stored token for a server with an `oauth`
-            // block, so there is a login to complete.
-            Err(cause) if server.oauth.is_some() => {
+            // block or `auth: oauth`, so there is a login to complete.
+            Err(cause) if server.oauth.is_some() || server.auth.is_some() => {
                 return Err(no_login_found(&server.name, &cause).into());
             }
             // Only an absent document says so: a 200 that is something else
