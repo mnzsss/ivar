@@ -46,8 +46,8 @@ pub enum McpCommand {
     /// 429, a 5xx or a 200 that is not OAuth metadata is metadata ivar cannot
     /// read, never a sign that no login is needed.
     ///
-    /// The client is this machine's, in `.ivar/secrets/mcp-clients/<server>.json`,
-    /// else the `oauth` block in `ivar.json`, else Slack's partner client (a
+    /// The client is this machine's, in `.ivar/secrets/mcp-clients/<server>.json`
+    /// when it was registered for the server's current URL, else the `oauth` block in `ivar.json`, else Slack's partner client (a
     /// public client on loopback port 3118) for `mcp.slack.com`, else Figma's
     /// registrar, ivar's client metadata document or dynamic registration. A
     /// client issued with a secret is per machine: it stays in `mcp-clients/`
@@ -55,8 +55,8 @@ pub enum McpCommand {
     /// as the server's `oauth` block. An `oauth` block whose secret is on this
     /// machine moves to `mcp-clients/` (and leaves `ivar.json`); one whose
     /// secret is not here makes ivar register a client for this machine. A
-    /// server that refuses the client (`invalid_client`) gets a new
-    /// registration and one retry. A server ivar finds no client for fails
+    /// server that refuses a client issued with a secret (`invalid_client`)
+    /// gets a new registration and one retry. A server ivar finds no client for fails
     /// with `mcp.no_client`. A stored token that is still valid or can be
     /// refreshed opens no browser unless `--force` is given; a login that
     /// fails under `--all-providers` is reported as failed for every provider.

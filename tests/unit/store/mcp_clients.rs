@@ -25,8 +25,7 @@ fn a_written_client_reads_back_from_an_owner_only_file() {
     assert_eq!(fs::unix_mode(&path).unwrap().unwrap() & 0o777, 0o600);
 }
 
-/// A file written before clients recorded their URL still reads, and serves
-/// any URL; a recorded URL serves only itself.
+/// A recorded URL serves only itself.
 #[test]
 fn a_client_is_read_for_the_url_it_was_registered_for() {
     let (_dir, root) = utf8_temp_dir();
@@ -41,17 +40,6 @@ fn a_client_is_read_for_the_url_it_was_registered_for() {
         read_for(&layout, "figma", "https://other.test/mcp").unwrap(),
         None
     );
-
-    let legacy = r#"{"client_id":"c","client_secret":"s","auth_mode":"client-secret-post"}"#;
-    fs::write_sensitive_atomic(
-        &layout.mcp_clients_dir().join("figma.json"),
-        legacy.as_bytes(),
-    )
-    .unwrap();
-    let read_back = read_for(&layout, "figma", "https://other.test/mcp")
-        .unwrap()
-        .unwrap();
-    assert_eq!(read_back.server_url, "");
 }
 
 #[test]
@@ -107,3 +95,6 @@ fn an_unparsable_client_file_says_which_file_to_delete() {
 fn debug_never_prints_the_secret() {
     assert!(!format!("{:?}", client()).contains("local-secret"));
 }
+
+#[path = "mcp_clients/strict_url.rs"]
+mod strict_url;

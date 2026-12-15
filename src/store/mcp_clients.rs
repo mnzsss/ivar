@@ -91,16 +91,15 @@ pub fn read(layout: &Layout, server: &str) -> Result<Option<McpClient>, Failure>
     })
 }
 
-/// The stored client of `server` when it was registered for `url` (or before
-/// clients recorded their URL); `None` otherwise, so a server whose `url`
-/// changed gets a new client.
+/// The stored client of `server` when it was registered for `url`; `None`
+/// otherwise, so a server whose `url` changed, or a file written before
+/// clients recorded their URL, gets a new client.
 ///
 /// # Errors
 ///
 /// As [`read`].
 pub fn read_for(layout: &Layout, server: &str, url: &str) -> Result<Option<McpClient>, Failure> {
-    Ok(read(layout, server)?
-        .filter(|client| client.server_url.is_empty() || client.server_url == url))
+    Ok(read(layout, server)?.filter(|client| client.server_url == url))
 }
 
 /// Replace the stored client of `server`.

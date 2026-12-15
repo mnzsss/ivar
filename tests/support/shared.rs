@@ -25,6 +25,12 @@
 use camino::{Utf8Path, Utf8PathBuf};
 use tempfile::TempDir;
 
+#[path = "temp_registry.rs"]
+mod temp_registry;
+
+#[allow(unused_imports, reason = "the unit adapter alone runs the sweep test")]
+pub(crate) use temp_registry::{register as register_temp_dir, sweep as sweep_temp_dirs};
+
 /// Write an executable a test will spawn.
 ///
 /// A `sh` child does the writing. If the test process opens the file for write,
@@ -51,6 +57,17 @@ pub(crate) fn write_executable(path: &Utf8Path, contents: &str) {
     std::fs::write(path, contents).unwrap();
 }
 
+/// The env that keeps a spawned `git` or `ivar` from walking above the temp
+/// dir into a hall the test run happens to sit in (`TMPDIR` inside a hall).
+pub(crate) fn temp_ceilings() -> [(&'static str, std::path::PathBuf); 2] {
+    // Canonical, as git compares its ceilings against the resolved cwd.
+    let tmp = std::env::temp_dir().canonicalize().unwrap();
+    [
+        ("IVAR_DISCOVERY_CEILING", tmp.clone()),
+        ("GIT_CEILING_DIRECTORIES", tmp),
+    ]
+}
+
 /// A scratch directory and its UTF-8 path.
 ///
 /// The `TempDir` is returned so the caller can bind it — dropping it deletes the
@@ -58,6 +75,7 @@ pub(crate) fn write_executable(path: &Utf8Path, contents: &str) {
 /// `let (_, root) = ...` is the shape that mysteriously does not.
 pub(crate) fn utf8_temp_dir() -> (TempDir, Utf8PathBuf) {
     let dir = TempDir::new().unwrap();
+    register_temp_dir(dir.path());
     let path = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
     (dir, path)
 }
@@ -214,6 +232,7 @@ pub(crate) fn git(cwd: &Utf8Path, args: &[&str]) {
         .args(["-c", "commit.gpgsign=false"])
         .args(["-c", "core.hooksPath="])
         .args(args)
+        .envs(temp_ceilings())
         .current_dir(cwd)
         .output()
         .unwrap();

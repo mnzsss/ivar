@@ -87,6 +87,7 @@ fn pull_waits_on(b: &Utf8PathBuf, lock: &Utf8PathBuf) {
     let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("ivar"))
         .current_dir(b)
         .env("IVAR_NO_UPDATE_CHECK", "1")
+        .envs(crate::common::temp_ceilings())
         .env_remove("IVAR_FEATURE")
         .env_remove("IVAR_SESSION_ID")
         .args(["--json", "feature", "pull", "checkout"])

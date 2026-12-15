@@ -18,6 +18,7 @@ impl Mcp {
         let mut child = Command::new(assert_cmd::cargo::cargo_bin("ivar"))
             .args(["graph", "mcp"])
             .current_dir(cwd)
+            .envs(crate::common::temp_ceilings())
             .env_remove("IVAR_SESSION_ID")
             .env_remove("IVAR_FEATURE")
             .stdin(Stdio::piped())

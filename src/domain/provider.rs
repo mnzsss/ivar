@@ -365,7 +365,7 @@ impl Provider {
     /// OMP's project loader reads `<cwd>/.omp/mcp.json`, and that source wins
     /// over `opencode.json`'s `mcp` entries and the root `mcp.json` /
     /// `.mcp.json` (measured against omp/18.4.12). A root file loses to the
-    /// OpenCode entry of the same name, which carries no `auth.credentialId`.
+    /// OpenCode entry of the same name.
     #[must_use]
     pub const fn mcp_config_path(&self) -> &'static str {
         match self {

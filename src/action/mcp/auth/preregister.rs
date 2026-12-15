@@ -5,7 +5,7 @@
 
 use super::flow::FlowFailure;
 use super::{Preregistration, rematerialise_mcp};
-use crate::domain::mcp::{McpOauth, McpServerDef};
+use crate::domain::mcp::{McpAuth, McpOauth, McpServerDef};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
 use crate::infra::figma;
@@ -314,8 +314,9 @@ fn keep_local(
 }
 
 /// The fix names what to change: this machine's client when the server
-/// refused it, else the `oauth` block's secret variable, else the server's
-/// `oauth` block.
+/// refused it (after a migration, with no `oauth` block left to fall back on,
+/// the server's operator), else the `oauth` block's secret variable, else the
+/// server's `oauth` block.
 fn no_registration_endpoint(layout: &Layout, server: &McpServerDef) -> Result<Failure, Failure> {
     let name = &server.name;
     let url = server.url.as_deref().unwrap_or_default();
@@ -323,12 +324,18 @@ fn no_registration_endpoint(layout: &Layout, server: &McpServerDef) -> Result<Fa
         .oauth
         .as_ref()
         .and_then(|oauth| oauth.client_secret_env.as_deref());
-    let fix = if mcp_clients::read_for(layout, name, url)?.is_some() {
+    let file = format!(
+        ".ivar/secrets/mcp-clients/{}.json",
+        crate::infra::url::encode_component(name, false)
+    );
+    let local = mcp_clients::read_for(layout, name, url)?.is_some();
+    let fix = if local && server.oauth.is_none() && server.auth == Some(McpAuth::Oauth) {
         format!(
-            "delete `.ivar/secrets/mcp-clients/{}.json`, which the server refused, then run \
-             `ivar mcp auth {name}` again.",
-            crate::infra::url::encode_component(name, false)
+            "the server refused this machine's client `{file}` and offers no client \
+             registration: ask its operator for a client."
         )
+    } else if local {
+        format!("delete `{file}`, which the server refused, then run `ivar mcp auth {name}` again.")
     } else if let Some(var) = var {
         format!(
             "set `{var}` to the secret of `{name}`'s `oauth` client in the environment or \

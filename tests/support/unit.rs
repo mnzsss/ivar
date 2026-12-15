@@ -21,7 +21,8 @@ use crate::action::hall::{self, InitInput};
 mod shared;
 
 pub(crate) use shared::{
-    canonical_temp_dir, empty_repo, git, hall_root, seeded_repo, utf8_temp_dir, write_executable,
+    canonical_temp_dir, empty_repo, git, hall_root, seeded_repo, sweep_temp_dirs, temp_ceilings,
+    utf8_temp_dir, write_executable,
 };
 
 #[path = "template.rs"]
@@ -508,4 +509,30 @@ pub(crate) fn accept_loopback(listener: &std::net::TcpListener) -> std::net::Tcp
             .unwrap();
         return stream;
     }
+}
+
+/// A test hall `ivar` left a read-only dir in outlives its guard, and the
+/// sweep of a later process removes it once the owning process is gone.
+#[test]
+fn a_sweep_removes_the_read_only_hall_of_an_exited_process() {
+    let (guard, root) = hall_root();
+    let main = root.join(".ivar/repos/api/main");
+    std::fs::create_dir_all(&main).unwrap();
+    std::fs::write(main.join("README.md"), "").unwrap();
+    let mut perms = std::fs::metadata(&main).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&main, perms).unwrap();
+    let top = guard.path().to_path_buf();
+    drop(guard);
+    assert!(
+        top.exists(),
+        "the read-only dir no longer outlives its guard"
+    );
+    let (_registry_guard, registry) = utf8_temp_dir();
+    // No process has this pid.
+    std::fs::write(registry.join("4294967295"), format!("{}\n", top.display())).unwrap();
+
+    sweep_temp_dirs(registry.as_std_path());
+
+    assert!(!top.exists(), "{} was left behind", top.display());
 }

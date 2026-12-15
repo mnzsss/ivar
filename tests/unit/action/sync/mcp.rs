@@ -443,3 +443,6 @@ fn sync_reports_a_token_file_it_cannot_read() {
 
 #[path = "mcp/migration.rs"]
 mod migration;
+
+#[path = "mcp/order.rs"]
+mod order;
