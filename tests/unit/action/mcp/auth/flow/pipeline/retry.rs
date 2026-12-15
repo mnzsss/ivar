@@ -13,7 +13,7 @@ fn a_retry_that_cannot_register_keeps_the_invalid_client_refusal() {
     };
     let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
 
-    let failure = flow::run_internal_flow_pipeline(&ops, &server, "figma").unwrap_err();
+    let failure = flow::run_internal_flow_pipeline(&ops, &server).unwrap_err();
 
     assert_eq!(failure.failure.code, "mcp.no_registration_endpoint");
     let actual = failure.failure.actual.unwrap_or_default();

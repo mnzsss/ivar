@@ -42,7 +42,6 @@ impl FlowOps for MockOps {
     fn preregister(
         &self,
         _: &McpServerDef,
-        _: &str,
         _: &OAuthEndpoints,
     ) -> Result<Preregistered, flow::FlowFailure> {
         self.events.borrow_mut().push(PipelineEvent::Preregister);

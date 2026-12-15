@@ -45,7 +45,6 @@ impl FlowOps for HallOps<'_> {
     fn preregister(
         &self,
         server: &McpServerDef,
-        _: &str,
         endpoints: &OAuthEndpoints,
     ) -> Result<Preregistered, FlowFailure> {
         preregister_if_needed(

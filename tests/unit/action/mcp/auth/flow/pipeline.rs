@@ -43,7 +43,7 @@ fn discovery_failure_does_not_write_credentials() {
         ..Default::default()
     };
     let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
-    let _ = flow::run_internal_flow_pipeline(&ops, &server, "figma");
+    let _ = flow::run_internal_flow_pipeline(&ops, &server);
     assert!(ops.written.borrow().is_none());
 }
 
@@ -54,7 +54,7 @@ fn callback_failure_does_not_write_credentials() {
         ..Default::default()
     };
     let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
-    let _ = flow::run_internal_flow_pipeline(&ops, &server, "figma");
+    let _ = flow::run_internal_flow_pipeline(&ops, &server);
     assert!(ops.written.borrow().is_none());
 }
 
@@ -65,7 +65,7 @@ fn exchange_failure_does_not_write_credentials() {
         ..Default::default()
     };
     let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
-    let _ = flow::run_internal_flow_pipeline(&ops, &server, "figma");
+    let _ = flow::run_internal_flow_pipeline(&ops, &server);
     assert!(ops.written.borrow().is_none());
 }
 
@@ -73,7 +73,7 @@ fn exchange_failure_does_not_write_credentials() {
 fn successful_flow_runs_in_contract_order() {
     let ops = MockOps::default();
     let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
-    let _ = flow::run_internal_flow_pipeline(&ops, &server, "figma");
+    let _ = flow::run_internal_flow_pipeline(&ops, &server);
     assert_eq!(
         *ops.events.borrow(),
         vec![
@@ -97,7 +97,7 @@ fn internal_flow_reports_the_provider_it_ran_for() {
         ..Default::default()
     };
     let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
-    let run = flow::run_internal_flow_pipeline(&ops, &server, "figma").unwrap();
+    let run = flow::run_internal_flow_pipeline(&ops, &server).unwrap();
     assert_eq!(run.provider, Provider::Omp);
     assert_eq!(ops.provider(), Provider::Omp);
     assert!(ops.written.borrow().is_some());
@@ -107,7 +107,7 @@ fn internal_flow_reports_the_provider_it_ran_for() {
 fn successful_flow_builds_the_hall_token_under_the_manifest_name() {
     let ops = MockOps::default();
     let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
-    let _ = flow::run_internal_flow_pipeline(&ops, &server, "acme-figma");
+    let _ = flow::run_internal_flow_pipeline(&ops, &server);
     let (name, token) = ops.written.borrow().clone().unwrap();
     assert_eq!(name, "figma");
     assert_eq!(
@@ -195,7 +195,7 @@ fn fresh_figma_registration_sends_the_client_secret_to_the_token_endpoint() {
     };
 
     let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
-    let result = flow::run_internal_flow_pipeline(&ops, &server, "figma");
+    let result = flow::run_internal_flow_pipeline(&ops, &server);
 
     assert!(
         result.is_ok(),
@@ -218,7 +218,7 @@ fn a_server_with_no_client_identification_says_how_to_declare_one() {
     };
     let server = McpServerDef::new("prisda", "http").url("https://mcp.prisda.test/mcp");
 
-    let refused = flow::run_internal_flow_pipeline(&ops, &server, "prisda")
+    let refused = flow::run_internal_flow_pipeline(&ops, &server)
         .expect_err("no client_id means no authorize URL");
     assert!(refused.falls_back);
     let failure = refused.failure;
@@ -252,7 +252,7 @@ fn only_what_the_server_refuses_falls_back() {
             fail_at: Some(fail_at),
             ..Default::default()
         };
-        let failed = flow::run_internal_flow_pipeline(&ops, &server, "figma").unwrap_err();
+        let failed = flow::run_internal_flow_pipeline(&ops, &server).unwrap_err();
         assert_eq!(failed.falls_back, falls_back, "{:?}", ops.fail_at);
     }
 }
@@ -335,7 +335,7 @@ fn a_proxied_server_that_asks_for_no_login_is_logged_in_from_its_metadata() {
     let url = open_server(true);
     let ops = asking_the_server();
 
-    flow::run_internal_flow_pipeline(&ops, &proxied(&url), "acme-linear").unwrap();
+    flow::run_internal_flow_pipeline(&ops, &proxied(&url)).unwrap();
 
     let (_, token) = ops.written.borrow().clone().expect("no token was stored");
     assert!(
@@ -351,7 +351,7 @@ fn a_proxied_server_with_no_login_to_find_is_a_failure_not_a_success() {
     let url = open_server(false);
     let ops = asking_the_server();
 
-    let failed = flow::run_internal_flow_pipeline(&ops, &proxied(&url), "acme-linear")
+    let failed = flow::run_internal_flow_pipeline(&ops, &proxied(&url))
         .expect_err("nothing was stored, so the login did not work");
 
     assert!(!failed.falls_back);
@@ -372,7 +372,7 @@ fn a_server_with_no_oauth_block_that_publishes_metadata_is_logged_in() {
     let ops = asking_the_server();
     let server = McpServerDef::new("docs", "http").url(&url);
 
-    flow::run_internal_flow_pipeline(&ops, &server, "acme-docs").unwrap();
+    flow::run_internal_flow_pipeline(&ops, &server).unwrap();
 
     let (name, token) = ops.written.borrow().clone().expect("no token was stored");
     assert_eq!(name, "docs");
@@ -385,7 +385,7 @@ fn a_server_with_no_oauth_block_and_no_metadata_needs_no_login() {
     let ops = asking_the_server();
     let server = McpServerDef::new("docs", "http").url(&url);
 
-    let run = flow::run_internal_flow_pipeline(&ops, &server, "acme-docs").unwrap();
+    let run = flow::run_internal_flow_pipeline(&ops, &server).unwrap();
 
     assert!(matches!(
         run.preregistration,
@@ -400,7 +400,7 @@ fn a_server_with_no_oauth_block_and_an_unreadable_issuer_falls_back() {
     let ops = asking_the_server();
     let server = McpServerDef::new("docs", "http").url(&url);
 
-    let failed = flow::run_internal_flow_pipeline(&ops, &server, "acme-docs").unwrap_err();
+    let failed = flow::run_internal_flow_pipeline(&ops, &server).unwrap_err();
 
     assert!(failed.falls_back);
     assert_eq!(failed.failure.code, "mcp_oauth.discover_auth_metadata");
@@ -415,7 +415,7 @@ fn an_invalid_client_exchange_registers_once_and_logs_in_again() {
     };
     let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
 
-    let run = flow::run_internal_flow_pipeline(&ops, &server, "figma").unwrap();
+    let run = flow::run_internal_flow_pipeline(&ops, &server).unwrap();
 
     assert!(run.authenticated);
     let events = ops.events.borrow();
@@ -435,7 +435,7 @@ fn a_second_invalid_client_is_reported_after_one_retry() {
     };
     let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
 
-    let failure = flow::run_internal_flow_pipeline(&ops, &server, "figma").unwrap_err();
+    let failure = flow::run_internal_flow_pipeline(&ops, &server).unwrap_err();
 
     assert_eq!(failure.failure.code, "oauth.exchange_code_refused");
     let registrations = ops
