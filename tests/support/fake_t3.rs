@@ -10,7 +10,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 const FAKE_T3: &str = r#"#!/bin/sh
 if [ "$1" = thread ]; then
-  printf 'thread %s %s %s %s\n' "$2" "$3" "$5" "$6" >> "$T3_FAKE_LOG"
+  printf 'thread %s %s %s %s\n' "$2" "$6" "$3" "$4" >> "$T3_FAKE_LOG"
 else
   printf '%s\n' "$*" >> "$T3_FAKE_LOG"
 fi
@@ -51,11 +51,11 @@ case "$1" in
       printf 'ThreadStartFailedError: fake thread failure\n' >&2
       exit 1
     fi
-    if ! grep -qxF "$3" "$T3_FAKE_PROJECTS"; then
-      printf "ProjectNotFoundError: No active project found for '%s'.\n" "$3" >&2
+    if ! grep -qxF "$6" "$T3_FAKE_PROJECTS"; then
+      printf "ProjectNotFoundError: No active project found for '%s'.\n" "$6" >&2
       exit 1
     fi
-    printf '%s\n---\n' "$4" >> "$T3_FAKE_LOG.messages"
+    printf '%s\n---\n' "$7" >> "$T3_FAKE_LOG.messages"
     printf 'fake-thread-id\n'
     ;;
   *) exit 2 ;;

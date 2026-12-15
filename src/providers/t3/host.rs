@@ -140,12 +140,7 @@ fn ensure_supported() -> Result<(), String> {
 /// Why `t3` was skipped as unusable, the first line of what `t3 app` said, or why it could not run.
 pub fn open(view_dir: &Utf8Path) -> Result<(), String> {
     ensure_supported()?;
-    let output = proc::capture(&t3().arg("app").arg(view_dir.as_str()))
-        .map_err(|error| error.to_string())?;
-    if output.success() {
-        return Ok(());
-    }
-    Err(first_line(&output.diagnostic()))
+    run(&t3().arg("app").arg(view_dir.as_str()))
 }
 
 /// Registers the hall as a T3 project (`t3 app`, idempotent), then starts one
@@ -158,10 +153,9 @@ pub fn open_thread(hall_root: &Utf8Path, title: &str, message: &str) -> Result<(
     ensure_supported()?;
     run(&t3().arg("app").arg(hall_root.as_str()))?;
     run(&t3()
-        .args(["thread", "start"])
+        .args(["thread", "start", "--title", title, "--"])
         .arg(hall_root.as_str())
-        .arg(message)
-        .args(["--title", title]))
+        .arg(message))
 }
 
 fn run(command: &Command) -> Result<(), String> {
