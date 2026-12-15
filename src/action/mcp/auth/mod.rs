@@ -186,13 +186,7 @@ fn auth_with(
     ctx: &Ctx,
     input: &AuthInput,
     probe: impl Fn(&Layout, &[Provider], &McpServerDef) -> BTreeMap<Provider, CredentialState>,
-    login: impl Fn(
-        &Layout,
-        &Manifest,
-        &McpServerDef,
-        &str,
-        Provider,
-    ) -> Result<ProviderRun, FlowFailure>,
+    login: impl Fn(&Layout, &Manifest, &McpServerDef, Provider) -> Result<ProviderRun, FlowFailure>,
 ) -> Outcome<AuthOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
@@ -206,16 +200,7 @@ fn auth_with(
         // A stdio server has no login: the proxy only starts its command.
         return Ok(single::no_login_needed(&manifest, server));
     }
-    let materialised_name = server.materialised_name(manifest.name());
-    single::log_in(
-        &layout,
-        &manifest,
-        server,
-        &materialised_name,
-        input,
-        &probe,
-        login,
-    )
+    single::log_in(&layout, &manifest, server, input, &probe, login)
 }
 
 #[cfg(test)]

@@ -97,7 +97,6 @@ pub(super) trait FlowOps {
     fn preregister(
         &self,
         server: &McpServerDef,
-        name: &str,
         endpoints: &OAuthEndpoints,
     ) -> Result<Preregistered, FlowFailure>;
     /// A new client for this machine, after the server refused the one it had.
@@ -140,7 +139,6 @@ impl FlowOps for RealFlowOps {
     fn preregister(
         &self,
         server: &McpServerDef,
-        _: &str,
         endpoints: &OAuthEndpoints,
     ) -> Result<Preregistered, FlowFailure> {
         preregister_if_needed(
@@ -243,7 +241,6 @@ pub(super) fn run_internal_flow_inner(
     layout: &Layout,
     manifest: &Manifest,
     server: &McpServerDef,
-    materialised_name: &str,
     provider: crate::domain::provider::Provider,
 ) -> Result<ProviderRun, FlowFailure> {
     let ops = RealFlowOps {
@@ -251,7 +248,7 @@ pub(super) fn run_internal_flow_inner(
         manifest: manifest.clone(),
         provider,
     };
-    run_internal_flow_pipeline(&ops, server, materialised_name)
+    run_internal_flow_pipeline(&ops, server)
 }
 
 pub(super) fn render_url(url: &str, tty: bool) -> String {
@@ -302,7 +299,6 @@ pub(super) fn scope_parameter(endpoints: &OAuthEndpoints) -> Option<String> {
 pub(super) fn run_internal_flow_pipeline(
     ops: &dyn FlowOps,
     server: &McpServerDef,
-    materialised_name: &str,
 ) -> Result<ProviderRun, FlowFailure> {
     let server_url = server.url.as_deref().ok_or_else(|| {
         Failure::blocked(
@@ -340,7 +336,7 @@ pub(super) fn run_internal_flow_pipeline(
     };
 
     // Step 2: Pre-register
-    let mut preregistered = ops.preregister(server, materialised_name, &endpoints)?;
+    let mut preregistered = ops.preregister(server, &endpoints)?;
 
     // Steps 3-7
     let Login {

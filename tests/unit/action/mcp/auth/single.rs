@@ -85,14 +85,14 @@ fn auth_in(
         &Ctx::new(root.clone()),
         input,
         probe,
-        |layout, manifest, server, name, provider| {
+        |layout, manifest, server, provider| {
             let ops = HallOps {
                 layout,
                 manifest,
                 provider,
                 fake,
             };
-            flow::run_internal_flow_pipeline(&ops, server, name)
+            flow::run_internal_flow_pipeline(&ops, server)
         },
     )
 }

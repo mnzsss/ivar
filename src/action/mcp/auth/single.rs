@@ -29,16 +29,9 @@ pub(super) fn log_in(
     layout: &Layout,
     manifest: &Manifest,
     server: &McpServerDef,
-    materialised_name: &str,
     input: &AuthInput,
     probe: impl Fn(&Layout, &[Provider], &McpServerDef) -> BTreeMap<Provider, CredentialState>,
-    login: impl Fn(
-        &Layout,
-        &Manifest,
-        &McpServerDef,
-        &str,
-        Provider,
-    ) -> Result<ProviderRun, FlowFailure>,
+    login: impl Fn(&Layout, &Manifest, &McpServerDef, Provider) -> Result<ProviderRun, FlowFailure>,
 ) -> Result<Report<AuthOutcome>, Failure> {
     let owners: Vec<Provider> = manifest.providers().config_owners().collect();
     let listed = provider_order(&owners);
@@ -50,7 +43,7 @@ pub(super) fn log_in(
     let flowed = if stored {
         None
     } else {
-        match login(layout, manifest, server, materialised_name, default) {
+        match login(layout, manifest, server, default) {
             Ok(run) => Some(run),
             Err(FlowFailure {
                 failure,

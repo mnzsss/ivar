@@ -69,8 +69,7 @@ fn saving_the_client_renders_every_listed_provider() {
         panic!("the fake offers endpoints");
     };
 
-    ops.preregister(&linear(), "acme-linear", &endpoints)
-        .unwrap();
+    ops.preregister(&linear(), &endpoints).unwrap();
 
     assert_every_config_is_current(&layout);
 }
