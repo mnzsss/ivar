@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0](https://github.com/mnzsss/ivar/compare/v0.24.0...v0.25.0) - 2026-12-15
+
+### Added
+
+- cover T3 sessions, OAuth MCP servers and current harness versions in ivar context ([#474](https://github.com/mnzsss/ivar/pull/474))
+- open T3 sessions as threads in the hall project instead of one project per session ([#472](https://github.com/mnzsss/ivar/pull/472))
+- log in to Slack's MCP through ivar's proxy with Claude Code's partner client ([#461](https://github.com/mnzsss/ivar/pull/461))
+- make ivar context count Codex subagents and report unused MCP servers and skills ([#457](https://github.com/mnzsss/ivar/pull/457))
+- verify agent context against captured requests (context management M5) ([#445](https://github.com/mnzsss/ivar/pull/445))
+- propose safe context reorganisations (context management M4) ([#440](https://github.com/mnzsss/ivar/pull/440))
+- give each planned task its own explained context (context management M3) ([#435](https://github.com/mnzsss/ivar/pull/435))
+- add memory repair and memory.fts_corrupt doctor finding ([#432](https://github.com/mnzsss/ivar/pull/432))
+- refine lint update number duplicate and allow accepting numbers ([#433](https://github.com/mnzsss/ivar/pull/433))
+- compute cleanup record number in ivar and validate it on apply ([#424](https://github.com/mnzsss/ivar/pull/424))
+- add ivar-doctor skill ([#422](https://github.com/mnzsss/ivar/pull/422))
+- *(doctor)* document context suppressions and warn on unused ones ([#421](https://github.com/mnzsss/ivar/pull/421))
+- select agent context with profiles and native filters (context management M2) ([#420](https://github.com/mnzsss/ivar/pull/420))
+- warn in context when an allowed shell command is destructive ([#413](https://github.com/mnzsss/ivar/pull/413))
+- record guard denials as session observations ([#411](https://github.com/mnzsss/ivar/pull/411))
+- keep subagents out of a repo's default checkout ([#407](https://github.com/mnzsss/ivar/pull/407))
+
+### Changed
+
+- *(mcp)* [**breaking**] log in to each MCP server once for every provider ([#446](https://github.com/mnzsss/ivar/pull/446))
+
+### Documentation
+
+- Credit the author in the README ([#447](https://github.com/mnzsss/ivar/pull/447))
+- list codex in provider docs and embedded skills ([#425](https://github.com/mnzsss/ivar/pull/425))
+
+### Fixed
+
+- gate macOS-unused test import to Linux ([#452](https://github.com/mnzsss/ivar/pull/452))
+- allow cleanup of delivered planning-only features ([#451](https://github.com/mnzsss/ivar/pull/451))
+- count context loaded by hall providers ([#449](https://github.com/mnzsss/ivar/pull/449))
+- *(context)* make context analysis accurate enough to act on ([#448](https://github.com/mnzsss/ivar/pull/448))
+- skip import-only files in duplicate findings ([#428](https://github.com/mnzsss/ivar/pull/428))
+- respect quoted shell separators in the guard ([#412](https://github.com/mnzsss/ivar/pull/412))
+
 ## [0.24.0](https://github.com/mnzsss/ivar/compare/v0.23.1...v0.24.0) - 2026-12-08
 
 ### Added
