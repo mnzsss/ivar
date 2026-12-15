@@ -19,6 +19,8 @@ struct HallTokens<'a> {
     server: &'a str,
     /// The `url` `ivar.json` declares: a token issued for another one is not sent.
     url: &'a str,
+    /// Whether `ivar.json` declares a login (`oauth` or `auth`) for the server.
+    login: bool,
 }
 
 impl TokenSource for HallTokens<'_> {
@@ -32,6 +34,10 @@ impl TokenSource for HallTokens<'_> {
             now_s,
             &refresh,
         )
+    }
+
+    fn login_required(&self) -> bool {
+        self.login
     }
 }
 
@@ -57,12 +63,17 @@ pub(crate) fn refresh(token: &McpToken) -> Result<Tokens, Failure> {
 pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<(), Failure> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
-    let url = manifest
+    let declared = manifest
         .mcp_servers()
         .iter()
         .find(|declared| declared.name == server && declared.is_proxied())
-        .and_then(|declared| declared.url.clone())
+        .cloned()
         .ok_or_else(|| not_proxied(&manifest, server))?;
+    let Some(url) = declared.url.clone() else {
+        let status = super::stdio::serve_stdio(&layout, &declared)?;
+        std::process::exit(status);
+    };
+    let login = declared.oauth.is_some() || declared.auth.is_some();
     let server = server.to_owned();
     let (events, received) = mpsc::channel();
     let input = BufReader::new(stdin::watch(std::io::stdin(), events.clone()));
@@ -72,6 +83,7 @@ pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<(), Failure> {
             layout: &layout,
             server: &server,
             url: &url,
+            login,
         };
         let upstream = HttpUpstream::new(&url);
         let served = serve(input, std::io::stdout(), &upstream, &tokens, &server);
@@ -97,13 +109,8 @@ fn not_proxied(manifest: &Manifest, server: &str) -> Failure {
         format!("`{server}` is not a proxied MCP server"),
     )
     .expected(format!("one of the proxied servers: {known}"))
-    .actual(format!(
-        "`{server}` is not declared with a `url` and an `oauth` block"
-    ))
-    .fix(FixAction::safe(
-        "mcp.auth",
-        "Run `ivar mcp auth <server>` on a declared HTTP server; the login records its `oauth` block.",
-    ))
+    .actual(format!("`{server}` is not declared in ivar.json"))
+    .fix(FixAction::safe("mcp.add", "Run `ivar mcp add <server>`."))
 }
 
 #[cfg(test)]

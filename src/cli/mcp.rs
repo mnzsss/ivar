@@ -75,12 +75,14 @@ pub enum McpCommand {
     /// `--live`. For any other server it is the state in the provider's own
     /// credential store or, with `--live`, what the provider's CLI reports.
     Status(McpStatusArgs),
-    /// Serve one proxied MCP server over stdio. This is the entry each provider's
-    /// config holds for a server whose `ivar.json` entry has an `oauth` block.
-    /// Forwards each JSON-RPC message to the server with the token stored in
+    /// Serve one hall MCP server over stdio. This is the entry each provider's
+    /// config holds for every server of `ivar.json`. A stdio server's command
+    /// runs from the hall root with this process's stdin and stdout. For an HTTP
+    /// server, forwards each JSON-RPC message with the token stored in
     /// `.ivar/secrets/mcp-tokens/`, refreshing it when needed, and never opens a
-    /// browser: with no usable token each request is answered with an error
-    /// naming `ivar mcp auth`. Messages a server sends inside a response stream
+    /// browser: a server that declares a login and has no usable token gets an
+    /// error naming `ivar mcp auth`; one that declares none is sent no
+    /// `Authorization` header. Messages a server sends inside a response stream
     /// are forwarded; messages it would send outside one, on the standalone event
     /// stream, are not.
     Proxy(McpProxyArgs),

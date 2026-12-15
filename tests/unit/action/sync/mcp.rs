@@ -158,7 +158,8 @@ fn sync_writes_declared_servers_into_the_config() {
     assert!(report.is_clean());
     let on_disk = fs::read_text(&root.join(".mcp.json")).unwrap().unwrap();
     assert!(on_disk.contains("\"acme-docs\""), "was: {on_disk}");
-    assert!(on_disk.contains("\"npx\""), "was: {on_disk}");
+    // The command stays in `ivar.json`; the provider runs the proxy.
+    assert!(!on_disk.contains("\"npx\""), "was: {on_disk}");
 }
 
 #[test]
@@ -330,26 +331,22 @@ fn linear_token(server_url: &str) -> crate::store::mcp_tokens::McpToken {
     }
 }
 
-/// A hall from before the proxy: its configs hold the HTTP entry of a server
-/// that now carries an `oauth` block, and the hall holds no token for it.
+/// A server that declares a login warns until the hall holds a token for it.
 #[test]
-fn sync_moves_a_proxied_server_to_the_proxy_and_warns_until_it_has_a_token() {
+fn sync_runs_a_login_server_through_the_proxy_and_warns_until_it_has_a_token() {
     let (_guard, root) = hall_with_all_providers();
     let layout = Layout::at(root.clone());
-    let linear = McpServerDef::new("linear", "http").url("https://mcp.linear.app/mcp");
-    let sentry = McpServerDef::new("sentry", "http")
-        .url("https://mcp.sentry.dev/mcp")
-        .auth(crate::domain::mcp::McpAuth::Oauth);
+    let linear = McpServerDef::new("linear", "http")
+        .url("https://mcp.linear.app/mcp")
+        .oauth(crate::domain::mcp::McpOauth::public("cid"));
+    let open = McpServerDef::new("open", "http").url("https://mcp.open.dev/mcp");
+    let files = McpServerDef::new("files", "local").command("npx");
     let ctx = Ctx::new(root.clone());
-    declare(&layout, vec![linear.clone(), sentry.clone()]);
-    assert!(sync(&ctx, &SyncInput::default()).unwrap().is_clean());
-
-    let linear = linear.oauth(crate::domain::mcp::McpOauth::public("cid"));
-    declare(&layout, vec![linear, sentry]);
+    declare(&layout, vec![linear, open, files]);
     let report = sync(&ctx, &SyncInput::default()).unwrap();
 
     // One warning for the server, not one per provider, and none for the
-    // `auth: "oauth"` server with no client.
+    // servers that declare no login.
     let warned: Vec<(&str, &str)> = report
         .warnings
         .iter()
@@ -360,10 +357,6 @@ fn sync_moves_a_proxied_server_to_the_proxy_and_warns_until_it_has_a_token() {
         report.warnings[0].what.contains("ivar mcp auth linear"),
         "{}",
         report.warnings[0].what
-    );
-    assert_eq!(
-        entry(&report.value, "codex", ".codex/config.toml MCP config").change,
-        Change::Updated
     );
     let claude: serde_json::Value =
         serde_json::from_str(&fs::read_text(&root.join(".mcp.json")).unwrap().unwrap()).unwrap();

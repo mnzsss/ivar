@@ -27,7 +27,8 @@ pub(super) struct Session {
 /// A response and what its request carried.
 struct Sent {
     response: UpstreamResponse,
-    token: String,
+    /// `None` for a server that needs no login and has none.
+    token: Option<String>,
     session_id: Option<String>,
 }
 
@@ -46,7 +47,7 @@ impl<W: Write + Send> Proxy<'_, W> {
         let Some(lost) = lost else {
             return Ok(sent.response);
         };
-        self.reopen(&lost, &sent.token)?;
+        self.reopen(&lost, sent.token.as_deref())?;
         let response = self.post_with_token(message, body)?.response;
         if response.status == 404 {
             return Err(self.http_error(404));
@@ -61,7 +62,10 @@ impl<W: Write + Send> Proxy<'_, W> {
         if sent.response.status != 401 {
             return Ok(sent);
         }
-        let second = self.token(Some(&sent.token))?;
+        let Some(rejected) = &sent.token else {
+            return Err(self.login_needed());
+        };
+        let second = self.token(Some(rejected))?;
         let sent = self.post(message, body, second)?;
         if sent.response.status == 401 {
             // The stored token still reads `authenticated`, so only `--force` logs in.
@@ -75,7 +79,7 @@ impl<W: Write + Send> Proxy<'_, W> {
 
     /// Replay the handshake, unless another request already replaced `lost`.
     /// Nothing of it reaches stdout: the harness has its `initialize` answer.
-    fn reopen(&self, lost: &str, token: &str) -> Result<(), String> {
+    fn reopen(&self, lost: &str, token: Option<&str>) -> Result<(), String> {
         let _reopening = self
             .reopening
             .lock()
@@ -115,9 +119,12 @@ impl<W: Write + Send> Proxy<'_, W> {
         Ok(())
     }
 
-    fn token(&self, rejected: Option<&str>) -> Result<String, String> {
+    /// The token to send, or `None` for a server that needs no login: it
+    /// is sent no `Authorization` header.
+    fn token(&self, rejected: Option<&str>) -> Result<Option<String>, String> {
         match self.tokens.token(rejected) {
-            Ok(Some(token)) => Ok(token),
+            Ok(Some(token)) => Ok(Some(token)),
+            Ok(None) if !self.tokens.login_required() => Ok(None),
             Ok(None) => Err(self.login_needed()),
             // Not a missing login: the stored token was left as it was.
             Err(failure) => Err(format!(
@@ -138,12 +145,12 @@ impl<W: Write + Send> Proxy<'_, W> {
         format!("the MCP server `{}` answered HTTP {status}", self.server)
     }
 
-    fn post(&self, message: &Value, body: &str, token: String) -> Result<Sent, String> {
+    fn post(&self, message: &Value, body: &str, token: Option<String>) -> Result<Sent, String> {
         // The session is not held locked across the network call.
         let (headers, session_id) = {
             let session = self.session();
             (
-                request_headers(message, &session, &token),
+                request_headers(message, &session, token.as_deref()),
                 session.id.clone(),
             )
         };
@@ -170,12 +177,18 @@ fn header(name: &str, value: &str) -> (String, String) {
     (name.to_owned(), value.to_owned())
 }
 
-fn request_headers(message: &Value, session: &Session, token: &str) -> Vec<(String, String)> {
+fn request_headers(
+    message: &Value,
+    session: &Session,
+    token: Option<&str>,
+) -> Vec<(String, String)> {
     let mut headers = vec![
         header("Content-Type", "application/json"),
         header("Accept", "application/json, text/event-stream"),
-        header("Authorization", &format!("Bearer {token}")),
     ];
+    if let Some(token) = token {
+        headers.push(header("Authorization", &format!("Bearer {token}")));
+    }
     if let Some(id) = &session.id {
         headers.push(header("Mcp-Session-Id", id));
     }

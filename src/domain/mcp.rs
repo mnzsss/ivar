@@ -365,11 +365,11 @@ impl McpServerDef {
         }
     }
 
-    /// Whether ivar holds this server's tokens and every provider reaches it
-    /// through `ivar mcp proxy`: a url server with an `oauth` block.
+    /// Whether every provider reaches this server through `ivar mcp proxy`:
+    /// all of them do, so one login serves every provider.
     #[must_use]
     pub fn is_proxied(&self) -> bool {
-        self.transport() == Ok(McpTransport::Http) && self.oauth.is_some()
+        self.transport().is_ok()
     }
 
     /// The stdio definition every provider gets for a proxied server. The

@@ -71,23 +71,22 @@ fn servers_materialise_as_codex_tables() {
 
     let parsed: toml_edit::DocumentMut = fs::read_text(&path).unwrap().unwrap().parse().unwrap();
     let table = parsed["mcp_servers"].as_table().unwrap();
-    let ivar = table["acme-ivar"].as_table().unwrap();
-    assert_eq!(ivar["command"].as_str(), Some("ivar"));
-    let args: Vec<&str> = ivar["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect();
-    assert_eq!(args, ["graph", "mcp"]);
-    assert_eq!(ivar["env"]["TOKEN"].as_str(), Some("$TOKEN"));
-    assert!(!ivar.contains_key("type"));
-    let figma = table["acme-figma"].as_table().unwrap();
-    assert_eq!(
-        figma["url"].as_str(),
-        Some("https://mcp.figma.com/mcp?x=1"),
-        "the URL is kept byte for byte"
-    );
+    // Every server is a stdio table running `ivar mcp proxy <name>`: the
+    // command, env and URL stay in `ivar.json`.
+    for name in ["ivar", "figma"] {
+        let entry = table[format!("acme-{name}").as_str()].as_table().unwrap();
+        assert_eq!(entry["command"].as_str(), Some("ivar"), "{name}");
+        let args: Vec<&str> = entry["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert_eq!(args, ["mcp", "proxy", name]);
+        assert!(
+            !entry.contains_key("type") && !entry.contains_key("env") && !entry.contains_key("url")
+        );
+    }
 }
 
 #[test]

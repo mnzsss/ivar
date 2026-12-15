@@ -9,7 +9,6 @@ use super::*;
 use crate::action::Ctx;
 use crate::action::mcp::add::{AddInput, add};
 use crate::domain::mcp::{McpAuth, McpOauth};
-use crate::domain::provider::Provider;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::mcp_secrets::McpSecrets;
@@ -77,10 +76,6 @@ fn edit_replaces_the_url_drops_oauth_and_asks_for_reauth() {
     let saved = server(&root, "x");
     assert_eq!(saved.url.as_deref(), Some("https://new.test/mcp"));
     assert!(saved.oauth.is_none());
-    let claude =
-        std::fs::read_to_string(Layout::at(root).mcp_config(&Provider::ClaudeCode)).unwrap();
-    assert!(claude.contains("https://new.test/mcp"), "{claude}");
-    assert!(!claude.contains("https://old.test/mcp"), "{claude}");
 }
 
 #[test]
