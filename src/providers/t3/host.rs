@@ -148,6 +148,30 @@ pub fn open(view_dir: &Utf8Path) -> Result<(), String> {
     Err(first_line(&output.diagnostic()))
 }
 
+/// Registers the hall as a T3 project (`t3 app`, idempotent), then starts one
+/// thread in it. A failing `t3 app` starts no thread.
+///
+/// # Errors
+/// Why `t3` was skipped as unusable, the first line of what `t3 app` or
+/// `t3 thread start` said, or why it could not run.
+pub fn open_thread(hall_root: &Utf8Path, title: &str, message: &str) -> Result<(), String> {
+    ensure_supported()?;
+    run(&t3().arg("app").arg(hall_root.as_str()))?;
+    run(&t3()
+        .args(["thread", "start"])
+        .arg(hall_root.as_str())
+        .arg(message)
+        .args(["--title", title]))
+}
+
+fn run(command: &Command) -> Result<(), String> {
+    let output = proc::capture(command).map_err(|error| error.to_string())?;
+    if output.success() {
+        return Ok(());
+    }
+    Err(first_line(&output.diagnostic()))
+}
+
 /// Removes without `--force`: `--force` also deletes the project's threads.
 ///
 /// # Errors
