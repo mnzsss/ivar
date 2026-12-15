@@ -365,3 +365,19 @@ fn a_call_that_names_a_feature_or_has_a_session_carries_no_notice() {
         None
     );
 }
+
+#[test]
+fn chat_upgrade_opencode_uses_the_same_consent_rule() {
+    for word in [
+        "OpenCode only",
+        "upgrade-notice check --json",
+        "explicit",
+        "latest stable",
+        "later",
+        "ignore",
+        "manual",
+        "ivar --version",
+    ] {
+        assert!(MEMORY_INSTRUCTIONS.contains(word), "{word}");
+    }
+}

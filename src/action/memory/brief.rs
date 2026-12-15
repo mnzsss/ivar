@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use camino::Utf8Path;
 
 use crate::action::hall::{SyncHealth, system_sync_health};
-use crate::action::memory::mcp::same_hall;
+use crate::action::memory::mcp::{CHAT_INSTRUCTION, same_hall};
 use crate::action::script::hall_relative;
 use crate::action::session::env::SessionEnv;
 use crate::domain::coordination::{Handoff, Viewer};
@@ -53,6 +53,20 @@ pub fn brief_for(
     flag_provider: Option<&str>,
     now: i64,
 ) -> String {
+    brief_with_chat(cwd, hall, ambient_session, flag_provider, now, false)
+}
+
+/// [`brief_for`] that also carries the update offer when `chat_enabled` and the
+/// provider is one whose hook delivers the brief. No I/O beyond the hall's files.
+#[must_use]
+pub fn brief_with_chat(
+    cwd: &Utf8Path,
+    hall: Option<&str>,
+    ambient_session: Option<&str>,
+    flag_provider: Option<&str>,
+    now: i64,
+    chat_enabled: bool,
+) -> String {
     let layout = match hall {
         Some(hall) => Layout::at(hall),
         None => match Layout::discover(cwd) {
@@ -63,8 +77,17 @@ pub fn brief_for(
     let viewer = viewer_for(&layout, cwd, ambient_session, flag_provider);
     // A memory database that cannot be read must not hide the scripts.
     let memory = memory_section(&layout, &viewer, now).unwrap_or_default();
+    let offer = if chat_enabled
+        && crate::infra::fs::is_file(&layout.manifest()).unwrap_or(false)
+        && matches!(flag_provider, Some("claude-code" | "codex" | "omp" | "t3"))
+    {
+        CHAT_INSTRUCTION.to_owned()
+    } else {
+        String::new()
+    };
     join(&[
         sync_section(&layout),
+        offer,
         memory,
         preferences_section(&layout),
         scripts_section(&layout),

@@ -57,7 +57,8 @@ fn the_host_environment_keeps_the_login_and_drops_every_git_credential() {
             "GIT_CONFIG_KEY_0",
             "GIT_CONFIG_VALUE_0",
             "TOKEN",
-            "CODEX_HOME"
+            "CODEX_HOME",
+            "IVAR_NO_UPDATE_CHECK"
         ]
     );
     for key in ["TMPDIR", "TMP", "TEMP"] {
@@ -153,4 +154,23 @@ fn the_agents_env_can_replace_tmp_and_temp_independently() {
     assert_eq!(values("TMPDIR"), ["/t"]);
     assert_eq!(values("TMP"), ["/var/tmp"]);
     assert_eq!(values("TEMP"), ["/t"]);
+}
+
+#[test]
+fn chat_upgrade_host_never_prompts() {
+    let extra = BTreeMap::from([("IVAR_NO_UPDATE_CHECK".into(), String::new())]);
+    let env = host_env(
+        &[],
+        "/tmp",
+        &extra,
+        &[],
+        Tool::Codex,
+        camino::Utf8Path::new("/state"),
+    );
+    let values: Vec<_> = env
+        .iter()
+        .filter(|(k, _)| k == "IVAR_NO_UPDATE_CHECK")
+        .map(|(_, v)| v.as_str())
+        .collect();
+    assert_eq!(values, ["1"]);
 }

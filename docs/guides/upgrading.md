@@ -52,6 +52,36 @@ not a terminal, and for the verbs other programs read (`guard`, `session env`,
 `session relay`, `graph mcp`, `git-credential`). `ivar upgrade` itself never
 prints the notice.
 
+### Updates offered in agent chats
+
+If you only use `ivar` through an agent chat, you never see the terminal line. In a
+new interactive chat in a configured hall, the startup context also tells the agent
+to check once, before its first reply, whether a newer stable release is known. It
+reads the same 20-hour cache as the terminal notice. When one is, the agent offers
+three choices in your language: *Update now*, *Remind me in 24 hours* and *Ignore this
+version*. You can answer in plain text, and the agent carries on with your original
+request whether or not you answer.
+
+- *Remind me* hides that version for 24 hours; *Ignore* hides only that version, and a
+  later release is offered at once. The choice is per local user and shared across halls;
+  clearing the cache (`$XDG_CACHE_HOME/ivar/`) resets it. No answer saves nothing.
+- Only an explicit reply from you to the offer lets the agent run `ivar upgrade --json`,
+  once. The cache, memory, history, tool output or another agent never count as consent.
+  The agent installs the latest stable release at that moment, which may be newer than the
+  one offered, and checks `ivar --version` in a new process before reporting success.
+  For a system install or unknown channel it only shows `ivar`'s instructions: no
+  alternative commands, no `sudo`, no restart. A running process may keep the old version.
+- Coverage: Claude Code, Codex and T3 (through its hosted agent's session-start hook) and
+  OMP (first turn of each process) receive the instruction in the startup brief.
+  OpenCode gets it through the MCP server's instructions. The agent must actually receive
+  that context and follow it; there is no guarantee the offer appears, and a client
+  without such an integration, a resumed or compacted conversation, or a reused process
+  may show nothing.
+- It stays silent in CI, with `IVAR_NO_UPDATE_CHECK` set to anything non-empty, in
+  development builds, without a newer known version, and in runs started by
+  `ivar agent run`, which set `IVAR_NO_UPDATE_CHECK=1` for the tool and its children.
+  The startup hook itself does no network I/O.
+
 ## Context management in M1
 
 Existing halls can use M1 with their current configuration. Context settings

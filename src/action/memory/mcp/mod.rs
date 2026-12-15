@@ -27,7 +27,7 @@ use crate::domain::name::FeatureName;
 use crate::store::layout::Layout;
 use crate::store::memory::page_source::parse_page;
 
-pub use instructions::{KIND_DEFINITIONS, MEMORY_INSTRUCTIONS};
+pub use instructions::{CHAT_INSTRUCTION, KIND_DEFINITIONS, MEMORY_INSTRUCTIONS};
 
 const MAX_LIMIT: usize = 20;
 const DEFAULT_LIMIT: usize = 10;
