@@ -409,6 +409,7 @@ pub(crate) fn write_exchange(
         status: exchange.status,
         header_names: &exchange.header_names,
         complete: exchange.complete,
+        response_request_id: exchange.response_request_id.as_deref(),
     };
     let envelope = Envelope::new(meta, exchange.encoding.as_deref(), &exchange.request);
     let metadata_json = to_canonical_string(&envelope.meta).map_err(io::Error::other)?;

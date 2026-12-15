@@ -68,6 +68,8 @@ pub struct Exchange {
     /// The entire response was forwarded and retained.
     pub complete: bool,
     pub header_names: Vec<String>,
+    /// The upstream's `request-id` response header, when it sent one.
+    pub response_request_id: Option<String>,
     pub encoding: Option<String>,
     pub request: Vec<u8>,
     pub response: Vec<u8>,
@@ -275,6 +277,11 @@ impl<F: Fn(Exchange) -> io::Result<()>> State<F> {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .record(Instant::now(), &method, path, status);
+        let response_request_id = response
+            .headers()
+            .get("request-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
         let mut bytes = Vec::new();
         let result = http::write_response(
             &mut client,
@@ -293,6 +300,7 @@ impl<F: Fn(Exchange) -> io::Result<()>> State<F> {
                 status: status.as_u16(),
                 complete: matches!(result, Ok(true)),
                 header_names: safe_header_names(request.headers()),
+                response_request_id,
                 encoding: request_encoding(request.headers()),
                 request: request.into_body(),
                 response: bytes,
