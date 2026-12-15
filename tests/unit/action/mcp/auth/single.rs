@@ -79,7 +79,7 @@ fn auth_in(
     root: &Utf8PathBuf,
     input: &AuthInput,
     fake: &Fake,
-    probe: impl Fn(&Layout, &[Provider], &str, &McpServerDef) -> BTreeMap<Provider, CredentialState>,
+    probe: impl Fn(&Layout, &[Provider], &McpServerDef) -> BTreeMap<Provider, CredentialState>,
 ) -> Outcome<AuthOutcome> {
     auth_with(
         &Ctx::new(root.clone()),
@@ -100,7 +100,6 @@ fn auth_in(
 fn all_authenticated(
     _: &Layout,
     providers: &[Provider],
-    _: &str,
     _: &McpServerDef,
 ) -> BTreeMap<Provider, CredentialState> {
     providers
@@ -112,7 +111,6 @@ fn all_authenticated(
 fn none_probed(
     _: &Layout,
     _: &[Provider],
-    _: &str,
     _: &McpServerDef,
 ) -> BTreeMap<Provider, CredentialState> {
     BTreeMap::new()

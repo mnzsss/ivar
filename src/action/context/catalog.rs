@@ -166,7 +166,7 @@ fn hall_bearer(layout: &Layout, server: &McpServerDef) -> Result<Option<String>,
     let Some(url) = server.url.as_deref() else {
         return Ok(None);
     };
-    let login = server.oauth.is_some() || server.auth.is_some();
+    let login = server.declares_login();
     let now_s = crate::infra::clock::now_epoch_secs() as f64;
     match crate::store::mcp_tokens::usable_access_token(
         layout,

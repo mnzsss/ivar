@@ -125,7 +125,7 @@ pub fn edit(ctx: &Ctx, input: &EditInput) -> Outcome<McpEdited> {
         )));
     }
     let same_origin = existing.type_ == new_def.type_ && existing.url == new_def.url;
-    let oauth_dropped = (existing.oauth.is_some() || existing.auth.is_some()) && !same_origin;
+    let oauth_dropped = existing.declares_login() && !same_origin;
     if same_origin {
         new_def.oauth.clone_from(&existing.oauth);
         new_def.auth = existing.auth;

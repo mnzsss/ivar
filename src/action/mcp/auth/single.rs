@@ -31,7 +31,7 @@ pub(super) fn log_in(
     server: &McpServerDef,
     materialised_name: &str,
     input: &AuthInput,
-    probe: impl Fn(&Layout, &[Provider], &str, &McpServerDef) -> BTreeMap<Provider, CredentialState>,
+    probe: impl Fn(&Layout, &[Provider], &McpServerDef) -> BTreeMap<Provider, CredentialState>,
     login: impl Fn(
         &Layout,
         &Manifest,
@@ -43,7 +43,7 @@ pub(super) fn log_in(
     let owners: Vec<Provider> = manifest.providers().config_owners().collect();
     let listed = provider_order(&owners);
     let stored = {
-        let states = skip_states(input, probe, layout, &listed, materialised_name, server);
+        let states = skip_states(input, probe, layout, &listed, server);
         listed.iter().all(|&provider| can_skip(&states, provider))
     };
     let default = manifest.providers().default_provider().config_owner();
