@@ -113,3 +113,23 @@ Turn request captures into samples for the token calibration guide. Prints, per 
 | --- | --- | --- | --- |
 | `--captures` |  |  | Use the request captures of every retained session as the samples |
 
+
+## `ivar context capture`
+
+Capture the model requests of every Claude Code session in the hall. `on` starts a detached loopback proxy and points the hall's `.claude/settings.local.json` `env.ANTHROPIC_BASE_URL` at it. It needs `{"context":{"capture":{"enabled":true}}}` in `.ivar/local.json`. `off` stops it and removes only the value ivar wrote. While the proxy is down every Claude Code request in the hall fails: run `off`.
+
+
+### `ivar context capture on`
+
+Start the hall capture proxy and point the hall's Claude Code at it
+
+
+### `ivar context capture off`
+
+Stop the proxy and remove the base URL ivar wrote
+
+
+### `ivar context capture status`
+
+Say whether the proxy is `running`, `down` or `off`
+

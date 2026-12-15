@@ -146,6 +146,12 @@ const T3_REQUEST_CAPTURE: ContextCapability = capability(
     "T3 Code launches the harness, so ivar cannot point it at the capture proxy",
 );
 
+/// T3 + Claude Code: the hall-wide proxy of `ivar context capture`.
+const T3_HALL_CAPTURE: ContextCapability = capability(
+    Partial,
+    "opt-in hall proxy through `ivar context capture on`: `env.ANTHROPIC_BASE_URL` in the hall's `.claude/settings.local.json`; HTTP `/v1/messages` only; refused when a base URL is already set; not runtime-verified",
+);
+
 /// T3 hosts a harness it may configure differently, so ivar writes no agent
 /// file for it and fakes no isolation.
 const T3_AGENTS: ContextCapability = capability(
@@ -199,7 +205,7 @@ pub const fn provider_support(provider: Provider) -> ProviderSupport {
         Provider::T3 => ProviderSupport {
             context: ContextSupport {
                 native_agents: T3_AGENTS,
-                request_capture: T3_REQUEST_CAPTURE,
+                request_capture: T3_HALL_CAPTURE,
                 ..CLAUDE_CONTEXT
             },
             context_codex: Some(ContextSupport {

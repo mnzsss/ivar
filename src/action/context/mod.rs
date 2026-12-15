@@ -3,6 +3,7 @@
 pub mod bind;
 pub mod calibrate;
 pub mod capabilities;
+pub mod capture;
 mod catalog;
 pub mod check;
 mod consumption;

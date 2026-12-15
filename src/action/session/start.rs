@@ -53,6 +53,7 @@ use crate::domain::session::{SessionState, rfc3339_now};
 use crate::error::{Outcome, Report, Warning};
 use crate::git;
 use crate::providers;
+use crate::store::capture_proxy_state;
 use crate::store::captures;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
@@ -352,7 +353,7 @@ fn purge_captures(layout: &Layout, now: SystemTime) -> Vec<Warning> {
             )];
         }
     };
-    let active = match lookup::list_all(layout) {
+    let mut active: std::collections::HashSet<String> = match lookup::list_all(layout) {
         Ok(sessions) => sessions
             .into_iter()
             .map(|session| session.id.to_string())
@@ -364,6 +365,12 @@ fn purge_captures(layout: &Layout, now: SystemTime) -> Vec<Warning> {
             )];
         }
     };
+    // A live hall capture proxy writes to its own directory: keep it.
+    if let Ok(Some(state)) = capture_proxy_state::read(layout)
+        && state.is_alive()
+    {
+        active.insert(state.proxy_id);
+    }
     captures::purge(sessions, &active, now)
         .errors
         .into_iter()
