@@ -27,6 +27,7 @@ pub mod oauth;
 pub mod proc;
 pub mod progress;
 pub mod release;
+pub mod slack;
 pub mod systemd;
 pub mod table;
 pub mod telegram;

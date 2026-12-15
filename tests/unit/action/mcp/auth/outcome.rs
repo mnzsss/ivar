@@ -213,3 +213,24 @@ fn a_server_needing_no_login_is_never_reported_as_authenticated() {
          [opencode] `docs` needs no login — it publishes no OAuth metadata.\n"
     );
 }
+
+#[test]
+fn a_partner_client_is_reported_without_claiming_a_registration() {
+    let mut run = ok_run(Provider::Codex);
+    run.preregistration = Preregistration::PartnerClient {
+        client_id: "1601185624273.8899143856786".to_owned(),
+    };
+    let report = all_providers_report("slack", vec![run]);
+
+    let mut rendered = Vec::new();
+    report.value.write_human(&mut rendered).unwrap();
+    let rendered = String::from_utf8(rendered).unwrap();
+
+    assert!(rendered.contains("1601185624273.8899143856786"));
+    assert!(rendered.contains("partner client"));
+    assert!(!rendered.contains("registered an OAuth client"));
+    assert_eq!(
+        serde_json::to_value(&report.value.runs[0].preregistration).unwrap(),
+        serde_json::json!({ "partner_client": { "client_id": "1601185624273.8899143856786" } })
+    );
+}
