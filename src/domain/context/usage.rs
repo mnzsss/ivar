@@ -26,6 +26,48 @@ impl Harness {
     }
 }
 
+/// A harness session no `ivar` session is bound to, written `<harness>:<id>`.
+/// The id holds only letters, digits, `-` and `_`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeSession {
+    pub harness: Harness,
+    pub id: String,
+}
+
+impl NativeSession {
+    /// `None` when `id` is empty or holds anything but letters, digits, `-`
+    /// and `_`.
+    #[must_use]
+    pub fn new(harness: Harness, id: &str) -> Option<Self> {
+        let valid = !id.is_empty()
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        valid.then(|| Self {
+            harness,
+            id: id.to_owned(),
+        })
+    }
+
+    /// Read `<claude-code|codex>:<id>`.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let (harness, id) = text.split_once(':')?;
+        let harness = match harness {
+            "claude-code" => Harness::ClaudeCode,
+            "codex" => Harness::Codex,
+            _ => return None,
+        };
+        Self::new(harness, id)
+    }
+}
+
+impl std::fmt::Display for NativeSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.harness.as_str(), self.id)
+    }
+}
+
 /// What an importer reads, and what it cannot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Declaration {
@@ -82,3 +124,7 @@ impl Parsed {
         self.lost_lines += other.lost_lines;
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/domain/context/usage.rs"]
+mod tests;

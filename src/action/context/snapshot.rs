@@ -6,7 +6,7 @@ use camino::Utf8PathBuf;
 use crate::action::{Ctx, discover_hall};
 use crate::domain::context::Record;
 use crate::domain::context::profile::Resolved;
-use crate::domain::context::usage::Harness;
+use crate::domain::context::usage::{Harness, NativeSession};
 use crate::domain::provider::Provider;
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, FixAction, Warning};
@@ -126,26 +126,13 @@ pub(crate) fn on_native_session_start(
 }
 
 pub(crate) fn run_native(ctx: &Ctx, native: &str) -> Result<(), Failure> {
-    let invalid = || {
+    let native = NativeSession::parse(native).ok_or_else(|| {
         Failure::blocked(
             "context.invalid_native_session",
             "expected <claude-code|codex>:<id>, where id contains only letters, digits, `-` and `_`",
         )
-    };
-    let (harness, id) = native.split_once(':').ok_or_else(invalid)?;
-    let harness = match harness {
-        "claude-code" => Harness::ClaudeCode,
-        "codex" => Harness::Codex,
-        _ => return Err(invalid()),
-    };
-    if id.is_empty()
-        || !id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        return Err(invalid());
-    }
-    on_native_session_start(&discover_hall(ctx)?, harness, id)
+    })?;
+    on_native_session_start(&discover_hall(ctx)?, native.harness, &native.id)
 }
 
 fn write(
