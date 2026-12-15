@@ -20,3 +20,17 @@ fn a_retry_that_cannot_register_keeps_the_invalid_client_refusal() {
     assert!(actual.contains("no `registration_endpoint`"), "{actual}");
     assert!(actual.contains("invalid_client"), "{actual}");
 }
+
+/// A registration failure that reports no `actual` gets the refusal alone,
+/// with no leading separator.
+#[test]
+fn the_refusal_is_appended_only_after_an_actual() {
+    assert_eq!(
+        flow::after_refused_client(None, "invalid_client"),
+        "the token endpoint refused this machine's client: invalid_client"
+    );
+    assert_eq!(
+        flow::after_refused_client(Some("no endpoint".to_owned()), "invalid_client"),
+        "no endpoint, after the token endpoint refused this machine's client: invalid_client"
+    );
+}

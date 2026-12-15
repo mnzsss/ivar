@@ -49,6 +49,15 @@ use crate::infra::mcp_oauth::{self, DiscoveryOutcome, OAuthEndpoints};
 use crate::infra::oauth::{self, AuthMode, Tokens};
 use crate::infra::slack;
 
+/// A failed registration's `actual`, followed by the refusal that led to it.
+fn after_refused_client(actual: Option<String>, refusal: &str) -> String {
+    let refused = format!("the token endpoint refused this machine's client: {refusal}");
+    match actual {
+        Some(actual) => format!("{actual}, after {refused}"),
+        None => refused,
+    }
+}
+
 /// How long to wait for the OAuth callback before giving up.
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -348,11 +357,9 @@ pub(super) fn run_internal_flow_pipeline(
             preregistered = ops
                 .register_local(server, &endpoints)
                 .map_err(|mut failed| {
-                    let actual = failed.failure.actual.take().unwrap_or_default();
-                    failed.failure.actual = Some(format!(
-                        "{actual}, after the token endpoint refused this machine's client: {}",
-                        refused.failure.what
-                    ));
+                    let actual = failed.failure.actual.take();
+                    failed.failure.actual =
+                        Some(after_refused_client(actual, &refused.failure.what));
                     failed
                 })?;
             login_once(ops, server, &endpoints, &preregistered)?
