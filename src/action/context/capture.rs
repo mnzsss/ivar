@@ -136,10 +136,7 @@ fn base_url_in(map: &Map<String, Value>) -> Option<String> {
 /// # Errors
 ///
 /// A blocked [`Failure`] when the file exists and is not a JSON object.
-#[allow(
-    dead_code,
-    reason = "read by the doctor check that lands with packet 06"
-)]
+#[cfg(test)]
 pub(crate) fn settings_base_url(layout: &Layout) -> Result<Option<String>, Failure> {
     Ok(read_object(&settings_local(layout))?.and_then(|map| base_url_in(&map)))
 }
@@ -191,6 +188,55 @@ fn clear_base_url(layout: &Layout, expected: &str) -> Result<bool, Failure> {
     Ok(true)
 }
 
+/// Whether `url` is a loopback URL whose port nothing listens on: what a
+/// proxy ivar started and lost leaves behind in the settings.
+fn is_dead_loopback(url: &str) -> bool {
+    use std::net::{SocketAddr, TcpStream};
+    let Some(rest) = url.strip_prefix("http://127.0.0.1:") else {
+        return false;
+    };
+    let port = rest.split('/').next().unwrap_or_default();
+    let Ok(port) = port.parse::<u16>() else {
+        return false;
+    };
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_err()
+}
+
+/// Send SIGTERM (then SIGKILL) and wait for the process to exit.
+fn terminate(pid: u32, start: Option<&str>) -> Result<(), String> {
+    let signal = |name: &str| {
+        proc::capture(&proc::Command::new("kill").args([name, &pid.to_string()]))
+            .map_err(|e| format!("could not run kill: {e}"))
+            .map(|out| out.success())
+    };
+    let wait = |limit: Duration| {
+        let deadline = Instant::now() + limit;
+        while proc::is_alive(pid, start) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        true
+    };
+    if !proc::is_alive(pid, start) {
+        return Ok(());
+    }
+    if !signal("-TERM")? && proc::is_alive(pid, start) {
+        return Err(format!("kill -TERM {pid} failed"));
+    }
+    if wait(Duration::from_secs(3)) {
+        return Ok(());
+    }
+    signal("-KILL")?;
+    if wait(Duration::from_secs(2)) {
+        Ok(())
+    } else {
+        Err(format!("process {pid} did not exit"))
+    }
+}
+
 /// Where a foreign base URL is already set, if anywhere.
 fn foreign_base_url(layout: &Layout) -> Result<Option<String>, Failure> {
     let mut places: Vec<Utf8PathBuf> = Vec::new();
@@ -200,15 +246,14 @@ fn foreign_base_url(layout: &Layout) -> Result<Option<String>, Failure> {
     places.push(layout.root().join(".claude/settings.json"));
     places.push(settings_local(layout));
     for path in places {
-        // A user file that is unreadable cannot be said to set a URL.
-        let map = match read_object(&path) {
-            Ok(map) => map,
-            Err(e) if path.ends_with("settings.local.json") => return Err(e),
-            Err(_) => continue,
+        // An unreadable file may set a URL, so it blocks rather than passes.
+        let Some(url) = read_object(&path)?.and_then(|m| base_url_in(&m)) else {
+            continue;
         };
-        if map.is_some_and(|m| base_url_in(&m).is_some()) {
-            return Ok(Some(path.to_string()));
+        if path == settings_local(layout) && is_dead_loopback(&url) {
+            continue;
         }
+        return Ok(Some(path.to_string()));
     }
     Ok(std::env::var(KEY)
         .ok()
@@ -280,13 +325,24 @@ pub fn on(layout: &Layout) -> Outcome<CaptureReport> {
             break state;
         }
         if Instant::now() >= deadline {
+            // The proxy may have announced itself after the last read.
+            if let Ok(Some(state)) = capture_proxy_state::read(layout)
+                && state.proxy_id == proxy_id
+            {
+                let _ = terminate(state.pid, state.pid_start.as_deref());
+                let _ = capture_proxy_state::remove(layout);
+            }
             return Err(start_failed(
                 "the proxy did not report a port within 5 seconds".to_owned(),
             ));
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    set_base_url(layout, &state.base_url)?;
+    if let Err(failure) = set_base_url(layout, &state.base_url) {
+        let _ = terminate(state.pid, state.pid_start.as_deref());
+        let _ = capture_proxy_state::remove(layout);
+        return Err(failure);
+    }
     Ok(Report::new(CaptureReport::new("running", Some(&state))))
 }
 
@@ -299,8 +355,11 @@ pub fn off(layout: &Layout) -> Outcome<CaptureReport> {
     let Some(state) = capture_proxy_state::read(layout)? else {
         return Ok(Report::new(CaptureReport::new("off", None)));
     };
-    if proc::is_alive(state.pid, state.pid_start.as_deref()) {
-        let _ = proc::capture(&proc::Command::new("kill").args(["-TERM", &state.pid.to_string()]));
+    if let Err(what) = terminate(state.pid, state.pid_start.as_deref()) {
+        return Err(Failure::failed(
+            "context.capture_stop_failed",
+            format!("could not stop the capture proxy: {what}"),
+        ));
     }
     let mut warnings = Vec::new();
     if !clear_base_url(layout, &state.base_url)? {
@@ -331,7 +390,21 @@ pub fn status(layout: &Layout) -> Outcome<CaptureReport> {
         Some(state) if state.is_alive() => CaptureReport::new("running", Some(&state)),
         Some(state) => CaptureReport::new("down", Some(&state)),
     };
-    Ok(Report::new(report))
+    let mut out = Report::new(report);
+    // A proxy lost to a crash leaves the settings pointing at a dead port.
+    if out.value.state == "down"
+        && let Some(state) = capture_proxy_state::read(layout)?
+        && read_object(&settings_local(layout))?
+            .and_then(|m| base_url_in(&m))
+            .is_some_and(|url| url == state.base_url)
+    {
+        out.warn(Warning::new(
+            "context.capture_settings_stale",
+            settings_local(layout).into_string(),
+            "the settings point at a proxy that is down; run `ivar context capture off`",
+        ));
+    }
+    Ok(out)
 }
 
 /// The detached proxy: bind, write the state, serve until killed.
@@ -373,7 +446,8 @@ pub fn serve(ctx: &Ctx, proxy_id: &str) -> Result<(), Failure> {
         )
     })?;
     capture_proxy_state::write(&layout, &state)?;
-    // SIGTERM ends the process; `off` removes the state.
+    // SIGTERM ends the process; `off` waits for that, then removes the state.
+    // After a crash `on` clears what is left and `status` warns about it.
     loop {
         std::thread::park();
     }
