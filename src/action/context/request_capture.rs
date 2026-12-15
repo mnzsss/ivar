@@ -129,6 +129,10 @@ pub struct DeniedTools {
 pub struct CapturedSession {
     /// The ivar session id.
     pub session: String,
+    /// The native session whose request-ids matched, for sections no ivar
+    /// session owns.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub native_session: String,
     /// The comparison is approximate: estimates are ranges of an uncalibrated
     /// factor.
     pub approximate: bool,
@@ -497,14 +501,16 @@ fn summarize(
 /// No ivar session owns them, so the profile comparison is unavailable.
 pub(crate) fn section_for_requests(
     layout: &Layout,
+    native_session: &str,
     request_ids: &BTreeSet<String>,
 ) -> Option<CapturedSession> {
     if request_ids.is_empty() {
         return None;
     }
+    let request_ids = std::rc::Rc::new(request_ids.clone());
     let mut parsed = Vec::new();
     for id in retained_sessions(layout) {
-        let wanted = request_ids.clone();
+        let wanted = std::rc::Rc::clone(&request_ids);
         parsed.extend(summarize(sample_iter_where(layout, &id, move |envelope| {
             envelope
                 .pointer("/meta/response_request_id")
@@ -515,9 +521,11 @@ pub(crate) fn section_for_requests(
     if parsed.is_empty() {
         return None;
     }
-    parsed.sort_by(|a, b| a.0.cmp(&b.0));
+    // Captures keep their per-directory order; sequence prefixes from
+    // different proxy sessions are not comparable.
     Some(CapturedSession {
         session: String::new(),
+        native_session: native_session.to_owned(),
         approximate: true,
         requests: parsed.into_iter().map(|(_, _, r)| r).collect(),
         denied_tools: DeniedTools {
@@ -582,6 +590,7 @@ pub(crate) fn section(
     };
     Some(CapturedSession {
         session: id.as_str().to_owned(),
+        native_session: String::new(),
         approximate: true,
         requests: parsed.into_iter().map(|(_, _, r)| r).collect(),
         denied_tools,
