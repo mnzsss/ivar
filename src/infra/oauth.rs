@@ -208,11 +208,10 @@ pub fn exchange_code(
     }
 
     request_tokens(
-        // A refused code has no code of its own: the login fails either way.
         (
             "oauth.exchange_code",
             "oauth.exchange_code_http",
-            "oauth.exchange_code_http",
+            EXCHANGE_REFUSED,
             "oauth.exchange_code_parse",
         ),
         token_endpoint,
@@ -223,6 +222,10 @@ pub fn exchange_code(
         TOKEN_REQUEST_TIMEOUT,
     )
 }
+
+/// [`exchange_code`]'s failure code when the token endpoint refuses the code
+/// with a 400 or a 401: [`is_invalid_client`] reads it.
+const EXCHANGE_REFUSED: &str = "oauth.exchange_code_refused";
 
 /// [`refresh_tokens`]'s failure code when the token endpoint refuses the grant
 /// with a 400 or a 401 (RFC 6749 §5.2): the same request can never succeed.
@@ -420,7 +423,7 @@ pub(crate) fn error_code(body: &str) -> &'static str {
 /// Whether a code exchange was refused because the server does not know the
 /// client: `request_tokens` ends its message with the RFC 6749 code.
 pub(crate) fn is_invalid_client(failure: &Failure) -> bool {
-    failure.code == "oauth.exchange_code" && failure.what.ends_with(": invalid_client")
+    failure.code == EXCHANGE_REFUSED && failure.what.ends_with(": invalid_client")
 }
 
 fn classify_content_type(ct: &str) -> &'static str {
