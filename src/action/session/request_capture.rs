@@ -257,7 +257,7 @@ pub(crate) fn bind() -> Result<Bound, Failure> {
 }
 
 /// At least 128 random bits as URL-safe text: two v4 UUIDs, no dashes.
-fn new_token() -> String {
+pub(crate) fn new_token() -> String {
     format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),

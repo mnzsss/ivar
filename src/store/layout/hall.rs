@@ -472,6 +472,20 @@ impl Layout {
         self.ivar_dir().join("context").join("captures")
     }
 
+    /// `<hall>/.ivar/context/capture-proxy.json` — the hall capture proxy's
+    /// state (pid, port and URL with its token), owner-only.
+    #[must_use]
+    pub fn capture_proxy_state(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("context").join("capture-proxy.json")
+    }
+
+    /// `<hall>/.ivar/context/capture-proxy.log` — output of the detached hall
+    /// capture proxy.
+    #[must_use]
+    pub fn capture_proxy_log(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("context").join("capture-proxy.log")
+    }
+
     /// `<hall>/.ivar/context/policy-hint-shown` — an empty file recording that
     /// the one-time `ivar:policy` hint was shown. Ignored by the `.ivar/*` line
     /// like the rest of local state.

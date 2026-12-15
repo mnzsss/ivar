@@ -71,6 +71,36 @@ pub enum ContextCommand {
     /// current and the candidate range. Numbers only; it writes nothing and
     /// never edits the factor table.
     Calibrate(CalibrateArgs),
+    /// Capture the model requests of every Claude Code session in the hall.
+    ///
+    /// `on` starts a detached loopback proxy and points the hall's
+    /// `.claude/settings.local.json` `env.ANTHROPIC_BASE_URL` at it. It needs
+    /// `{"context":{"capture":{"enabled":true}}}` in `.ivar/local.json`.
+    /// `off` stops it and removes only the value ivar wrote. While the proxy is
+    /// down every Claude Code request in the hall fails: run `off`.
+    Capture(CaptureArgs),
+}
+
+/// Options for `ivar context capture`.
+#[derive(Debug, Args)]
+pub struct CaptureArgs {
+    #[command(subcommand)]
+    pub command: CaptureCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CaptureCommand {
+    /// Start the hall capture proxy and point the hall's Claude Code at it.
+    On,
+    /// Stop the proxy and remove the base URL ivar wrote.
+    Off,
+    /// Say whether the proxy is `running`, `down` or `off`.
+    Status,
+    #[command(hide = true)]
+    Serve {
+        #[arg(long)]
+        proxy_id: String,
+    },
 }
 
 /// Options for `ivar context calibrate`.

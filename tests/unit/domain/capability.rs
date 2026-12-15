@@ -50,12 +50,13 @@ fn every_selectable_provider_declares_its_capabilities() {
             context.deferred_schemas.state,
             if supported { Unknown } else { Unsupported }
         );
-        // Only the harnesses ivar launches itself can be pointed at the proxy.
+        // ivar launches Claude Code and Codex; T3 reaches Claude Code through
+        // the hall proxy of `ivar context capture`.
         assert_eq!(
             context.request_capture.state,
             match provider {
-                Provider::ClaudeCode | Provider::Codex => Partial,
-                Provider::T3 | Provider::OpenCode | Provider::Omp => Unsupported,
+                Provider::ClaudeCode | Provider::Codex | Provider::T3 => Partial,
+                Provider::OpenCode | Provider::Omp => Unsupported,
             }
         );
         assert_eq!(
@@ -160,4 +161,14 @@ fn every_selectable_client_name_resolves_to_a_provider_with_the_same_name() {
             "{provider}"
         );
     }
+}
+
+#[test]
+fn t3_captures_claude_code_through_the_hall_proxy_but_not_codex() {
+    let t3 = provider_support(Provider::T3);
+    assert_eq!(t3.context.request_capture.state, ContextState::Partial);
+    assert_eq!(
+        t3.context_codex.map(|c| c.request_capture.state),
+        Some(ContextState::Unsupported)
+    );
 }
