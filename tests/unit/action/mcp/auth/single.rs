@@ -31,6 +31,8 @@ use crate::test_support::{hall_root, utf8_temp_dir};
 mod failures;
 #[path = "single/fakes.rs"]
 mod fakes;
+#[path = "single_login.rs"]
+mod single_login;
 use fakes::{Fake, HallOps, fake};
 
 const THREE: [&str; 3] = ["claude-code", "opencode", "omp"];
@@ -438,86 +440,6 @@ fn a_server_that_is_not_slack_keeps_ivars_default_callback() {
     );
 }
 
-// -- the fallback ----------------------------------------------------------
-
-#[test]
-fn a_server_offering_no_client_keeps_the_login_per_provider() {
-    let (_guard, root) = hall(&["claude-code", "opencode"], &clientless());
-    let layout = Layout::at(root.clone());
-    let server = fake(false, Some("rt"));
-
-    let report = auth_in(
-        &root,
-        &input("chat", Some("opencode"), false, false),
-        &server,
-        all_authenticated,
-    )
-    .unwrap();
-
-    assert_eq!(providers_of(&report), [Provider::OpenCode]);
-    assert_eq!(
-        report.value.runs[0].auth_method,
-        AuthMethod::AlreadyAuthenticated
-    );
-    assert_eq!(codes(&report), ["mcp.login_per_provider"]);
-    assert!(report.warnings[0].what.contains("flow.no_client_id"));
-    assert!(report.is_clean());
-    assert_eq!(server.browsers.get(), 0);
-    assert_eq!(oauth_client(&root), None);
-    assert!(mcp_tokens::read(&layout, "chat").unwrap().is_none());
-}
-
-#[test]
-fn a_discovery_failure_falls_back_for_a_server_with_no_oauth_block() {
-    let (_guard, root) = hall(&["claude-code"], &clientless());
-    let server = Fake {
-        discovery_fails: true,
-        ..fake(true, Some("rt"))
-    };
-
-    let report = auth_in(
-        &root,
-        &input("chat", None, false, false),
-        &server,
-        all_authenticated,
-    )
-    .unwrap();
-
-    assert_eq!(
-        report.value.runs[0].auth_method,
-        AuthMethod::AlreadyAuthenticated
-    );
-    assert_eq!(codes(&report), ["mcp.login_per_provider"]);
-    assert!(
-        report.warnings[0]
-            .what
-            .contains("mcp_oauth.discover_unexpected_status")
-    );
-    assert!(report.is_clean());
-    assert_eq!(server.browsers.get(), 0);
-    assert_eq!(oauth_client(&root), None);
-}
-
-#[test]
-fn a_discovery_failure_is_a_failure_for_a_server_with_an_oauth_block() {
-    let proxied = linear().oauth(McpOauth::public("cid"));
-    let (_guard, root) = hall(&["claude-code"], &proxied);
-    let server = Fake {
-        discovery_fails: true,
-        ..fake(true, Some("rt"))
-    };
-
-    let failure = auth_in(
-        &root,
-        &input("linear", None, false, false),
-        &server,
-        prior_states,
-    )
-    .unwrap_err();
-
-    assert_eq!(failure.code, "mcp_oauth.discover_unexpected_status");
-}
-
 #[cfg(unix)]
 #[test]
 fn a_local_failure_before_the_browser_is_a_failure_not_a_fallback() {
@@ -540,46 +462,4 @@ fn a_local_failure_before_the_browser_is_a_failure_not_a_fallback() {
     assert!(result.is_err());
     assert_eq!(server.browsers.get(), 0);
     assert_eq!(oauth_client(&root), None);
-}
-
-#[test]
-fn under_omp_a_server_offering_no_client_is_refused_as_before() {
-    let (_guard, root) = hall(&["omp"], &clientless());
-    let server = fake(false, Some("rt"));
-
-    let failure = auth_in(
-        &root,
-        &input("chat", None, false, false),
-        &server,
-        none_probed,
-    )
-    .unwrap_err();
-
-    assert_eq!(failure.code, "flow.no_client_id");
-    assert_eq!(server.discoveries.get(), 1);
-    assert_eq!(oauth_client(&root), None);
-}
-
-#[test]
-fn all_providers_reports_the_omp_refusal_as_a_failed_leg() {
-    let (_guard, root) = hall(&["omp"], &clientless());
-    let server = fake(false, Some("rt"));
-
-    let report = auth_in(
-        &root,
-        &input("chat", None, true, false),
-        &server,
-        none_probed,
-    )
-    .unwrap();
-
-    let run = &report.value.runs[0];
-    assert!(!run.authenticated);
-    assert_eq!(run.auth_method, AuthMethod::InternalOAuthFlow);
-    assert!(run.error.as_deref().unwrap().contains("oauth.client_id"));
-    assert_eq!(
-        codes(&report),
-        ["mcp.provider_auth_failed", "mcp.login_per_provider"]
-    );
-    assert!(!report.is_clean());
 }

@@ -82,9 +82,6 @@ pub struct ProviderRun {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthMethod {
-    /// The harness's own login command (`claude mcp login` / `opencode mcp auth`)
-    /// was spawned via `proc::inherit`.
-    ProviderCommand,
     /// Ivar performed the OAuth authorization-code flow itself, printing
     /// the authorization URL and running a temporary loopback listener.
     InternalOAuthFlow,
@@ -196,11 +193,6 @@ impl ProviderRun {
 
         if self.authenticated {
             match self.auth_method {
-                AuthMethod::ProviderCommand => writeln!(
-                    w,
-                    "[{provider}] authenticated `{server}` — `{}` exited 0.",
-                    self.command
-                ),
                 AuthMethod::InternalOAuthFlow => writeln!(
                     w,
                     "[{provider}] authenticated `{server}` via Ivar's OAuth flow.",
@@ -248,32 +240,6 @@ pub(super) fn all_providers_report(server: &str, runs: Vec<ProviderRun>) -> Repo
         },
         warnings,
     )
-}
-
-pub(super) fn dropped_grants(
-    server: &str,
-    runs: &[ProviderRun],
-    after: &std::collections::BTreeMap<Provider, crate::domain::mcp::CredentialState>,
-) -> Vec<Warning> {
-    let mut warnings = Vec::new();
-    for run in runs {
-        if run.authenticated
-            && run.auth_method != AuthMethod::AlreadyAuthenticated
-            && let Some(&state) = after.get(&run.provider)
-            && state == crate::domain::mcp::CredentialState::Missing
-        {
-            let provider_id = run.provider.id();
-            warnings.push(Warning::new(
-                "mcp.grant_dropped",
-                provider_id,
-                format!(
-                    "`{server}` lost its {provider_id} grant after later authorizations; \
-                     run `ivar mcp auth {server} --provider {provider_id}`"
-                ),
-            ));
-        }
-    }
-    warnings
 }
 
 #[cfg(test)]
