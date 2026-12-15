@@ -3,7 +3,7 @@
 
 use camino::Utf8PathBuf;
 
-use crate::domain::name::SessionId;
+use crate::domain::name::{FeatureName, SessionId};
 use crate::domain::provider::Provider;
 use crate::error::Failure;
 use crate::infra::proc::Command;
@@ -14,11 +14,20 @@ pub(super) fn detached_command(
     provider: Provider,
     session_id: &SessionId,
     view_dir: &camino::Utf8Path,
+    hall_root: &camino::Utf8Path,
+    feature: Option<&FeatureName>,
     resume: bool,
     prompt: Option<&str>,
 ) -> String {
     match provider {
-        Provider::T3 => format!("{} app {view_dir}", providers::t3::host::program()),
+        Provider::T3 => {
+            let spec = super::super::t3_thread::thread_spec(session_id, feature, view_dir);
+            super::super::t3_thread::detached_hint(
+                &providers::t3::host::program(),
+                hall_root,
+                &spec,
+            )
+        }
         Provider::ClaudeCode | Provider::OpenCode | Provider::Omp | Provider::Codex => {
             launch_command(
                 session_id,
@@ -95,6 +104,6 @@ fn launch_command(
 
 /// POSIX single-quoting: every byte is literal inside `'…'`, and a `'` is
 /// closed, escaped and reopened.
-fn shell_quote(text: &str) -> String {
+pub(crate) fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }

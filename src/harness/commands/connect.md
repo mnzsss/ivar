@@ -74,8 +74,10 @@ refuses.
 6. Prefer the session directory's `CLAUDE.md` / `AGENTS.md` over hall-root
    files — it carries the hall's standing instructions plus the session
    bootstrap block.
-7. **T3 Code.** In T3 Code, or in any thread whose working directory is outside
-   `$IVAR_SESSION_PATH` (typically the hall root), continue in the current
+7. **T3 Code.** `ivar session start --provider t3` and `ivar session connect
+   <session>` open the session as a thread in the hall's T3 project, whose
+   working directory is the hall root. In that thread, or in any thread whose
+   working directory is outside `$IVAR_SESSION_PATH`, continue in the current
    thread. Write with absolute paths under `$IVAR_SESSION_PATH`: the write guard
    resolves the session from the target path. A path relative to the hall's
    working directory is denied. Never create a project or open a new thread from

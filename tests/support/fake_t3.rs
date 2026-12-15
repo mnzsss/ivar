@@ -9,7 +9,11 @@
 use camino::{Utf8Path, Utf8PathBuf};
 
 const FAKE_T3: &str = r#"#!/bin/sh
-printf '%s\n' "$*" >> "$T3_FAKE_LOG"
+if [ "$1" = thread ]; then
+  printf 'thread %s %s %s %s\n' "$2" "$6" "$3" "$4" >> "$T3_FAKE_LOG"
+else
+  printf '%s\n' "$*" >> "$T3_FAKE_LOG"
+fi
 if [ "$1" = "--version" ]; then echo "t3 v${T3_FAKE_VERSION:-0.1.0}"; exit 0; fi
 if [ -n "$T3_FAKE_FAIL" ]; then
   printf 'DesktopAppRequestFailedError: fake failure\n    at fake (fake.mjs:1:1)\n' >&2
@@ -41,6 +45,19 @@ case "$1" in
     mv "$T3_FAKE_PROJECTS.tmp" "$T3_FAKE_PROJECTS"
     printf 'Removed project fake-id (fake).\n'
     ;;
+  thread)
+    [ "$2" = start ] || exit 2
+    if [ -n "$T3_FAKE_THREAD_FAIL" ]; then
+      printf 'ThreadStartFailedError: fake thread failure\n' >&2
+      exit 1
+    fi
+    if ! grep -qxF "$6" "$T3_FAKE_PROJECTS"; then
+      printf "ProjectNotFoundError: No active project found for '%s'.\n" "$6" >&2
+      exit 1
+    fi
+    printf '%s\n---\n' "$7" >> "$T3_FAKE_LOG.messages"
+    printf 'fake-thread-id\n'
+    ;;
   *) exit 2 ;;
 esac
 "#;
@@ -66,6 +83,10 @@ impl FakeT3 {
 
     pub(crate) fn log(&self) -> String {
         std::fs::read_to_string(&self.log).unwrap()
+    }
+
+    pub(crate) fn messages(&self) -> String {
+        std::fs::read_to_string(format!("{}.messages", self.log)).unwrap_or_default()
     }
 
     pub(crate) fn projects(&self) -> Vec<String> {

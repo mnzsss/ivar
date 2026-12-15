@@ -255,7 +255,9 @@ fn stop_emits_human_output() {
     unguard_worktrees(&root);
 }
 
-fn start_t3_session(root: &Utf8PathBuf) -> (String, Utf8PathBuf) {
+/// Starts a t3 session, then makes the fake hold only the legacy per-session
+/// project that `stop` still has to clean up.
+fn start_t3_session(root: &Utf8PathBuf, fake: &FakeT3) -> (String, Utf8PathBuf) {
     let started = session_start::start(
         &Ctx::new(root.clone()),
         StartInput {
@@ -271,6 +273,7 @@ fn start_t3_session(root: &Utf8PathBuf) -> (String, Utf8PathBuf) {
     )
     .unwrap()
     .value;
+    std::fs::write(&fake.projects, format!("{}\n", started.view_dir)).unwrap();
     (started.session_id, started.view_dir)
 }
 
@@ -280,7 +283,7 @@ fn stopping_a_t3_session_removes_its_project_and_then_its_view_dir() {
     enable_t3_host(&root, Provider::ClaudeCode);
     let fake = FakeT3::install(&root);
     let _t3 = fake_t3_on_this_thread(&fake);
-    let (id, view_dir) = start_t3_session(&root);
+    let (id, view_dir) = start_t3_session(&root, &fake);
     assert_eq!(fake.projects(), vec![view_dir.to_string()]);
 
     let report = stop(
@@ -300,13 +303,52 @@ fn stopping_a_t3_session_removes_its_project_and_then_its_view_dir() {
 }
 
 #[test]
+fn stopping_a_hall_project_session_leaves_the_hall_project_registered() {
+    let (_guard, root) = hall_with_detached_session();
+    enable_t3_host(&root, Provider::ClaudeCode);
+    let fake = FakeT3::install(&root);
+    let _t3 = fake_t3_on_this_thread(&fake);
+    let started = session_start::start(
+        &Ctx::new(root.clone()),
+        StartInput {
+            feature: Some("checkout".to_owned()),
+            resume: false,
+            provider: Some("t3".to_owned()),
+            detached: false,
+            relay: false,
+            prompt: None,
+            profile: None,
+            capture: false,
+        },
+    )
+    .unwrap()
+    .value;
+    let hall = started.view_dir.ancestors().nth(5).unwrap().to_string();
+    assert_eq!(fake.projects(), vec![hall.clone()]);
+
+    let report = stop(
+        &Ctx::new(root),
+        &StopInput {
+            session: Some(started.session_id),
+            all: false,
+        },
+    )
+    .unwrap();
+
+    assert!(report.is_clean());
+    assert!(!started.view_dir.exists());
+    assert_eq!(fake.projects(), vec![hall]);
+    assert!(!fake.log().contains("--force"));
+}
+
+#[test]
 fn a_project_that_cannot_be_removed_is_a_warning_and_the_session_still_stops() {
     let (_guard, root) = hall_with_detached_session();
     enable_t3_host(&root, Provider::ClaudeCode);
     let fake = FakeT3::install(&root);
     let (id, view_dir) = {
         let _t3 = fake_t3_on_this_thread(&fake);
-        start_t3_session(&root)
+        start_t3_session(&root, &fake)
     };
     let _threads =
         crate::test_support::redirect_t3(fake_t3_command(&fake).env("T3_FAKE_THREADS", "1"));
@@ -338,7 +380,7 @@ fn an_outdated_t3_leaves_the_project_alone_and_the_session_still_stops() {
     let fake = FakeT3::install(&root);
     let (id, view_dir) = {
         let _t3 = fake_t3_on_this_thread(&fake);
-        start_t3_session(&root)
+        start_t3_session(&root, &fake)
     };
     let _outdated =
         crate::test_support::redirect_t3(fake_t3_command(&fake).env("T3_FAKE_VERSION", "0.0.45"));
@@ -370,7 +412,7 @@ fn stop_all_removes_the_project_of_every_t3_session() {
     enable_t3_host(&root, Provider::ClaudeCode);
     let fake = FakeT3::install(&root);
     let _t3 = fake_t3_on_this_thread(&fake);
-    let (_, view_dir) = start_t3_session(&root);
+    let (_, view_dir) = start_t3_session(&root, &fake);
     assert_eq!(fake.projects(), vec![view_dir.to_string()]);
 
     let report = stop(
