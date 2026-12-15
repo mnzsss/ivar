@@ -10,13 +10,14 @@
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::classify;
-use super::hall_sync::sync_hall_detached;
+use super::hall_sync::{ivar_program, sync_hall_detached};
 use super::mcp::same_hall;
 use crate::action::session::env::SessionEnv;
 use crate::domain::observation::{Importance, Observation, SourceEvent, event_id};
 use crate::domain::provider::Provider;
 use crate::domain::sanitize::{SanitizeContext, Sanitized};
 use crate::domain::session::rfc3339_now;
+use crate::infra::proc;
 use crate::providers::capture::{CaptureEvent, CaptureKind, parse_capture};
 use crate::store::layout::Layout;
 use crate::store::memory::spool::{self, SpoolKey};
@@ -67,10 +68,37 @@ fn try_capture(provider: Provider, stdin: &str, env: &CaptureEnv) -> Option<()> 
     let sanitized = Sanitized::sanitize(observation, &sanitize_context(&layout)).ok()?;
     let key = SpoolKey::new(env.session_id.as_deref(), &event.native_session_id);
     spool::append(&layout.memory_spool_dir(), &key, &sanitized).ok()?;
+    if wants_native_snapshot(&event.kind, env.session_id.as_deref()) {
+        snapshot_detached(&layout, provider, &event.native_session_id);
+    }
     if matches!(event.kind, CaptureKind::Ended { .. }) && env.feature.is_none() {
         sync_hall_detached(&layout);
     }
     Some(())
+}
+
+fn wants_native_snapshot(kind: &CaptureKind, session_id: Option<&str>) -> bool {
+    matches!(kind, CaptureKind::Started) && session_id.is_none()
+}
+
+fn snapshot_detached(layout: &Layout, provider: Provider, id: &str) {
+    let harness = match provider {
+        Provider::ClaudeCode | Provider::T3 => "claude-code",
+        Provider::Codex => "codex",
+        _ => return,
+    };
+    let Some(program) = ivar_program() else {
+        return;
+    };
+    let native = format!("{harness}:{id}");
+    let command = proc::Command::new(program)
+        .args(["context", "snapshot", "--native", &native])
+        .cwd(layout.root());
+    let log = layout.context_snapshot_log();
+    if let Some(parent) = log.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = proc::detach_to_log(&command, &log);
 }
 
 /// `env` with the session, feature, provider and view dir of the `ivar`

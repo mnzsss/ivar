@@ -134,7 +134,7 @@ impl<'a> ImportBatch<'a> {
             }
             let parsed = read(harness, &files);
             let totals = totals(harness, session_id, native_session_id, fingerprint, &parsed);
-            let loads = loads(conn, session_id)?;
+            let loads = loads(conn, session_id, harness, native_session_id)?;
             telemetry::replace_with_descendants(
                 conn,
                 &totals,
@@ -347,11 +347,18 @@ fn totals(
 
 /// What the session's own snapshot says it loaded at start. Matched by session
 /// id alone: another session's snapshot is never borrowed.
-fn loads(conn: &Connection, session_id: &str) -> rusqlite::Result<Vec<Load>> {
-    if session_id.is_empty() {
-        return Ok(Vec::new());
-    }
-    let Some((header, records)) = snapshots::load(conn, session_id)? else {
+fn loads(
+    conn: &Connection,
+    session_id: &str,
+    harness: Harness,
+    native_session_id: &str,
+) -> rusqlite::Result<Vec<Load>> {
+    let key = if session_id.is_empty() {
+        super::snapshot::native_key(harness, native_session_id)
+    } else {
+        session_id.to_owned()
+    };
+    let Some((header, records)) = snapshots::load(conn, &key)? else {
         return Ok(Vec::new());
     };
     if header.name.is_some() {
