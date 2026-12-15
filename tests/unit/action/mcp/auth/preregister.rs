@@ -117,7 +117,7 @@ fn preregistration_not_needed_for_a_host_off_the_allowlist() {
 /// `oauth` is skipped outright, never re-registered — no network call, no
 /// rewrite of `ivar.json`.
 #[test]
-fn preregistration_skipped_when_the_manifest_already_carries_oauth() {
+fn a_manifest_client_with_its_secret_here_is_reused_as_this_machines() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root.clone());
     let manifest = Manifest::read(&layout).unwrap().unwrap();
@@ -137,7 +137,7 @@ fn preregistration_skipped_when_the_manifest_already_carries_oauth() {
     )
     .unwrap();
 
-    assert!(matches!(result.report, Preregistration::Skipped));
+    assert!(matches!(result.report, Preregistration::Migrated));
     assert_eq!(result.client_id.as_deref(), Some("existing-client"));
     assert_eq!(
         result.secret,
@@ -189,13 +189,10 @@ fn preregistration_skipped_resolves_from_mcp_secrets_store_when_env_is_unset() {
 }
 
 #[test]
-fn preregistration_skipped_leaves_existing_endpoints_intact_and_does_not_overwrite() {
+fn a_public_manifest_client_leaves_existing_endpoints_intact_and_does_not_overwrite() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root.clone());
-    let var_name = "IVAR_MCP_AUTH_TEST_EXISTING_ENDPOINTS_VAR";
-    McpSecrets::set_and_write(&layout, var_name, "stored-secret-val").unwrap();
-
-    let original_oauth = McpOauth::new("existing-client", var_name)
+    let original_oauth = McpOauth::public("existing-client")
         .token_url("https://custom.auth.server/oauth/token")
         .resource("https://custom.api.server");
 

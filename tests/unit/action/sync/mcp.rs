@@ -440,3 +440,6 @@ fn sync_reports_a_token_file_it_cannot_read() {
         .collect();
     assert_eq!(warned, [("mcp_tokens.unreadable", "linear")]);
 }
+
+#[path = "mcp/migration.rs"]
+mod migration;

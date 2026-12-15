@@ -198,3 +198,6 @@ fn removing_a_server_with_no_token_file_reports_nothing_to_delete() {
     let text = human(&report.value);
     assert!(!text.contains("Deleted"), "{text}");
 }
+
+#[path = "remove/local_client.rs"]
+mod local_client;

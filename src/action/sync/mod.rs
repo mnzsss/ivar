@@ -345,6 +345,29 @@ pub fn sync(ctx: &Ctx, input: &SyncInput) -> Outcome<SyncOutcome> {
         }
     };
 
+    // Before materialising: a confidential client moves to this machine, and
+    // a failure only warns (`R-MIGRATE`).
+    let manifest = match crate::action::mcp::migrate_confidential_clients(&layout, &manifest) {
+        Ok((migrated, names)) => {
+            for name in names {
+                entries.push(Entry::new(
+                    "hall",
+                    format!("ivar.json OAuth client of `{name}` → this machine"),
+                    Change::Updated,
+                ));
+            }
+            migrated
+        }
+        Err(failure) => {
+            warnings.push(Warning::new(
+                "sync.mcp_client_migration",
+                "ivar.json",
+                failure.what,
+            ));
+            read_manifest(&layout)?
+        }
+    };
+
     // The skeleton is the one part that fails the whole verb: every step below
     // writes underneath it.
     entries.push(ensure_skeleton(&layout)?);

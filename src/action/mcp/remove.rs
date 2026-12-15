@@ -8,6 +8,7 @@ use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::mcp::McpServerDef;
 use crate::error::{Outcome, Report, WriteHuman};
 use crate::store::manifest::Manifest;
+use crate::store::mcp_clients;
 use crate::store::mcp_secrets::{Change, McpSecrets};
 use crate::store::mcp_tokens;
 
@@ -27,6 +28,8 @@ pub struct McpRemoved {
     pub secret_removed: Option<String>,
     /// Whether the token ivar stored for the server was deleted.
     pub token_removed: bool,
+    /// Whether this machine's OAuth client for the server was deleted.
+    pub client_removed: bool,
     pub providers: Vec<String>,
 }
 
@@ -43,6 +46,9 @@ impl WriteHuman for McpRemoved {
         }
         if self.token_removed {
             writeln!(w, "Deleted the token ivar stored for it.")?;
+        }
+        if self.client_removed {
+            writeln!(w, "Deleted this machine's OAuth client.")?;
         }
         writeln!(
             w,
@@ -69,6 +75,7 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<McpRemoved> {
     // be run again, and a later server of the same name and URL would be sent
     // the token.
     let token_removed = mcp_tokens::remove(&layout, &input.name)?;
+    let client_removed = mcp_clients::remove(&layout, &input.name)?;
     Manifest::write(&layout, &updated)?;
     let providers = super::materialise_all(&layout, &updated)?;
     let secret_removed = match orphan {
@@ -79,6 +86,7 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<McpRemoved> {
         name: input.name.clone(),
         secret_removed,
         token_removed,
+        client_removed,
         providers,
     }))
 }

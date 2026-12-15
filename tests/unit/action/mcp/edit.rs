@@ -283,3 +283,6 @@ fn an_unchanged_edit_keeps_the_hall_token() {
     assert!(!report.value.changed);
     assert!(Layout::at(root).mcp_tokens_dir().join("x.json").exists());
 }
+
+#[path = "edit/local_client.rs"]
+mod local_client;

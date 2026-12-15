@@ -14,7 +14,7 @@ pub mod remove;
 pub mod status;
 
 use crate::domain::mcp::{
-    CredentialState, MCP_PRESETS, McpServerDef, McpValidationError, mcp_preset,
+    CredentialState, MCP_PRESETS, McpAuth, McpServerDef, McpValidationError, mcp_preset,
 };
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
@@ -24,6 +24,7 @@ use crate::infra::proc::Command;
 use crate::providers;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
+use crate::store::mcp_clients::{self, McpClient};
 use crate::store::mcp_secrets::McpSecrets;
 use crate::store::mcp_tokens;
 
@@ -182,6 +183,94 @@ pub(crate) fn orphan_secret(
         .filter(|var| !remaining.iter().any(|s| client_secret_env(s) == Some(*var)))
         .filter(|var| secrets.contains_key(var))
         .cloned()
+}
+
+/// Drop `server`'s `oauth` block from `ivar.json`, record that it needs OAuth
+/// (`auth: oauth`, so the proxy still asks for a token), and write every
+/// provider's config again.
+pub(crate) fn drop_confidential_block(
+    layout: &Layout,
+    manifest: &Manifest,
+    server: &str,
+) -> Result<Manifest, Failure> {
+    let servers = manifest
+        .mcp_servers()
+        .iter()
+        .map(|existing| {
+            let mut existing = existing.clone();
+            if existing.name == server {
+                existing.oauth = None;
+                existing.auth = Some(McpAuth::Oauth);
+            }
+            existing
+        })
+        .collect();
+    let updated = manifest.with_mcp_servers(servers)?;
+    Manifest::write(layout, &updated)?;
+    materialise_all(layout, &updated)?;
+    Ok(updated)
+}
+
+/// Move one confidential client from `ivar.json` to this machine: write
+/// `mcp-clients/<server>.json`, drop the block, and delete the `mcp.env` line
+/// once no other server names it (its value now lives in `mcp-clients/`).
+pub(crate) fn migrate_one(
+    layout: &Layout,
+    manifest: &Manifest,
+    server: &str,
+    var: &str,
+    client: &McpClient,
+) -> Result<Manifest, Failure> {
+    mcp_clients::write(layout, server, client)?;
+    let updated = drop_confidential_block(layout, manifest, server)?;
+    let shared = updated
+        .mcp_servers()
+        .iter()
+        .any(|s| client_secret_env(s).is_some_and(|v| v == var));
+    if !shared {
+        McpSecrets::read(layout)?.remove_and_write(layout, var)?;
+    }
+    Ok(updated)
+}
+
+/// Move every confidential client whose secret is on this machine (in the
+/// environment or `.ivar/secrets/mcp.env`) out of `ivar.json`; returns the
+/// updated manifest and the names of the servers moved. A client whose secret
+/// is elsewhere stays: `ivar mcp auth` registers this machine's own.
+///
+/// # Errors
+///
+/// Returns [`Failure`] if a store or the manifest cannot be read or written;
+/// servers moved before the failure stay moved.
+pub(crate) fn migrate_confidential_clients(
+    layout: &Layout,
+    manifest: &Manifest,
+) -> Result<(Manifest, Vec<String>), Failure> {
+    let secrets = McpSecrets::read(layout)?;
+    let mut manifest = manifest.clone();
+    let mut migrated = Vec::new();
+    for server in manifest.mcp_servers().to_vec() {
+        let Some(oauth) = &server.oauth else {
+            continue;
+        };
+        let Some(var) = &oauth.client_secret_env else {
+            continue;
+        };
+        let Some(secret) = std::env::var(var)
+            .ok()
+            .or_else(|| secrets.get(var).map(str::to_owned))
+        else {
+            continue;
+        };
+        let client = McpClient {
+            client_id: oauth.client_id.clone(),
+            client_secret: Some(secret),
+            auth_mode: crate::infra::oauth::AuthMode::ClientSecretPost,
+        };
+        manifest = migrate_one(layout, &manifest, &server.name, var, &client)?;
+        migrated.push(server.name);
+    }
+    Ok((manifest, migrated))
 }
 
 fn unknown_preset(name: &str) -> Failure {
