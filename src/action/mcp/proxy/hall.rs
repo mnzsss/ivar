@@ -59,8 +59,9 @@ pub(crate) fn refresh(token: &McpToken) -> Result<Tokens, Failure> {
 }
 
 /// Serve `server` on this process's stdin and stdout until stdin closes, then
-/// give the replies in flight [`stdin::GRACE`] to arrive.
-pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<(), Failure> {
+/// give the replies in flight [`stdin::GRACE`] to arrive; returns the exit
+/// code. A stdio server replaces this process on Unix, so its code is its own.
+pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<u8, Failure> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
     let declared = manifest
@@ -70,8 +71,9 @@ pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<(), Failure> {
         .cloned()
         .ok_or_else(|| not_proxied(&manifest, server))?;
     let Some(url) = declared.url.clone() else {
-        let status = super::stdio::serve_stdio(&layout, &declared)?;
-        std::process::exit(status);
+        // ponytail: a signal-killed child (non-Unix only) reports 1.
+        let code = super::stdio::serve_stdio(&layout, &declared)?.unwrap_or(1);
+        return Ok(u8::try_from(code).unwrap_or(1));
     };
     let login = declared.oauth.is_some() || declared.auth.is_some();
     let server = server.to_owned();
@@ -89,7 +91,7 @@ pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<(), Failure> {
         let served = serve(input, std::io::stdout(), &upstream, &tokens, &server);
         let _ = events.send(stdin::Event::Served(served));
     });
-    stdin::wait(&received, stdin::GRACE)
+    stdin::wait(&received, stdin::GRACE).map(|()| 0)
 }
 
 fn not_proxied(manifest: &Manifest, server: &str) -> Failure {

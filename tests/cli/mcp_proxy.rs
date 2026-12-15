@@ -118,3 +118,24 @@ fn proxy_without_a_login_writes_only_json_rpc_lines() {
     assert_eq!(lines, [error(1), error(2)]);
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
+
+/// The proxy becomes the stdio server, so its exit code is the server's.
+#[cfg(unix)]
+#[test]
+fn proxy_ends_with_the_stdio_servers_exit_code() {
+    let (_guard, root) = hall();
+    let path = root.join("ivar.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["mcp"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "exits", "type": "local", "command": "sh", "args": ["-c", "exit 7"]}));
+    std::fs::write(&path, manifest.to_string()).unwrap();
+
+    ivar()
+        .current_dir(&root)
+        .args(["mcp", "proxy", "exits"])
+        .assert()
+        .code(7);
+}
