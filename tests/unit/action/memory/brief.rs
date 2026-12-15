@@ -232,12 +232,12 @@ fn shared_preferences_show_and_no_preferences_show_nothing() {
 #[test]
 fn chat_upgrade_starts_without_session_and_respects_provider() {
     let (_guard, root) = seeded_hall();
-    for p in ["claude-code", "codex", "omp", "t3"] {
+    for p in BRIEF_OFFER_PROVIDERS {
         let out = brief_with_chat(&root, None, None, Some(p), NOW, true);
         for word in [
             "upgrade-notice check --json",
             "later",
-            "ignore",
+            "ignore X.Y.Z",
             "explicit",
             "ivar upgrade --json",
             "ivar --version",
@@ -260,8 +260,8 @@ fn chat_upgrade_starts_without_session_and_respects_provider() {
 fn chat_upgrade_consent_and_reporting_are_identical_on_both_channels() {
     let (_guard, root) = seeded_hall();
     let brief = brief_with_chat(&root, None, None, Some("codex"), NOW, true);
-    let instructions = crate::action::memory::mcp::MEMORY_INSTRUCTIONS;
-    for text in [brief.as_str(), instructions] {
+    let instructions = crate::action::memory::mcp::instructions_for("opencode", true);
+    for text in [brief.as_str(), instructions.as_str()] {
         assert!(text.contains(CHAT_INSTRUCTION));
         for required in [
             "Skip automation, subagents, resumed turns",

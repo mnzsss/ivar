@@ -298,7 +298,10 @@ where
                     "name": "ivar",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": format!("{INSTRUCTIONS}\n\n{}", crate::action::memory::mcp::MEMORY_INSTRUCTIONS)
+                "instructions": format!("{INSTRUCTIONS}\n\n{}", crate::action::memory::mcp::instructions_for(
+                    client.map_or("unknown", |c| c.provider.as_str()),
+                    workdir.hall_root.is_some() && crate::action::upgrade::notice::chat_enabled(),
+                ))
             }
         })),
 

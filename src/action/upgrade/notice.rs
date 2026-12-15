@@ -36,6 +36,23 @@ pub fn is_dev_build() -> bool {
     BUILD_VERSION.contains("-dev+")
 }
 
+/// Whether a released build is running.
+#[must_use]
+pub fn release_build() -> bool {
+    !cfg!(debug_assertions)
+        && !is_dev_build()
+        && current_version().is_some_and(|v| v.to_string() != "0.0.0")
+}
+
+/// Whether an interactive agent chat may be offered an update: not opted
+/// out, not CI, and a released build. The terminal and its TTY play no part.
+#[must_use]
+pub fn chat_enabled() -> bool {
+    !std::env::var_os("IVAR_NO_UPDATE_CHECK").is_some_and(|v| !v.is_empty())
+        && std::env::var_os("CI").is_none()
+        && release_build()
+}
+
 impl Notice {
     fn off() -> Self {
         Self {

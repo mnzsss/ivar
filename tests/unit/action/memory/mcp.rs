@@ -367,17 +367,14 @@ fn a_call_that_names_a_feature_or_has_a_session_carries_no_notice() {
 }
 
 #[test]
-fn chat_upgrade_opencode_uses_the_same_consent_rule() {
-    for word in [
-        "OpenCode only",
-        "upgrade-notice check --json",
-        "explicit",
-        "latest stable",
-        "later",
-        "ignore",
-        "manual",
-        "ivar --version",
-    ] {
-        assert!(MEMORY_INSTRUCTIONS.contains(word), "{word}");
+fn chat_upgrade_reaches_only_opencode_when_offered() {
+    use crate::action::memory::mcp::{CHAT_INSTRUCTION, instructions_for};
+
+    assert!(instructions_for("opencode", true).contains(CHAT_INSTRUCTION));
+    assert!(instructions_for("opencode", true).contains("upgrade-notice check --json"));
+    assert!(!instructions_for("opencode", false).contains("upgrade-notice"));
+    for provider in ["claude-code", "codex", "omp", "t3", "unknown"] {
+        assert!(!instructions_for(provider, true).contains("upgrade-notice"));
     }
+    assert!(!MEMORY_INSTRUCTIONS.contains("upgrade-notice"));
 }
