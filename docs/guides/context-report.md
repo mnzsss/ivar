@@ -20,7 +20,17 @@ Any cost reported by a zero-request session is included in the total.
 
 The attributed input is an estimate from the snapshot `ivar` took when the
 session started (`attributed_basis: "start_snapshot"` in `--json`). A session
-that did not start through `ivar` has none.
+that did not start through `ivar` gets its snapshot when its first hook event
+is captured: a detached `ivar context snapshot --native <harness>:<id>` records
+it under the key `native:<harness>:<native_session_id>`, so the report attributes
+its first request too. If that process fails, no snapshot exists and the
+session is unattributed.
+
+Request captures made by the hall proxy (`ivar context capture on`) belong to
+no ivar session. The report matches each capture's `request-id` response header
+with the `requestId` of the session's imported requests and lists only those.
+A capture whose upstream sent no `request-id` matches no session, and its
+profile comparison is unavailable.
 
 ## Consumption per agent
 
