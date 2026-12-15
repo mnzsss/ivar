@@ -6,7 +6,7 @@ use super::*;
 fn assistant(request: &str, agent: Option<&str>, block: &str) -> String {
     let agent = agent.map_or_else(String::new, |a| format!(r#""agentId":"{a}","#));
     format!(
-        r#"{{"type":"assistant","version":"2.1.337",{agent}"requestId":"{request}","message":{{"model":"claude-sonnet-5-5","content":[{{"type":"{block}"}}],"usage":{{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":20,"cache_creation":{{"ephemeral_1h_input_tokens":20}},"output_tokens":5}}}}}}"#
+        r#"{{"type":"assistant","version":"2.1.347",{agent}"requestId":"{request}","message":{{"model":"claude-sonnet-5-5","content":[{{"type":"{block}"}}],"usage":{{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":20,"cache_creation":{{"ephemeral_1h_input_tokens":20}},"output_tokens":5}}}}}}"#
     )
 }
 
@@ -35,7 +35,7 @@ fn the_lines_of_one_request_count_once_and_add_their_tool_calls() {
     assert_eq!(main.tool_calls, Some(2));
     assert_eq!(parsed.requests[1].agent_id, "sub");
     assert_eq!(parsed.lost_lines, 1);
-    assert_eq!(parsed.harness_version.as_deref(), Some("2.1.337"));
+    assert_eq!(parsed.harness_version.as_deref(), Some("2.1.347"));
     assert_eq!(parsed.reported_cost_usd, None);
 }
 
@@ -50,4 +50,13 @@ fn the_harness_cost_is_taken_unless_it_misses_a_model() {
 
     assert_eq!(cost(false), Some(1.5));
     assert_eq!(cost(true), None);
+}
+
+#[test]
+fn the_parser_declares_the_versions_it_was_verified_against() {
+    assert_eq!(DECLARATION.harness_version, "2.1.347");
+    assert_eq!(
+        crate::providers::codex::usage::DECLARATION.harness_version,
+        "0.177.4"
+    );
 }

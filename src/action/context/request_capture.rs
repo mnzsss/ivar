@@ -6,6 +6,7 @@
 //! capture of memory observations. Content is read for the moment of the
 //! comparison and never stored: only numbers and tool names leave this module.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
 
@@ -128,6 +129,10 @@ pub struct DeniedTools {
 pub struct CapturedSession {
     /// The ivar session id.
     pub session: String,
+    /// The native session whose request-ids matched, for sections no ivar
+    /// session owns.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub native_session: String,
     /// The comparison is approximate: estimates are ranges of an uncalibrated
     /// factor.
     pub approximate: bool,
@@ -160,17 +165,66 @@ pub(crate) fn samples(layout: &Layout, id: &SessionId) -> Vec<(PathBuf, Sample)>
 /// Like [`samples`], but parses one capture at a time, so a caller that keeps
 /// only a summary never holds more than one body.
 fn sample_iter(layout: &Layout, id: &SessionId) -> impl Iterator<Item = (PathBuf, Sample)> {
+    sample_iter_where(layout, id, |_| true)
+}
+
+/// [`sample_iter`] for the captures whose envelope `keep` accepts.
+fn sample_iter_where(
+    layout: &Layout,
+    id: &SessionId,
+    keep: impl Fn(&Value) -> bool + 'static,
+) -> impl Iterator<Item = (PathBuf, Sample)> {
     captures::list_files(layout, id)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|path| {
-            let name = path.file_name()?.to_str()?;
-            let stem = name.strip_suffix(".request.json")?.to_owned();
-            let envelope: Value = serde_json::from_slice(&captures::read_file(&path).ok()?).ok()?;
-            let response = path.with_file_name(format!("{stem}.response.txt"));
-            let response = captures::read_file(&response).ok();
-            Some((path, parse(&stem, &envelope, response.as_deref())))
-        })
+        .filter_map(move |path| load_sample(path, &keep))
+}
+
+/// The sample of one `*.request.json` capture whose envelope `keep` accepts.
+fn load_sample(path: PathBuf, keep: &impl Fn(&Value) -> bool) -> Option<(PathBuf, Sample)> {
+    let name = path.file_name()?.to_str()?;
+    let stem = name.strip_suffix(".request.json")?.to_owned();
+    let envelope: Value = serde_json::from_slice(&captures::read_file(&path).ok()?).ok()?;
+    if !keep(&envelope) {
+        return None;
+    }
+    let response = path.with_file_name(format!("{stem}.response.txt"));
+    let response = captures::read_file(&response).ok();
+    Some((path, parse(&stem, &envelope, response.as_deref())))
+}
+
+/// The response `request-id` of every retained capture, in directory order.
+/// Built once per report so each native session is a lookup, not a rescan.
+pub(crate) struct RequestIndex(Vec<(String, PathBuf)>);
+
+impl RequestIndex {
+    pub(crate) fn build(layout: &Layout) -> Self {
+        let mut entries = Vec::new();
+        for id in retained_sessions(layout) {
+            for path in captures::list_files(layout, &id).unwrap_or_default() {
+                let is_request = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with(".request.json"));
+                if !is_request {
+                    continue;
+                }
+                let Some(envelope) = captures::read_file(&path)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                else {
+                    continue;
+                };
+                if let Some(rid) = envelope
+                    .pointer("/meta/response_request_id")
+                    .and_then(Value::as_str)
+                {
+                    entries.push((rid.to_owned(), path));
+                }
+            }
+        }
+        Self(entries)
+    }
 }
 
 fn parse(stem: &str, envelope: &Value, response: Option<&[u8]>) -> Sample {
@@ -463,15 +517,11 @@ fn denied(profile: &Resolved, manifest: &Manifest, tool_names: &[String]) -> Vec
     found
 }
 
-/// The captured section of `id`, or `None` when it has no request captures.
-pub(crate) fn section(
-    layout: &Layout,
-    manifest: &Manifest,
-    conn: &rusqlite::Connection,
-    id: &SessionId,
-) -> Option<CapturedSession> {
-    // Summarize each capture as it is parsed and drop its body.
-    let parsed: Vec<(String, Vec<String>, CapturedRequest)> = sample_iter(layout, id)
+/// Summarize each capture as it is parsed and drop its body.
+fn summarize(
+    samples: impl Iterator<Item = (PathBuf, Sample)>,
+) -> Vec<(String, Vec<String>, CapturedRequest)> {
+    samples
         .map(|(path, sample)| {
             let file = path
                 .file_name()
@@ -480,7 +530,53 @@ pub(crate) fn section(
                 .to_owned();
             (file, sample.tool_names.clone(), request(&sample))
         })
-        .collect();
+        .collect()
+}
+
+/// The captured section of a native session: the captures of every retained
+/// proxy directory whose response `request-id` is one of `request_ids`.
+/// No ivar session owns them, so the profile comparison is unavailable.
+pub(crate) fn section_for_requests(
+    index: &RequestIndex,
+    native_session: &str,
+    request_ids: &BTreeSet<String>,
+) -> Option<CapturedSession> {
+    if request_ids.is_empty() {
+        return None;
+    }
+    let parsed = summarize(
+        index
+            .0
+            .iter()
+            .filter(|(rid, _)| request_ids.contains(rid))
+            .filter_map(|(_, path)| load_sample(path.clone(), &|_| true)),
+    );
+    if parsed.is_empty() {
+        return None;
+    }
+    // Captures keep their per-directory order; sequence prefixes from
+    // different proxy sessions are not comparable.
+    Some(CapturedSession {
+        session: String::new(),
+        native_session: native_session.to_owned(),
+        approximate: true,
+        requests: parsed.into_iter().map(|(_, _, r)| r).collect(),
+        denied_tools: DeniedTools {
+            status: "unavailable: no ivar session owns the profile".to_owned(),
+            tools: Vec::new(),
+        },
+        findings: Vec::new(),
+    })
+}
+
+/// The captured section of `id`, or `None` when it has no request captures.
+pub(crate) fn section(
+    layout: &Layout,
+    manifest: &Manifest,
+    conn: &rusqlite::Connection,
+    id: &SessionId,
+) -> Option<CapturedSession> {
+    let parsed = summarize(sample_iter(layout, id));
     if parsed.is_empty() {
         return None;
     }
@@ -527,6 +623,7 @@ pub(crate) fn section(
     };
     Some(CapturedSession {
         session: id.as_str().to_owned(),
+        native_session: String::new(),
         approximate: true,
         requests: parsed.into_iter().map(|(_, _, r)| r).collect(),
         denied_tools,

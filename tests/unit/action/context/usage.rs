@@ -305,7 +305,7 @@ fn a_codex_rollout_hosted_by_t3_imports_with_its_host() {
     write(
         &rollout,
         concat!(
-            r#"{"type":"session_meta","payload":{"cli_version":"0.174.0","originator":"T3 Code"}}"#,
+            r#"{"type":"session_meta","payload":{"cli_version":"0.177.4","originator":"T3 Code"}}"#,
             "\n",
             r#"{"type":"token_usage_record","payload":{"response_id":"a","model":"gpt-x","usage":{"input_tokens":70,"cached_input_tokens":0,"output_tokens":1}}}"#,
             "\n",
@@ -348,7 +348,7 @@ fn a_codex_rollout_hosted_by_t3_imports_with_its_host() {
     assert_eq!(capabilities["harness"], "codex");
     assert_eq!(
         capabilities["features"]["verified_telemetry_version"],
-        "0.174.0"
+        "0.177.4"
     );
     assert_eq!(
         capabilities["features"]["telemetry_import"]["state"],

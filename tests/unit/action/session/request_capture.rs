@@ -194,6 +194,11 @@ fn the_notice_names_the_directory() {
 #[test]
 fn only_claude_code_and_codex_support_capture() {
     for provider in Provider::SELECTABLE {
+        // T3 is captured by the hall proxy of `ivar context capture`, not by a
+        // session ivar launches.
+        if provider == Provider::T3 {
+            continue;
+        }
         let declared = crate::domain::capability::provider_support(provider)
             .context
             .request_capture

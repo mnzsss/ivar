@@ -360,3 +360,41 @@ fn a_cwd_at_the_hall_root_records_no_session() {
     assert_eq!(lines[0]["session_id"], "");
     assert_eq!(lines[0]["feature"], "");
 }
+
+#[test]
+fn only_an_unbound_session_start_asks_for_a_native_snapshot() {
+    assert!(wants_native_snapshot(&CaptureKind::Started, None));
+    assert!(!wants_native_snapshot(
+        &CaptureKind::Started,
+        Some("ivar-session")
+    ));
+    assert!(!wants_native_snapshot(
+        &CaptureKind::Prompted {
+            text: String::new()
+        },
+        None
+    ));
+}
+
+#[test]
+fn unbound_session_start_detaches_native_snapshot() {
+    let (_guard, root) = crate::test_support::seeded_hall();
+    let layout = Layout::at(root.clone());
+    let marker = root.join("marker");
+    let gate = root.join("gate");
+    let _ivar = fake_ivar(&marker, &gate);
+    let env = CaptureEnv {
+        hall: Some(root.clone()),
+        ..CaptureEnv::default()
+    };
+    capture(
+        Provider::ClaudeCode,
+        r#"{"hook_event_name":"SessionStart","session_id":"native-1"}"#,
+        &env,
+    );
+    assert!(!marker.exists());
+    assert!(!layout.memory_db().exists());
+    std::fs::write(&gate, "").unwrap();
+    let ran = wait_for(&marker, |text| text.ends_with('\n'));
+    assert!(ran.starts_with("context snapshot --native claude-code:native-1 in "));
+}

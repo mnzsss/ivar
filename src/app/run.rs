@@ -332,6 +332,31 @@ pub fn run(cli: Cli) -> ExitCode {
                 &mut stdout,
                 &mut stderr,
             ),
+            crate::cli::context::ContextCommand::Snapshot(args) => {
+                match crate::action::context::snapshot::run_native(&ctx, &args.native) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(failure) => respond_failure(&failure, json, &mut stdout, &mut stderr),
+                }
+            }
+            crate::cli::context::ContextCommand::Capture(args) => {
+                use crate::action::context::capture;
+                use crate::cli::context::CaptureCommand;
+                match args.command {
+                    CaptureCommand::On => {
+                        respond(capture::run_on(&ctx), json, &mut stdout, &mut stderr)
+                    }
+                    CaptureCommand::Off => {
+                        respond(capture::run_off(&ctx), json, &mut stdout, &mut stderr)
+                    }
+                    CaptureCommand::Status => {
+                        respond(capture::run_status(&ctx), json, &mut stdout, &mut stderr)
+                    }
+                    CaptureCommand::Serve { proxy_id } => match capture::serve(&ctx, &proxy_id) {
+                        Ok(()) => ExitCode::SUCCESS,
+                        Err(failure) => respond_failure(&failure, json, &mut stdout, &mut stderr),
+                    },
+                }
+            }
             crate::cli::context::ContextCommand::Check(args) => respond(
                 crate::action::context::check::run(&ctx, &args.into()),
                 json,

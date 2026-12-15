@@ -17,7 +17,7 @@ Show what context a session here will receive, what it costs and what ivar canno
 | `--model` | `<model>` |  | Count tokens for this model (default: claude) |
 | `--save` | `<name>` |  | Keep this inventory as a snapshot until you delete it |
 | `--include` | `<id>` |  | With `--save agent:<feature>/<task>`, also record this task context id (`instruction:`, `memory:` or `graph:`). Repeat for each include |
-| `--live-mcp` |  |  | Connect to each hall MCP server to measure its tool catalog |
+| `--live-mcp` |  |  | Connect to each hall MCP server to measure its tool catalog. A proxied server is measured with the hall token `ivar mcp auth` stored; without one it stays unknown and is not contacted |
 | `--full` |  |  | Add absolute paths and full hashes to the export. Check it before sharing |
 
 
@@ -112,4 +112,24 @@ Turn request captures into samples for the token calibration guide. Prints, per 
 | flag | value | default | description |
 | --- | --- | --- | --- |
 | `--captures` |  |  | Use the request captures of every retained session as the samples |
+
+
+## `ivar context capture`
+
+Capture the model requests of every Claude Code session in the hall. `on` starts a detached loopback proxy and points the hall's `.claude/settings.local.json` `env.ANTHROPIC_BASE_URL` at it. It needs `{"context":{"capture":{"enabled":true}}}` in `.ivar/local.json`. `off` stops it and removes only the value ivar wrote. While the proxy is down every Claude Code request in the hall fails: run `off`.
+
+
+### `ivar context capture on`
+
+Start the hall capture proxy and point the hall's Claude Code at it
+
+
+### `ivar context capture off`
+
+Stop the proxy and remove the base URL ivar wrote
+
+
+### `ivar context capture status`
+
+Say whether the proxy is `running`, `down` or `off`
 

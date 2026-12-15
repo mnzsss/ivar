@@ -440,6 +440,12 @@ impl Layout {
         self.ivar_dir().join("hall-sync.log")
     }
 
+    /// Log for detached native context snapshots.
+    #[must_use]
+    pub fn context_snapshot_log(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("logs/context-snapshot.log")
+    }
+
     /// `<hall>/.ivar/graph.db` — the code graph, derived and disposable.
     #[must_use]
     pub fn graph_db(&self) -> Utf8PathBuf {
@@ -464,6 +470,20 @@ impl Layout {
     #[must_use]
     pub fn captures_dir(&self) -> Utf8PathBuf {
         self.ivar_dir().join("context").join("captures")
+    }
+
+    /// `<hall>/.ivar/context/capture-proxy.json` — the hall capture proxy's
+    /// state (pid, port and URL with its token), owner-only.
+    #[must_use]
+    pub fn capture_proxy_state(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("context").join("capture-proxy.json")
+    }
+
+    /// `<hall>/.ivar/context/capture-proxy.log` — output of the detached hall
+    /// capture proxy.
+    #[must_use]
+    pub fn capture_proxy_log(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("context").join("capture-proxy.log")
     }
 
     /// `<hall>/.ivar/context/policy-hint-shown` — an empty file recording that

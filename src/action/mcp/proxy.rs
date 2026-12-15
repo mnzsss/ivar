@@ -17,7 +17,7 @@ mod hall;
 mod send;
 mod stdin;
 
-pub(crate) use hall::proxy;
+pub(crate) use hall::{proxy, refresh};
 
 pub trait TokenSource {
     /// The access token to send. `rejected` is one the server just answered

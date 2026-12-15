@@ -103,3 +103,17 @@ wait for the lock.
   to its body are lost on the next regeneration.
 - A failed pass is recorded in `.ivar/spool/memory/_consolidate.json`. `ivar doctor`
   reports it as `memory.consolidate_failed` and `ivar memory status` prints it.
+
+## The hall capture proxy
+
+`ivar context capture on` covers every Claude Code session in the hall, including those
+T3 Code launches. See [ADR-0019](../adr/0019-a-hall-capture-proxy-for-harnesses-ivar-does-not-launch.md).
+
+- Its token is on disk, in `.ivar/context/capture-proxy.json` and `.claude/settings.local.json`,
+  and any agent in the hall can read it.
+- A proxy that dies fails every Claude Code request in the hall until `ivar context capture off`.
+  `ivar doctor` reports it as `context.capture_proxy_down`.
+- Which value Claude Code uses when the settings `env` and a launcher both set a base URL is not
+  verified at runtime, so the T3 capability is `partial`.
+- Claude Code only. Codex is not captured by the hall proxy, also not under T3.
+- A capture without an upstream `request-id` matches no session.

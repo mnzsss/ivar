@@ -8,6 +8,7 @@
 
 pub mod agent;
 pub mod agent_secrets;
+pub mod capture_proxy_state;
 pub mod captures;
 pub mod context_proposals;
 pub mod context_semantic;

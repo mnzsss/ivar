@@ -6,6 +6,26 @@ fn evaluate_checks(
     now_epoch_secs: u64,
 ) -> Evaluation {
     let mut findings = Vec::new();
+    // With the state file gone, a dead URL of ivar's shape still counts.
+    let proxy_down = match (
+        crate::store::capture_proxy_state::read(layout),
+        crate::action::context::capture::settings_base_url(layout),
+    ) {
+        (Ok(Some(state)), Ok(Some(url))) => url == state.base_url && !state.is_alive(),
+        (Ok(None), Ok(Some(url))) => crate::action::context::capture::is_dead_ivar_url(&url),
+        _ => false,
+    };
+    if proxy_down {
+        findings.push(
+            Finding::new(
+                "context.capture_proxy_down",
+                ".claude/settings.local.json",
+                "Claude Code is pointed at ivar's hall capture proxy, which is not running, so its requests fail.",
+                "Run `ivar context capture off`, or `ivar context capture on` to start it again.",
+            )
+            .with_command("ivar context capture off"),
+        );
+    }
     findings.extend(super::memory::pricing_diagnosis(
         manifest.context_telemetry(),
         now_epoch_secs,

@@ -18,6 +18,8 @@ pub(crate) struct Metadata<'a> {
     pub status: u16,
     pub header_names: &'a [String],
     pub complete: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_request_id: Option<&'a str>,
 }
 
 #[derive(Serialize)]

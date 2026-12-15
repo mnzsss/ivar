@@ -75,7 +75,7 @@ fn a_warning_exits_zero_and_is_still_reported() {
     );
     assert_eq!(
         capabilities["features"]["verified_telemetry_version"],
-        "2.1.337"
+        "2.1.347"
     );
     assert_eq!(value["summary"]["error"], 0);
     assert_eq!(value["summary"]["warning"], 1);

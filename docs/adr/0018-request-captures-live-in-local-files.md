@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-13
+- **Amended by:** [ADR-0019](0019-a-hall-capture-proxy-for-harnesses-ivar-does-not-launch.md)
 
 ## Context
 
