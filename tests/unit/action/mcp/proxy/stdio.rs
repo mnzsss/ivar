@@ -17,43 +17,39 @@ fn env_references_resolve_from_the_proxys_environment() {
     assert_eq!(resolve_env("${MISSING}", lookup), "");
 }
 
-#[cfg(unix)]
 #[test]
-fn the_childs_exit_status_and_environment_come_through() {
-    let (_dir, root) = utf8_temp_dir();
-    let out = root.join("seen");
-    let server = McpServerDef::new("files", "local")
-        .command("sh")
-        .args(vec![
-            "-c".to_owned(),
-            format!("printf %s \"$GREETING\" > '{out}'; exit 7"),
-        ])
-        .env(BTreeMap::from([(
-            "GREETING".to_owned(),
-            "hello".to_owned(),
-        )]));
-
-    let status = serve_stdio(&Layout::at(root.clone()), &server).unwrap();
-
-    assert_eq!(status, 7);
-    assert_eq!(std::fs::read_to_string(&out).unwrap(), "hello");
+fn a_shell_default_stands_in_for_an_unset_or_empty_variable() {
+    let lookup = |name: &str| match name {
+        "TOKEN" => Some("t0k".to_owned()),
+        "EMPTY" => Some(String::new()),
+        _ => None,
+    };
+    assert_eq!(resolve_env("${TOKEN:-fallback}", lookup), "t0k");
+    assert_eq!(resolve_env("${MISSING:-fallback}", lookup), "fallback");
+    assert_eq!(resolve_env("${EMPTY:-fallback}", lookup), "fallback");
+    assert_eq!(resolve_env("${MISSING:-}", lookup), "");
+    assert_eq!(resolve_env("a${MISSING:-b}c", lookup), "abc");
 }
 
-#[cfg(unix)]
+/// The process replaced by `ivar mcp proxy` is this command: the CLI test
+/// `proxy_serves_a_stdio_server_by_running_its_command` runs it for real.
 #[test]
-fn the_child_runs_from_the_hall_root() {
+fn the_command_is_the_declared_one_run_from_the_hall_root() {
     let (_dir, root) = utf8_temp_dir();
-    let server = McpServerDef::new("pwd", "local")
-        .command("sh")
-        .args(vec!["-c".to_owned(), "pwd > here".to_owned()]);
+    let server = McpServerDef::new("files", "local")
+        .command("npx")
+        .args(vec!["-y".to_owned(), "server".to_owned()])
+        .env(BTreeMap::from([(
+            "GREETING".to_owned(),
+            "${WHO:-hello}".to_owned(),
+        )]));
 
-    serve_stdio(&Layout::at(root.clone()), &server).unwrap();
+    let built = command(&Layout::at(root.clone()), &server, |_| None);
 
-    let here = std::fs::read_to_string(root.join("here")).unwrap();
-    assert_eq!(
-        std::fs::canonicalize(here.trim()).unwrap(),
-        std::fs::canonicalize(&root).unwrap()
-    );
+    assert_eq!(built.program(), "npx");
+    assert_eq!(built.arguments(), ["-y", "server"]);
+    assert_eq!(built.working_dir(), Some(root.as_path()));
+    assert_eq!(built.envs(), [("GREETING".to_owned(), "hello".to_owned())]);
 }
 
 #[test]

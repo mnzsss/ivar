@@ -1,37 +1,46 @@
-//! `ivar mcp proxy` for a stdio server: the manifest's command runs with
-//! this process's stdin, stdout and stderr, so no message passes through ivar.
-
-use std::process::{Command, Stdio};
+//! `ivar mcp proxy` for a stdio server: this process becomes the manifest's
+//! command, so no message passes through ivar and the proxy's end is the
+//! server's (`R-PROXY-STDIO`).
 
 use crate::domain::mcp::McpServerDef;
 use crate::error::Failure;
+use crate::infra::proc::{self, Command};
 use crate::store::layout::Layout;
 
-pub(super) fn serve_stdio(layout: &Layout, server: &McpServerDef) -> Result<i32, Failure> {
-    let program = server.command.as_deref().unwrap_or_default();
-    let mut command = Command::new(program);
-    command
-        .args(server.args.as_deref().unwrap_or_default())
-        .current_dir(layout.root())
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit());
-    for (name, value) in server.env.iter().flatten() {
-        command.env(name, resolve_env(value, |var| std::env::var(var).ok()));
-    }
-    let status = command.status().map_err(|error| {
+/// Run `server`'s command in place of this process. On Unix it returns only
+/// when the command could not be started; elsewhere with its exit code.
+pub(super) fn serve_stdio(layout: &Layout, server: &McpServerDef) -> Result<Option<i32>, Failure> {
+    let command = command(layout, server, |var| std::env::var(var).ok());
+    proc::exec(&command).map_err(|error| {
+        let program = command.program();
         Failure::failed(
             "mcp_proxy.spawn_failed",
             format!("could not start `{program}` for `{}`: {error}", server.name),
         )
         .expected(format!("`{program}` on PATH"))
-    })?;
-    // ponytail: a signal-killed child reports 1; carry the signal if a harness ever cares.
-    Ok(status.code().unwrap_or(1))
+    })
 }
 
-/// Replace `{env:NAME}` and `${NAME}` with `lookup(NAME)`, or nothing when unset.
-/// An unterminated reference is copied as written.
+/// The command `server` declares, run from the hall root, with its `env`
+/// references resolved through `lookup`.
+fn command(
+    layout: &Layout,
+    server: &McpServerDef,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Command {
+    let mut command = Command::new(server.command.as_deref().unwrap_or_default())
+        .args(server.args.iter().flatten())
+        .cwd(layout.root());
+    for (name, value) in server.env.iter().flatten() {
+        command = command.env(name, resolve_env(value, &lookup));
+    }
+    command
+}
+
+/// Replace `{env:NAME}`, `${NAME}` and `${NAME:-default}` with `lookup(NAME)`;
+/// an unset `NAME` gives nothing, and `default` when one is given (as in a
+/// shell, an empty `NAME` does too). An unterminated reference is
+/// copied as written.
 fn resolve_env(value: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(value.len());
     let mut rest = value;
@@ -45,7 +54,14 @@ fn resolve_env(value: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
             break;
         };
         out.push_str(&rest[..at]);
-        out.push_str(&lookup(&rest[at + open..at + open + close]).unwrap_or_default());
+        let reference = &rest[at + open..at + open + close];
+        let resolved = match reference.split_once(":-") {
+            Some((name, default)) if open == 2 => lookup(name)
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| default.to_owned()),
+            _ => lookup(reference).unwrap_or_default(),
+        };
+        out.push_str(&resolved);
         rest = &rest[at + open + close + 1..];
     }
     out.push_str(rest);

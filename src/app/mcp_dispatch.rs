@@ -26,7 +26,7 @@ pub(super) fn dispatch_mcp(
             respond(status::status(ctx, &args.into()), json, stdout, stderr)
         }
         McpCommand::Proxy(args) => match proxy::proxy(ctx, &args.server) {
-            Ok(()) => ExitCode::SUCCESS,
+            Ok(code) => ExitCode::from(code),
             // stdout is the protocol, so even `--json` reports on stderr.
             Err(failure) => respond_failure(&failure, false, stdout, stderr),
         },
