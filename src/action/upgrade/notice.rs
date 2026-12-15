@@ -165,8 +165,8 @@ pub(super) fn refresh<S: LatestRelease + Send + 'static>(
             .flatten()
             .and_then(|location| tag_from_location(&location));
         if let Some(latest) = latest
-            && let Some(_guard) = cache::acquire(&path)
-            && cache::read(&path).as_ref() == Some(&claim)
+            && let Some(_guard) = cache::acquire_wait(&path)
+            && cache::read(&path).is_none_or(|e| e.last_checked_at <= claim.last_checked_at)
         {
             let _ = cache::write(
                 &path,

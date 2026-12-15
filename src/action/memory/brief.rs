@@ -89,7 +89,11 @@ pub fn brief_with_chat(
     let offer_due = chat_enabled
         && crate::infra::fs::is_file(&layout.manifest()).unwrap_or(false)
         && flag_provider.is_some_and(brief_carries_offer);
-    let offer = if offer_due { CHAT_INSTRUCTION } else { "" }.to_owned();
+    let offer = if offer_due {
+        CHAT_INSTRUCTION.to_owned()
+    } else {
+        String::new()
+    };
     join(&[
         sync_section(&layout),
         offer,

@@ -165,7 +165,7 @@ The tools are in [MCP tools](mcp-tools-memory.md#handoffs-and-messages).
   handoffs, no messages and no scripts, the brief is silent. A script without a current
   [execution approval](../glossary.md) ends its line with ` [unreviewed]`; if `memory.db`
   cannot be read, every script shows as unreviewed.
-- For Claude Code, Codex, OMP and T3, in a valid hall, outside CI and without
+- For Claude Code, Codex, OMP and T3, in a valid hall (one with an `ivar.json`), outside CI and without
   `IVAR_NO_UPDATE_CHECK`, a release build adds a constant update-offer instruction after the
   sync warning, even with no database or capture off. It asks the agent to run
   `ivar upgrade-notice check --json` and to install only after an explicit human reply

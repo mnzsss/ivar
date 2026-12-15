@@ -181,7 +181,7 @@ pub(crate) fn save_with(
     now: u64,
     later: bool,
 ) -> Result<Option<u64>, Failure> {
-    let _guard = cache::acquire(path).ok_or_else(write_error)?;
+    let _guard = cache::acquire_wait(path).ok_or_else(write_error)?;
     let known = cache::read(path).and_then(|e| e.latest_version);
     if version <= current || known != Some(version.to_string()) {
         return Err(stale_error());

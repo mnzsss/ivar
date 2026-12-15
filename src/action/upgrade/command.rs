@@ -174,7 +174,7 @@ pub fn upgrade_with(deps: UpgradeDeps<'_>, input: &UpgradeInput) -> Outcome<Upgr
             ))
         })?;
     if let Some(path) = &cache
-        && let Some(_guard) = cache::acquire(path)
+        && let Some(_guard) = cache::acquire_wait(path)
     {
         let _ = cache::write(
             path,
