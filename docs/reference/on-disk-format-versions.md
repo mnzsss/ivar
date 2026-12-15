@@ -125,17 +125,16 @@ never used it; migrating is still explicit (`ivar migrate`) because the file
 is committed.
 
 The `name` stored here (`figma`, above) is canonical and unqualified. Providers
-never see it directly: every provider boundary — the key in `.mcp.json` and
-`opencode.json`, the argument to `claude mcp login` / `opencode mcp auth`, the
-key OpenCode writes into `mcp-auth.json`, and the OAuth secret variable name —
-receives `<hall>-<server>` instead, derived from the hall this manifest belongs
-to (`acme-figma`, in a hall named `acme`). The argument of `ivar mcp proxy`, and
-the token file's name, take the canonical name instead. This is a breaking change from
-previous behaviour, where the stored name was used verbatim at every provider
-boundary. A hall whose entry is already hall-qualified (`figma-acme`, say)
-must rename it to the canonical form by hand and re-run `ivar sync`, and
-re-export any `client_secret_env` secret under the new variable name — `ivar`
-will not rewrite a committed, hand-edited file by guessing at intent.
+never see it directly: the key of each provider's MCP config (`.mcp.json`,
+`opencode.json`, Codex's and omp's) is `<hall>-<server>`, derived from the hall
+this manifest belongs to (`acme-figma`, in a hall named `acme`). No provider logs
+in by itself: `ivar mcp auth`, the argument of `ivar mcp proxy`, the token file
+and the client file in `.ivar/secrets/mcp-clients/` all take the canonical name.
+This is a breaking change from previous behaviour, where the stored name was
+used verbatim at every provider boundary. A hall whose entry is already
+hall-qualified (`figma-acme`, say) must rename it to the canonical form by hand
+and re-run `ivar sync` — `ivar` will not rewrite a committed, hand-edited file
+by guessing at intent.
 
 ### `ivar.json` `mcp[].auth` key
 

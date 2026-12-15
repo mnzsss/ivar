@@ -166,7 +166,9 @@ tool call (see [Concepts](../concepts.md)). What it can and cannot see:
   again, and registers its own client where the server issues one. `--provider` and `--all-providers` are accepted and change
   nothing about that login. `--force` logs in again over a valid stored token.
   A token goes only to the URL it was issued for: after a server's `url` changes
-  in `ivar.json`, run `ivar mcp auth <server>` again.
+  in `ivar.json`, run `ivar mcp auth <server>` again. This machine's client
+  records the URL it was registered for too, and is not reused for another
+  one: `ivar mcp auth` registers a new client.
 - **MCP proxy:** for every server in `ivar.json`, HTTP or stdio, every provider
   runs `ivar mcp proxy <server>`, with `ivar` found on `PATH`. A stdio server's
   command runs from the hall root. On Linux the proxy becomes that command, so
