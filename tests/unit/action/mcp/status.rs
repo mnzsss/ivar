@@ -440,7 +440,7 @@ fn an_unreadable_hall_token_never_suggests_live() {
 }
 
 #[test]
-fn live_reads_the_hall_for_a_proxied_server_and_probes_for_the_others() {
+fn live_reads_the_hall_for_every_server_and_probes_no_provider() {
     let (_guard, root) = proxied_hall();
     store_mcp_token(&root, "linear", Some("refresh"), None);
     let probed = std::cell::RefCell::new(Vec::new());
@@ -458,11 +458,11 @@ fn live_reads_the_hall_for_a_proxied_server_and_probes_for_the_others() {
         states(&report),
         [
             (CredentialState::Authenticated, StateSource::Local),
-            (CredentialState::Authenticated, StateSource::Live),
+            (CredentialState::Missing, StateSource::Local),
             (CredentialState::NotApplicable, StateSource::Local),
         ]
     );
-    assert_eq!(*probed.borrow(), [Provider::Codex]);
+    assert!(probed.borrow().is_empty());
 }
 
 #[test]

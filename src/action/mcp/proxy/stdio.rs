@@ -7,10 +7,6 @@ use crate::domain::mcp::McpServerDef;
 use crate::error::Failure;
 use crate::store::layout::Layout;
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "`proxy` calls it once every server is proxied")
-)]
 pub(super) fn serve_stdio(layout: &Layout, server: &McpServerDef) -> Result<i32, Failure> {
     let program = server.command.as_deref().unwrap_or_default();
     let mut command = Command::new(program);
@@ -36,11 +32,7 @@ pub(super) fn serve_stdio(layout: &Layout, server: &McpServerDef) -> Result<i32,
 
 /// Replace `{env:NAME}` and `${NAME}` with `lookup(NAME)`, or nothing when unset.
 /// An unterminated reference is copied as written.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "`proxy` calls it once every server is proxied")
-)]
-pub(super) fn resolve_env(value: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
+fn resolve_env(value: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(value.len());
     let mut rest = value;
     loop {

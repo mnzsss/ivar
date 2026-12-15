@@ -382,7 +382,7 @@ fn doctor_names_a_token_file_it_cannot_use_and_quotes_none_of_it() {
 }
 
 #[test]
-fn doctor_diagnoses_missing_auth_for_a_server_marked_oauth_without_a_client() {
+fn doctor_diagnoses_one_hall_login_for_a_server_marked_oauth_without_a_client() {
     let (_guard, root) = hall_root();
     let ctx = Ctx::new(root.clone());
     init(&ctx, &fresh_input()).unwrap();
@@ -400,16 +400,15 @@ fn doctor_diagnoses_missing_auth_for_a_server_marked_oauth_without_a_client() {
     let mock_state =
         |_: &McpServerDef, _: Provider, _: &str| -> CredentialState { CredentialState::Missing };
 
+    // Every server is proxied, so one hall login serves every provider.
     let diagnoses = diagnose_mcp_auth(&updated, &mock_state);
-    assert_eq!(diagnoses.len(), updated.providers().available().len());
-    assert!(diagnoses.iter().all(|d| d.code == "mcp.auth_missing"));
-    assert!(diagnoses[0].message.contains("prisda"));
-    assert!(
-        diagnoses[0]
-            .fix
-            .action
-            .contains("ivar mcp auth prisda --provider")
+    assert_eq!(diagnoses.len(), 1);
+    assert_eq!(diagnoses[0].code, "mcp.auth_missing");
+    assert_eq!(
+        diagnoses[0].message,
+        "`prisda` is not authenticated in the hall"
     );
+    assert_eq!(diagnoses[0].fix.action, "Run `ivar mcp auth prisda`.");
 }
 
 #[test]

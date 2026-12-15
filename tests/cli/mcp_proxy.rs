@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use crate::common::{hall_root, ivar};
 
-/// A hall with a proxied server `linear`, a `url` server `open` with no `oauth`
-/// block and a stdio server `files`.
+/// A hall with a `url` server `linear` with an `oauth` block, a `url` server
+/// `open` with none and a stdio server `files` running `cat`.
 fn hall() -> (tempfile::TempDir, Utf8PathBuf) {
     let (guard, root) = hall_root();
     ivar().current_dir(&root).arg("init").assert().success();
@@ -30,7 +30,7 @@ fn hall() -> (tempfile::TempDir, Utf8PathBuf) {
             "--url",
             "https://mcp.open.invalid/mcp",
         ],
-        &["mcp", "add", "files", "--command", "npx"],
+        &["mcp", "add", "files", "--command", "cat"],
     ] {
         ivar().current_dir(&root).args(args).assert().success();
     }
@@ -47,7 +47,9 @@ fn hall() -> (tempfile::TempDir, Utf8PathBuf) {
     (guard, root)
 }
 
-fn assert_refused(server: &str) {
+#[test]
+fn proxy_refuses_an_unknown_server() {
+    let server = "ghost";
     let (_guard, root) = hall();
     let output = ivar()
         .current_dir(&root)
@@ -64,24 +66,26 @@ fn assert_refused(server: &str) {
         "{stderr}"
     );
     assert!(
-        stderr.contains("one of the proxied servers: linear"),
+        stderr.contains("one of the proxied servers: linear, open, files"),
         "{stderr}"
     );
 }
 
 #[test]
-fn proxy_refuses_an_unknown_server() {
-    assert_refused("ghost");
-}
+fn proxy_serves_a_stdio_server_by_running_its_command() {
+    let (_guard, root) = hall();
+    let input = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n";
 
-#[test]
-fn proxy_refuses_a_stdio_server() {
-    assert_refused("files");
-}
+    let output = ivar()
+        .current_dir(&root)
+        .args(["mcp", "proxy", "files"])
+        .write_stdin(input)
+        .assert()
+        .code(0)
+        .get_output()
+        .clone();
 
-#[test]
-fn proxy_refuses_a_url_server_with_no_oauth_block() {
-    assert_refused("open");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), input);
 }
 
 #[test]

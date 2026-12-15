@@ -31,6 +31,7 @@ fn a_token_with_no_expiry_serves_until_the_server_rejects_it() {
         layout: &layout,
         server: "linear",
         url: URL,
+        login: true,
     };
 
     assert_eq!(source.token(None).unwrap().as_deref(), Some("at-1"));
@@ -55,7 +56,79 @@ fn a_hall_with_no_login_has_no_token() {
         layout: &layout,
         server: "linear",
         url: URL,
+        login: true,
     };
 
     assert_eq!(source.token(None).unwrap(), None);
+}
+
+/// One HTTP exchange on a local port: answers `response` and hands back the request.
+fn one_shot_server(response: &'static str) -> (String, std::thread::JoinHandle<String>) {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = stream.read(&mut chunk).unwrap();
+            if n == 0 {
+                break;
+            }
+            request.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&request);
+            let Some(head_end) = text.find("\r\n\r\n") else {
+                continue;
+            };
+            let length = text[..head_end]
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|value| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap_or(0);
+            if request.len() >= head_end + 4 + length {
+                break;
+            }
+        }
+        stream.write_all(response.as_bytes()).unwrap();
+        String::from_utf8_lossy(&request).into_owned()
+    });
+    (url, handle)
+}
+
+#[test]
+fn an_open_http_server_is_relayed_without_an_authorization_header() {
+    let (url, request) = one_shot_server(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 36\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}",
+    );
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    let tokens = HallTokens {
+        layout: &layout,
+        server: "open",
+        url: &url,
+        login: false,
+    };
+    let upstream = HttpUpstream::new(&url);
+    let mut out = Vec::new();
+
+    serve(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n".as_bytes(),
+        &mut out,
+        &upstream,
+        &tokens,
+        "open",
+    )
+    .unwrap();
+
+    let sent = request.join().unwrap();
+    assert!(
+        !sent.to_ascii_lowercase().contains("authorization:"),
+        "{sent}"
+    );
+    assert!(String::from_utf8(out).unwrap().contains("\"id\":1"));
 }

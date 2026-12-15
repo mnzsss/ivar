@@ -35,36 +35,6 @@ fn an_empty_server_list_materialises_a_valid_empty_config() {
     assert_eq!(fs::read_text(&path).unwrap().unwrap(), expected);
 }
 
-#[test]
-fn a_local_server_is_serialised_with_command_args_and_env() {
-    let (_guard, dir) = utf8_temp_dir();
-    let path = dir.join(".mcp.json");
-    let servers = vec![
-        McpServerDef::new("docs", "local")
-            .command("npx")
-            .args(vec!["-y".to_owned(), "@acme/docs-mcp".to_owned()])
-            .env(std::collections::BTreeMap::from([(
-                "TOKEN".to_owned(),
-                "{env:TOKEN}".to_owned(),
-            )])),
-    ];
-
-    materialise_mcp(&path, Provider::ClaudeCode, &servers, &hall()).unwrap();
-
-    let expected = json::to_canonical_string(&serde_json::json!({
-        "mcpServers": {
-            "acme-docs": {
-                "type": "stdio",
-                "command": "npx",
-                "args": ["-y", "@acme/docs-mcp"],
-                "env": { "TOKEN": "{env:TOKEN}" },
-            }
-        }
-    }))
-    .unwrap();
-    assert_eq!(fs::read_text(&path).unwrap().unwrap(), expected);
-}
-
 /// `ivar sync` runs after every `git pull`; a second run must touch nothing.
 #[test]
 fn materialising_mcp_twice_is_unchanged_and_does_not_rewrite() {
@@ -118,38 +88,6 @@ fn opencode_materialises_the_schema_key_next_to_the_mcp_key() {
     assert_eq!(fs::read_text(&path).unwrap().unwrap(), expected);
 }
 
-/// The same definition, spelled the way OpenCode reads it: `stdio` →
-/// `local`, one `command` array, `environment` for the env map.
-#[test]
-fn opencode_translates_a_stdio_definition_into_its_own_spelling() {
-    let (_guard, dir) = utf8_temp_dir();
-    let path = dir.join("opencode.json");
-    let servers = vec![
-        McpServerDef::new("docs", "local")
-            .command("npx")
-            .args(vec!["-y".to_owned(), "@acme/docs-mcp".to_owned()])
-            .env(std::collections::BTreeMap::from([(
-                "TOKEN".to_owned(),
-                "{env:TOKEN}".to_owned(),
-            )])),
-    ];
-
-    materialise_mcp(&path, Provider::OpenCode, &servers, &hall()).unwrap();
-
-    let expected = json::to_canonical_string(&serde_json::json!({
-        "$schema": "https://opencode.ai/config.json",
-        "mcp": {
-            "acme-docs": {
-                "type": "local",
-                "command": ["npx", "-y", "@acme/docs-mcp"],
-                "environment": { "TOKEN": "{env:TOKEN}" },
-            }
-        }
-    }))
-    .unwrap();
-    assert_eq!(fs::read_text(&path).unwrap().unwrap(), expected);
-}
-
 /// Claude Code is on the remote host's allowlist and needs no
 /// pre-registration — its branch must never emit the `oauth` key even for a
 /// server whose manifest entry carries one.
@@ -176,36 +114,6 @@ fn claude_code_never_emits_the_oauth_block() {
 }
 
 #[test]
-fn claude_code_and_t3_authenticate_slack_through_claudes_partner_app() {
-    for provider in [Provider::ClaudeCode, Provider::T3] {
-        let (_guard, dir) = utf8_temp_dir();
-        let path = dir.join(".mcp.json");
-        let servers = vec![McpServerDef::new("slack", "http").url("https://mcp.slack.com/mcp")];
-
-        materialise_mcp(&path, provider, &servers, &hall()).unwrap();
-
-        let expected = json::to_canonical_string(&serde_json::json!({
-            "mcpServers": {
-                "acme-slack": {
-                    "type": "http",
-                    "url": "https://mcp.slack.com/mcp",
-                    "oauth": {
-                        "clientId": "1601185624273.8899143856786",
-                        "callbackPort": 3118,
-                    },
-                }
-            }
-        }))
-        .unwrap();
-        assert_eq!(
-            fs::read_text(&path).unwrap().unwrap(),
-            expected,
-            "{provider}"
-        );
-    }
-}
-
-#[test]
 fn claude_code_leaves_a_host_that_only_starts_like_slack_alone() {
     let (_guard, dir) = utf8_temp_dir();
     let path = dir.join(".mcp.json");
@@ -216,22 +124,6 @@ fn claude_code_leaves_a_host_that_only_starts_like_slack_alone() {
 
     let on_disk = fs::read_text(&path).unwrap().unwrap();
     assert!(!on_disk.contains("oauth"), "{on_disk}");
-}
-
-#[test]
-fn opencode_spells_a_remote_definition_with_type_remote_and_a_url() {
-    let (_guard, dir) = utf8_temp_dir();
-    let path = dir.join("opencode.json");
-    let servers = vec![McpServerDef::new("sentry", "http").url("https://mcp.example.com/mcp")];
-
-    materialise_mcp(&path, Provider::OpenCode, &servers, &hall()).unwrap();
-
-    let on_disk = fs::read_text(&path).unwrap().unwrap();
-    assert!(on_disk.contains("\"type\": \"remote\""), "was: {on_disk}");
-    assert!(
-        on_disk.contains("\"url\": \"https://mcp.example.com/mcp\""),
-        "was: {on_disk}"
-    );
 }
 
 /// `opencode.json` is OpenCode's *general* config. The user's other keys
@@ -405,8 +297,8 @@ fn omp_config_is_written_under_the_omp_directory_even_when_it_is_missing() {
     let parsed: serde_json::Value =
         serde_json::from_str(&fs::read_text(&dir.join(".omp/mcp.json")).unwrap().unwrap()).unwrap();
     assert_eq!(
-        parsed.pointer("/mcpServers/acme-linear/auth/credentialId"),
-        Some(&serde_json::json!("mcp_oauth_ivar:acme-linear"))
+        parsed.pointer("/mcpServers/acme-linear/args"),
+        Some(&serde_json::json!(["mcp", "proxy", "linear"]))
     );
 }
 
@@ -432,17 +324,12 @@ fn omp_writes_local_and_http_servers_to_the_omp_mcp_document() {
         serde_json::from_str(&fs::read_text(&mcp_path).unwrap().unwrap()).unwrap();
     let mcp_servers = &parsed["mcpServers"];
 
-    assert_eq!(mcp_servers["acme-graph"]["type"], "stdio");
-    assert_eq!(mcp_servers["acme-graph"]["command"], "ivar");
-    assert_eq!(
-        mcp_servers["acme-graph"]["args"],
-        serde_json::json!(["graph", "mcp"])
-    );
-    assert_eq!(mcp_servers["acme-figma"]["type"], "http");
-    assert_eq!(
-        mcp_servers["acme-figma"]["url"],
-        "https://mcp.figma.com/mcp"
-    );
+    for name in ["graph", "figma"] {
+        let entry = &mcp_servers[format!("acme-{name}").as_str()];
+        assert_eq!(entry["type"], "stdio", "{name}");
+        assert_eq!(entry["command"], "ivar", "{name}");
+        assert_eq!(entry["args"], serde_json::json!(["mcp", "proxy", name]));
+    }
 }
 
 // -- proxied servers --------------------------------------------------------

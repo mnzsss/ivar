@@ -291,7 +291,7 @@ fn omp_config_is_rerendered_from_the_manifest_on_disk() {
     )
     .unwrap();
     assert_eq!(
-        rendered.pointer("/mcpServers/acme-linear/auth/credentialId"),
-        Some(&serde_json::json!("mcp_oauth_ivar:acme-linear"))
+        rendered.pointer("/mcpServers/acme-linear/args"),
+        Some(&serde_json::json!(["mcp", "proxy", "linear"]))
     );
 }

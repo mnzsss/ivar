@@ -15,7 +15,11 @@ pub(super) fn warn_missing_logins(
     warnings: &mut Vec<Warning>,
 ) {
     let now_s = clock::now_epoch_secs() as f64;
-    for server in manifest.mcp_servers().iter().filter(|s| s.is_proxied()) {
+    for server in manifest
+        .mcp_servers()
+        .iter()
+        .filter(|s| s.url.is_some() && (s.oauth.is_some() || s.auth.is_some()))
+    {
         let name = &server.name;
         let url = server.url.as_deref().unwrap_or_default();
         match mcp_tokens::read(layout, name) {
