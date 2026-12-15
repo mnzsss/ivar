@@ -76,7 +76,8 @@ pub(super) fn preregister_if_needed(
     endpoints: Option<&OAuthEndpoints>,
 ) -> Result<Preregistered, FlowFailure> {
     // This machine's own client wins over whatever the manifest names.
-    if let Some(local) = mcp_clients::read(layout, &server.name)? {
+    let url = server.url.as_deref().unwrap_or_default();
+    if let Some(local) = mcp_clients::read_for(layout, &server.name, url)? {
         return Ok(Preregistered {
             report: Preregistration::ReusedLocal,
             client_id: Some(local.client_id),
@@ -146,7 +147,7 @@ pub(super) fn preregister_if_needed(
     // A client issued with a secret is this machine's (`R-LOCAL-CLIENT`);
     // only a public one is shared through `ivar.json` (`R-PUBLIC-SHARED`).
     if registered.client_secret.is_some() {
-        let kept = keep_local(layout, &server.name, registered)?;
+        let kept = keep_local(layout, server, registered)?;
         crate::action::mcp::drop_confidential_block(layout, manifest, &server.name)?;
         return Ok(kept);
     }
@@ -190,6 +191,7 @@ fn manifest_client(
         // The secret is here, so the client is this machine's: it leaves
         // `ivar.json` for `.ivar/secrets/mcp-clients/` (`R-MIGRATE`).
         let client = McpClient {
+            server_url: server.url.clone().unwrap_or_default(),
             client_id: oauth.client_id.clone(),
             client_secret: Some(val.clone()),
             auth_mode: AuthMode::ClientSecretPost,
@@ -280,26 +282,29 @@ pub(super) fn register_local(
         figma::register_client(OAUTH_REDIRECT_URI).map_err(FlowFailure::refusal)?
     } else {
         let Some(endpoint) = endpoints.and_then(|ep| ep.registration_endpoint.as_deref()) else {
-            return Err(FlowFailure::refusal(no_registration_endpoint(&server.name)));
+            return Err(FlowFailure::refusal(no_registration_endpoint(
+                layout, server,
+            )?));
         };
         crate::infra::mcp_oauth::register_client(endpoint, OAUTH_REDIRECT_URI, CLIENT_NAME)
             .map_err(FlowFailure::refusal)?
     };
-    Ok(keep_local(layout, &server.name, registered)?)
+    Ok(keep_local(layout, server, registered)?)
 }
 
 /// Keep a registered client in `.ivar/secrets/mcp-clients/`.
 fn keep_local(
     layout: &Layout,
-    server: &str,
+    server: &McpServerDef,
     registered: crate::infra::mcp_oauth::ClientInfo,
 ) -> Result<Preregistered, Failure> {
     let client = McpClient {
+        server_url: server.url.clone().unwrap_or_default(),
         auth_mode: registered.auth_mode(),
         client_id: registered.client_id,
         client_secret: registered.client_secret,
     };
-    mcp_clients::write(layout, server, &client)?;
+    mcp_clients::write(layout, &server.name, &client)?;
     Ok(Preregistered {
         report: Preregistration::RegisteredLocally,
         client_id: Some(client.client_id),
@@ -308,20 +313,41 @@ fn keep_local(
     })
 }
 
-fn no_registration_endpoint(server_name: &str) -> Failure {
-    Failure::blocked(
+/// The fix names what to change: this machine's client when the server
+/// refused it, else the `oauth` block's secret variable, else the server's
+/// `oauth` block.
+fn no_registration_endpoint(layout: &Layout, server: &McpServerDef) -> Result<Failure, Failure> {
+    let name = &server.name;
+    let url = server.url.as_deref().unwrap_or_default();
+    let var = server
+        .oauth
+        .as_ref()
+        .and_then(|oauth| oauth.client_secret_env.as_deref());
+    let fix = if mcp_clients::read_for(layout, name, url)?.is_some() {
+        format!(
+            "delete `.ivar/secrets/mcp-clients/{}.json`, which the server refused, then run \
+             `ivar mcp auth {name}` again.",
+            crate::infra::url::encode_component(name, false)
+        )
+    } else if let Some(var) = var {
+        format!(
+            "set `{var}` to the secret of `{name}`'s `oauth` client in the environment or \
+             `.ivar/secrets/mcp.env`, then run `ivar mcp auth {name}` again."
+        )
+    } else {
+        format!(
+            "get a client for this machine from the server's operator, declare it as \
+             `{name}`'s `oauth` block in `ivar.json` with its secret in \
+             `.ivar/secrets/mcp.env`, then run `ivar mcp auth {name}` again."
+        )
+    };
+    Ok(Failure::blocked(
         "mcp.no_registration_endpoint",
-        format!("`{server_name}`'s authorization server offers no client registration"),
+        format!("`{name}`'s authorization server offers no client registration"),
     )
     .expected("a `registration_endpoint` in the server's OAuth metadata")
     .actual("no `registration_endpoint`")
-    .fix(FixAction::safe(
-        "mcp.export_client_secret",
-        format!(
-            "get a client for this machine from the server's operator and declare its \
-             secret in `.ivar/secrets/mcp.env`, then run `ivar mcp auth {server_name}` again."
-        ),
-    ))
+    .fix(FixAction::safe("mcp.export_client_secret", fix)))
 }
 
 /// The host portion of a URL: scheme, userinfo, port, path, query and

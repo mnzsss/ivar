@@ -18,6 +18,10 @@ use crate::store::layout::Layout;
 /// The OAuth client registered for one server on this machine.
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct McpClient {
+    /// The server URL the client was registered for; empty in a file written
+    /// before clients were bound to one.
+    #[serde(default)]
+    pub server_url: String,
     pub client_id: String,
     pub client_secret: Option<String>,
     pub auth_mode: AuthMode,
@@ -26,6 +30,7 @@ pub struct McpClient {
 impl std::fmt::Debug for McpClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("McpClient")
+            .field("server_url", &self.server_url)
             .field("client_id", &self.client_id)
             .field("auth_mode", &self.auth_mode)
             .finish_non_exhaustive()
@@ -84,6 +89,18 @@ pub fn read(layout: &Layout, server: &str) -> Result<Option<McpClient>, Failure>
                 format!("Delete {path} and run `ivar mcp auth {server}` to register a new client."),
             ))
     })
+}
+
+/// The stored client of `server` when it was registered for `url` (or before
+/// clients recorded their URL); `None` otherwise, so a server whose `url`
+/// changed gets a new client.
+///
+/// # Errors
+///
+/// As [`read`].
+pub fn read_for(layout: &Layout, server: &str, url: &str) -> Result<Option<McpClient>, Failure> {
+    Ok(read(layout, server)?
+        .filter(|client| client.server_url.is_empty() || client.server_url == url))
 }
 
 /// Replace the stored client of `server`.

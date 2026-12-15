@@ -53,6 +53,7 @@ fn a_local_client_wins_over_the_manifest_client() {
         &layout,
         "acme",
         &mcp_clients::McpClient {
+            server_url: "https://mcp.acme.test/mcp".to_owned(),
             client_id: "local-client".to_owned(),
             client_secret: Some("local-secret".to_owned()),
             auth_mode: AuthMode::ClientSecretPost,
@@ -202,4 +203,108 @@ fn a_manifest_client_without_its_secret_here_gets_this_machines_own_client() {
     assert_eq!(local.client_id, "fresh-client");
     assert_eq!(local.client_secret.as_deref(), Some("shh"));
     assert_eq!(std::fs::read(root.join("ivar.json")).unwrap(), before);
+}
+
+/// A local client is bound to the URL it was registered for: after the
+/// server's `url` changes it is not reused, so a new one is registered.
+#[test]
+fn a_local_client_stored_for_another_url_is_not_reused() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let server = McpServerDef::new("acme", "http").url("https://mcp.acme.test/mcp");
+    declare_server(&root, server.clone());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    mcp_clients::write(
+        &layout,
+        "acme",
+        &mcp_clients::McpClient {
+            server_url: "https://old.acme.test/mcp".to_owned(),
+            client_id: "old-client".to_owned(),
+            client_secret: Some("old-secret".to_owned()),
+            auth_mode: AuthMode::ClientSecretPost,
+        },
+    )
+    .unwrap();
+
+    let result =
+        preregister_if_needed(&layout, &manifest, Provider::ClaudeCode, &server, None).unwrap();
+
+    assert!(matches!(result.report, Preregistration::NotNeeded));
+    assert_eq!(result.client_id, None);
+}
+
+/// A client registered for this machine records the URL it serves.
+#[test]
+fn a_client_registered_for_this_machine_records_its_server_url() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let server = McpServerDef::new("acme", "http").url("https://mcp.acme.test/mcp");
+    let endpoints = prisda_endpoints(Some(&confidential_registrar()));
+
+    register_local(&layout, &server, Some(&endpoints)).unwrap();
+
+    let local = mcp_clients::read(&layout, "acme").unwrap().unwrap();
+    assert_eq!(local.server_url, "https://mcp.acme.test/mcp");
+}
+
+/// The fix of a server with no registration endpoint names what to change.
+fn no_registration_fix(layout: &Layout, server: &McpServerDef) -> String {
+    let refused = register_local(layout, server, None).unwrap_err();
+    assert_eq!(refused.failure.code, "mcp.no_registration_endpoint");
+    refused.failure.fix_actions[0].what.clone()
+}
+
+#[test]
+fn no_registration_endpoint_points_at_the_local_client_when_there_is_one() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    let server = McpServerDef::new("acme", "http")
+        .url("https://mcp.acme.test/mcp")
+        .oauth(McpOauth::new(
+            "manifest-client",
+            "IVAR_MCP_ACME_ACME_SECRET",
+        ));
+    mcp_clients::write(
+        &layout,
+        "acme",
+        &mcp_clients::McpClient {
+            server_url: "https://mcp.acme.test/mcp".to_owned(),
+            client_id: "refused-client".to_owned(),
+            client_secret: Some("s".to_owned()),
+            auth_mode: AuthMode::ClientSecretPost,
+        },
+    )
+    .unwrap();
+
+    let fix = no_registration_fix(&layout, &server);
+
+    assert!(fix.contains(".ivar/secrets/mcp-clients/acme.json"), "{fix}");
+}
+
+#[test]
+fn no_registration_endpoint_names_the_secret_variable_without_a_local_client() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    let server = McpServerDef::new("acme", "http")
+        .url("https://mcp.acme.test/mcp")
+        .oauth(McpOauth::new(
+            "manifest-client",
+            "IVAR_MCP_ACME_ACME_SECRET",
+        ));
+
+    let fix = no_registration_fix(&layout, &server);
+
+    assert!(fix.contains("`IVAR_MCP_ACME_ACME_SECRET`"), "{fix}");
+    assert!(!fix.contains("mcp-clients"), "{fix}");
+}
+
+#[test]
+fn no_registration_endpoint_points_at_the_server_without_a_client() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    let server = McpServerDef::new("acme", "http").url("https://mcp.acme.test/mcp");
+
+    let fix = no_registration_fix(&layout, &server);
+
+    assert!(fix.contains("`acme`'s `oauth` block"), "{fix}");
 }

@@ -14,6 +14,7 @@ fn removing_a_server_deletes_this_machines_client() {
         &layout,
         "x",
         &mcp_clients::McpClient {
+            server_url: String::new(),
             client_id: "c".to_owned(),
             client_secret: Some("s".to_owned()),
             auth_mode: AuthMode::ClientSecretPost,
