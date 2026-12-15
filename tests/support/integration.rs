@@ -48,7 +48,7 @@ pub(crate) fn ivar() -> Command {
     command
 }
 
-fn test_home() -> &'static std::path::Path {
+pub(crate) fn test_home() -> &'static std::path::Path {
     static HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
     HOME.get_or_init(|| {
         let home = tempfile::tempdir().expect("temp home");

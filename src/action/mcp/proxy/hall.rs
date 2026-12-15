@@ -60,7 +60,8 @@ pub(crate) fn refresh(token: &McpToken) -> Result<Tokens, Failure> {
 
 /// Serve `server` on this process's stdin and stdout until stdin closes, then
 /// give the replies in flight [`stdin::GRACE`] to arrive; returns the exit
-/// code. A stdio server replaces this process on Unix, so its code is its own.
+/// code. A stdio server replaces this process on Linux, so its code is its own;
+/// elsewhere it is spawned and waited on, and its code returned.
 pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<u8, Failure> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
@@ -71,7 +72,7 @@ pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<u8, Failure> {
         .cloned()
         .ok_or_else(|| unknown_server(&manifest, server))?;
     let Some(url) = declared.url.clone() else {
-        // ponytail: a signal-killed child (non-Unix only) reports 1.
+        // ponytail: a signal-killed child (non-Linux only) reports 1.
         let code = super::stdio::serve_stdio(&layout, &declared)?.unwrap_or(1);
         return Ok(u8::try_from(code).unwrap_or(1));
     };

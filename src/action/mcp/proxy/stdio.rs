@@ -7,15 +7,18 @@ use crate::error::Failure;
 use crate::infra::proc::{self, Command};
 use crate::store::layout::Layout;
 
-/// Run `server`'s command in place of this process. On Unix it returns only
-/// when the command could not be started; elsewhere with its exit code.
+/// Run `server`'s command in place of this process. On Linux it returns only
+/// when the command could not be started; elsewhere (macOS) the command is
+/// spawned and waited on, and its exit code returned.
 pub(super) fn serve_stdio(layout: &Layout, server: &McpServerDef) -> Result<Option<i32>, Failure> {
     let command = command(layout, server, |var| std::env::var(var).ok());
     proc::exec(&command).map_err(|error| {
-        let program = command.program();
+        let proc::Error::Spawn {
+            program, source, ..
+        } = error;
         Failure::failed(
             "mcp_proxy.spawn_failed",
-            format!("could not start `{program}` for `{}`: {error}", server.name),
+            format!("could not start `{program}` for `{}`: {source}", server.name),
         )
         .expected(format!("`{program}` on PATH"))
     })
@@ -40,7 +43,8 @@ fn command(
 /// Replace `{env:NAME}`, `${NAME}` and `${NAME:-default}` with `lookup(NAME)`;
 /// an unset `NAME` gives nothing, and `default` when one is given (as in a
 /// shell, an empty `NAME` does too). An unterminated reference is
-/// copied as written.
+/// copied as written. A reference ends at the first `}`, so a default cannot
+/// contain `}` or a nested `${…}`.
 fn resolve_env(value: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(value.len());
     let mut rest = value;
