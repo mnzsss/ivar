@@ -104,6 +104,6 @@ fn launch_command(
 
 /// POSIX single-quoting: every byte is literal inside `'…'`, and a `'` is
 /// closed, escaped and reopened.
-fn shell_quote(text: &str) -> String {
+pub(crate) fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }

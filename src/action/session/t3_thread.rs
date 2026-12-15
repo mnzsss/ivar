@@ -3,6 +3,8 @@
 
 use camino::Utf8Path;
 
+use super::start::shell_quote;
+
 use crate::domain::name::{FeatureName, SessionId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,15 +41,10 @@ pub(crate) fn thread_spec(
 pub(crate) fn detached_hint(program: &str, hall_root: &Utf8Path, spec: &ThreadSpec) -> String {
     let hall = shell_quote(hall_root.as_str());
     format!(
-        "{program} app {hall} && {program} thread start {hall} {} --title {}",
-        shell_quote(&spec.message),
-        shell_quote(&spec.title)
+        "{program} app {hall} && {program} thread start --title {} -- {hall} {}",
+        shell_quote(&spec.title),
+        shell_quote(&spec.message)
     )
-}
-
-/// POSIX single-quoting, as `start::command::shell_quote`.
-fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 #[cfg(test)]

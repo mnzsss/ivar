@@ -61,7 +61,7 @@ use super::super::{discover_hall, read_manifest};
 use super::{base_view, hook, lookup, request_capture, view};
 
 use command::detached_command;
-pub(crate) use command::wrap_with_sandbox;
+pub(crate) use command::{shell_quote, wrap_with_sandbox};
 use gates::{check_relay, launch_preflight, relay_needs_feature, resolve_provider};
 pub use outcome::{CaptureOutcome, StartOutcome};
 use terminal::run_tui;

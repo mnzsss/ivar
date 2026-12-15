@@ -265,6 +265,7 @@ fn a_t3_session_opens_a_thread_in_the_hall_project_even_without_a_tty() {
             .contains(&format!("Session path: {}\n", outcome.view_dir))
     );
     assert!(!fake.log().contains(&format!("app {}", outcome.view_dir)));
+    assert!(outcome.view_dir.join(".claude/settings.json").exists());
     assert!(
         report
             .warnings
@@ -296,8 +297,10 @@ fn a_detached_t3_session_prints_the_hall_thread_commands_and_spawns_nothing() {
 
     assert_eq!(fake.log(), "");
     assert!(hint.contains(&format!(" app '{hall}' && ")), "{hint}");
-    assert!(hint.contains(&format!(" thread start '{hall}' ")), "{hint}");
-    assert!(hint.ends_with(" --title 'checkout'"), "{hint}");
+    assert!(
+        hint.contains(&format!(" thread start --title 'checkout' -- '{hall}' ")),
+        "{hint}"
+    );
     assert!(
         !hint.contains(&format!("app {}", outcome.view_dir)),
         "{hint}"

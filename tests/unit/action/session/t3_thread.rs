@@ -52,7 +52,7 @@ fn detached_hint_quotes_the_message_and_title() {
 
     assert_eq!(
         hint,
-        r"/x/t3 app '/my hall' && /x/t3 thread start '/my hall' 'a '\''b'\''
-c' --title 'it'\''s'"
+        r"/x/t3 app '/my hall' && /x/t3 thread start --title 'it'\''s' -- '/my hall' 'a '\''b'\''
+c'"
     );
 }
