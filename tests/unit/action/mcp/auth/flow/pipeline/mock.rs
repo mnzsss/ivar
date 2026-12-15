@@ -71,9 +71,7 @@ impl FlowOps for MockOps {
     ) -> Result<Preregistered, flow::FlowFailure> {
         self.events.borrow_mut().push(PipelineEvent::RegisterLocal);
         Ok(Preregistered {
-            report: Preregistration::RegisteredLocally {
-                client_id: "fresh".to_owned(),
-            },
+            report: Preregistration::RegisteredLocally,
             client_id: Some("fresh".to_owned()),
             secret: Some((String::new(), "fresh-secret".to_owned())),
             auth_mode: AuthMode::ClientSecretPost,

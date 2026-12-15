@@ -173,3 +173,6 @@ fn a_partner_client_is_reported_without_claiming_a_registration() {
         serde_json::json!({ "partner_client": { "client_id": "1601185624273.8899143856786" } })
     );
 }
+
+#[path = "outcome/local_client.rs"]
+mod local_client;
