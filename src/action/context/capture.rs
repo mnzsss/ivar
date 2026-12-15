@@ -136,7 +136,6 @@ fn base_url_in(map: &Map<String, Value>) -> Option<String> {
 /// # Errors
 ///
 /// A blocked [`Failure`] when the file exists and is not a JSON object.
-#[cfg(test)]
 pub(crate) fn settings_base_url(layout: &Layout) -> Result<Option<String>, Failure> {
     Ok(read_object(&settings_local(layout))?.and_then(|map| base_url_in(&map)))
 }
