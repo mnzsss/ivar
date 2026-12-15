@@ -46,8 +46,8 @@ pub enum McpCommand {
     /// 429, a 5xx or a 200 that is not OAuth metadata is metadata ivar cannot
     /// read, never a sign that no login is needed.
     ///
-    /// The client is this machine's, in `.ivar/secrets/mcp-clients/<server>.json`,
-    /// else the `oauth` block in `ivar.json`, else Slack's partner client (a
+    /// The client is this machine's, in `.ivar/secrets/mcp-clients/<server>.json`
+    /// when it was registered for the server's current URL, else the `oauth` block in `ivar.json`, else Slack's partner client (a
     /// public client on loopback port 3118) for `mcp.slack.com`, else Figma's
     /// registrar, ivar's client metadata document or dynamic registration. A
     /// client issued with a secret is per machine: it stays in `mcp-clients/`

@@ -20,11 +20,11 @@
 //! # What it does, in order
 //!
 //! 1. The hall skeleton — `.ivar/`, `.ivar/repos/`, and the `.gitignore` lines.
-//! 2. Each repo in `ivar.json`: bare clone, default-branch worktree, the
-//!    retirement of a former default branch's checkout, setup script.
-//! 3. Each confidential OAuth client `ivar.json` still carries whose secret
+//! 2. Each confidential OAuth client `ivar.json` still carries whose secret
 //!    is on this machine: it moves to `.ivar/secrets/mcp-clients/` and its
 //!    `oauth` block leaves `ivar.json` (a failure only warns).
+//! 3. Each repo in `ivar.json`: bare clone, default-branch worktree, the
+//!    retirement of a former default branch's checkout, setup script.
 //! 4. Each provider: the managed block in its instruction file, its MCP
 //!    config, and its official workflow commands — all materialised for a
 //!    provider the hall lists and stripped for one it does not.

@@ -123,7 +123,9 @@ someone remembering to add a line is a secrets directory that eventually leaks.
 General files under `.ivar/secrets/` are maintained by hand; Ivar manages one
 token file per MCP server in `.ivar/secrets/mcp-tokens/` and this machine's
 OAuth client per server in `.ivar/secrets/mcp-clients/<server>.json`
-(`client_id`, `client_secret`, `auth_mode`), all owner-only (`0600` on Unix).
+(`server_url`, `client_id`, `client_secret`, `auth_mode`), all owner-only
+(`0600` on Unix). A client serves only the `server_url` it was registered for;
+a file without one, or for another URL, is not reused.
 A client issued with a secret is per machine and never reaches `ivar.json`;
 `ivar.json` keeps only public clients, as the server's `oauth` block. An older
 hall's `oauth` block may still name a secret kept in `.ivar/secrets/mcp.env`;
