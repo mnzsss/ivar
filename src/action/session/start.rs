@@ -283,7 +283,12 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         directory: layout.captures_dir().join(session_id.as_str()),
     });
     if opens_in_host {
-        warnings.extend(open_in_t3(&session_id, &view_dir));
+        warnings.extend(open_in_t3(
+            &layout,
+            &session_id,
+            feature.as_ref().map(|record| &record.name),
+            &view_dir,
+        ));
     } else if !detached {
         let mut command =
             wrap_with_sandbox(provider, &session_id, input.resume, input.prompt.as_deref())?;
@@ -304,6 +309,8 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
             provider,
             &session_id,
             &view_dir,
+            layout.root(),
+            feature.as_ref().map(|record| &record.name),
             input.resume,
             input.prompt.as_deref(),
         )
@@ -398,14 +405,21 @@ fn smart_fetch_warnings(layout: &Layout, manifest: &Manifest, ctx: &Ctx) -> Vec<
         .collect()
 }
 
-/// Opens the view dir in T3 Code; a failed open is a warning so the session survives.
-fn open_in_t3(session_id: &SessionId, view_dir: &camino::Utf8Path) -> Vec<Warning> {
+/// Opens the session's thread in the hall's T3 project; a failure is a warning so the session survives.
+fn open_in_t3(
+    layout: &Layout,
+    session_id: &SessionId,
+    feature: Option<&FeatureName>,
+    view_dir: &camino::Utf8Path,
+) -> Vec<Warning> {
     let mut warnings = vec![Warning::new(
         "session.no_kernel_sandbox",
         session_id.as_str(),
         "a t3 session has no kernel sandbox: the agent is a child of T3 Code, so the guard hook is the only enforcement and Bash can write outside the session's writable set",
     )];
-    if let Err(reason) = providers::t3::host::open(view_dir) {
+    let spec = super::t3_thread::thread_spec(session_id, feature, view_dir);
+    if let Err(reason) = providers::t3::host::open_thread(layout.root(), &spec.title, &spec.message)
+    {
         warnings.push(Warning::new(
             "session.t3_open_failed",
             session_id.as_str(),

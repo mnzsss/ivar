@@ -201,15 +201,21 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
     )?;
 
     warnings.extend(materialise_report.warnings);
-    if provider == Provider::T3
-        && !input.create
-        && let Err(reason) = providers::t3::host::open(&session.view_dir)
-    {
-        warnings.push(Warning::new(
-            "session.t3_open_failed",
-            session.id.as_str(),
-            format!("{reason}; the binding is intact, open the project from T3 Code"),
-        ));
+    if provider == Provider::T3 && !input.create {
+        let spec =
+            super::t3_thread::thread_spec(&session.id, session.feature.as_ref(), &session.view_dir);
+        if let Err(reason) =
+            providers::t3::host::open_thread(layout.root(), &spec.title, &spec.message)
+        {
+            warnings.push(Warning::new(
+                "session.t3_open_failed",
+                session.id.as_str(),
+                format!(
+                    "{reason}; the binding is intact, retry with `ivar session connect {}`",
+                    session.id
+                ),
+            ));
+        }
     }
     if let Some(profile) = &switch {
         warnings.extend(switch_profile(&session, provider, profile)?);

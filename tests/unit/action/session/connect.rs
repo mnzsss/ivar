@@ -1001,7 +1001,7 @@ fn detached_t3_session(root: &Utf8PathBuf) -> String {
 }
 
 #[test]
-fn connecting_to_a_t3_session_reopens_its_view_dir_without_registering_twice() {
+fn connecting_to_a_t3_session_starts_a_new_thread_in_the_hall_project() {
     let (_guard, root) = hall_with_detached_session();
     enable_t3_host(&root, Provider::ClaudeCode);
     let session_id = detached_t3_session(&root);
@@ -1016,9 +1016,16 @@ fn connecting_to_a_t3_session_reopens_its_view_dir_without_registering_twice() {
 
     let first = connect(&Ctx::new(root.clone()), &input).unwrap().value;
     connect(&Ctx::new(root), &input).unwrap();
+    let hall = first.view_dir.ancestors().nth(5).unwrap();
 
-    assert_eq!(fake.projects(), vec![first.view_dir.to_string()]);
-    assert_eq!(fake.log().matches("app ").count(), 2);
+    assert_eq!(fake.projects(), vec![hall.to_string()]);
+    assert_eq!(fake.log().matches(&format!("app {hall}\n")).count(), 2);
+    assert_eq!(
+        fake.log()
+            .matches(&format!("thread start {hall} --title checkout\n"))
+            .count(),
+        2
+    );
 }
 
 #[test]
