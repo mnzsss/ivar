@@ -237,9 +237,8 @@ fn only_an_authenticated_provider_is_skipped() {
 
 #[test]
 fn force_discards_the_probe_so_nothing_is_skipped() {
-    let probe = |_: &Layout, _: &[Provider], _: &str, _: &McpServerDef| {
-        states(CredentialState::Authenticated)
-    };
+    let probe =
+        |_: &Layout, _: &[Provider], _: &McpServerDef| states(CredentialState::Authenticated);
     let layout = Layout::at(camino::Utf8PathBuf::from("/nonexistent"));
     let server = McpServerDef::new("linear", "local").command("linear-mcp");
     let forced = skip_states(
@@ -247,7 +246,6 @@ fn force_discards_the_probe_so_nothing_is_skipped() {
         probe,
         &layout,
         &[Provider::ClaudeCode],
-        "n",
         &server,
     );
     assert!(!can_skip(&forced, Provider::ClaudeCode));
@@ -256,7 +254,6 @@ fn force_discards_the_probe_so_nothing_is_skipped() {
         probe,
         &layout,
         &[Provider::ClaudeCode],
-        "n",
         &server,
     );
     assert!(can_skip(&unforced, Provider::ClaudeCode));

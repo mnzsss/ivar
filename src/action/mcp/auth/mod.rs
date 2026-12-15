@@ -57,8 +57,8 @@
 //! (measured 2026-08-26). A client issued with a secret is this machine's: it
 //! is stored in `.ivar/secrets/mcp-clients/<server>.json` (`0600`) and in the
 //! hall's token file of the server, never in `ivar.json`. An older hall's
-//! `oauth` block names its secret's variable in `.ivar/secrets/mcp.env`
-//! ([`secret_env_var`]); the first `ivar mcp auth` or `ivar sync` that finds
+//! `oauth` block names its secret's variable in `.ivar/secrets/mcp.env`;
+//! the first `ivar mcp auth` or `ivar sync` that finds
 //! the secret moves the client to `mcp-clients/` and drops the block. The
 //! secret never reaches [`AuthOutcome`] or any type reachable from it, since
 //! that struct is `Serialize` and a `--json` run would print it verbatim.
@@ -135,8 +135,8 @@ fn rematerialise_mcp(
     Ok(())
 }
 
-/// Authenticate `input.server`: once for every provider when ivar can log in
-/// to it, per provider otherwise.
+/// Authenticate `input.server`: one login through ivar's own OAuth flow for
+/// every provider the hall lists; a stdio server needs none.
 ///
 /// See the module doc comment for both paths and what each failure means.
 pub fn auth(ctx: &Ctx, input: &AuthInput) -> Outcome<AuthOutcome> {
@@ -148,7 +148,6 @@ pub fn auth(ctx: &Ctx, input: &AuthInput) -> Outcome<AuthOutcome> {
 fn prior_states(
     layout: &Layout,
     providers: &[Provider],
-    _materialised_name: &str,
     server: &McpServerDef,
 ) -> BTreeMap<Provider, CredentialState> {
     providers
@@ -163,16 +162,15 @@ fn prior_states(
 /// The states that decide skipping: none under `--force`, which skips nothing.
 fn skip_states(
     input: &AuthInput,
-    probe: impl Fn(&Layout, &[Provider], &str, &McpServerDef) -> BTreeMap<Provider, CredentialState>,
+    probe: impl Fn(&Layout, &[Provider], &McpServerDef) -> BTreeMap<Provider, CredentialState>,
     layout: &Layout,
     providers: &[Provider],
-    materialised_name: &str,
     server: &McpServerDef,
 ) -> BTreeMap<Provider, CredentialState> {
     if input.force {
         BTreeMap::new()
     } else {
-        probe(layout, providers, materialised_name, server)
+        probe(layout, providers, server)
     }
 }
 
@@ -187,7 +185,7 @@ fn can_skip(states: &BTreeMap<Provider, CredentialState>, provider: Provider) ->
 fn auth_with(
     ctx: &Ctx,
     input: &AuthInput,
-    probe: impl Fn(&Layout, &[Provider], &str, &McpServerDef) -> BTreeMap<Provider, CredentialState>,
+    probe: impl Fn(&Layout, &[Provider], &McpServerDef) -> BTreeMap<Provider, CredentialState>,
     login: impl Fn(
         &Layout,
         &Manifest,
