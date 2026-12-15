@@ -169,7 +169,10 @@ tool call (see [Concepts](../concepts.md)). What it can and cannot see:
   in `ivar.json`, run `ivar mcp auth <server>` again.
 - **MCP proxy:** for every server in `ivar.json`, HTTP or stdio, every provider
   runs `ivar mcp proxy <server>`, with `ivar` found on `PATH`. A stdio server's
-  command runs from the hall root.
+  command runs from the hall root. On Linux the proxy becomes that command, so
+  signals sent to the proxy reach the server. Elsewhere (macOS) the proxy
+  spawns the command and waits for it: the server ends when its stdin closes,
+  and a signal sent to the proxy does not reach it.
   - Messages a server sends inside a response stream are forwarded.
   - Messages it would send outside one, on the standalone event stream, are not forwarded.
   - The proxy never opens a browser. With no usable token it answers each
