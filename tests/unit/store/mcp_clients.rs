@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use super::*;
 use crate::infra::fs;
@@ -53,6 +53,24 @@ fn a_client_file_others_can_read_is_refused() {
 
     let failure = read(&layout, "figma").unwrap_err();
     assert_eq!(failure.code, "mcp_clients.insecure_mode");
+    let fix = &failure.fix_actions[0].what;
+    assert!(fix.contains(&format!("chmod 600 {path}")), "{fix}");
+    assert!(fix.contains("ivar mcp auth figma"), "{fix}");
+}
+
+#[test]
+fn an_unparsable_client_file_says_which_file_to_delete() {
+    let (_dir, root) = utf8_temp_dir();
+    let layout = Layout::at(root);
+    write(&layout, "figma", &client()).unwrap();
+    let path = layout.mcp_clients_dir().join("figma.json");
+    std::fs::write(&path, "not json").unwrap();
+
+    let failure = read(&layout, "figma").unwrap_err();
+    assert_eq!(failure.code, "mcp_clients.unreadable");
+    let fix = &failure.fix_actions[0].what;
+    assert!(fix.contains(&format!("Delete {path}")), "{fix}");
+    assert!(fix.contains("ivar mcp auth figma"), "{fix}");
 }
 
 #[test]

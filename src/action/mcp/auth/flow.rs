@@ -131,7 +131,7 @@ impl FlowOps for RealFlowOps {
     fn preregister(
         &self,
         server: &McpServerDef,
-        name: &str,
+        _: &str,
         endpoints: &OAuthEndpoints,
     ) -> Result<Preregistered, FlowFailure> {
         preregister_if_needed(
@@ -139,7 +139,6 @@ impl FlowOps for RealFlowOps {
             &self.manifest,
             self.provider,
             server,
-            name,
             Some(endpoints),
         )
     }
@@ -204,8 +203,9 @@ impl FlowOps for RealFlowOps {
 }
 
 /// Why the flow failed. `falls_back` marks what the server refused to give
-/// (discovery, a client registration, any client at all), where a login per
-/// provider may still work. A local failure, or anything else, does not.
+/// (discovery, a client registration, any client at all): no provider's own
+/// login runs instead, so it is reported as `mcp.no_client`. A local failure,
+/// or anything else, is reported as itself.
 #[derive(Debug)]
 pub(super) struct FlowFailure {
     pub(super) failure: Failure,
@@ -311,7 +311,7 @@ pub(super) fn run_internal_flow_pipeline(
             Ok(endpoints) => endpoints,
             // The proxy demands a stored token for a server with an `oauth`
             // block or `auth: oauth`, so there is a login to complete.
-            Err(cause) if server.oauth.is_some() || server.auth.is_some() => {
+            Err(cause) if server.declares_login() => {
                 return Err(no_login_found(&server.name, &cause).into());
             }
             // Only an absent document says so: a 200 that is something else
@@ -345,7 +345,16 @@ pub(super) fn run_internal_flow_pipeline(
         {
             // The server no longer knows this client: get one for this
             // machine and log in once more (`R-RETRY-INVALID-CLIENT`).
-            preregistered = ops.register_local(server, &endpoints)?;
+            preregistered = ops
+                .register_local(server, &endpoints)
+                .map_err(|mut failed| {
+                    let actual = failed.failure.actual.take().unwrap_or_default();
+                    failed.failure.actual = Some(format!(
+                        "{actual}, after the token endpoint refused this machine's client: {}",
+                        refused.failure.what
+                    ));
+                    failed
+                })?;
             login_once(ops, server, &endpoints, &preregistered)?
         }
         other => other?,
@@ -412,18 +421,12 @@ fn login_once(
     let client_secret = if preregistered.auth_mode == AuthMode::None {
         None
     } else {
-        Some(
-            preregistered
-                .secret
-                .clone()
-                .map(|(_, s)| s)
-                .ok_or_else(|| {
-                    Failure::blocked(
-                        "flow.no_client_secret",
-                        "internal OAuth flow requires a client secret from pre-registration",
-                    )
-                })?,
-        )
+        Some(preregistered.secret.clone().ok_or_else(|| {
+            Failure::blocked(
+                "flow.no_client_secret",
+                "internal OAuth flow requires a client secret from pre-registration",
+            )
+        })?)
     };
     let (verifier, challenge) = oauth::pkce_pair();
     let state = oauth::state();

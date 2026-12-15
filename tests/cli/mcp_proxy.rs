@@ -62,11 +62,11 @@ fn proxy_refuses_an_unknown_server() {
 
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert!(
-        stderr.contains(&format!("`{server}` is not a proxied MCP server")),
+        stderr.contains(&format!("`{server}` is not declared in ivar.json")),
         "{stderr}"
     );
     assert!(
-        stderr.contains("one of the proxied servers: linear, open, files"),
+        stderr.contains("one of the declared servers: linear, open, files"),
         "{stderr}"
     );
 }
