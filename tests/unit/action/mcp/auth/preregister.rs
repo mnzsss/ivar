@@ -152,7 +152,9 @@ fn secret_from_the_environment_wins_and_is_backfilled_into_the_mcp_secrets_store
     let var_name = "IVAR_MCP_AUTH_TEST_ENV_BACKFILL_VAR";
     McpSecrets::set_and_write(&layout, var_name, "stale-stored-val").unwrap();
 
-    let val = resolve_secret(&layout, var_name, Some("from-env".to_owned()), "figma").unwrap();
+    let val = resolve_secret(&layout, var_name, Some("from-env".to_owned()))
+        .unwrap()
+        .unwrap();
 
     assert_eq!(val, "from-env");
     let secrets = McpSecrets::read(&layout).unwrap();
@@ -226,39 +228,6 @@ fn preregistration_skipped_leaves_existing_endpoints_intact_and_does_not_overwri
         .first()
         .expect("server must exist");
     assert_eq!(server_after.oauth.as_ref(), Some(&original_oauth));
-}
-/// Defect fix, related improvement (`R-ERRORS`): on the `Skipped` path
-/// a missing secret in both environment and local store must fail
-/// early, naming the variable — rather than dispatch into OpenCode's
-/// confusing `client_secret_basic authentication requires a client_secret`.
-#[test]
-fn preregistration_skipped_path_fails_naming_the_variable_when_it_is_unset() {
-    let (_guard, root) = seeded_hall();
-    let layout = Layout::at(root.clone());
-    let manifest = Manifest::read(&layout).unwrap().unwrap();
-    let server = McpServerDef::new("figma", "http")
-        .url("https://mcp.figma.com/mcp")
-        .oauth(McpOauth::new(
-            "existing-client",
-            "IVAR_MCP_AUTH_TEST_DOES_NOT_EXIST_UNSET",
-        ));
-
-    let failure = preregister_if_needed(
-        &layout,
-        &manifest,
-        Provider::OpenCode,
-        &server,
-        "acme-figma",
-        None,
-    )
-    .unwrap_err()
-    .failure;
-    assert_eq!(failure.code, "mcp.missing_client_secret_env");
-    assert!(
-        failure
-            .what
-            .contains("IVAR_MCP_AUTH_TEST_DOES_NOT_EXIST_UNSET")
-    );
 }
 
 // -- secret_env_var: the one place the export variable name is built -------
@@ -570,3 +539,6 @@ fn a_slack_server_gets_claudes_partner_client_as_a_public_client() {
     );
     assert_eq!(persisted.resource.as_deref(), Some("https://mcp.slack.com"));
 }
+
+#[path = "preregister/local_client.rs"]
+mod local_client;
