@@ -308,3 +308,30 @@ fn no_registration_endpoint_points_at_the_server_without_a_client() {
 
     assert!(fix.contains("`acme`'s `oauth` block"), "{fix}");
 }
+
+/// After a migration the manifest keeps only `auth: oauth`: the fix names the
+/// refused local client and the operator, never an `oauth` block to declare.
+#[test]
+fn no_registration_endpoint_after_a_migration_names_the_operator() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    let server = McpServerDef::new("acme", "http")
+        .url("https://mcp.acme.test/mcp")
+        .auth(McpAuth::Oauth);
+    mcp_clients::write(
+        &layout,
+        "acme",
+        &mcp_clients::McpClient {
+            server_url: "https://mcp.acme.test/mcp".to_owned(),
+            client_id: "migrated-client".to_owned(),
+            client_secret: Some("s".to_owned()),
+            auth_mode: AuthMode::ClientSecretPost,
+        },
+    )
+    .unwrap();
+
+    let fix = no_registration_fix(&layout, &server);
+
+    assert!(fix.contains("operator"), "{fix}");
+    assert!(fix.contains("to try the shared client again"), "{fix}");
+}
