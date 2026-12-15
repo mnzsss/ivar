@@ -195,11 +195,9 @@ fn servers_doc(
             })?;
         // Every provider reaches every server through `ivar mcp proxy`.
         let server = &server.proxy_entry();
-        let transport = crate::domain::mcp::McpTransport::Local;
-        let name = server.materialised_name(hall);
         map.insert(
-            name.clone(),
-            providers::mcp_server_doc(provider, &name, server, transport),
+            server.materialised_name(hall),
+            providers::mcp_server_doc(provider, server),
         );
     }
     Ok(serde_json::Value::Object(map))

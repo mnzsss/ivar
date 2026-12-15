@@ -299,14 +299,8 @@ pub(super) fn materialise_mcp(
             })?;
         // Every provider reaches every server through `ivar mcp proxy`.
         let server = &server.proxy_entry();
-        let transport = crate::domain::mcp::McpTransport::Local;
         let name = server.materialised_name(hall);
-        let doc = providers::mcp_server_doc(
-            crate::domain::provider::Provider::Codex,
-            &name,
-            server,
-            transport,
-        );
+        let doc = providers::mcp_server_doc(crate::domain::provider::Provider::Codex, server);
         let mut item = json_item(&doc);
         let previous = taken.iter().find(|taken| taken.name == name);
         if let Some(server_table) = item.as_table_mut() {
