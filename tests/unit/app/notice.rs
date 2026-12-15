@@ -69,3 +69,19 @@ fn the_mcp_proxy_is_a_hook_verb() {
     assert!(is_hook_verb(&proxy));
     assert!(notice_context(false, &proxy).machine_verb);
 }
+
+#[test]
+fn chat_upgrade_never_dispatches_install_or_terminal_notice() {
+    for args in [
+        &["upgrade-notice", "check", "--json"][..],
+        &["upgrade-notice", "later", "1.2.3"],
+        &["upgrade-notice", "ignore", "1.2.3"],
+    ] {
+        let c = command(args);
+        assert!(matches!(&c, Command::UpgradeNotice(_)));
+        assert!(is_machine_verb(&c));
+    }
+    assert!(Cli::try_parse_from(["ivar", "upgrade-notice"]).is_err());
+    assert!(Cli::try_parse_from(["ivar", "upgrade-notice", "install"]).is_err());
+    assert!(!chat_enabled());
+}

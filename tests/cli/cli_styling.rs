@@ -153,3 +153,24 @@ fn colour_always_paints_the_preview_and_strips_back_to_the_plain_bytes() {
     assert_eq!(anstream::adapter::strip_str(&coloured).to_string(), plain);
     assert!(!json.contains('\x1b'), "--json must stay plain:\n{json}");
 }
+
+#[test]
+fn chat_upgrade_json_is_clean_on_a_real_pipe() {
+    let (_guard, root) = hall_root();
+    let result = ivar_in(&root)
+        .env("IVAR_NO_UPDATE_CHECK", "1")
+        .args(["upgrade-notice", "check", "--json"])
+        .assert()
+        .success()
+        .stderr("");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&result.get_output().stdout).unwrap(),
+        serde_json::json!({"ok":true,"action":"quiet"})
+    );
+    for sub in ["later", "ignore"] {
+        ivar_in(&root)
+            .args(["upgrade-notice", sub, "1.2.3-dev+abc", "--json"])
+            .assert()
+            .failure();
+    }
+}

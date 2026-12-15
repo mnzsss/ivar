@@ -30,6 +30,7 @@ fn is_machine_verb(command: &Command) -> bool {
         || matches!(
             command,
             Command::Upgrade(_)
+                | Command::UpgradeNotice(_)
                 | Command::Context(ContextCommand::Inspect(_) | ContextCommand::Suggest { .. })
         )
 }
@@ -41,10 +42,22 @@ pub(super) fn notice_context(json: bool, command: &Command) -> NoticeContext {
         stderr_tty: term::is_tty(term::Stream::Stderr),
         machine_output: json,
         machine_verb: is_machine_verb(command),
-        release_build: !cfg!(debug_assertions)
-            && !is_dev_build()
-            && current_version().is_some_and(|v| v.to_string() != "0.0.0"),
+        release_build: release_build(),
     }
+}
+
+fn release_build() -> bool {
+    !cfg!(debug_assertions)
+        && !is_dev_build()
+        && current_version().is_some_and(|v| v.to_string() != "0.0.0")
+}
+
+/// Whether an interactive agent chat may be offered an update: not opted
+/// out, not CI, and a released build. The terminal and its TTY play no part.
+pub(crate) fn chat_enabled() -> bool {
+    !std::env::var_os("IVAR_NO_UPDATE_CHECK").is_some_and(|v| !v.is_empty())
+        && std::env::var_os("CI").is_none()
+        && release_build()
 }
 
 #[cfg(test)]
