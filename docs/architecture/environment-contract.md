@@ -32,7 +32,7 @@ script that reads `IVAR_FEATURE` unguarded should fail loudly on the default
 worktree rather than quietly bootstrap the wrong thing.
 
 `IVAR_SECRETS_DIR` points at a directory `ivar` creates. The only files it writes
-there are credentials: `mcp.env` and `mcp-tokens/` for MCP servers, and `agents.env`
+there are credentials: `mcp.env`, `mcp-clients/` and `mcp-tokens/` for MCP servers, and `agents.env`
 for agent notifications; MCP server definitions in `ivar.json` hold none. It lives
 under `.ivar/`, so the hall's `.gitignore` (`.ivar/*` plus
 its three negations: skills, setups and scripts) covers it without a line of its own; that is the reason

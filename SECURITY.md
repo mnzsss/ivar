@@ -57,8 +57,9 @@ docs, not as an advisory:
   it uses `gh`, then `GITHUB_TOKEN`/`GH_TOKEN`, and stops if it has neither. It
   cannot exceed the permissions of the token you already have.
 - **`ivar` holds your MCP logins.** `ivar mcp auth` stores the tokens of a login it
-  runs itself in `.ivar/secrets/mcp-tokens/`, readable by your user alone, so any
-  process that runs as you can read them.
+  runs itself in `.ivar/secrets/mcp-tokens/`, and the OAuth client it registered
+  for this machine, secret included, in `.ivar/secrets/mcp-clients/`. Both are
+  readable by your user alone, so any process that runs as you can read them.
 - **`ivar` runs the agent harness you point it at.** What that agent does inside
   a session is between you and your harness.
 
