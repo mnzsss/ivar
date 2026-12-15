@@ -59,7 +59,7 @@ impl FlowOps for MockOps {
             None => Preregistered {
                 report: Preregistration::NotNeeded,
                 client_id: Some("id".to_owned()),
-                secret: Some(("VAR".to_owned(), "secret".to_owned())),
+                secret: Some("secret".to_owned()),
                 auth_mode: AuthMode::ClientSecretPost,
             },
         })
@@ -70,10 +70,19 @@ impl FlowOps for MockOps {
         _: &OAuthEndpoints,
     ) -> Result<Preregistered, flow::FlowFailure> {
         self.events.borrow_mut().push(PipelineEvent::RegisterLocal);
+        if self.fail_at == Some(PipelineEvent::RegisterLocal) {
+            return Err(flow::FlowFailure::refusal(
+                Failure::blocked(
+                    "mcp.no_registration_endpoint",
+                    "`figma`'s authorization server offers no client registration",
+                )
+                .actual("no `registration_endpoint`"),
+            ));
+        }
         Ok(Preregistered {
             report: Preregistration::RegisteredLocally,
             client_id: Some("fresh".to_owned()),
-            secret: Some((String::new(), "fresh-secret".to_owned())),
+            secret: Some("fresh-secret".to_owned()),
             auth_mode: AuthMode::ClientSecretPost,
         })
     }

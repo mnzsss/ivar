@@ -2,11 +2,14 @@
 //! `.ivar/secrets/mcp-clients/<server>.json`, owner-only (`0600` on Unix). A
 //! client issued with a secret is per person and never reaches `ivar.json`.
 //!
-//! One writer, `ivar mcp auth`, so unlike the token store there is no lock.
+//! Written by `ivar mcp auth`, `ivar sync`'s migration, and removed by `ivar mcp
+//! edit` and `ivar mcp remove`; all are one-shot commands a person runs, so
+//! unlike the token store (which the long-lived proxy also writes) there is no
+//! lock.
 
 use camino::Utf8PathBuf;
 
-use crate::error::Failure;
+use crate::error::{Failure, FixAction};
 use crate::infra::fs;
 use crate::infra::oauth::AuthMode;
 use crate::infra::url::encode_component;
@@ -54,7 +57,14 @@ pub fn read(layout: &Layout, server: &str) -> Result<Option<McpClient>, Failure>
                 format!("{path} is not owner-only"),
             )
             .expected("mode 0600")
-            .actual(format!("mode {:04o}", mode & 0o777)));
+            .actual(format!("mode {:04o}", mode & 0o777))
+            .fix(FixAction::safe(
+                "mcp_clients.chmod",
+                format!(
+                    "Run `chmod 600 {path}`, or delete {path} and run `ivar mcp auth {server}` \
+                     to register a new client."
+                ),
+            )));
         }
     }
     let Some(text) = fs::read_text(&path)? else {
@@ -68,6 +78,10 @@ pub fn read(layout: &Layout, server: &str) -> Result<Option<McpClient>, Failure>
                 "invalid JSON at line {} column {}",
                 error.line(),
                 error.column()
+            ))
+            .fix(FixAction::unsafe_(
+                "mcp_clients.reregister",
+                format!("Delete {path} and run `ivar mcp auth {server}` to register a new client."),
             ))
     })
 }

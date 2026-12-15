@@ -69,13 +69,13 @@ pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<u8, Failure> {
         .iter()
         .find(|declared| declared.name == server)
         .cloned()
-        .ok_or_else(|| not_proxied(&manifest, server))?;
+        .ok_or_else(|| unknown_server(&manifest, server))?;
     let Some(url) = declared.url.clone() else {
         // ponytail: a signal-killed child (non-Unix only) reports 1.
         let code = super::stdio::serve_stdio(&layout, &declared)?.unwrap_or(1);
         return Ok(u8::try_from(code).unwrap_or(1));
     };
-    let login = declared.oauth.is_some() || declared.auth.is_some();
+    let login = declared.declares_login();
     let server = server.to_owned();
     let (events, received) = mpsc::channel();
     let input = BufReader::new(stdin::watch(std::io::stdin(), events.clone()));
@@ -94,23 +94,23 @@ pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<u8, Failure> {
     stdin::wait(&received, stdin::GRACE).map(|()| 0)
 }
 
-fn not_proxied(manifest: &Manifest, server: &str) -> Failure {
-    let proxied: Vec<&str> = manifest
+fn unknown_server(manifest: &Manifest, server: &str) -> Failure {
+    let declared: Vec<&str> = manifest
         .mcp_servers()
         .iter()
         .map(|declared| declared.name.as_str())
         .collect();
-    let known = if proxied.is_empty() {
+    let known = if declared.is_empty() {
         "(none)".to_owned()
     } else {
-        proxied.join(", ")
+        declared.join(", ")
     };
     Failure::blocked(
-        "mcp_proxy.not_proxied",
-        format!("`{server}` is not a proxied MCP server"),
+        "mcp_proxy.unknown_server",
+        format!("`{server}` is not declared in ivar.json"),
     )
-    .expected(format!("one of the proxied servers: {known}"))
-    .actual(format!("`{server}` is not declared in ivar.json"))
+    .expected(format!("one of the declared servers: {known}"))
+    .actual(format!("no server named `{server}`"))
     .fix(FixAction::safe("mcp.add", "Run `ivar mcp add <server>`."))
 }
 

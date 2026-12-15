@@ -90,7 +90,7 @@ fn successful_flow_runs_in_contract_order() {
 }
 
 #[test]
-fn internal_flow_threads_omp_provider_through_to_credential_installer() {
+fn internal_flow_reports_the_provider_it_ran_for() {
     let ops = MockOps {
         fail_at: None,
         provider: Provider::Omp,
@@ -187,10 +187,7 @@ fn fresh_figma_registration_sends_the_client_secret_to_the_token_endpoint() {
                 client_id: info.client_id.clone(),
             },
             client_id: Some(info.client_id.clone()),
-            secret: info
-                .client_secret
-                .clone()
-                .map(|s| ("IVAR_MCP_FIGMA_SECRET".to_owned(), s)),
+            secret: info.client_secret.clone(),
             auth_mode: info.auth_mode(),
         }),
         token_endpoint: Some(figma_like_token_endpoint()),
@@ -453,3 +450,6 @@ fn a_second_invalid_client_is_reported_after_one_retry() {
 
 #[path = "pipeline/metadata.rs"]
 mod metadata;
+
+#[path = "pipeline/retry.rs"]
+mod retry;

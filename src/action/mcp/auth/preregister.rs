@@ -26,8 +26,8 @@ pub(super) struct Preregistered {
     /// Needed by the internal OAuth flow to build the authorize URL and
     /// the token exchange request.
     pub(super) client_id: Option<String>,
-    /// Resolved or freshly minted client secret for child command dispatch.
-    pub(super) secret: Option<(String, String)>,
+    /// The client's secret, for the code exchange; `None` for a public client.
+    pub(super) secret: Option<String>,
     /// The auth mode to use for token exchange.
     pub(super) auth_mode: AuthMode,
 }
@@ -37,7 +37,7 @@ impl std::fmt::Debug for Preregistered {
         f.debug_struct("Preregistered")
             .field("report", &self.report)
             .field("client_id", &self.client_id)
-            .field("secret_var", &self.secret.as_ref().map(|(var, _)| var))
+            .field("secret", &self.secret.as_ref().map(|_| "<redacted>"))
             .field("auth_mode", &self.auth_mode)
             .finish()
     }
@@ -65,15 +65,14 @@ const CLIENT_NAME: &str = "ivar";
 /// Every other combination is [`Preregistration::NotNeeded`] — including a
 /// server with no `url`.
 ///
-/// A new client is written back to `ivar.json` and re-materialised into every
-/// listed provider's config before returning; a registration's secret goes to
-/// `.ivar/secrets/mcp.env`, and public clients have no secret.
+/// A new public client is written back to `ivar.json` and re-materialised into
+/// every listed provider's config before returning; a client issued with a
+/// secret goes to `.ivar/secrets/mcp-clients/<server>.json` only.
 pub(super) fn preregister_if_needed(
     layout: &Layout,
     manifest: &Manifest,
     provider: Provider,
     server: &McpServerDef,
-    materialised_name: &str,
     endpoints: Option<&OAuthEndpoints>,
 ) -> Result<Preregistered, FlowFailure> {
     // This machine's own client wins over whatever the manifest names.
@@ -81,9 +80,7 @@ pub(super) fn preregister_if_needed(
         return Ok(Preregistered {
             report: Preregistration::ReusedLocal,
             client_id: Some(local.client_id),
-            secret: local
-                .client_secret
-                .map(|s| (secret_env_var(materialised_name), s)),
+            secret: local.client_secret,
             auth_mode: local.auth_mode,
         });
     }
@@ -106,7 +103,7 @@ pub(super) fn preregister_if_needed(
             manifest,
             provider,
             &server.name,
-            &oauth_registration(slack::PARTNER_CLIENT_ID, None, endpoints),
+            &oauth_registration(slack::PARTNER_CLIENT_ID, endpoints),
         )?;
         return Ok(Preregistered {
             report: Preregistration::PartnerClient {
@@ -128,7 +125,7 @@ pub(super) fn preregister_if_needed(
             manifest,
             provider,
             &server.name,
-            &oauth_registration(CIMD_CLIENT_ID, None, endpoints),
+            &oauth_registration(CIMD_CLIENT_ID, endpoints),
         )?;
         return Ok(Preregistered {
             report: Preregistration::MetadataDocument {
@@ -158,7 +155,7 @@ pub(super) fn preregister_if_needed(
         manifest,
         provider,
         &server.name,
-        &oauth_registration(&registered.client_id, None, endpoints),
+        &oauth_registration(&registered.client_id, endpoints),
     )?;
 
     Ok(Preregistered {
@@ -201,7 +198,7 @@ fn manifest_client(
         return Ok(Preregistered {
             report: Preregistration::Migrated,
             client_id: Some(client.client_id),
-            secret: Some((var.clone(), val)),
+            secret: Some(val),
             auth_mode: AuthMode::ClientSecretPost,
         });
     }
@@ -244,15 +241,8 @@ fn persist_oauth(
 /// optional at the source (RFC 8707 is not universal), so it is written only
 /// when the metadata carried one; `token_url` is what makes omp's native
 /// refresh work, so its absence means the caller skipped discovery entirely.
-fn oauth_registration(
-    client_id: &str,
-    secret_env: Option<&str>,
-    endpoints: Option<&OAuthEndpoints>,
-) -> McpOauth {
-    let mut oauth = match secret_env {
-        Some(var) => McpOauth::new(client_id, var),
-        None => McpOauth::public(client_id),
-    };
+fn oauth_registration(client_id: &str, endpoints: Option<&OAuthEndpoints>) -> McpOauth {
+    let mut oauth = McpOauth::public(client_id);
     if let Some(ep) = endpoints {
         oauth = oauth.token_url(&ep.token_endpoint);
         if let Some(res) = &ep.resource {
@@ -263,19 +253,17 @@ fn oauth_registration(
 }
 
 /// Resolve a registered OAuth client secret from the caller's environment first
-/// and then from `.ivar/secrets/mcp.env`; `None` when neither has it. If the
-/// caller's environment supplied the value, backfills the local store for
-/// existing halls.
+/// and then from `.ivar/secrets/mcp.env`; `None` when neither has it. Nothing
+/// is written: a secret found here moves to `mcp-clients/` right after.
 fn resolve_secret(
     layout: &Layout,
     var: &str,
     env_value: Option<String>,
 ) -> Result<Option<String>, Failure> {
-    if let Some(env_val) = env_value {
-        let _ = McpSecrets::set_and_write(layout, var, &env_val)?;
-        return Ok(Some(env_val));
+    match env_value {
+        Some(value) => Ok(Some(value)),
+        None => Ok(McpSecrets::read(layout)?.get(var).map(str::to_owned)),
     }
-    Ok(McpSecrets::read(layout)?.get(var).map(str::to_owned))
 }
 
 /// Register a client for this machine and keep it in
@@ -315,9 +303,7 @@ fn keep_local(
     Ok(Preregistered {
         report: Preregistration::RegisteredLocally,
         client_id: Some(client.client_id),
-        // Only the internal flow reads a local client's secret, and it
-        // ignores the variable name.
-        secret: client.client_secret.map(|s| (String::new(), s)),
+        secret: client.client_secret,
         auth_mode: client.auth_mode,
     })
 }
@@ -325,46 +311,22 @@ fn keep_local(
 fn no_registration_endpoint(server_name: &str) -> Failure {
     Failure::blocked(
         "mcp.no_registration_endpoint",
-        format!(
-            "`{server_name}` names a client whose secret is not on this machine, and its \
-             authorization server offers no client registration"
-        ),
+        format!("`{server_name}`'s authorization server offers no client registration"),
     )
     .expected("a `registration_endpoint` in the server's OAuth metadata")
     .actual("no `registration_endpoint`")
     .fix(FixAction::safe(
         "mcp.export_client_secret",
-        "set the client's secret in `.ivar/secrets/mcp.env`, then run `ivar mcp auth` again.",
+        format!(
+            "get a client for this machine from the server's operator and declare its \
+             secret in `.ivar/secrets/mcp.env`, then run `ivar mcp auth {server_name}` again."
+        ),
     ))
-}
-
-/// The environment variable name a fresh registration's secret is exported
-/// under, deterministic from `materialised_name`.
-///
-/// Every ASCII letter or digit is uppercased; everything else (`-`, mostly)
-/// folds to `_` — `acme-figma` becomes `IVAR_MCP_ACME_FIGMA_SECRET`. This is
-/// the *only* place that name is built: [`preregister_if_needed`] stores this
-/// exact string in `ivar.json`'s `oauth.client_secret_env` and in `.ivar/secrets/mcp.env`.
-fn secret_env_var(materialised_name: &str) -> String {
-    let normalised: String = materialised_name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_uppercase()
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    format!("IVAR_MCP_{normalised}_SECRET")
 }
 
 /// The host portion of a URL: scheme, userinfo, port, path, query and
 /// fragment stripped. `None` when `url` has no authority or cannot be
 /// parsed.
-///
-/// Exposed as `pub(super)` so [`super::dispatch`] can gate on
-/// [`figma::needs_preregistration`] without duplicating the parsing.
 pub(super) fn host_of(url: &str) -> Option<&str> {
     let authority = url.split_once("://").map_or(url, |(_, rest)| rest);
     let authority = authority.split(['/', '?', '#']).next()?;

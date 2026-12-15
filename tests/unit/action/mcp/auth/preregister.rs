@@ -26,17 +26,10 @@ fn fresh_registration_persists_the_endpoints_discovery_returned() {
         client_id_metadata_document_supported: false,
     };
 
-    let oauth = oauth_registration(
-        "client-abc",
-        Some("IVAR_MCP_ACME_SECRET"),
-        Some(&discovered),
-    );
+    let oauth = oauth_registration("client-abc", Some(&discovered));
 
     assert_eq!(oauth.client_id, "client-abc");
-    assert_eq!(
-        oauth.client_secret_env.as_deref(),
-        Some("IVAR_MCP_ACME_SECRET")
-    );
+    assert_eq!(oauth.client_secret_env, None);
     // Byte-for-byte, query string included: a token endpoint is not a host.
     assert_eq!(
         oauth.token_url.as_deref(),
@@ -64,11 +57,7 @@ fn fresh_registration_persists_no_resource_when_discovery_returned_none() {
         client_id_metadata_document_supported: false,
     };
 
-    let oauth = oauth_registration(
-        "client-abc",
-        Some("IVAR_MCP_ACME_SECRET"),
-        Some(&discovered),
-    );
+    let oauth = oauth_registration("client-abc", Some(&discovered));
 
     assert_eq!(
         oauth.token_url.as_deref(),
@@ -84,15 +73,8 @@ fn preregistration_not_needed_without_a_url() {
     let manifest = Manifest::read(&layout).unwrap().unwrap();
     let server = McpServerDef::new("linear", "local").command("linear-mcp");
 
-    let result = preregister_if_needed(
-        &layout,
-        &manifest,
-        Provider::OpenCode,
-        &server,
-        "acme-linear",
-        None,
-    )
-    .unwrap();
+    let result =
+        preregister_if_needed(&layout, &manifest, Provider::OpenCode, &server, None).unwrap();
     assert!(matches!(result.report, Preregistration::NotNeeded));
 }
 #[test]
@@ -102,15 +84,8 @@ fn preregistration_not_needed_for_a_host_off_the_allowlist() {
     let manifest = Manifest::read(&layout).unwrap().unwrap();
     let server = McpServerDef::new("linear", "http").url("https://mcp.linear.app/mcp");
 
-    let result = preregister_if_needed(
-        &layout,
-        &manifest,
-        Provider::OpenCode,
-        &server,
-        "acme-linear",
-        None,
-    )
-    .unwrap();
+    let result =
+        preregister_if_needed(&layout, &manifest, Provider::OpenCode, &server, None).unwrap();
     assert!(matches!(result.report, Preregistration::NotNeeded));
 }
 /// R-IDEMPOTENT, the manifest half: a server whose entry already carries
@@ -127,26 +102,16 @@ fn a_manifest_client_with_its_secret_here_is_reused_as_this_machines() {
         .url("https://mcp.figma.com/mcp")
         .oauth(McpOauth::new("existing-client", var_name));
 
-    let result = preregister_if_needed(
-        &layout,
-        &manifest,
-        Provider::OpenCode,
-        &server,
-        "acme-figma",
-        None,
-    )
-    .unwrap();
+    let result =
+        preregister_if_needed(&layout, &manifest, Provider::OpenCode, &server, None).unwrap();
 
     assert!(matches!(result.report, Preregistration::Migrated));
     assert_eq!(result.client_id.as_deref(), Some("existing-client"));
-    assert_eq!(
-        result.secret,
-        Some((var_name.to_owned(), "stored-secret-val".to_owned()))
-    );
+    assert_eq!(result.secret.as_deref(), Some("stored-secret-val"));
 }
 
 #[test]
-fn secret_from_the_environment_wins_and_is_backfilled_into_the_mcp_secrets_store() {
+fn secret_from_the_environment_wins_without_touching_the_mcp_secrets_store() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root.clone());
     let var_name = "IVAR_MCP_AUTH_TEST_ENV_BACKFILL_VAR";
@@ -158,7 +123,7 @@ fn secret_from_the_environment_wins_and_is_backfilled_into_the_mcp_secrets_store
 
     assert_eq!(val, "from-env");
     let secrets = McpSecrets::read(&layout).unwrap();
-    assert_eq!(secrets.get(var_name), Some("from-env"));
+    assert_eq!(secrets.get(var_name), Some("stale-stored-val"));
 }
 
 #[test]
@@ -174,18 +139,9 @@ fn preregistration_skipped_resolves_from_mcp_secrets_store_when_env_is_unset() {
         .url("https://mcp.figma.com/mcp")
         .oauth(McpOauth::new("existing-client", var_name));
 
-    let result = preregister_if_needed(
-        &layout,
-        &manifest,
-        Provider::OpenCode,
-        &server,
-        "acme-figma",
-        None,
-    )
-    .unwrap();
-    let (var, val) = result.secret.unwrap();
-    assert_eq!(var, var_name);
-    assert_eq!(val, "stored-secret-val");
+    let result =
+        preregister_if_needed(&layout, &manifest, Provider::OpenCode, &server, None).unwrap();
+    assert_eq!(result.secret.as_deref(), Some("stored-secret-val"));
 }
 
 #[test]
@@ -207,15 +163,8 @@ fn a_public_manifest_client_leaves_existing_endpoints_intact_and_does_not_overwr
         .unwrap();
     Manifest::write(&layout, &manifest).unwrap();
 
-    let result = preregister_if_needed(
-        &layout,
-        &manifest,
-        Provider::OpenCode,
-        &server,
-        "acme-figma",
-        None,
-    )
-    .unwrap();
+    let result =
+        preregister_if_needed(&layout, &manifest, Provider::OpenCode, &server, None).unwrap();
     assert!(matches!(result.report, Preregistration::Skipped));
 
     // Verify the stored manifest was not modified or overwritten
@@ -225,14 +174,6 @@ fn a_public_manifest_client_leaves_existing_endpoints_intact_and_does_not_overwr
         .first()
         .expect("server must exist");
     assert_eq!(server_after.oauth.as_ref(), Some(&original_oauth));
-}
-
-// -- secret_env_var: the one place the export variable name is built -------
-
-#[test]
-fn secret_env_var_uppercases_and_folds_non_alphanumerics() {
-    assert_eq!(secret_env_var("acme-figma"), "IVAR_MCP_ACME_FIGMA_SECRET");
-    assert_eq!(secret_env_var("linear"), "IVAR_MCP_LINEAR_SECRET");
 }
 
 // -- host_of --------------------------------------------------------------
@@ -271,7 +212,7 @@ fn a_public_registration_records_no_secret_variable() {
         client_id_metadata_document_supported: false,
     };
 
-    let oauth = oauth_registration("Uk1eiX5O6ndVHwo_", None, Some(&discovered));
+    let oauth = oauth_registration("Uk1eiX5O6ndVHwo_", Some(&discovered));
 
     assert_eq!(oauth.client_id, "Uk1eiX5O6ndVHwo_");
     assert_eq!(
@@ -286,16 +227,6 @@ fn a_public_registration_records_no_secret_variable() {
 }
 
 #[test]
-fn a_confidential_registration_still_records_its_variable() {
-    let oauth = oauth_registration("client-123", Some("IVAR_MCP_ACME_SECRET"), None);
-    assert_eq!(
-        oauth.client_secret_env.as_deref(),
-        Some("IVAR_MCP_ACME_SECRET")
-    );
-    assert_eq!(oauth.token_url, None);
-}
-
-#[test]
 fn a_recorded_public_client_re_runs_without_resolving_a_secret() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root.clone());
@@ -304,15 +235,8 @@ fn a_recorded_public_client_re_runs_without_resolving_a_secret() {
         .url("https://mcp.linear.app/mcp")
         .oauth(McpOauth::public("Uk1eiX5O6ndVHwo_"));
 
-    let result = preregister_if_needed(
-        &layout,
-        &manifest,
-        Provider::Omp,
-        &server,
-        "acme-linear",
-        None,
-    )
-    .expect("a recorded public client must re-run without a secret");
+    let result = preregister_if_needed(&layout, &manifest, Provider::Omp, &server, None)
+        .expect("a recorded public client must re-run without a secret");
 
     assert_eq!(result.auth_mode, AuthMode::None);
     assert_eq!(result.secret, None);
@@ -346,7 +270,6 @@ fn a_server_that_accepts_metadata_documents_gets_the_ivar_document_as_a_public_c
         &manifest,
         Provider::Omp,
         &server,
-        "acme-prisda",
         Some(&prisda_endpoints(None)),
     )
     .expect("a CIMD server needs no registration");
@@ -381,7 +304,6 @@ fn a_server_that_accepts_metadata_documents_gets_the_ivar_document_as_a_public_c
         &reread,
         Provider::Omp,
         &reread.mcp_servers()[0],
-        "acme-prisda",
         Some(&prisda_endpoints(None)),
     )
     .unwrap();
@@ -417,7 +339,6 @@ fn a_metadata_document_is_preferred_over_dynamic_registration() {
         &manifest,
         Provider::Omp,
         &server,
-        "acme-prisda",
         Some(&prisda_endpoints(Some(unreachable_registration))),
     )
     .expect("CIMD must win before any registration request is sent");
@@ -438,15 +359,11 @@ fn dynamic_registration_still_runs_when_metadata_documents_are_not_advertised() 
     let mut endpoints = prisda_endpoints(Some("http://127.0.0.1:9/register"));
     endpoints.client_id_metadata_document_supported = false;
 
-    let refused = preregister_if_needed(
-        &layout,
-        &manifest,
-        Provider::Omp,
-        &server,
-        "acme-linear",
-        Some(&endpoints),
-    )
-    .expect_err("without CIMD the registration endpoint is tried, and nothing listens on port 9");
+    let refused =
+        preregister_if_needed(&layout, &manifest, Provider::Omp, &server, Some(&endpoints))
+            .expect_err(
+                "without CIMD the registration endpoint is tried, and nothing listens on port 9",
+            );
     assert!(refused.falls_back);
     let failure = refused.failure;
 
@@ -466,15 +383,8 @@ fn the_provider_owned_path_never_takes_the_metadata_document_branch() {
     declare_server(&root, server.clone());
     let manifest = Manifest::read(&layout).unwrap().unwrap();
 
-    let result = preregister_if_needed(
-        &layout,
-        &manifest,
-        Provider::OpenCode,
-        &server,
-        "acme-prisda",
-        None,
-    )
-    .unwrap();
+    let result =
+        preregister_if_needed(&layout, &manifest, Provider::OpenCode, &server, None).unwrap();
 
     assert!(matches!(result.report, Preregistration::NotNeeded));
     assert!(
@@ -507,7 +417,6 @@ fn a_slack_server_gets_claudes_partner_client_as_a_public_client() {
         &manifest,
         Provider::Codex,
         &server,
-        "acme-slack",
         Some(&endpoints),
     )
     .expect("Slack gets the partner client");

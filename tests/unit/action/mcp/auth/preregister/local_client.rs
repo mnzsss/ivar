@@ -29,7 +29,6 @@ fn a_manifest_client_without_its_secret_here_leads_to_a_registration_not_an_erro
         &manifest,
         Provider::ClaudeCode,
         &server,
-        "acme-acme",
         Some(&endpoints),
     )
     .expect_err("the stub registration endpoint refuses");
@@ -61,22 +60,12 @@ fn a_local_client_wins_over_the_manifest_client() {
     )
     .unwrap();
 
-    let result = preregister_if_needed(
-        &layout,
-        &manifest,
-        Provider::ClaudeCode,
-        &server,
-        "acme-acme",
-        None,
-    )
-    .unwrap();
+    let result =
+        preregister_if_needed(&layout, &manifest, Provider::ClaudeCode, &server, None).unwrap();
 
     assert!(matches!(result.report, Preregistration::ReusedLocal));
     assert_eq!(result.client_id.as_deref(), Some("local-client"));
-    assert_eq!(
-        result.secret.map(|(_, s)| s).as_deref(),
-        Some("local-secret")
-    );
+    assert_eq!(result.secret.as_deref(), Some("local-secret"));
     assert_eq!(result.auth_mode, AuthMode::ClientSecretPost);
 }
 
@@ -94,15 +83,8 @@ fn a_manifest_client_whose_secret_is_here_moves_to_this_machine() {
     declare_server(&root, server.clone());
     let manifest = Manifest::read(&layout).unwrap().unwrap();
 
-    let result = preregister_if_needed(
-        &layout,
-        &manifest,
-        Provider::ClaudeCode,
-        &server,
-        "acme-acme",
-        None,
-    )
-    .unwrap();
+    let result =
+        preregister_if_needed(&layout, &manifest, Provider::ClaudeCode, &server, None).unwrap();
 
     assert!(matches!(result.report, Preregistration::Migrated));
     assert_eq!(result.client_id.as_deref(), Some("manifest-client"));
@@ -168,7 +150,6 @@ fn a_fresh_confidential_registration_stays_on_this_machine() {
         &manifest,
         Provider::ClaudeCode,
         &server,
-        "acme-acme",
         Some(&endpoints),
     )
     .unwrap();
@@ -212,7 +193,6 @@ fn a_manifest_client_without_its_secret_here_gets_this_machines_own_client() {
         &manifest,
         Provider::ClaudeCode,
         &server,
-        "acme-acme",
         Some(&endpoints),
     )
     .unwrap();

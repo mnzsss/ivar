@@ -45,7 +45,7 @@ impl FlowOps for HallOps<'_> {
     fn preregister(
         &self,
         server: &McpServerDef,
-        name: &str,
+        _: &str,
         endpoints: &OAuthEndpoints,
     ) -> Result<Preregistered, FlowFailure> {
         preregister_if_needed(
@@ -53,7 +53,6 @@ impl FlowOps for HallOps<'_> {
             self.manifest,
             self.provider,
             server,
-            name,
             Some(endpoints),
         )
     }
