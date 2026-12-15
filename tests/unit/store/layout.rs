@@ -577,3 +577,6 @@ fn page_directories_follow_the_kind() {
         Utf8PathBuf::from("/hall/docs/memory/update")
     );
 }
+
+#[path = "layout/ceiling.rs"]
+mod ceiling;

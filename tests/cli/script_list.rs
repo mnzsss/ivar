@@ -5,7 +5,7 @@
     clippy::indexing_slicing
 )]
 
-use crate::common::{hall_root, ivar};
+use crate::common::{hall_root, ivar, temp_ceilings};
 
 fn put(root: &camino::Utf8Path, folder: &str, file: &str, content: &str) {
     let dir = root.join(".ivar").join(folder);
@@ -112,6 +112,7 @@ fn init_gitignore_keeps_scripts_committable_and_scripts_local_ignored() {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .current_dir(&root)
+            .envs(temp_ceilings())
             .args(args)
             .output()
             .unwrap()

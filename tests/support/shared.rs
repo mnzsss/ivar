@@ -51,6 +51,16 @@ pub(crate) fn write_executable(path: &Utf8Path, contents: &str) {
     std::fs::write(path, contents).unwrap();
 }
 
+/// The env that keeps a spawned `git` or `ivar` from walking above the temp
+/// dir into a hall the test run happens to sit in (`TMPDIR` inside a hall).
+pub(crate) fn temp_ceilings() -> [(&'static str, std::path::PathBuf); 2] {
+    let tmp = std::env::temp_dir();
+    [
+        ("IVAR_DISCOVERY_CEILING", tmp.clone()),
+        ("GIT_CEILING_DIRECTORIES", tmp),
+    ]
+}
+
 /// A scratch directory and its UTF-8 path.
 ///
 /// The `TempDir` is returned so the caller can bind it — dropping it deletes the
@@ -214,6 +224,7 @@ pub(crate) fn git(cwd: &Utf8Path, args: &[&str]) {
         .args(["-c", "commit.gpgsign=false"])
         .args(["-c", "core.hooksPath="])
         .args(args)
+        .envs(temp_ceilings())
         .current_dir(cwd)
         .output()
         .unwrap();

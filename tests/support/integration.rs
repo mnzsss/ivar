@@ -43,6 +43,7 @@ pub(crate) fn ivar() -> Command {
     command
         .env("IVAR_NO_UPDATE_CHECK", "1")
         .env("HOME", test_home())
+        .envs(temp_ceilings())
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("IVAR_FEATURE");
     command

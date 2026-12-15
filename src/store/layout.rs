@@ -63,7 +63,8 @@
 //!   hall above it; that is the normal "you are not in a hall" case, not an error.
 //!   The one way this fails is `from` itself not being resolvable (it does not
 //!   exist, a component is unreadable, …) — resolved once, up front, which is also
-//!   what keeps the walk from chasing a moving target forever.
+//!   what keeps the walk from chasing a moving target forever. The walk stops
+//!   at the directory `IVAR_DISCOVERY_CEILING` names, when it is set.
 //! - `Layout::at(root)` — for `init`, where the root is chosen rather than found.
 //! - Accessors returning `Utf8PathBuf`, taking validated newtypes from
 //!   [`crate::domain::name`] rather than `&str`: `manifest()`, `state()`,
@@ -163,28 +164,16 @@ impl Layout {
     /// resolution failing — `from` does not exist, or a component of it is not
     /// reachable.
     ///
+    /// The walk never goes above the directory [`DISCOVERY_CEILING_ENV`]
+    /// names, when it is set; see [`discover_below`].
+    ///
     /// # Errors
     ///
     /// Returns [`DiscoverError::Unresolvable`] if `from` cannot be
     /// canonicalized (it does not exist, or a component of it is not
     /// reachable).
     pub fn discover(from: &Utf8Path) -> Result<Option<Self>, DiscoverError> {
-        let mut current =
-            from.canonicalize_utf8()
-                .map_err(|source| DiscoverError::Unresolvable {
-                    path: from.to_path_buf(),
-                    source,
-                })?;
-
-        loop {
-            if current.join(MANIFEST_FILE_NAME).is_file() {
-                return Ok(Some(Self::at(current)));
-            }
-            match current.parent() {
-                Some(parent) => current = parent.to_path_buf(),
-                None => return Ok(None),
-            }
-        }
+        discover_below(from, discovery_ceiling().as_deref())
     }
 
     /// The hall root — the directory `ivar.json` lives in.
@@ -192,6 +181,65 @@ impl Layout {
     pub fn root(&self) -> &Utf8Path {
         &self.root
     }
+}
+
+/// The env var naming a directory discovery never walks above, the way
+/// `GIT_CEILING_DIRECTORIES` bounds git's own search.
+pub const DISCOVERY_CEILING_ENV: &str = "IVAR_DISCOVERY_CEILING";
+
+/// The directory `ivar` never looks above for a hall or for what sits around
+/// one, resolved; `None` when [`DISCOVERY_CEILING_ENV`] is unset or names
+/// nothing that exists.
+pub(crate) fn discovery_ceiling() -> Option<Utf8PathBuf> {
+    std::env::var(DISCOVERY_CEILING_ENV)
+        .ok()
+        .map(Utf8PathBuf::from)
+        .or_else(test_ceiling)
+        .and_then(|c| c.canonicalize_utf8().ok())
+}
+
+/// [`Layout::discover`] with an explicit ceiling: the walk checks each
+/// directory up to and including `ceiling`, then stops. A ceiling that cannot
+/// be resolved is ignored, as git ignores one.
+pub(crate) fn discover_below(
+    from: &Utf8Path,
+    ceiling: Option<&Utf8Path>,
+) -> Result<Option<Layout>, DiscoverError> {
+    let mut current = from
+        .canonicalize_utf8()
+        .map_err(|source| DiscoverError::Unresolvable {
+            path: from.to_path_buf(),
+            source,
+        })?;
+    let ceiling = ceiling.and_then(|c| c.canonicalize_utf8().ok());
+
+    loop {
+        if current.join(MANIFEST_FILE_NAME).is_file() {
+            return Ok(Some(Layout::at(current)));
+        }
+        if ceiling
+            .as_ref()
+            .is_some_and(|c| !current.starts_with(c) || current == *c)
+        {
+            return Ok(None);
+        }
+        match current.parent() {
+            Some(parent) => current = parent.to_path_buf(),
+            None => return Ok(None),
+        }
+    }
+}
+
+/// Unit tests build their halls under the temp dir, so in-process discovery
+/// never climbs out of it into a hall the test run happens to sit in.
+#[cfg(test)]
+fn test_ceiling() -> Option<Utf8PathBuf> {
+    Utf8PathBuf::from_path_buf(std::env::temp_dir()).ok()
+}
+
+#[cfg(not(test))]
+fn test_ceiling() -> Option<Utf8PathBuf> {
+    None
 }
 
 mod features;

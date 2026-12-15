@@ -93,11 +93,16 @@ impl Walker {
     }
 
     /// Instruction files in the directories above the hall: they are loaded by
-    /// the harness, but are not the hall's.
+    /// the harness, but are not the hall's. None above the discovery ceiling
+    /// is read, so a test hall never reports the files around its temp dir.
     pub(super) fn parents(&mut self, hall: &Utf8Path) {
+        let ceiling = crate::store::layout::discovery_ceiling();
         let mut dir = hall.parent();
         let mut up = String::new();
         while let Some(d) = dir {
+            if ceiling.as_ref().is_some_and(|c| !canon(d).starts_with(c)) {
+                break;
+            }
             up.push_str("../");
             for file in ["AGENTS.md", "CLAUDE.md"] {
                 let path = d.join(file);

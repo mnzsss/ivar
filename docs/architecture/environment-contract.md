@@ -66,3 +66,12 @@ exactly the runs that matter.
 
 Both are committed, both are per-repo, and both run under `bash` with the
 worktree as cwd. Only the hook sees the session.
+
+## Variables `ivar` reads
+
+`IVAR_DISCOVERY_CEILING` names a directory `ivar` never walks above, the way
+`GIT_CEILING_DIRECTORIES` bounds git: neither hall discovery (`ivar.json`) nor
+the context scan's instruction files above the hall look past it. Unset, both
+walk up to the filesystem root. The test suite sets it, with
+`GIT_CEILING_DIRECTORIES`, to the temp dir, so a test hall never resolves or
+commits to a hall the run sits in. A directory that does not exist is ignored.

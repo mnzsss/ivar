@@ -21,7 +21,8 @@ use crate::action::hall::{self, InitInput};
 mod shared;
 
 pub(crate) use shared::{
-    canonical_temp_dir, empty_repo, git, hall_root, seeded_repo, utf8_temp_dir, write_executable,
+    canonical_temp_dir, empty_repo, git, hall_root, seeded_repo, temp_ceilings, utf8_temp_dir,
+    write_executable,
 };
 
 #[path = "template.rs"]
