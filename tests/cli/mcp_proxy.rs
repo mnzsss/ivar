@@ -173,3 +173,31 @@ fn proxy_asks_for_a_login_on_an_auth_only_server_and_sends_nothing() {
     );
     assert!(upstream.accept().is_err(), "the proxy reached the server");
 }
+
+/// A command that cannot start is reported, not exec'd into.
+#[test]
+fn proxy_reports_a_stdio_command_that_cannot_start() {
+    let (_guard, root) = hall();
+    let path = root.join("ivar.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["mcp"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "ghost", "type": "local", "command": "ivar-test-no-such-binary"}));
+    std::fs::write(&path, manifest.to_string()).unwrap();
+
+    let output = ivar()
+        .current_dir(&root)
+        .args(["mcp", "proxy", "ghost"])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("could not start `ivar-test-no-such-binary` for `ghost`"),
+        "{stderr}"
+    );
+}
