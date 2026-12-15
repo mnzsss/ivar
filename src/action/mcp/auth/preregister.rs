@@ -10,10 +10,12 @@ use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
 use crate::infra::figma;
 use crate::infra::http_callback::{CIMD_CLIENT_ID, OAUTH_REDIRECT_URI};
+use crate::infra::mcp_oauth::OAuthEndpoints;
 use crate::infra::oauth::AuthMode;
 use crate::infra::slack;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
+use crate::store::mcp_clients::{self, McpClient};
 use crate::store::mcp_secrets::McpSecrets;
 
 /// The outcome of step 2.
@@ -54,8 +56,10 @@ impl Preregistered {
 
 const CLIENT_NAME: &str = "ivar";
 
-/// Step 2: resolve the OAuth client, in this order: an `oauth` block already
-/// on the manifest, Slack's partner client, Figma's registrar, ivar's Client ID
+/// Step 2: resolve the OAuth client, in this order: this machine's client in
+/// `.ivar/secrets/mcp-clients/`, an `oauth` block already on the manifest
+/// (when its secret is missing here, a client registered for this machine
+/// instead), Slack's partner client, Figma's registrar, ivar's Client ID
 /// Metadata Document when discovery says the server accepts one, then dynamic
 /// client registration when discovery advertised a `registration_endpoint`.
 /// Every other combination is [`Preregistration::NotNeeded`] — including a
@@ -70,25 +74,22 @@ pub(super) fn preregister_if_needed(
     provider: Provider,
     server: &McpServerDef,
     materialised_name: &str,
-    endpoints: Option<&crate::infra::mcp_oauth::OAuthEndpoints>,
+    endpoints: Option<&OAuthEndpoints>,
 ) -> Result<Preregistered, FlowFailure> {
-    // A usable client registration already on the manifest: skip outright,
-    // never re-register (`R-IDEMPOTENT`) — a second run must leave a working
-    // registration alone. Resolve the secret from environment or local store.
-    if let Some(oauth) = &server.oauth {
-        let (secret, auth_mode) = match &oauth.client_secret_env {
-            Some(var) => {
-                let val = resolve_secret(layout, var, std::env::var(var).ok(), &server.name)?;
-                (Some((var.clone(), val)), AuthMode::ClientSecretPost)
-            }
-            None => (None, AuthMode::None),
-        };
+    // This machine's own client wins over whatever the manifest names.
+    if let Some(local) = mcp_clients::read(layout, &server.name)? {
         return Ok(Preregistered {
-            report: Preregistration::Skipped,
-            client_id: Some(oauth.client_id.clone()),
-            secret,
-            auth_mode,
+            report: Preregistration::ReusedLocal,
+            client_id: Some(local.client_id),
+            secret: local
+                .client_secret
+                .map(|s| (secret_env_var(materialised_name), s)),
+            auth_mode: local.auth_mode,
         });
+    }
+
+    if let Some(oauth) = &server.oauth {
+        return manifest_client(layout, server, oauth, endpoints);
     }
 
     let Some(url) = server.url.as_deref() else {
@@ -177,6 +178,36 @@ pub(super) fn preregister_if_needed(
     })
 }
 
+/// The manifest's own client. A usable registration is skipped outright, never
+/// re-registered (`R-IDEMPOTENT`): a second run must leave a working
+/// registration alone. The secret comes from the environment or the local store.
+fn manifest_client(
+    layout: &Layout,
+    server: &McpServerDef,
+    oauth: &McpOauth,
+    endpoints: Option<&OAuthEndpoints>,
+) -> Result<Preregistered, FlowFailure> {
+    let Some(var) = &oauth.client_secret_env else {
+        return Ok(Preregistered {
+            report: Preregistration::Skipped,
+            client_id: Some(oauth.client_id.clone()),
+            secret: None,
+            auth_mode: AuthMode::None,
+        });
+    };
+    if let Some(val) = resolve_secret(layout, var, std::env::var(var).ok())? {
+        return Ok(Preregistered {
+            report: Preregistration::Skipped,
+            client_id: Some(oauth.client_id.clone()),
+            secret: Some((var.clone(), val)),
+            auth_mode: AuthMode::ClientSecretPost,
+        });
+    }
+    // The manifest's client belongs to whoever registered it: this
+    // machine gets its own (`R-REGISTER-ON-MISSING`).
+    register_local(layout, server, endpoints)
+}
+
 fn persist_oauth(
     layout: &Layout,
     manifest: &Manifest,
@@ -214,7 +245,7 @@ fn persist_oauth(
 fn oauth_registration(
     client_id: &str,
     secret_env: Option<&str>,
-    endpoints: Option<&crate::infra::mcp_oauth::OAuthEndpoints>,
+    endpoints: Option<&OAuthEndpoints>,
 ) -> McpOauth {
     let mut oauth = match secret_env {
         Some(var) => McpOauth::new(client_id, var),
@@ -230,39 +261,72 @@ fn oauth_registration(
 }
 
 /// Resolve a registered OAuth client secret from the caller's environment first
-/// and then from `.ivar/secrets/mcp.env`. If the caller's environment supplied
-/// the value, backfills the local store for existing halls.
+/// and then from `.ivar/secrets/mcp.env`; `None` when neither has it. If the
+/// caller's environment supplied the value, backfills the local store for
+/// existing halls.
 fn resolve_secret(
     layout: &Layout,
     var: &str,
     env_value: Option<String>,
-    server_name: &str,
-) -> Result<String, Failure> {
+) -> Result<Option<String>, Failure> {
     if let Some(env_val) = env_value {
         let _ = McpSecrets::set_and_write(layout, var, &env_val)?;
-        return Ok(env_val);
+        return Ok(Some(env_val));
     }
+    Ok(McpSecrets::read(layout)?.get(var).map(str::to_owned))
+}
 
-    let secrets = McpSecrets::read(layout)?;
-    if let Some(stored_val) = secrets.get(var) {
-        return Ok(stored_val.to_owned());
-    }
+/// Register a client for this machine and keep it in
+/// `.ivar/secrets/mcp-clients/`, leaving `ivar.json` alone. Figma gets its own
+/// registrar; every other server needs a discovered `registration_endpoint`.
+/// CIMD and Slack's partner client are public, so they never apply here.
+pub(super) fn register_local(
+    layout: &Layout,
+    server: &McpServerDef,
+    endpoints: Option<&OAuthEndpoints>,
+) -> Result<Preregistered, FlowFailure> {
+    let host = server.url.as_deref().and_then(host_of);
+    let registered = if host.is_some_and(figma::needs_preregistration) {
+        figma::register_client(OAUTH_REDIRECT_URI).map_err(FlowFailure::refusal)?
+    } else {
+        let Some(endpoint) = endpoints.and_then(|ep| ep.registration_endpoint.as_deref()) else {
+            return Err(FlowFailure::refusal(no_registration_endpoint(&server.name)));
+        };
+        crate::infra::mcp_oauth::register_client(endpoint, OAUTH_REDIRECT_URI, CLIENT_NAME)
+            .map_err(FlowFailure::refusal)?
+    };
+    let client = McpClient {
+        auth_mode: registered.auth_mode(),
+        client_id: registered.client_id,
+        client_secret: registered.client_secret,
+    };
+    mcp_clients::write(layout, &server.name, &client)?;
+    Ok(Preregistered {
+        report: Preregistration::RegisteredLocally {
+            client_id: client.client_id.clone(),
+        },
+        client_id: Some(client.client_id),
+        // Only the internal flow reads a local client's secret, and it
+        // ignores the variable name.
+        secret: client.client_secret.map(|s| (String::new(), s)),
+        auth_mode: client.auth_mode,
+    })
+}
 
-    Err(Failure::blocked(
-        "mcp.missing_client_secret_env",
+fn no_registration_endpoint(server_name: &str) -> Failure {
+    Failure::blocked(
+        "mcp.no_registration_endpoint",
         format!(
-            "`{var}` is not set — `{server_name}` already has a registered OAuth client, and \
-             its secret must come from `.ivar/secrets/mcp.env` or the operator's environment"
+            "`{server_name}` names a client whose secret is not on this machine, and its \
+             authorization server offers no client registration"
         ),
     )
-    .expected(format!(
-        "`{var}` set in `.ivar/secrets/mcp.env` or the environment"
-    ))
-    .actual(format!("`{var}` is not set"))
+    .expected("a `registration_endpoint` in the server's OAuth metadata")
+    .actual("no `registration_endpoint`")
     .fix(FixAction::safe(
         "mcp.export_client_secret",
-        format!("export {var}=<the client secret>, then run `ivar mcp auth` again."),
-    )))
+        "set the client's secret in `.ivar/secrets/mcp.env`, then run `ivar mcp auth` again.",
+    ))
 }
 
 /// The environment variable name a fresh registration's secret is exported

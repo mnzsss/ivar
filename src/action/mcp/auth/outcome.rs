@@ -41,6 +41,13 @@ pub enum Preregistration {
     /// Ivar uses a known partner client and records it in `ivar.json` as a
     /// public client.
     PartnerClient { client_id: String },
+    /// The manifest's confidential client has no secret on this machine, so
+    /// ivar registered a client for this machine and kept it in
+    /// `.ivar/secrets/mcp-clients/`; `ivar.json` is untouched.
+    RegisteredLocally { client_id: String },
+    /// This machine's client from `.ivar/secrets/mcp-clients/` was used; it
+    /// wins over the manifest's `client_id`.
+    ReusedLocal,
 }
 
 /// One provider's leg of an `ivar mcp auth` run — one entry per provider
@@ -168,6 +175,15 @@ impl ProviderRun {
                 w,
                 "[{provider}] `{server}` offers no client registration — ivar logs in with \
                  its partner client (`{client_id}`); nothing was registered."
+            )?,
+            Preregistration::RegisteredLocally { client_id } => writeln!(
+                w,
+                "[{provider}] registered a client for this machine (`{client_id}`) for \
+                 `{server}`. A registration is not an authentication."
+            )?,
+            Preregistration::ReusedLocal => writeln!(
+                w,
+                "[{provider}] reused this machine's client for `{server}`."
             )?,
             // No login ran, so nothing below applies.
             Preregistration::NoAuthRequired => {
