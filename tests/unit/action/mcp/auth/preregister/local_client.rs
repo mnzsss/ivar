@@ -187,3 +187,39 @@ fn a_fresh_confidential_registration_stays_on_this_machine() {
             .is_none()
     );
 }
+
+/// The reported bug's success path: the manifest's confidential client has
+/// no secret here, the server registers one for this machine, and it lands in
+/// `mcp-clients/` while `ivar.json` stays byte for byte as it was.
+#[test]
+fn a_manifest_client_without_its_secret_here_gets_this_machines_own_client() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let server = McpServerDef::new("acme", "http")
+        .url("https://mcp.acme.test/mcp")
+        .oauth(McpOauth::new(
+            "someone-elses-client",
+            "IVAR_MCP_AUTH_TEST_DOES_NOT_EXIST_UNSET",
+        ));
+    declare_server(&root, server.clone());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let before = std::fs::read(root.join("ivar.json")).unwrap();
+    let mut endpoints = prisda_endpoints(Some(&confidential_registrar()));
+    endpoints.client_id_metadata_document_supported = false;
+
+    let result = preregister_if_needed(
+        &layout,
+        &manifest,
+        Provider::ClaudeCode,
+        &server,
+        "acme-acme",
+        Some(&endpoints),
+    )
+    .unwrap();
+
+    assert!(matches!(result.report, Preregistration::RegisteredLocally));
+    let local = mcp_clients::read(&layout, "acme").unwrap().unwrap();
+    assert_eq!(local.client_id, "fresh-client");
+    assert_eq!(local.client_secret.as_deref(), Some("shh"));
+    assert_eq!(std::fs::read(root.join("ivar.json")).unwrap(), before);
+}
