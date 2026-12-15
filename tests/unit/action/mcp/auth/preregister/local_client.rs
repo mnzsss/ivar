@@ -173,10 +173,7 @@ fn a_fresh_confidential_registration_stays_on_this_machine() {
     )
     .unwrap();
 
-    assert!(matches!(
-        result.report,
-        Preregistration::RegisteredLocally { .. }
-    ));
+    assert!(matches!(result.report, Preregistration::RegisteredLocally));
     let local = mcp_clients::read(&layout, "acme").unwrap().unwrap();
     assert_eq!(local.client_id, "fresh-client");
     assert_eq!(local.client_secret.as_deref(), Some("shh"));

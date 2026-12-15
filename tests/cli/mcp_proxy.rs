@@ -139,3 +139,37 @@ fn proxy_ends_with_the_stdio_servers_exit_code() {
         .assert()
         .code(7);
 }
+
+/// `auth: oauth` with no `oauth` block still declares a login: without a token
+/// every request gets the login error and nothing reaches the server.
+#[test]
+fn proxy_asks_for_a_login_on_an_auth_only_server_and_sends_nothing() {
+    let (_guard, root) = hall();
+    let upstream = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    upstream.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/mcp", upstream.local_addr().unwrap());
+    let path = root.join("ivar.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["mcp"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "gated", "type": "http", "url": url, "auth": "oauth"}));
+    std::fs::write(&path, manifest.to_string()).unwrap();
+
+    let output = ivar()
+        .current_dir(&root)
+        .args(["mcp", "proxy", "gated"])
+        .write_stdin("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
+        .assert()
+        .code(0)
+        .get_output()
+        .clone();
+
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        reply["error"]["message"],
+        "no usable token for `gated`: run `ivar mcp auth gated`"
+    );
+    assert!(upstream.accept().is_err(), "the proxy reached the server");
+}

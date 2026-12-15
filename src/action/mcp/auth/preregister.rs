@@ -313,9 +313,7 @@ fn keep_local(
     };
     mcp_clients::write(layout, server, &client)?;
     Ok(Preregistered {
-        report: Preregistration::RegisteredLocally {
-            client_id: client.client_id.clone(),
-        },
+        report: Preregistration::RegisteredLocally,
         client_id: Some(client.client_id),
         // Only the internal flow reads a local client's secret, and it
         // ignores the variable name.
