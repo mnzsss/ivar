@@ -375,8 +375,8 @@ pub(crate) fn doctor_on(
     let orphans = diagnose_orphan_worktrees(&layout, &manifest, &git, &scan);
     findings.extend(orphans.findings);
     findings.extend(diagnose_feature_state(&layout, &git));
-    findings.extend(diagnose_mcp_auth(&manifest, &|server, provider, name| {
-        crate::action::mcp::server_credential_state(&layout, server, provider, name)
+    findings.extend(diagnose_mcp_auth(&manifest, &|server, _, _| {
+        crate::action::mcp::server_credential_state(&layout, server)
     }));
     findings.extend(mcp::mcp_name_diagnoses(&layout, &manifest));
     findings.extend(mcp::mcp_token_diagnoses(&layout, &manifest));

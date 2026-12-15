@@ -1,8 +1,4 @@
 use crate::domain::mcp::{McpServerDef, McpTransport};
-/// The loopback callback ivar's own OAuth exchange listens on. Shared, not
-/// native: it belongs to the callback listener, so it is consumed from there
-/// rather than restated.
-use crate::infra::http_callback::OAUTH_REDIRECT_URI;
 
 /// The key OpenCode hangs its MCP servers off, inside `opencode.json`.
 ///
@@ -40,25 +36,6 @@ pub(crate) fn server_doc(
     }
     if let Some(env) = &server.env {
         object.insert("environment".to_owned(), serde_json::json!(env));
-    }
-    // Only a `local` server with a hand-written `oauth` block reaches this
-    // from a renderer: a url server with one is proxied and arrives as the
-    // proxy's stdio entry, with no block. `clientSecret` is always the
-    // `{env:NAME}` reference the manifest names, never a value.
-    if let Some(oauth) = &server.oauth {
-        let mut block = serde_json::Map::new();
-        block.insert("clientId".to_owned(), serde_json::json!(oauth.client_id));
-        if let Some(secret_env) = &oauth.client_secret_env {
-            block.insert(
-                "clientSecret".to_owned(),
-                serde_json::json!(format!("{{env:{secret_env}}}")),
-            );
-        }
-        block.insert(
-            "redirectUri".to_owned(),
-            serde_json::json!(OAUTH_REDIRECT_URI),
-        );
-        object.insert("oauth".to_owned(), serde_json::Value::Object(block));
     }
     serde_json::Value::Object(object)
 }

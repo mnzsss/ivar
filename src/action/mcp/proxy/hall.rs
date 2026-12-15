@@ -66,7 +66,7 @@ pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<(), Failure> {
     let declared = manifest
         .mcp_servers()
         .iter()
-        .find(|declared| declared.name == server && declared.is_proxied())
+        .find(|declared| declared.name == server)
         .cloned()
         .ok_or_else(|| not_proxied(&manifest, server))?;
     let Some(url) = declared.url.clone() else {
@@ -96,7 +96,6 @@ fn not_proxied(manifest: &Manifest, server: &str) -> Failure {
     let proxied: Vec<&str> = manifest
         .mcp_servers()
         .iter()
-        .filter(|declared| declared.is_proxied())
         .map(|declared| declared.name.as_str())
         .collect();
     let known = if proxied.is_empty() {

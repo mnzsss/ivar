@@ -394,23 +394,6 @@ fn mcp_presets_constant_contains_valid_http_definitions() {
     }
 }
 
-// -- proxied -------------------------------------------------------------
-
-#[test]
-fn every_server_with_a_valid_transport_is_proxied() {
-    let with_client = McpServerDef::new("linear", "http")
-        .url("https://mcp.linear.app/mcp")
-        .oauth(McpOauth::public("client"));
-    let open = McpServerDef::new("context7", "http").url("https://mcp.context7.com/mcp");
-    let marked = McpServerDef::new("slack", "http")
-        .url("https://mcp.slack.com/mcp")
-        .auth(McpAuth::Oauth);
-
-    for def in [with_client, open, marked, stdio_server()] {
-        assert!(def.is_proxied(), "{}", def.name);
-    }
-}
-
 // -- proxy entry ----------------------------------------------------------
 
 #[test]

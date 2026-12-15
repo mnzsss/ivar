@@ -74,12 +74,7 @@ fn opencode_characterization_local_and_oauth_server() {
         rendered_oauth,
         serde_json::json!({
             "type": "remote",
-            "url": "https://mcp.figma.com/mcp",
-            "oauth": {
-                "clientId": "client-123",
-                "clientSecret": "{env:IVAR_MCP_ACME_FIGMA_SECRET}",
-                "redirectUri": "http://127.0.0.1:19876/callback"
-            }
+            "url": "https://mcp.figma.com/mcp"
         })
     );
     assert_eq!(mcp_root_key(Provider::OpenCode), "mcp");

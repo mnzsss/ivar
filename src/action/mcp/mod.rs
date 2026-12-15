@@ -1,6 +1,6 @@
 //! `ivar mcp` — declare, authenticate and inspect hall MCP servers.
 //!
-//! [`auth`]'s module doc explains the single login, the login per provider, and why a registration is never reported as an authentication.
+//! [`auth`]'s module doc explains the single login and why a registration is never reported as an authentication.
 
 pub mod add;
 pub mod auth;
@@ -20,8 +20,6 @@ use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
 use crate::harness::config;
 use crate::infra::clock;
-use crate::infra::proc::Command;
-use crate::providers;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::mcp_clients::{self, McpClient};
@@ -145,22 +143,9 @@ pub(crate) fn client_secret_env(server: &McpServerDef) -> Option<&String> {
     server.oauth.as_ref()?.client_secret_env.as_ref()
 }
 
-/// The credential state of `server` under `provider`. A proxied server's token
-/// is the hall's, so every provider reads the same value; any other server's is
-/// in the provider's own store.
-pub(crate) fn server_credential_state(
-    layout: &Layout,
-    server: &McpServerDef,
-    provider: Provider,
-    materialised_name: &str,
-) -> CredentialState {
-    if !server.is_proxied() {
-        return providers::credential_state(
-            provider,
-            materialised_name,
-            server.url.as_deref().unwrap_or_default(),
-        );
-    }
+/// The credential state of `server`: its hall token, the same for every
+/// provider, since every provider reaches it through `ivar mcp proxy`.
+pub(crate) fn server_credential_state(layout: &Layout, server: &McpServerDef) -> CredentialState {
     let now = clock::now_epoch_secs() as f64;
     match mcp_tokens::read(layout, &server.name) {
         Ok(token) => mcp_tokens::state(
@@ -311,42 +296,6 @@ pub(crate) fn resolve_provider(
         Some(value) => value.parse::<Provider>().map_err(Failure::from),
         None => Ok(manifest.providers().default_provider()),
     }
-}
-
-/// Inject referenced MCP OAuth client secrets into an OpenCode session command.
-///
-/// Returns the command unchanged for other providers (e.g. Claude Code).
-/// For OpenCode, takes the `manifest.mcp` servers carrying OAuth registrations
-/// that are not proxied, resolves each variable name first from the caller
-/// environment and then from `.ivar/secrets/mcp.env`, and injects any found
-/// values into the child command's environment. A proxied server needs none:
-/// OpenCode runs `ivar mcp proxy`, which reads the hall's token file.
-pub fn inject_session_mcp_secrets(
-    mut command: Command,
-    layout: &Layout,
-    manifest: &Manifest,
-    provider: Provider,
-) -> Command {
-    if provider != Provider::OpenCode {
-        return command;
-    }
-
-    let secrets = McpSecrets::read(layout).ok();
-
-    let referenced = manifest
-        .mcp_servers()
-        .iter()
-        .filter(|server| !server.is_proxied())
-        .filter_map(client_secret_env);
-    for var in referenced {
-        if let Ok(val) = std::env::var(var) {
-            command = command.env(var.clone(), val);
-        } else if let Some(stored_val) = secrets.as_ref().and_then(|s| s.get(var)) {
-            command = command.env(var.clone(), stored_val.to_owned());
-        }
-    }
-
-    command
 }
 
 #[cfg(test)]

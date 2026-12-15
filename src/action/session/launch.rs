@@ -98,9 +98,6 @@ fn compose(
     if let Some(url) = capture_url {
         command = request_capture::apply_env(command, provider, url);
     }
-    let command =
-        crate::action::mcp::inject_session_mcp_secrets(command, layout, manifest, provider);
-
     Ok(command.cwd(view_dir.to_path_buf()))
 }
 

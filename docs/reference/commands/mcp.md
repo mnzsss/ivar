@@ -62,7 +62,7 @@ Authenticate one MCP server. A server declared with a URL takes one login, whate
 
 ## `ivar mcp status`
 
-Report credential status across declared MCP servers and available providers. For a server with an `oauth` block in `ivar.json`, which every provider reaches through `ivar mcp proxy`, each provider's row carries the state of the token ivar stores in the hall, with or without `--live`. For any other server it is the state in the provider's own credential store or, with `--live`, what the provider's CLI reports
+Report credential status across declared MCP servers and available providers. Every provider reaches every server through `ivar mcp proxy`, so each provider's row carries the state of the token ivar stores in the hall; a server that needs no login reads `not-required`, and a stdio server `not-applicable`
 
 | argument | required | description |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ Report credential status across declared MCP servers and available providers. Fo
 | flag | value | default | description |
 | --- | --- | --- | --- |
 | `--provider` | `<PROVIDER>` |  | The provider to inspect. Defaults to checking all available providers in the hall |
-| `--live` |  |  | Query live harness status via provider CLI rather than inspecting local credential stores only. Changes nothing for a server ivar proxies |
+| `--live` |  |  | Kept for compatibility; changes nothing. No provider holds a token of its own for a hall server, so there is no provider CLI to ask |
 
 
 ## `ivar mcp proxy`

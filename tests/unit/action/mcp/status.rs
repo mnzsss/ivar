@@ -5,11 +5,8 @@
     clippy::indexing_slicing
 )]
 
-use std::collections::BTreeMap;
-
 use crate::action::mcp::status::{
-    LiveStates, StateSource, StatusInput, StatusOutcome, StatusRow, apply_live, local_rows,
-    status_report, status_with,
+    StateSource, StatusInput, StatusOutcome, StatusRow, local_rows, status, status_report,
 };
 use crate::domain::mcp::{CredentialState, McpAuth, McpOauth, McpServerDef};
 use crate::domain::provider::Provider;
@@ -95,80 +92,6 @@ fn local_rows_reads_the_credential_of_a_server_marked_oauth_without_a_client() {
 }
 
 #[test]
-fn apply_live_updates_eligible_rows() {
-    let mut rows = vec![
-        StatusRow {
-            server: "docs".to_owned(),
-            materialised_name: "acme-docs".to_owned(),
-            provider: Provider::ClaudeCode,
-            state: CredentialState::NotApplicable,
-            source: StateSource::Local,
-        },
-        StatusRow {
-            server: "figma".to_owned(),
-            materialised_name: "acme-figma".to_owned(),
-            provider: Provider::ClaudeCode,
-            state: CredentialState::Missing,
-            source: StateSource::Local,
-        },
-    ];
-
-    let mut live_map = BTreeMap::new();
-    let mut claude_entries = BTreeMap::new();
-    claude_entries.insert("acme-figma".to_owned(), CredentialState::Authenticated);
-    live_map.insert(Provider::ClaudeCode, claude_entries);
-
-    apply_live(&mut rows, &live_map, &[]);
-
-    let [r0, r1] = rows.as_slice() else {
-        panic!("expected 2 rows, got {}", rows.len());
-    };
-
-    // docs stays Local / NotApplicable
-    assert_eq!(r0.source, StateSource::Local);
-    assert_eq!(r0.state, CredentialState::NotApplicable);
-
-    // figma becomes Live / Authenticated
-    assert_eq!(r1.source, StateSource::Live);
-    assert_eq!(r1.state, CredentialState::Authenticated);
-}
-
-#[test]
-fn apply_live_retains_local_when_provider_absent_and_marks_server_absent_as_unknown() {
-    let mut rows = vec![
-        StatusRow {
-            server: "figma".to_owned(),
-            materialised_name: "acme-figma".to_owned(),
-            provider: Provider::ClaudeCode,
-            state: CredentialState::Authenticated,
-            source: StateSource::Local,
-        },
-        StatusRow {
-            server: "omp-server".to_owned(),
-            materialised_name: "acme-omp-server".to_owned(),
-            provider: Provider::Omp,
-            state: CredentialState::Authenticated,
-            source: StateSource::Local,
-        },
-    ];
-
-    let mut live_map = BTreeMap::new();
-    live_map.insert(Provider::ClaudeCode, BTreeMap::new());
-
-    apply_live(&mut rows, &live_map, &[]);
-
-    let [r0, r1] = rows.as_slice() else {
-        panic!("expected 2 rows, got {}", rows.len());
-    };
-
-    assert_eq!(r0.source, StateSource::Live);
-    assert_eq!(r0.state, CredentialState::Unknown);
-
-    assert_eq!(r1.source, StateSource::Local);
-    assert_eq!(r1.state, CredentialState::Authenticated);
-}
-
-#[test]
 fn status_report_generates_warnings_for_attention_states() {
     let rows = vec![
         StatusRow {
@@ -187,35 +110,17 @@ fn status_report_generates_warnings_for_attention_states() {
         },
     ];
 
-    let report = status_report(rows, &[]);
+    let report = status_report(rows);
     assert!(!report.is_clean());
     let [warning] = report.warnings.as_slice() else {
         panic!("expected 1 warning, got {:?}", report.warnings);
     };
     assert_eq!(warning.code, "mcp.auth_needs_attention");
-    assert_eq!(warning.subject.as_str(), "figma/claude-code");
+    assert_eq!(warning.subject.as_str(), "figma");
     assert_eq!(
         warning.what.as_str(),
-        "`figma` is missing for claude-code; run `ivar mcp auth figma --provider claude-code`"
+        "`figma` is missing in the hall; run `ivar mcp auth figma`"
     );
-}
-
-#[test]
-fn status_report_unknown_suggests_live_not_auth() {
-    let rows = vec![StatusRow {
-        server: "linear".to_owned(),
-        materialised_name: "acme-linear".to_owned(),
-        provider: Provider::Codex,
-        state: CredentialState::Unknown,
-        source: StateSource::Local,
-    }];
-    let report = status_report(rows, &[]);
-    let [warning] = report.warnings.as_slice() else {
-        panic!("expected 1 warning, got {:?}", report.warnings);
-    };
-    assert_eq!(warning.code, "mcp.auth_needs_attention");
-    assert!(warning.what.as_str().contains("--live"));
-    assert!(!warning.what.as_str().contains("ivar mcp auth"));
 }
 
 #[test]
@@ -253,7 +158,7 @@ fn table_rendering_formats_kebab_case_and_aligns_long_server_names() {
             materialised_name: "acme-figma".to_owned(),
             provider: Provider::OpenCode,
             state: CredentialState::Authenticated,
-            source: StateSource::Live,
+            source: StateSource::Local,
         },
     ];
 
@@ -265,7 +170,7 @@ fn table_rendering_formats_kebab_case_and_aligns_long_server_names() {
     let stripped = anstream::adapter::strip_str(&String::from_utf8(buf).unwrap()).to_string();
     assert_eq!(
         stripped,
-        "SERVER                    PROVIDER     STATE (SOURCE)\ncloudflare-observability  claude-code  not-applicable\nfigma                     opencode     authenticated (live)\n"
+        "SERVER                    PROVIDER     STATE (SOURCE)\ncloudflare-observability  claude-code  not-applicable\nfigma                     opencode     authenticated\n"
     );
 }
 
@@ -341,18 +246,13 @@ fn report_of(
     server: Option<&str>,
     provider: Option<&str>,
     live: bool,
-    probe: &dyn Fn(Provider, &camino::Utf8Path) -> LiveStates,
 ) -> Report<StatusOutcome> {
     let input = StatusInput {
         server: server.map(str::to_owned),
         provider: provider.map(str::to_owned),
         live,
     };
-    status_with(&crate::action::Ctx::new(root.to_path_buf()), &input, probe).unwrap()
-}
-
-fn no_probe(provider: Provider, _: &camino::Utf8Path) -> LiveStates {
-    panic!("no harness probe expected, got one for {}", provider.id())
+    status(&crate::action::Ctx::new(root.to_path_buf()), &input).unwrap()
 }
 
 fn states(report: &Report<StatusOutcome>) -> Vec<(CredentialState, StateSource)> {
@@ -370,7 +270,7 @@ fn every_provider_of_a_proxied_server_carries_the_hall_state_in_the_same_shape()
     // Past its expiry and refreshable: no harness store could say this.
     store_mcp_token(&root, "linear", Some("refresh"), Some(1.0));
 
-    let report = report_of(&root, Some("linear"), None, false, &no_probe);
+    let report = report_of(&root, Some("linear"), None, false);
 
     assert!(report.is_clean(), "{:?}", report.warnings);
     assert_eq!(
@@ -400,7 +300,7 @@ fn an_unusable_hall_token_warns_once_and_names_no_provider(
         store_mcp_token(&root, "linear", None, expires_at);
     }
 
-    let report = report_of(&root, Some("linear"), None, false, &no_probe);
+    let report = report_of(&root, Some("linear"), None, false);
 
     assert_eq!(report.value.rows.len(), 2);
     let [warning] = report.warnings.as_slice() else {
@@ -423,12 +323,8 @@ fn an_unreadable_hall_token_never_suggests_live() {
         state: CredentialState::Unknown,
         source: StateSource::Local,
     };
-    let linear = linear();
 
-    let report = status_report(
-        vec![row(Provider::ClaudeCode), row(Provider::Codex)],
-        &[&linear],
-    );
+    let report = status_report(vec![row(Provider::ClaudeCode), row(Provider::Codex)]);
 
     let [warning] = report.warnings.as_slice() else {
         panic!("expected 1 warning, got {:?}", report.warnings);
@@ -440,19 +336,11 @@ fn an_unreadable_hall_token_never_suggests_live() {
 }
 
 #[test]
-fn live_reads_the_hall_for_every_server_and_probes_no_provider() {
+fn live_reads_the_hall_for_every_server() {
     let (_guard, root) = proxied_hall();
     store_mcp_token(&root, "linear", Some("refresh"), None);
-    let probed = std::cell::RefCell::new(Vec::new());
-    let probe = |provider: Provider, _: &camino::Utf8Path| -> LiveStates {
-        probed.borrow_mut().push(provider);
-        Some(Ok(BTreeMap::from([
-            ("acme-linear".to_owned(), CredentialState::Missing),
-            ("acme-slack".to_owned(), CredentialState::Authenticated),
-        ])))
-    };
 
-    let report = report_of(&root, None, Some("codex"), true, &probe);
+    let report = report_of(&root, None, Some("codex"), true);
 
     assert_eq!(
         states(&report),
@@ -462,14 +350,13 @@ fn live_reads_the_hall_for_every_server_and_probes_no_provider() {
             (CredentialState::NotApplicable, StateSource::Local),
         ]
     );
-    assert!(probed.borrow().is_empty());
 }
 
 #[test]
 fn live_runs_no_probe_for_a_proxied_server() {
     let (_guard, root) = proxied_hall();
 
-    let report = report_of(&root, Some("linear"), None, true, &no_probe);
+    let report = report_of(&root, Some("linear"), None, true);
 
     assert_eq!(
         states(&report),

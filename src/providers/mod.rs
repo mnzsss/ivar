@@ -12,13 +12,11 @@ pub mod t3;
 pub mod usage;
 
 use crate::domain::guard::{GuardDecision, GuardOutcome, ToolRequest};
-use crate::domain::mcp::{CredentialState, McpServerDef, McpTransport};
+use crate::domain::mcp::{McpServerDef, McpTransport};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
-use crate::infra::fs;
 use crate::infra::proc::Command;
 use camino::Utf8PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use capture::capture_artifacts;
 pub use codex::trust::codex_home as codex_config_home;
@@ -349,142 +347,6 @@ pub fn render_context(provider: Provider, context: Option<&str>) -> GuardOutcome
     }
 }
 
-/// Keychain fallback for Claude Code credentials: macOS only, and not when
-/// `CLAUDE_CONFIG_DIR` is set.
-fn claude_keychain_reader() -> Option<String> {
-    #[cfg(target_os = "macos")]
-    if std::env::var_os("CLAUDE_CONFIG_DIR").is_none() {
-        return claude_code::auth::keychain_credentials();
-    }
-    None
-}
-
-/// Inspect the credential state for a given provider × server name × URL tuple.
-#[must_use]
-pub fn credential_state(provider: Provider, name: &str, server_url: &str) -> CredentialState {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    #[allow(clippy::cast_possible_truncation)]
-    let now_ms = now.as_millis() as u64;
-    let now_s = now.as_secs_f64();
-
-    match provider {
-        Provider::ClaudeCode | Provider::T3 => match claude_code::auth::config_dir() {
-            Ok(dir) => claude_code::auth::credential_state_under(
-                &dir,
-                name,
-                server_url,
-                now_ms,
-                &claude_keychain_reader,
-            ),
-            Err(_) => CredentialState::Unknown,
-        },
-        Provider::OpenCode => match fs::data_dir() {
-            Ok(dir) => opencode::auth::credential_state_under(&dir, name, now_s),
-            Err(_) => CredentialState::Unknown,
-        },
-        Provider::Omp => {
-            if omp::auth::has_entry(name) {
-                CredentialState::Authenticated
-            } else {
-                CredentialState::Missing
-            }
-        }
-        // Codex's tokens live in its own keyring or `.credentials.json`, in a
-        // layout ivar neither writes nor measured; `live_states` is the probe.
-        Provider::Codex => CredentialState::Unknown,
-    }
-}
-
-/// Probe the provider harness's live MCP status in the given hall `cwd`.
-///
-/// Returns `None` for providers without a live probe command (e.g. OMP).
-/// For Claude Code (`claude mcp list`) and OpenCode (`opencode mcp list`),
-/// runs the command in `cwd`, captures stdout, and parses the output into
-/// a map of materialised server name -> CredentialState.
-pub fn live_states(
-    provider: Provider,
-    cwd: &camino::Utf8Path,
-) -> Option<Result<std::collections::BTreeMap<String, CredentialState>, Failure>> {
-    match provider {
-        Provider::Omp => None,
-        Provider::ClaudeCode | Provider::T3 => {
-            let cmd = Command::new("claude").args(["mcp", "list"]).cwd(cwd);
-            let output = match crate::infra::proc::capture(&cmd) {
-                Ok(out) => out,
-                Err(e) => {
-                    return Some(Err(Failure::failed(
-                        "provider.claude_mcp_list_failed",
-                        format!("could not run `claude mcp list`: {e}"),
-                    )));
-                }
-            };
-            Some(Ok(claude_code::live::parse_mcp_list(&output.stdout)))
-        }
-        Provider::OpenCode => {
-            let cmd = Command::new("opencode").args(["mcp", "list"]).cwd(cwd);
-            let output = match crate::infra::proc::capture(&cmd) {
-                Ok(out) => out,
-                Err(e) => {
-                    return Some(Err(Failure::failed(
-                        "provider.opencode_mcp_list_failed",
-                        format!("could not run `opencode mcp list`: {e}"),
-                    )));
-                }
-            };
-            Some(Ok(opencode::live::parse_mcp_list(&output.stdout)))
-        }
-        Provider::Codex => {
-            let cmd = Command::new("codex")
-                .args(["mcp", "list", "--json"])
-                .cwd(cwd);
-            let output = match crate::infra::proc::capture(&cmd) {
-                Ok(out) => out,
-                Err(e) => {
-                    return Some(Err(Failure::failed(
-                        "provider.codex_mcp_list_failed",
-                        format!("could not run `codex mcp list --json`: {e}"),
-                    )));
-                }
-            };
-            Some(Ok(codex::live::parse_mcp_list(&output.stdout)))
-        }
-    }
-}
-
-/// The subcommand its login command takes, after the binary, or `None` for a
-/// provider that has no MCP login command at all.
-///
-/// The binary itself comes from
-/// `launch_contract(provider.config_owner()).binary`, so a hosted provider
-/// logs in through its host's CLI — this returns only the part that
-/// differs, so the binary keeps one home.
-/// `omp` has no `mcp` subcommand (measured against omp/18.1.8), so it returns
-/// `None` rather than a command that would fail at spawn.
-pub fn login_subcommand(provider: Provider) -> Option<[&'static str; 2]> {
-    match provider {
-        Provider::ClaudeCode | Provider::T3 => Some(claude_code::auth::LOGIN_SUBCOMMAND),
-        Provider::OpenCode => Some(opencode::auth::LOGIN_SUBCOMMAND),
-        Provider::Omp => None,
-        Provider::Codex => Some(codex::auth::LOGIN_SUBCOMMAND),
-    }
-}
-
-/// Confirm the login actually landed, for providers whose exit code lies.
-///
-/// # Errors
-///
-/// Returns [`Failure`] if the provider's own verification fails.
-pub fn verify_authenticated(provider: Provider, name: &str) -> Result<(), Failure> {
-    match provider {
-        Provider::ClaudeCode | Provider::T3 => Ok(()),
-        Provider::OpenCode => opencode::auth::verify_authenticated(name),
-        Provider::Omp => omp::auth::verify_authenticated(name),
-        Provider::Codex => Ok(()),
-    }
-}
-
 #[cfg(test)]
 #[path = "../../tests/unit/providers/mod.rs"]
 mod tests;
@@ -504,7 +366,3 @@ mod extension_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/providers/opencode_plugin.rs"]
 mod opencode_plugin_tests;
-
-#[cfg(test)]
-#[path = "../../tests/unit/providers/auth.rs"]
-mod auth_tests;

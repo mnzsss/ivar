@@ -1,5 +1,4 @@
 use crate::domain::mcp::{McpServerDef, McpTransport};
-use crate::infra::slack;
 
 pub(crate) const ROOT_KEY: &str = "mcpServers";
 
@@ -25,15 +24,6 @@ pub(crate) fn server_doc(
     }
     if let Some(url) = &server.url {
         object.insert("url".to_owned(), serde_json::json!(url));
-        if slack::is_slack(url) {
-            object.insert(
-                "oauth".to_owned(),
-                serde_json::json!({
-                    "clientId": slack::PARTNER_CLIENT_ID,
-                    "callbackPort": slack::CALLBACK_PORT,
-                }),
-            );
-        }
     }
     if let Some(env) = &server.env {
         object.insert("env".to_owned(), serde_json::json!(env));
