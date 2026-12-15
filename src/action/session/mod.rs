@@ -29,4 +29,6 @@ pub(crate) mod request_capture;
 pub mod sandbox;
 pub mod start;
 pub mod stop;
+#[allow(dead_code)] // Used by the subsequent T3 session integration.
+pub(crate) mod t3_thread;
 pub(crate) mod view;
