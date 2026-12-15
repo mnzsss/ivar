@@ -22,6 +22,7 @@ pub(super) type Connect = fn(
     &Layout,
     &McpServerDef,
     &[(String, String)],
+    Option<&str>,
     Duration,
 ) -> Result<Vec<Value>, mcp_catalog::Error>;
 
@@ -107,7 +108,27 @@ fn collect_one(
     let mut finding = None;
     if live {
         let env = local_env(layout, server);
-        match connect(layout, server, &env, TIMEOUT)
+        let bearer = match hall_bearer(layout, server) {
+            Ok(bearer) => bearer,
+            Err(reason) => {
+                source.observability = ObservabilityState::Unknown {
+                    reason: reason.clone(),
+                };
+                finding = Some(Finding::new(
+                    "context.measurement_gap",
+                    source.id.to_string(),
+                    format!("{reason}; tool schema cost is unknown."),
+                    "",
+                ));
+                return Catalog {
+                    source,
+                    evidence,
+                    tokens,
+                    finding,
+                };
+            }
+        };
+        match connect(layout, server, &env, bearer.as_deref(), TIMEOUT)
             .and_then(|tools| summarize(model, &tools, &env))
         {
             Ok((tools, measured, version)) => {
@@ -138,6 +159,29 @@ fn collect_one(
         evidence,
         tokens,
         finding,
+    }
+}
+
+/// The hall token of a proxied server; `Err` carries the reason it is unusable.
+fn hall_bearer(layout: &Layout, server: &McpServerDef) -> Result<Option<String>, String> {
+    if !server.is_proxied() {
+        return Ok(None);
+    }
+    let url = server.url.as_deref().unwrap_or_default();
+    let now_s = crate::infra::clock::now_epoch_secs() as f64;
+    match crate::store::mcp_tokens::usable_access_token(
+        layout,
+        &server.name,
+        url,
+        None,
+        now_s,
+        &crate::action::mcp::proxy::refresh,
+    ) {
+        Ok(Some(token)) => Ok(Some(token)),
+        Ok(None) | Err(_) => Err(format!(
+            "no hall token; run `ivar mcp auth {}`",
+            server.name
+        )),
     }
 }
 
@@ -213,11 +257,14 @@ pub(super) fn connect(
     layout: &Layout,
     server: &McpServerDef,
     env: &[(String, String)],
+    bearer: Option<&str>,
     timeout: Duration,
 ) -> Result<Vec<Value>, mcp_catalog::Error> {
     let failed = mcp_catalog::Error::Failed;
     match server.transport().map_err(|_| failed)? {
-        McpTransport::Http => mcp_catalog::http(server.url.as_deref().ok_or(failed)?, timeout),
+        McpTransport::Http => {
+            mcp_catalog::http(server.url.as_deref().ok_or(failed)?, timeout, bearer)
+        }
         McpTransport::Local => mcp_catalog::local(
             layout.root().as_std_path(),
             server.command.as_deref().ok_or(failed)?,
@@ -227,3 +274,7 @@ pub(super) fn connect(
         ),
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/context/catalog.rs"]
+mod tests;

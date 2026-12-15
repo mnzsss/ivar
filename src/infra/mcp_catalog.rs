@@ -83,7 +83,7 @@ fn stdio(mut input: impl Write, mut output: impl BufRead) -> Result<Vec<Value>> 
     })
 }
 
-pub(crate) fn http(url: &str, timeout: Duration) -> Result<Vec<Value>> {
+pub(crate) fn http(url: &str, timeout: Duration, bearer: Option<&str>) -> Result<Vec<Value>> {
     let deadline = Instant::now() + timeout;
     let mut session = None;
     let mut protocol = PROTOCOL.to_owned();
@@ -106,6 +106,9 @@ pub(crate) fn http(url: &str, timeout: Duration) -> Result<Vec<Value>> {
             .header("MCP-Protocol-Version", &protocol);
         if let Some(session) = &session {
             post = post.header("Mcp-Session-Id", session);
+        }
+        if let Some(token) = bearer {
+            post = post.header("Authorization", &format!("Bearer {token}"));
         }
         let mut response = post.send(request.to_string().as_str()).map_err(|err| {
             if matches!(err, ureq::Error::Timeout(_)) {

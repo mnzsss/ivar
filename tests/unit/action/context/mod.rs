@@ -805,6 +805,7 @@ fn fake_catalog(
     _: &Layout,
     server: &crate::domain::mcp::McpServerDef,
     env: &[(String, String)],
+    _: Option<&str>,
     timeout: std::time::Duration,
 ) -> Result<Vec<serde_json::Value>, crate::infra::mcp_catalog::Error> {
     use crate::infra::mcp_catalog::Error;
@@ -833,6 +834,7 @@ fn no_catalog_connection(
     _: &Layout,
     _: &crate::domain::mcp::McpServerDef,
     _: &[(String, String)],
+    _: Option<&str>,
     _: std::time::Duration,
 ) -> Result<Vec<serde_json::Value>, crate::infra::mcp_catalog::Error> {
     panic!("static inventory connected to an MCP server")
@@ -949,6 +951,7 @@ fn many_tools(
     _: &Layout,
     _: &crate::domain::mcp::McpServerDef,
     _: &[(String, String)],
+    _: Option<&str>,
     _: std::time::Duration,
 ) -> Result<Vec<serde_json::Value>, crate::infra::mcp_catalog::Error> {
     let tool = |name: &str, pad: usize| {

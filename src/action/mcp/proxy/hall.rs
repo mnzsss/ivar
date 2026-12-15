@@ -35,7 +35,7 @@ impl TokenSource for HallTokens<'_> {
     }
 }
 
-fn refresh(token: &McpToken) -> Result<Tokens, Failure> {
+pub(crate) fn refresh(token: &McpToken) -> Result<Tokens, Failure> {
     let Some(refresh_token) = token.refresh_token.as_deref() else {
         return Err(Failure::failed(
             "mcp_proxy.no_refresh_token",
