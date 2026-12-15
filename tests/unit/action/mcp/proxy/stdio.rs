@@ -31,8 +31,10 @@ fn a_shell_default_stands_in_for_an_unset_or_empty_variable() {
     assert_eq!(resolve_env("a${MISSING:-b}c", lookup), "abc");
 }
 
-/// The process replaced by `ivar mcp proxy` is this command: the CLI test
-/// `proxy_serves_a_stdio_server_by_running_its_command` runs it for real.
+/// The process replaced by `ivar mcp proxy` is this command: the CLI tests
+/// in `tests/cli/mcp_proxy.rs` run it for real. `serve_stdio` itself is never
+/// called in-process: even a failed exec resets `SIGPIPE` for the whole
+/// test binary.
 #[test]
 fn the_command_is_the_declared_one_run_from_the_hall_root() {
     let (_dir, root) = utf8_temp_dir();
@@ -50,15 +52,4 @@ fn the_command_is_the_declared_one_run_from_the_hall_root() {
     assert_eq!(built.arguments(), ["-y", "server"]);
     assert_eq!(built.working_dir(), Some(root.as_path()));
     assert_eq!(built.envs(), [("GREETING".to_owned(), "hello".to_owned())]);
-}
-
-#[test]
-fn a_command_that_does_not_exist_is_a_coded_failure() {
-    let (_dir, root) = utf8_temp_dir();
-    let server = McpServerDef::new("ghost", "local").command("ivar-test-no-such-binary");
-
-    let failure = serve_stdio(&Layout::at(root), &server).unwrap_err();
-
-    assert_eq!(failure.code, "mcp_proxy.spawn_failed");
-    assert!(failure.what.contains("ivar-test-no-such-binary"));
 }
