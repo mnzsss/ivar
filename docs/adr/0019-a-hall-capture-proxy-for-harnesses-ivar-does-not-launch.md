@@ -13,7 +13,8 @@ T3 Code, never passes through that path, so 24k to 32k tokens of each first requ
 ## Decisions
 
 - One detached loopback proxy per hall, opt-in through `.ivar/local.json`
-  (`context.capture.enabled`; `ivar.json` never enables it). Claude Code only.
+  (`context.capture.enabled`; `ivar.json` never enables it: a `context.capture` key there is rejected as an unknown field,
+  not ignored). Claude Code only.
 - It is wired through `env.ANTHROPIC_BASE_URL` in the hall's `.claude/settings.local.json`.
   `ivar sync` writes only `.claude/settings.json` and never touches it.
 - Captures go to `.ivar/context/captures/<proxy-id>/`, with a new proxy id on every `on`, and
@@ -27,7 +28,9 @@ T3 Code, never passes through that path, so 24k to 32k tokens of each first requ
 
 - The token is on disk, readable by agents in the hall.
 - A dead proxy fails every Claude Code request in the hall until `capture off`;
-  `ivar doctor` reports it as `context.capture_proxy_down`.
+  `ivar doctor` reports it as `context.capture_proxy_down`. There is no fallback to the
+  upstream: a silent fallback would send requests uncaptured while `on` still looks active, and
+  a loud failure is the signal that capture is broken.
 - Claude Code's precedence between the settings `env` and a base URL set by a launcher is not
   runtime-verified, so the T3 capability is `partial`.
 

@@ -105,7 +105,9 @@ row per dispatch: ids only, never content. They are kept until `ivar context for
 
 `ivar context capture on` writes `.ivar/context/capture-proxy.json` (0600) from the proxy
 process itself: `proxy_id`, `pid`, `pid_start`, `port`, `base_url`, `started_at`. The
-secret token is part of `base_url`. `on`, `off`, `status`, the capture purge and
+secret token is part of `base_url`. The same URL is the `env.ANTHROPIC_BASE_URL` of the
+hall's `.claude/settings.local.json`, which ivar writes with the process umask (typically
+0644), not 0600, so the token is readable there by anyone who can read the hall. `on`, `off`, `status`, the capture purge and
 `ivar doctor` read it; `off` removes it. Captures of the proxy live in
 `.ivar/context/captures/<proxy_id>/`, a new UUID on every `on`; the purge at
 `ivar session start` skips the directory of a running proxy.
