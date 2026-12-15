@@ -148,8 +148,8 @@ fn a_server_needing_no_login_is_never_reported_as_authenticated() {
 
     assert_eq!(
         String::from_utf8(rendered).unwrap(),
-        "[claude-code] `docs` needs no login — it publishes no OAuth metadata.\n\
-         [opencode] `docs` needs no login — it publishes no OAuth metadata.\n"
+        "[claude-code] `docs` needs no login.\n\
+         [opencode] `docs` needs no login.\n"
     );
 }
 

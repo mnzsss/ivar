@@ -14,9 +14,9 @@ use crate::error::{Report, Warning, WriteHuman};
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Preregistration {
-    /// The server needs no authentication at all: it served `initialize`
-    /// without a challenge and publishes no OAuth metadata, so there is
-    /// nothing to register and nothing to authenticate.
+    /// The server needs no authentication at all: a stdio server, or an HTTP
+    /// one that served `initialize` without a challenge and publishes no OAuth
+    /// metadata, so there is nothing to register and nothing to authenticate.
     NoAuthRequired,
     /// Step 2 never applied: the provider owns the login, the server has no
     /// `url`, or it advertises neither a client metadata document nor a
@@ -193,10 +193,7 @@ impl ProviderRun {
             )?,
             // No login ran, so nothing below applies.
             Preregistration::NoAuthRequired => {
-                return writeln!(
-                    w,
-                    "[{provider}] `{server}` needs no login — it publishes no OAuth metadata."
-                );
+                return writeln!(w, "[{provider}] `{server}` needs no login.");
             }
         }
 

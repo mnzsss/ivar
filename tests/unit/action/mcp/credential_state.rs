@@ -31,7 +31,7 @@ fn token(refresh: Option<&str>, expires_at: Option<f64>) -> McpToken {
 fn states(layout: &Layout, server: &McpServerDef) -> Vec<CredentialState> {
     Provider::ALL
         .iter()
-        .map(|&p| server_credential_state(layout, server, p, "acme-linear"))
+        .map(|_| server_credential_state(layout, server))
         .collect()
 }
 
@@ -83,7 +83,7 @@ fn a_server_without_an_oauth_block_reads_the_hall_token() {
     mcp_tokens::write(&layout, "linear", &token(Some("rt"), None)).unwrap();
 
     // Every server is proxied, so the hall token is the login for each provider.
-    let state = server_credential_state(&layout, &linear(), Provider::OpenCode, "acme-linear");
+    let state = server_credential_state(&layout, &linear());
 
     assert_eq!(state, CredentialState::Authenticated);
 }

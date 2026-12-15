@@ -365,13 +365,6 @@ impl McpServerDef {
         }
     }
 
-    /// Whether every provider reaches this server through `ivar mcp proxy`:
-    /// all of them do, so one login serves every provider.
-    #[must_use]
-    pub fn is_proxied(&self) -> bool {
-        self.transport().is_ok()
-    }
-
     /// The stdio definition every provider gets for a proxied server. The
     /// name stays, so the materialised `<hall>-<name>` does too.
     #[must_use]

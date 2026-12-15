@@ -29,11 +29,8 @@
 //! `authenticated: true` and no command, so it is a success. `expired`,
 //! `missing` and `unknown` log in, and `--force` logs in without checking.
 //!
-//! Codex has no local source for its own store, so that state comes from one
-//! `codex mcp list --json` ([`providers::live_states`]) per `auth` run, and a
-//! probe failure counts as `unknown`. `claude mcp list` is not used: it
-//! connects to every server and takes seconds. On macOS Claude Code's token is
-//! in the Keychain, so its state stays `unknown` and it logs in.
+//! Every provider reaches the server through `ivar mcp proxy`, so no
+//! provider's own credential store is read: the hall's token is the only one.
 //!
 //! # Rejected: caching whether a server needs pre-registration
 //!
@@ -57,19 +54,20 @@
 //!
 //! A registration may return a `client_secret`, and Figma's token endpoint
 //! requires it despite echoing `token_endpoint_auth_method: "none"`
-//! (measured 2026-08-26). It is stored in local, gitignored
-//! `.ivar/secrets/mcp.env` (`0600`) under the name [`secret_env_var`] builds,
-//! and in the hall's token file of the server. It never reaches `ivar.json`
-//! (which stores only `oauth.client_secret_env`, the variable's *name*) and
-//! never [`AuthOutcome`] or any type reachable from it, since that struct is
-//! `Serialize` and a `--json` run would print it verbatim.
+//! (measured 2026-08-26). A client issued with a secret is this machine's: it
+//! is stored in `.ivar/secrets/mcp-clients/<server>.json` (`0600`) and in the
+//! hall's token file of the server, never in `ivar.json`. An older hall's
+//! `oauth` block names its secret's variable in `.ivar/secrets/mcp.env`
+//! ([`secret_env_var`]); the first `ivar mcp auth` or `ivar sync` that finds
+//! the secret moves the client to `mcp-clients/` and drops the block. The
+//! secret never reaches [`AuthOutcome`] or any type reachable from it, since
+//! that struct is `Serialize` and a `--json` run would print it verbatim.
 
 use crate::action::Ctx;
 use crate::domain::mcp::{CredentialState, McpServerDef};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, Outcome};
 use crate::harness::config;
-use crate::providers;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
@@ -146,34 +144,17 @@ pub fn auth(ctx: &Ctx, input: &AuthInput) -> Outcome<AuthOutcome> {
 }
 
 /// The credential state of each of `providers` for a server, read before any
-/// login. Codex's own store has no local source, so it gets a live probe, run
-/// once however many providers are asked about; a failed probe or a missing
-/// entry is `unknown`.
+/// login: the hall's token, the same for every provider.
 fn prior_states(
     layout: &Layout,
     providers: &[Provider],
-    materialised_name: &str,
+    _materialised_name: &str,
     server: &McpServerDef,
 ) -> BTreeMap<Provider, CredentialState> {
-    // A proxied server's token is the hall's: Codex has nothing to say about it.
-    let codex_live = (!server.is_proxied() && providers.contains(&Provider::Codex))
-        .then(|| providers::live_states(Provider::Codex, layout.root()));
     providers
         .iter()
         .map(|&provider| {
-            let state = if provider == Provider::Codex && !server.is_proxied() {
-                match &codex_live {
-                    Some(Some(Ok(map))) => map
-                        .get(materialised_name)
-                        .copied()
-                        .unwrap_or(CredentialState::Unknown),
-                    _ => CredentialState::Unknown,
-                }
-            } else {
-                // OMP is read through its per-hall credential id, the same one
-                // `.omp/mcp.json` declares, so a skip matches the rendered config.
-                server_credential_state(layout, server, provider, materialised_name)
-            };
+            let state = server_credential_state(layout, server);
             (provider, state)
         })
         .collect()

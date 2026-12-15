@@ -69,11 +69,10 @@ pub enum McpCommand {
     /// causes the run to fail.
     Auth(McpAuthArgs),
     /// Report credential status across declared MCP servers and available
-    /// providers. For a server with an `oauth` block in `ivar.json`, which every
-    /// provider reaches through `ivar mcp proxy`, each provider's row carries
-    /// the state of the token ivar stores in the hall, with or without
-    /// `--live`. For any other server it is the state in the provider's own
-    /// credential store or, with `--live`, what the provider's CLI reports.
+    /// providers. Every provider reaches every server through `ivar mcp proxy`,
+    /// so each provider's row carries the state of the token ivar stores in the
+    /// hall; a server that needs no login reads `not-required`, and a stdio
+    /// server `not-applicable`.
     Status(McpStatusArgs),
     /// Serve one hall MCP server over stdio. This is the entry each provider's
     /// config holds for every server of `ivar.json`. A stdio server's command
@@ -225,7 +224,7 @@ pub struct McpStatusArgs {
     /// The provider to inspect. Defaults to checking all available providers in the hall.
     #[arg(long)]
     pub provider: Option<String>,
-    /// Query live harness status via provider CLI rather than inspecting local credential stores only. Changes nothing for a server ivar proxies.
+    /// Kept for compatibility; changes nothing. No provider holds a token of its own for a hall server, so there is no provider CLI to ask.
     #[arg(long)]
     pub live: bool,
 }

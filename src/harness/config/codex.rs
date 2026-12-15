@@ -291,14 +291,15 @@ pub(super) fn materialise_mcp(
 
     let marker = owner_marker(hall);
     for server in servers {
-        let proxy = server.is_proxied().then(|| server.proxy_entry());
-        let server = proxy.as_ref().unwrap_or(server);
-        let transport = server
+        server
             .transport()
             .map_err(|transport| Error::InvalidMcpTransport {
                 name: server.name.clone(),
                 transport,
             })?;
+        // Every provider reaches every server through `ivar mcp proxy`.
+        let server = &server.proxy_entry();
+        let transport = crate::domain::mcp::McpTransport::Local;
         let name = server.materialised_name(hall);
         let doc = providers::mcp_server_doc(
             crate::domain::provider::Provider::Codex,
