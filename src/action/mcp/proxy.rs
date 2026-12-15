@@ -16,6 +16,7 @@ use crate::infra::mcp_upstream::{McpUpstream, UpstreamResponse};
 mod hall;
 mod send;
 mod stdin;
+mod stdio;
 
 pub(crate) use hall::{proxy, refresh};
 
