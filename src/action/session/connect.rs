@@ -201,6 +201,9 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
     )?;
 
     warnings.extend(materialise_report.warnings);
+    // Every connect deliberately starts a fresh thread in the hall project:
+    // `t3` offers no way to find an earlier thread, so a repeated or retried
+    // connect adds another thread with the same title and bootstrap message.
     if provider == Provider::T3 && !input.create {
         let spec =
             super::t3_thread::thread_spec(&session.id, session.feature.as_ref(), &session.view_dir);

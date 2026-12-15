@@ -282,13 +282,9 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     let capture_outcome = capture.upstream.is_some().then(|| CaptureOutcome {
         directory: layout.captures_dir().join(session_id.as_str()),
     });
+    let feature_name = feature.as_ref().map(|record| &record.name);
     if opens_in_host {
-        warnings.extend(open_in_t3(
-            &layout,
-            &session_id,
-            feature.as_ref().map(|record| &record.name),
-            &view_dir,
-        ));
+        warnings.extend(open_in_t3(&layout, &session_id, feature_name, &view_dir));
     } else if !detached {
         let mut command =
             wrap_with_sandbox(provider, &session_id, input.resume, input.prompt.as_deref())?;
@@ -310,7 +306,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
             &session_id,
             &view_dir,
             layout.root(),
-            feature.as_ref().map(|record| &record.name),
+            feature_name,
             input.resume,
             input.prompt.as_deref(),
         )

@@ -303,6 +303,45 @@ fn stopping_a_t3_session_removes_its_project_and_then_its_view_dir() {
 }
 
 #[test]
+fn stopping_a_hall_project_session_leaves_the_hall_project_registered() {
+    let (_guard, root) = hall_with_detached_session();
+    enable_t3_host(&root, Provider::ClaudeCode);
+    let fake = FakeT3::install(&root);
+    let _t3 = fake_t3_on_this_thread(&fake);
+    let started = session_start::start(
+        &Ctx::new(root.clone()),
+        StartInput {
+            feature: Some("checkout".to_owned()),
+            resume: false,
+            provider: Some("t3".to_owned()),
+            detached: false,
+            relay: false,
+            prompt: None,
+            profile: None,
+            capture: false,
+        },
+    )
+    .unwrap()
+    .value;
+    let hall = started.view_dir.ancestors().nth(5).unwrap().to_string();
+    assert_eq!(fake.projects(), vec![hall.clone()]);
+
+    let report = stop(
+        &Ctx::new(root),
+        &StopInput {
+            session: Some(started.session_id),
+            all: false,
+        },
+    )
+    .unwrap();
+
+    assert!(report.is_clean());
+    assert!(!started.view_dir.exists());
+    assert_eq!(fake.projects(), vec![hall]);
+    assert!(!fake.log().contains("--force"));
+}
+
+#[test]
 fn a_project_that_cannot_be_removed_is_a_warning_and_the_session_still_stops() {
     let (_guard, root) = hall_with_detached_session();
     enable_t3_host(&root, Provider::ClaudeCode);
