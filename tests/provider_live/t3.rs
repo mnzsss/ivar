@@ -47,17 +47,26 @@ pub(crate) fn t3_command(args: &[&str]) -> std::process::Output {
     Command::new(t3_program()).args(args).output().unwrap()
 }
 
-pub(crate) fn wait_for_t3_project(view_dir: &Utf8PathBuf) {
+/// Polls `t3 thread list --project <hall> --json` until a thread titled `title`
+/// appears, and returns how many carry that title.
+pub(crate) fn wait_for_t3_thread(hall: &Utf8PathBuf, title: &str) -> usize {
     for _ in 0..15 {
-        if t3_command(&["project", "rename", view_dir.as_str(), "ivar-live"])
-            .status
-            .success()
-        {
-            return;
+        let listed = t3_command(&["thread", "list", "--project", hall.as_str(), "--json"]);
+        if listed.status.success() {
+            let threads: Value = serde_json::from_slice(&listed.stdout).unwrap();
+            let count = threads
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|thread| thread["title"] == title)
+                .count();
+            if count > 0 {
+                return count;
+            }
         }
         std::thread::sleep(Duration::from_secs(1));
     }
-    panic!("T3 did not register {view_dir} within 15 seconds");
+    panic!("T3 started no thread titled {title} in {hall} within 15 seconds");
 }
 
 pub(crate) fn t3_hall() -> (tempfile::TempDir, Utf8PathBuf, String, Utf8PathBuf) {

@@ -26,10 +26,10 @@
 //!   and a write outside the writable set is blocked. Asserted from the tool output, never
 //!   from the answer: the default model may answer poorly on long context.
 //!
-//! t3: `IVAR_LIVE_T3=1 cargo test --profile e2e --test provider_live t3_session_registers -- --ignored`
+//! t3: `IVAR_LIVE_T3=1 cargo test --profile e2e --test provider_live t3_session_opens_a_thread -- --ignored`
 //! with the T3 Code desktop app open; `IVAR_LIVE_T3_CLOSED=1 … t3_session_start_with_the_desktop_app_closed`
-//! with it closed. Manual guard check, once per release: in the T3 project that `ivar session
-//! start --provider t3` opened, start a thread, ask it to write `.ivar/probe.txt`, and expect the
+//! with it closed. Manual guard check, once per release: in the hall thread that `ivar session
+//! start --provider t3` opened, ask it to write `.ivar/probe.txt`, and expect the
 //! `PreToolUse` denial naming the writable set.
 
 #![cfg(unix)]
@@ -69,7 +69,7 @@ use fixture::{live_hall, unguard};
 use live::{Live, REPS, WRITE_PROMPT};
 use scenarios::{bash_cat, deep_file, promotion_mid_session};
 use session::{answer, one_shot, reminders};
-use t3::{real_ivar, t3_command, t3_hall, wait_for_t3_project};
+use t3::{real_ivar, t3_command, t3_hall, wait_for_t3_thread};
 
 #[test]
 #[ignore = "needs provider credentials: claude, omp"]
@@ -263,30 +263,34 @@ fn codex_write_outside_the_writable_set_is_blocked_by_the_hook() {
 
 #[test]
 #[ignore = "needs a running T3 Code desktop app"]
-fn t3_session_registers_and_unregisters_its_view_dir() {
+fn t3_session_opens_a_thread_in_the_hall_project() {
     if std::env::var("IVAR_LIVE_T3").is_err() {
         return;
     }
     let (_guard, root, id, view_dir) = t3_hall();
-    wait_for_t3_project(&view_dir);
+    let threads = wait_for_t3_thread(&root, "t3-live");
+    assert_eq!(threads, 1, "one thread titled after the feature");
+
+    let view_project = t3_command(&["project", "remove", view_dir.as_str()]);
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&view_project.stdout),
+        String::from_utf8_lossy(&view_project.stderr)
+    );
+    assert!(
+        said.contains("ProjectNotFoundError"),
+        "no project for the view dir: {said}"
+    );
 
     let stopped = real_ivar(&root, &["session", "stop", &id]);
     assert_eq!(stopped["ok"], true, "{stopped}");
     assert!(
         !stopped.to_string().contains("session.t3_project_left"),
-        "an empty project is removed without --force: {stopped}"
+        "{stopped}"
     );
 
-    let gone = t3_command(&["project", "remove", view_dir.as_str()]);
-    let output = format!(
-        "{}{}",
-        String::from_utf8_lossy(&gone.stdout),
-        String::from_utf8_lossy(&gone.stderr)
-    );
-    assert!(
-        !gone.status.success() && output.contains("ProjectNotFoundError"),
-        "the project must be gone after stop: {output}"
-    );
+    // Test-only teardown of the temp hall's project and its thread.
+    t3_command(&["project", "remove", root.as_str(), "--force"]);
     unguard(&root);
 }
 
