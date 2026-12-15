@@ -332,6 +332,12 @@ pub fn run(cli: Cli) -> ExitCode {
                 &mut stdout,
                 &mut stderr,
             ),
+            crate::cli::context::ContextCommand::Snapshot(args) => {
+                match crate::action::context::snapshot::run_native(&ctx, &args.native) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(failure) => respond_failure(&failure, json, &mut stdout, &mut stderr),
+                }
+            }
             crate::cli::context::ContextCommand::Check(args) => respond(
                 crate::action::context::check::run(&ctx, &args.into()),
                 json,

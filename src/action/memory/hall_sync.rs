@@ -11,7 +11,7 @@ use crate::store::layout::Layout;
 /// A test build never names itself: it would run the test harness. It names a
 /// program that does not exist, which a test redirects to a fake of its own.
 #[cfg(not(test))]
-fn ivar_program() -> Option<String> {
+pub(crate) fn ivar_program() -> Option<String> {
     std::env::current_exe()
         .ok()
         .and_then(|path| path.into_os_string().into_string().ok())
@@ -19,7 +19,7 @@ fn ivar_program() -> Option<String> {
 
 #[cfg(test)]
 #[allow(clippy::unnecessary_wraps)]
-fn ivar_program() -> Option<String> {
+pub(crate) fn ivar_program() -> Option<String> {
     Some(TEST_IVAR_PROGRAM.to_owned())
 }
 

@@ -6,6 +6,7 @@ use camino::Utf8PathBuf;
 use crate::action::{Ctx, discover_hall};
 use crate::domain::context::Record;
 use crate::domain::context::profile::Resolved;
+use crate::domain::context::usage::{Harness, NativeSession};
 use crate::domain::provider::Provider;
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, FixAction, Warning};
@@ -97,6 +98,43 @@ pub(crate) fn on_session_start(
         .map(|e| Warning::new("context.snapshot_failed", session_id.to_owned(), e))
 }
 
+pub(crate) fn native_key(harness: Harness, native_session_id: &str) -> String {
+    format!("native:{}:{native_session_id}", harness.as_str())
+}
+
+/// Save the start inventory for a session without a bound ivar session.
+pub(crate) fn on_native_session_start(
+    layout: &Layout,
+    harness: Harness,
+    native_session_id: &str,
+) -> Result<(), Failure> {
+    let input = InspectInput {
+        hall_only: cfg!(test),
+        ..InspectInput::default()
+    };
+    let ctx = Ctx::new(layout.root().to_owned());
+    let records = inventory(&ctx, layout, &input, DEFAULT_MODEL)?;
+    write(
+        layout,
+        None,
+        native_key(harness, native_session_id),
+        DEFAULT_MODEL,
+        &implicit_hash(),
+        &records,
+    )
+    .map_err(|e| Failure::failed("context.snapshot_failed", e))
+}
+
+pub(crate) fn run_native(ctx: &Ctx, native: &str) -> Result<(), Failure> {
+    let native = NativeSession::parse(native).ok_or_else(|| {
+        Failure::blocked(
+            "context.invalid_native_session",
+            "expected <claude-code|codex>:<id>, where id contains only letters, digits, `-` and `_`",
+        )
+    })?;
+    on_native_session_start(&discover_hall(ctx)?, native.harness, &native.id)
+}
+
 fn write(
     layout: &Layout,
     name: Option<String>,
@@ -125,3 +163,7 @@ fn write(
 fn implicit_hash() -> String {
     Resolved::implicit(crate::domain::context::profile::Choice::Implicit).hash
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/context/snapshot.rs"]
+mod tests;

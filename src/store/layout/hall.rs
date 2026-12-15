@@ -440,6 +440,12 @@ impl Layout {
         self.ivar_dir().join("hall-sync.log")
     }
 
+    /// Log for detached native context snapshots.
+    #[must_use]
+    pub fn context_snapshot_log(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("logs/context-snapshot.log")
+    }
+
     /// `<hall>/.ivar/graph.db` — the code graph, derived and disposable.
     #[must_use]
     pub fn graph_db(&self) -> Utf8PathBuf {

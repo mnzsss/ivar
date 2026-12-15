@@ -45,6 +45,8 @@ pub enum ContextCommand {
     /// per task by these ids. Call it right after each dispatch, with the id the
     /// harness gave the subagent; when it gave none, do not call it.
     Bind(BindArgs),
+    #[command(hide = true)]
+    Snapshot(SnapshotArgs),
     /// Say whether the context a task's agent received is still current.
     ///
     /// Hashes every source of the `agent:<feature>/<task>` snapshot again.
@@ -113,6 +115,12 @@ impl From<OptimizeArgs> for crate::action::context::optimize::OptimizeInput {
             feature,
         }
     }
+}
+
+#[derive(Debug, Args)]
+pub struct SnapshotArgs {
+    #[arg(long)]
+    pub native: String,
 }
 
 /// Options for `ivar context bind`.
