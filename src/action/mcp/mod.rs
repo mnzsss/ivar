@@ -197,8 +197,9 @@ pub(crate) fn drop_confidential_block(
 }
 
 /// Move one confidential client from `ivar.json` to this machine: write
-/// `mcp-clients/<server>.json`, drop the block, and delete the `mcp.env` line
-/// once no other server names it (its value now lives in `mcp-clients/`).
+/// `mcp-clients/<server>.json` unless this machine already has its own client
+/// (that one wins and stays as it is), drop the block, and delete the
+/// `mcp.env` line once no other server names it.
 pub(crate) fn migrate_one(
     layout: &Layout,
     manifest: &Manifest,
@@ -206,7 +207,9 @@ pub(crate) fn migrate_one(
     var: &str,
     client: &McpClient,
 ) -> Result<Manifest, Failure> {
-    mcp_clients::write(layout, server, client)?;
+    if mcp_clients::read(layout, server)?.is_none() {
+        mcp_clients::write(layout, server, client)?;
+    }
     let updated = drop_confidential_block(layout, manifest, server)?;
     let shared = updated
         .mcp_servers()
