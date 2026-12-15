@@ -348,8 +348,18 @@ pub fn sync(ctx: &Ctx, input: &SyncInput) -> Outcome<SyncOutcome> {
         }
     };
 
-    // Before materialising: a confidential client moves to this machine, and
-    // a failure only warns (`R-MIGRATE`).
+    // The skeleton is the one part that fails the whole verb: every step below
+    // writes underneath it.
+    entries.push(ensure_skeleton(&layout)?);
+    entries.push(Entry::new(
+        "hall",
+        ".gitignore",
+        gitignore::ensure(&layout)?.into(),
+    ));
+
+    // After the skeleton and `.gitignore`, so no secret is written before the
+    // lines that keep it out of git; before materialising. A failure only
+    // warns (`R-MIGRATE`).
     let manifest = match crate::action::mcp::migrate_confidential_clients(&layout, &manifest) {
         Ok((migrated, names)) => {
             for name in names {
@@ -370,15 +380,6 @@ pub fn sync(ctx: &Ctx, input: &SyncInput) -> Outcome<SyncOutcome> {
             read_manifest(&layout)?
         }
     };
-
-    // The skeleton is the one part that fails the whole verb: every step below
-    // writes underneath it.
-    entries.push(ensure_skeleton(&layout)?);
-    entries.push(Entry::new(
-        "hall",
-        ".gitignore",
-        gitignore::ensure(&layout)?.into(),
-    ));
 
     for repo in manifest.repos() {
         sync_repo(
