@@ -73,6 +73,7 @@ fn sync_keeps_this_machines_client_when_it_migrates() {
     let (_guard, root) = hall_with(&[]);
     let layout = Layout::at(root.clone());
     let own = mcp_clients::McpClient {
+        server_url: "https://mcp.figma.com/mcp".to_owned(),
         client_id: "mine".to_owned(),
         client_secret: Some("my-secret".to_owned()),
         auth_mode: crate::infra::oauth::AuthMode::ClientSecretBasic,

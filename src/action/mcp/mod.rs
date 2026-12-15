@@ -207,7 +207,7 @@ pub(crate) fn migrate_one(
     var: &str,
     client: &McpClient,
 ) -> Result<Manifest, Failure> {
-    if mcp_clients::read(layout, server)?.is_none() {
+    if mcp_clients::read_for(layout, server, &client.server_url)?.is_none() {
         mcp_clients::write(layout, server, client)?;
     }
     let updated = drop_confidential_block(layout, manifest, server)?;
@@ -251,6 +251,7 @@ pub(crate) fn migrate_confidential_clients(
             continue;
         };
         let client = McpClient {
+            server_url: server.url.clone().unwrap_or_default(),
             client_id: oauth.client_id.clone(),
             client_secret: Some(secret),
             auth_mode: crate::infra::oauth::AuthMode::ClientSecretPost,

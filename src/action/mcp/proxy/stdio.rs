@@ -18,7 +18,10 @@ pub(super) fn serve_stdio(layout: &Layout, server: &McpServerDef) -> Result<Opti
         } = error;
         Failure::failed(
             "mcp_proxy.spawn_failed",
-            format!("could not start `{program}` for `{}`: {source}", server.name),
+            format!(
+                "could not start `{program}` for `{}`: {source}",
+                server.name
+            ),
         )
         .expected(format!("`{program}` on PATH"))
     })

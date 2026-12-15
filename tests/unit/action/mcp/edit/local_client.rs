@@ -9,6 +9,7 @@ fn store_client(root: &camino::Utf8PathBuf) {
         &Layout::at(root.clone()),
         "x",
         &mcp_clients::McpClient {
+            server_url: String::new(),
             client_id: "c".to_owned(),
             client_secret: Some("s".to_owned()),
             auth_mode: AuthMode::ClientSecretPost,
