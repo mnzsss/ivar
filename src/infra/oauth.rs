@@ -417,6 +417,12 @@ pub(crate) fn error_code(body: &str) -> &'static str {
         .unwrap_or("unknown_error")
 }
 
+/// Whether a code exchange was refused because the server does not know the
+/// client: `request_tokens` ends its message with the RFC 6749 code.
+pub(crate) fn is_invalid_client(failure: &Failure) -> bool {
+    failure.code == "oauth.exchange_code" && failure.what.ends_with(": invalid_client")
+}
+
 fn classify_content_type(ct: &str) -> &'static str {
     if ct.contains("application/json") {
         "application/json"
