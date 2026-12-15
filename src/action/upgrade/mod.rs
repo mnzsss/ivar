@@ -2,6 +2,7 @@
 //! call nobody asked for.
 
 pub mod cache;
+pub mod chat;
 pub mod command;
 pub mod notice;
 

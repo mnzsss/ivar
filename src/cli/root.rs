@@ -172,11 +172,43 @@ pub enum Command {
     /// command to run instead. Nothing runs when this is already the latest
     /// release.
     Upgrade(UpgradeArgs),
+    /// Internal: the update offer chat agents read. Never installs.
+    #[command(hide = true, subcommand)]
+    UpgradeNotice(UpgradeNoticeCommand),
     /// Answer git's credential helper protocol on stdin. Registered as
     /// `credential.https://github.com.helper = !ivar git-credential` so a
     /// token never lands in `.git/config`.
     #[command(hide = true)]
     GitCredential(GitCredentialArgs),
+}
+
+/// Internal `ivar upgrade-notice` verbs.
+#[derive(Debug, Subcommand)]
+pub enum UpgradeNoticeCommand {
+    /// Report whether a newer release should be offered.
+    Check,
+    /// Postpone the offer for this version by 24 hours.
+    Later {
+        /// The offered version, `X.Y.Z`.
+        #[arg(value_parser = crate::action::upgrade::chat::canonical_argument)]
+        version: String,
+    },
+    /// Stop offering this version.
+    Ignore {
+        /// The offered version, `X.Y.Z`.
+        #[arg(value_parser = crate::action::upgrade::chat::canonical_argument)]
+        version: String,
+    },
+}
+
+impl From<UpgradeNoticeCommand> for crate::action::upgrade::chat::Input {
+    fn from(cmd: UpgradeNoticeCommand) -> Self {
+        match cmd {
+            UpgradeNoticeCommand::Check => Self::Check,
+            UpgradeNoticeCommand::Later { version } => Self::Later { version },
+            UpgradeNoticeCommand::Ignore { version } => Self::Ignore { version },
+        }
+    }
 }
 
 /// Options for `ivar upgrade`.

@@ -40,6 +40,14 @@ pub fn write(path: &Utf8Path, entry: &CacheEntry) -> bool {
     fs::ensure_dir(parent).is_ok() && fs::write_atomic(path, &bytes).is_ok()
 }
 
+/// Take the exclusive guard over the update-check files next to `path`, or
+/// `None` when it is busy or cannot be created. Dropping the file releases it.
+pub fn acquire(path: &Utf8Path) -> Option<std::fs::File> {
+    fs::try_lock_exclusive(&path.with_file_name("update-check.lock"))
+        .ok()
+        .flatten()
+}
+
 /// Current time in Unix seconds. Returns `0` on pre-epoch clocks.
 pub fn now_secs() -> u64 {
     SystemTime::now()

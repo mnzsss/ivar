@@ -400,6 +400,12 @@ pub fn run(cli: Cli) -> ExitCode {
             &mut stdout,
             &mut stderr,
         ),
+        Command::UpgradeNotice(cmd) => respond(
+            crate::action::upgrade::chat::run(cmd.into(), super::notice::chat_enabled()),
+            json,
+            &mut stdout,
+            &mut stderr,
+        ),
         Command::Agent(cmd) => {
             super::agent_dispatch::dispatch_agent(cmd, &ctx, json, &mut stdout, &mut stderr)
         }
