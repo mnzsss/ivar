@@ -17,7 +17,7 @@ Show what context a session here will receive, what it costs and what ivar canno
 | `--model` | `<model>` |  | Count tokens for this model (default: claude) |
 | `--save` | `<name>` |  | Keep this inventory as a snapshot until you delete it |
 | `--include` | `<id>` |  | With `--save agent:<feature>/<task>`, also record this task context id (`instruction:`, `memory:` or `graph:`). Repeat for each include |
-| `--live-mcp` |  |  | Connect to each hall MCP server to measure its tool catalog |
+| `--live-mcp` |  |  | Connect to each hall MCP server to measure its tool catalog. A proxied server is measured with the hall token `ivar mcp auth` stored; without one it stays unknown and is not contacted |
 | `--full` |  |  | Add absolute paths and full hashes to the export. Check it before sharing |
 
 

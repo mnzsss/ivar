@@ -55,6 +55,10 @@ configured local servers or contact their HTTP endpoints. Each server has a
 five-second transport timeout. Ivar calls `tools/list` and reports each tool
 name and the byte size of its compact JSON definition. The protocol envelope
 is excluded from the measurement. Exports include secret key names only.
+A server that ivar proxies (an HTTP server with `oauth`) is measured with the
+token the hall keeps; without a usable one it stays unknown, is not contacted,
+and the finding says to run `ivar mcp auth <server>`. The token never appears
+in the output, and an expired one is refreshed, which can rewrite the hall's token file.
 Failed or timed-out catalogs keep unknown cost and report
 `context.measurement_gap`. Totals sum the measured sources.
 

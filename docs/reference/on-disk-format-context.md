@@ -100,3 +100,20 @@ row per dispatch: ids only, never content. They are kept until `ivar context for
 | Table | One row per |
 | --- | --- |
 | `context_task_attempts` | dispatch of a task: `task` (`<feature>/<task>`, the key of its `agent:<feature>/<task>` snapshot), `attempt` (from 1: the first is the task's own agent, every later one a retry), `agent_id` (the id the harness gave the subagent), `bound_at` |
+
+## Hall capture proxy
+
+`ivar context capture on` writes `.ivar/context/capture-proxy.json` (0600) from the proxy
+process itself: `proxy_id`, `pid`, `pid_start`, `port`, `base_url`, `started_at`. The
+secret token is part of `base_url`. `on`, `off`, `status`, the capture purge and
+`ivar doctor` read it; `off` removes it. Captures of the proxy live in
+`.ivar/context/captures/<proxy_id>/`, a new UUID on every `on`; the purge at
+`ivar session start` skips the directory of a running proxy.
+
+A capture's metadata carries an optional `response_request_id`: the `request-id` header of the
+upstream response, present only when the upstream sent one. `schema_version` stays 1. It equals the
+`requestId` of the Claude Code transcript, which is how a capture is matched to a session.
+
+A session Claude Code or Codex starts without an ivar session gets a snapshot whose
+`context_snapshots.session_id` is `native:<harness>:<native_session_id>` (`<harness>` as
+`claude-code` or `codex`), which never collides with an ivar session UUID.

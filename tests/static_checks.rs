@@ -38,6 +38,9 @@ mod deliver_skill_text;
 #[path = "static_checks/doc_citations.rs"]
 mod doc_citations;
 
+#[path = "static_checks/docs.rs"]
+mod docs;
+
 #[path = "static_checks/doctor_skill_text.rs"]
 mod doctor_skill_text;
 
