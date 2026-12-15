@@ -1,5 +1,6 @@
 //! `ivar memory brief`: what a starting session needs to know.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use camino::Utf8Path;
@@ -86,20 +87,18 @@ pub fn brief_with_chat(
     let viewer = viewer_for(&layout, cwd, ambient_session, flag_provider);
     // A memory database that cannot be read must not hide the scripts.
     let memory = memory_section(&layout, &viewer, now).unwrap_or_default();
+    // `Layout::at` trusts an explicit hall, so the manifest check is what keeps
+    // the offer out of a directory that is not a hall.
     let offer_due = chat_enabled
         && crate::infra::fs::is_file(&layout.manifest()).unwrap_or(false)
         && flag_provider.is_some_and(brief_carries_offer);
-    let offer = if offer_due {
-        CHAT_INSTRUCTION.to_owned()
-    } else {
-        String::new()
-    };
+    let offer = if offer_due { CHAT_INSTRUCTION } else { "" };
     join(&[
-        sync_section(&layout),
-        offer,
-        memory,
-        preferences_section(&layout),
-        scripts_section(&layout),
+        sync_section(&layout).into(),
+        offer.into(),
+        memory.into(),
+        preferences_section(&layout).into(),
+        scripts_section(&layout).into(),
     ])
 }
 
@@ -110,19 +109,19 @@ pub fn brief_with_chat(
 /// The `SQLite` error when the database exists but cannot be read.
 pub fn render(layout: &Layout, viewer: &Viewer, now: i64) -> Result<String, String> {
     Ok(join(&[
-        sync_section(layout),
-        memory_section(layout, viewer, now)?,
-        preferences_section(layout),
-        scripts_section(layout),
+        sync_section(layout).into(),
+        memory_section(layout, viewer, now)?.into(),
+        preferences_section(layout).into(),
+        scripts_section(layout).into(),
     ]))
 }
 
 /// The non-empty sections, a blank line between each.
-fn join(sections: &[String]) -> String {
+fn join(sections: &[Cow<'_, str>]) -> String {
     sections
         .iter()
         .filter(|section| !section.is_empty())
-        .map(String::as_str)
+        .map(AsRef::as_ref)
         .collect::<Vec<_>>()
         .join("\n")
 }
