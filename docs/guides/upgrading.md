@@ -312,37 +312,42 @@ See [On-disk format](../reference/on-disk-format.md) for the full contract.
 
 ## `mcp[].auth` needs no migration
 
-`ivar mcp auth` records `"auth": "oauth"` on a server it cannot start a login for, once a
-provider's login left a credential, so `ivar mcp status` and `ivar doctor` can report its token.
-A server `ivar` logs in to itself gets an `oauth` block instead. The field is optional and the
-manifest version does not change. A server with neither keeps reporting `not-required` until
-you run `ivar mcp auth <server>` again. An older `ivar` rejects a file carrying `auth`, so
+`ivar` records `"auth": "oauth"` on a server whose OAuth client is kept on this machine only
+(a client issued with a secret), so the proxy, `ivar mcp status` and `ivar doctor` know it
+needs a login. A server with a public client gets an `oauth` block instead. The field is
+optional and the manifest version does not change. A server with neither keeps reporting
+`not-required` until you run `ivar mcp auth <server>` again. An older `ivar` rejects a file carrying `auth`, so
 upgrade teammates before committing it.
 
 ## One MCP login for every provider
 
 `ivar` keeps one OAuth login per MCP server in the hall, and every provider
-reaches that server through `ivar mcp proxy <server>`. The `ivar.json` version
-does not change. In a hall created before this, on each machine, ask your agent,
-for example: "move this hall to the single MCP login". The agent runs
-`ivar sync`, which rewrites to the proxy the entry of every server that already
-has an `oauth` block, warns about each one with no stored token and so exits `1`.
-The agent then runs `ivar mcp auth <server>` once for each of those servers, and
-you approve each login in the browser. A server with no `oauth` block switches at
-its first `ivar mcp auth`. A block that names a `client_secret_env` needs that
-secret in the environment or in `.ivar/secrets/mcp.env`.
+reaches every server, stdio included, through `ivar mcp proxy <server>`. The
+`ivar.json` version does not change. In a hall created before this, on each
+machine, ask your agent: "move this hall to the single MCP login". The agent runs `ivar sync`, which rewrites
+every server's entry to the proxy and warns about each server that needs a login
+and has no stored token, and so exits `1`. The agent then runs
+`ivar mcp auth <server>` once for each of those servers, and you approve each
+login in the browser.
 
-Tokens your harnesses already stored are left untouched and are not used for a
-proxied server. Until its login, such a server answers each call with an error
-naming `ivar mcp auth <server>`, even where the harness still holds a valid
-token. Restart running sessions so they load the new entry. A server with no
-`oauth` block that `ivar` cannot start a login for, because it offers `ivar` no
-client, its OAuth metadata cannot be reached or read, or its client registration
-is refused, keeps its entry and its login per provider. `ivar mcp auth` reports
-why. OMP has no login command, so `ivar mcp auth` refuses there. The same
-happens under OpenCode for Figma.
-Slack is logged in with its partner client for Claude Code, so it is proxied
-like any other server.
+Tokens your harnesses stored are left untouched and unused. Until its login,
+such a server answers each call with an error naming `ivar mcp auth <server>`, even where the harness still holds a valid token.
+Restart running sessions so they load the new entry. A server `ivar` finds no
+client for (its OAuth metadata cannot be reached or read, or it offers no client
+registration) fails with `mcp.no_client` and `ivar mcp auth` reports why.
+Slack is logged in with its partner client for Claude Code.
+
+## Confidential MCP clients move out of `ivar.json`
+
+A client issued with a secret now belongs to one machine and lives in
+`.ivar/secrets/mcp-clients/<server>.json`, outside git; `ivar.json` keeps only
+public clients as `oauth` blocks. Nothing to do by hand: on a machine that holds
+the secret of an `oauth` block that names a `client_secret_env` (in the
+environment or `.ivar/secrets/mcp.env`), the next `ivar sync` or
+`ivar mcp auth <server>` moves the client to `mcp-clients/`, drops the block,
+records `"auth": "oauth"` and deletes the `mcp.env` line. On a machine without
+the secret, `ivar mcp auth <server>` registers a client of its own instead of
+failing. Commit the changed `ivar.json` once.
 
 ## MCP transport rename is a content edit, not a migration
 

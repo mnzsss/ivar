@@ -39,8 +39,9 @@ half-understood state file is worse than no state file.
   .ivar/agents/                 local        agent run receipts, run locks and host agents' state
   .ivar/agents/state/<agent>/<tool>/ local   a host agent's private copy of the tool's login, mode 700
   .ivar/secrets/agents.env      local        agent secrets, NAME=value, mode 600
-  .ivar/secrets/                local        secret material (hand-maintained files, mcp.env, mcp-tokens/)
-  .ivar/secrets/mcp-tokens/     local        one token file per proxied MCP server, mode 600
+  .ivar/secrets/                local        secret material (hand-maintained files, mcp.env, mcp-tokens/, mcp-clients/)
+  .ivar/secrets/mcp-tokens/     local        one token file per MCP server, mode 600
+  .ivar/secrets/mcp-clients/    local        this machine's OAuth client per MCP server, mode 600
   .ivar/graph.db                local        codebase dependency graph and text FTS index (derived)
   .ivar/graph.lock              local        graph index writer lock
   .ivar/memory.db               local        hall memory (primary data; only `ivar memory clean` deletes it)
@@ -119,11 +120,16 @@ yours and is never changed.
 excludes `.ivar/*` and negates only the committed children, so anything else
 under `.ivar/` is ignored by construction. A secrets directory that depended on
 someone remembering to add a line is a secrets directory that eventually leaks.
-General files under `.ivar/secrets/` are maintained by hand; Ivar manages MCP
-OAuth client secrets in `.ivar/secrets/mcp.env` and one token file per server in
-`.ivar/secrets/mcp-tokens/`, owner-only (`0600` on Unix). No token is written to
-`ivar.json` or a provider config, and one is sent
-only to the URL it was issued for.
+General files under `.ivar/secrets/` are maintained by hand; Ivar manages one
+token file per MCP server in `.ivar/secrets/mcp-tokens/` and this machine's
+OAuth client per server in `.ivar/secrets/mcp-clients/<server>.json`
+(`client_id`, `client_secret`, `auth_mode`), all owner-only (`0600` on Unix).
+A client issued with a secret is per machine and never reaches `ivar.json`;
+`ivar.json` keeps only public clients, as the server's `oauth` block. An older
+hall's `oauth` block may still name a secret kept in `.ivar/secrets/mcp.env`;
+the next `ivar sync` or `ivar mcp auth` on a machine holding that secret moves
+the client to `mcp-clients/`. No token is written to `ivar.json` or a provider
+config, and one is sent only to the URL it was issued for.
 
 `ivar.json` is deliberately **not** inside `.ivar/`. It is the file a reviewer
 reads in a pull request, so it stays visible at the root.
@@ -287,8 +293,9 @@ An `http` entry keeps its `url`; a `local` entry keeps its `command`, `args`,
 | `http` | `type: "http"` | `type: "remote"` + `url` | `type: "http"` + `url` + an `auth` block | `url` alone; Codex infers streamable HTTP |
 | `local` | `type: "stdio"` + `command`/`args`/`env` | `type: "local"` + `command` (array) / `environment` | `type: "stdio"` + `command`/`args`/`env` | `command`/`args`/`env` table, no `type` key |
 
-An `http` entry with an `oauth` block is translated as the `local` row, running
-`ivar mcp proxy <server>`.
+Every entry, `http` or `local`, is translated as the `local` row, running
+`ivar mcp proxy <server>`: the provider's file never holds the server's URL,
+command or client.
 
 Each provider entry is keyed by the hall-qualified name `<hall>-<server>`
 (see above). The translation is one-to-one on shape: only the spelling and the
