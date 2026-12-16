@@ -167,10 +167,14 @@ impl<'a> UsageIndex<'a> {
             }
         }
         for (pattern, id) in &self.declared {
-            let hit = pattern
-                .strip_suffix('*')
-                .map_or(tool == *pattern, |prefix| tool.starts_with(prefix));
-            if hit {
+            // Codex spells `mcp__server__tool` as `mcp_server_tool`.
+            let single = pattern.replace("__", "_");
+            let hit = |pattern: &str| {
+                pattern
+                    .strip_suffix('*')
+                    .map_or(tool == pattern, |prefix| tool.starts_with(prefix))
+            };
+            if hit(pattern) || (pattern.starts_with("mcp__") && hit(&single)) {
                 attribution.ids.insert(id.clone());
             }
         }

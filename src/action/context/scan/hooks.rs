@@ -25,6 +25,25 @@ pub(super) fn session_start_commands(document: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The largest script a hook command is followed into.
+const MAX_SCRIPT_BYTES: u64 = 64 * 1024;
+
+/// The largest settings file read for its hooks.
+const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
+
+/// Whether `path` looks like a script: not a dotfile, and either without an
+/// extension or with a shell or interpreter one.
+fn is_plain_script(path: &Utf8Path) -> bool {
+    let hidden = path.file_name().is_none_or(|name| name.starts_with('.'));
+    let known = path.extension().is_none_or(|ext| {
+        matches!(
+            ext,
+            "sh" | "bash" | "zsh" | "py" | "js" | "mjs" | "cjs" | "ts" | "rb" | "pl"
+        )
+    });
+    !hidden && known
+}
+
 /// Whether `text` names `dir`, as a path of its own and not a prefix of a
 /// longer name.
 fn names_dir(text: &str, dir: &str) -> bool {
@@ -46,6 +65,7 @@ impl Walker {
         base: &Utf8Path,
         skills: &[(SourceId, Utf8PathBuf)],
     ) {
+        let roots = [fs::canonicalize(base).unwrap_or_else(|_| base.to_owned())];
         for command in commands {
             let command = expand(command);
             let mut text = command.clone();
@@ -53,8 +73,8 @@ impl Walker {
                 let script = Utf8Path::new(token);
                 if script.is_absolute()
                     && script.starts_with(base)
-                    && matches!(fs::is_file(script), Ok(true))
-                    && let Some(body) = self.read(script, script.as_str())
+                    && is_plain_script(script)
+                    && let Some(body) = Self::read_within(script, &roots, MAX_SCRIPT_BYTES)
                 {
                     text.push('\n');
                     text.push_str(&expand(&body));
@@ -113,27 +133,14 @@ impl Walker {
                     .then(|| Some((item.source.id.clone(), path.parent()?.to_owned())))?
             })
             .collect();
-        for (base, files) in [
-            (
-                home,
-                [".claude/settings.json", ".claude/settings.local.json"],
-            ),
-            (
-                hall,
-                [".claude/settings.json", ".claude/settings.local.json"],
-            ),
-        ] {
+        let files = [".claude/settings.json", ".claude/settings.local.json"];
+        for base in [home, hall] {
+            // The settings are read quietly and only from inside `base`: the
+            // store is never among the roots.
+            let roots = [fs::canonicalize(base).unwrap_or_else(|_| base.to_owned())];
             let mut commands = Vec::new();
             for file in files {
-                let path = base.join(file);
-                // The hall's settings are not user files: read them without
-                // the store, which `walk` added as the last root.
-                let store = (base == hall).then(|| self.roots.pop()).flatten();
-                // Earlier reads of these files reported what they excluded.
-                let reported = self.scan.exclusions.len();
-                let text = self.read(&path, file);
-                self.scan.exclusions.truncate(reported);
-                self.roots.extend(store);
+                let text = Self::read_within(&base.join(file), &roots, MAX_SETTINGS_BYTES);
                 if let Some(document) = text.and_then(|t| serde_json::from_str(&t).ok()) {
                     commands.extend(session_start_commands(&document));
                 }
