@@ -89,3 +89,15 @@ fn a_sandboxed_process_renews_a_token_but_cannot_write_mcp_env() {
         "mcp.env was writable inside the sandbox"
     );
 }
+
+#[test]
+fn the_mcp_health_directory_is_a_sandbox_root_and_the_guard_still_refuses_it() {
+    let (_guard, layout, set, sandbox) = session_sandbox("6f0c9d5f-0000-4000-8000-000000000035");
+
+    assert!(
+        sandbox.roots().contains(&layout.mcp_health_dir()),
+        "missing health dir: {:?}",
+        sandbox.roots()
+    );
+    assert!(!set.allows(&layout.mcp_health_dir().join("any.json")));
+}

@@ -110,6 +110,30 @@ fn server_file(layout: &Layout, server: &str, extension: &str) -> Utf8PathBuf {
     layout.mcp_tokens_dir().join(format!("{name}.{extension}"))
 }
 
+/// Hold the server's lock for a short update of something kept beside its
+/// token. Never held across the network, a subprocess or a refresh.
+///
+/// # Errors
+///
+/// Returns [`Failure`] if the lock file cannot be created or locked.
+pub fn lock_server(layout: &Layout, server: &str) -> Result<std::fs::File, Failure> {
+    fs::ensure_dir(&layout.mcp_tokens_dir())?;
+    Ok(fs::lock_exclusive(&server_file(layout, server, "lock"))?)
+}
+
+/// The generation of the login `server` holds for `server_url`: `Some(None)`
+/// when it holds no token, `Some(Some(id))` for a login with an identifier, and
+/// `None` when the token cannot be read or is a login with no identifier, so no
+/// generation can be trusted.
+#[must_use]
+pub fn login_generation(layout: &Layout, server: &str, server_url: &str) -> Option<Option<String>> {
+    match read_issued_for(layout, server, server_url) {
+        Ok(None) => Some(None),
+        Ok(Some(token)) => token.login_id.map(|id| Some(id.as_str().to_owned())),
+        Err(_) => None,
+    }
+}
+
 /// The stored token of `server`, `None` when there is none.
 ///
 /// # Errors

@@ -16,6 +16,8 @@ use super::*;
 
 #[path = "proxy/errors.rs"]
 mod errors;
+#[path = "proxy/health.rs"]
+mod health;
 #[path = "proxy/session.rs"]
 mod session;
 

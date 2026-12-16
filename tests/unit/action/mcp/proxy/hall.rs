@@ -6,6 +6,7 @@
 )]
 
 use super::*;
+use crate::action::mcp::proxy::serve;
 use crate::infra::oauth::AuthMode;
 use crate::test_support::seeded_hall;
 
