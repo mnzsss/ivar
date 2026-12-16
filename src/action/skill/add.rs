@@ -217,10 +217,7 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
     let warnings = if installed.is_empty() {
         Vec::new()
     } else {
-        match read_manifest(&layout) {
-            Ok(manifest) => super::refresh_live_sessions(&layout, &manifest).1,
-            Err(_) => Vec::new(),
-        }
+        super::refresh_after_change(&layout).1
     };
     Ok(Report::with_warnings(
         AddOutcome {

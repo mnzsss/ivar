@@ -18,7 +18,7 @@ use crate::infra::fs;
 use crate::store::render;
 use crate::store::skill;
 
-use super::super::{discover_hall, read_manifest};
+use super::super::discover_hall;
 
 #[derive(Debug, Clone)]
 pub struct RemoveInput {
@@ -113,10 +113,7 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<RemoveOutcome> {
     // file of the root that owned the skill, never the other one.
     purge_lockfile_entry(layout.root(), root, &skill.id);
 
-    let warnings = match read_manifest(&layout) {
-        Ok(manifest) => super::refresh_live_sessions(&layout, &manifest).1,
-        Err(_) => Vec::new(),
-    };
+    let (_, warnings) = super::refresh_after_change(&layout);
     Ok(Report::with_warnings(
         RemoveOutcome {
             root: layout.root().to_path_buf(),

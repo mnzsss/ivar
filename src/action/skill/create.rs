@@ -24,7 +24,7 @@ use crate::domain::name::RepoName;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
 use crate::infra::fs;
 
-use super::super::{discover_hall, read_manifest};
+use super::super::discover_hall;
 use crate::action::Ctx;
 
 /// What `ivar skill create` needs.
@@ -110,10 +110,7 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
         ),
     )?;
 
-    let (sessions_refreshed, warnings) = match read_manifest(&layout) {
-        Ok(manifest) => super::refresh_live_sessions(&layout, &manifest),
-        Err(_) => (0, Vec::new()),
-    };
+    let (sessions_refreshed, warnings) = super::refresh_after_change(&layout);
     Ok(Report::with_warnings(
         CreateOutcome {
             root: layout.root().to_path_buf(),

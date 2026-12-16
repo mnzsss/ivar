@@ -202,11 +202,20 @@ fn unmanaged_root_link_problems(
     layout: &Layout,
     state: &crate::domain::skill_sync::State,
 ) -> Vec<Finding> {
+    // Recorded links are compared by their canonical parent dir plus name, so
+    // a hall root reached through a symlinked path still matches.
+    let anchor = |path: &Utf8Path| -> Option<Utf8PathBuf> {
+        Some(
+            fs::canonicalize(path.parent()?)
+                .ok()?
+                .join(path.file_name()?),
+        )
+    };
     let recorded: std::collections::BTreeSet<Utf8PathBuf> = state
         .installations
         .values()
         .flat_map(|entry| entry.providers.values())
-        .map(|provider| layout.root().join(&provider.target_path))
+        .filter_map(|provider| anchor(&layout.root().join(&provider.target_path)))
         .collect();
     let roots: Vec<Utf8PathBuf> = [layout.hall_skills(), layout.hall_skills_local()]
         .iter()
@@ -218,7 +227,7 @@ fn unmanaged_root_link_problems(
             continue;
         };
         for entry in entries {
-            if recorded.contains(&entry) {
+            if anchor(&entry).is_some_and(|entry| recorded.contains(&entry)) {
                 continue;
             }
             if !matches!(fs::read_symlink(&entry), Ok(fs::SymlinkTarget::Target(_))) {

@@ -145,6 +145,9 @@ pub(crate) fn refresh_live_sessions(layout: &Layout, manifest: &Manifest) -> (u6
     let mut refreshed = 0u64;
     for session in sessions {
         let id = session.id.to_string();
+        if !session.view_dir.exists() {
+            continue;
+        }
         let provider = session
             .state
             .as_ref()
@@ -153,8 +156,15 @@ pub(crate) fn refresh_live_sessions(layout: &Layout, manifest: &Manifest) -> (u6
         let feature = match &session.feature {
             Some(name) => match Feature::read(layout, name) {
                 Ok(Some(feature)) => Some(feature),
-                _ => {
-                    warnings.push(not_refreshed(&id, "its feature record is unreadable"));
+                Ok(None) => {
+                    warnings.push(not_refreshed(&id, "its feature record is missing"));
+                    continue;
+                }
+                Err(failure) => {
+                    warnings.push(not_refreshed(
+                        &id,
+                        &format!("its feature record is unreadable: {}", failure.what),
+                    ));
                     continue;
                 }
             },
@@ -175,6 +185,26 @@ pub(crate) fn refresh_live_sessions(layout: &Layout, manifest: &Manifest) -> (u6
         }
     }
     (refreshed, warnings)
+}
+
+/// Read the manifest and refresh every live session. A manifest that cannot be
+/// read becomes a `skill.session_not_refreshed` warning, not an error: the
+/// skill change itself already succeeded.
+pub(crate) fn refresh_after_change(layout: &Layout) -> (u64, Vec<Warning>) {
+    match super::read_manifest(layout) {
+        Ok(manifest) => refresh_live_sessions(layout, &manifest),
+        Err(failure) => (
+            0,
+            vec![Warning::new(
+                "skill.session_not_refreshed",
+                layout.root().to_string(),
+                format!(
+                    "could not read the manifest to refresh live sessions ({})",
+                    failure.what
+                ),
+            )],
+        ),
+    }
 }
 
 fn not_refreshed(id: &str, why: &str) -> Warning {
