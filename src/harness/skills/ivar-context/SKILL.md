@@ -85,9 +85,9 @@ One JSON object, nothing else:
 `proposals` uses the format of `ivar context optimize`, with `layer: "semantic"`:
 `schema_version: 1`, `origin` and `destination` (hall-relative `path`, the
 `source` id, and for the destination `kind` and `exists`), `reason`, `evidence`
-(finding codes and source ids, never content), `edit` (a unified diff), `sources`
-(`path` and the full `sha256` of each file the edit reads), `applicable` and
-`created_at`. ivar recomputes `id`. Name at least one `source` you were given,
+(one flat list of finding codes and source ids, never content), `edit` (a unified
+diff), `sources` (`path` and the full `sha256` of each file the edit reads),
+`applicable` and `created_at`. ivar computes `id`, so leave it out. Name at least one `source` you were given,
 in `origin` or `destination`: ivar drops a proposal that names none.
 
 - Propose only when one small edit to a hall file fixes the finding; otherwise

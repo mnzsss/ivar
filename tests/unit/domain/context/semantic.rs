@@ -6,6 +6,7 @@
 )]
 
 use super::*;
+use crate::domain::context::source::content_hash;
 
 const A: &str = "instruction:AGENTS.md";
 const B: &str = "skill:.ivar/skills/release/SKILL.md";
@@ -312,4 +313,44 @@ fn a_cache_of_an_older_version_counts_as_empty() {
         serde_json::from_str(r#"{"schema_version":2,"key":"k","findings":[]}"#).unwrap();
     assert!(unversioned.skill_version.is_empty() && unversioned.partial.is_empty());
     assert_eq!(unversioned.turns, Turns::default());
+}
+
+#[test]
+fn a_proposal_without_an_id_or_with_grouped_evidence_keeps_the_findings() {
+    // The shape an agent printed in a real run: no `id` (the skill says ivar
+    // computes it) and `evidence` grouped by kind instead of a flat list.
+    let json = format!(
+        r#"{{"schema_version":1,"findings":[{}],"proposals":[{{
+            "schema_version":1,"layer":"semantic",
+            "origin":{{"path":"AGENTS.md","source":"{A}"}},
+            "destination":{{"path":"AGENTS.md","source":"{A}","kind":"instruction","exists":true}},
+            "reason":"mark it","evidence":{{"findings":["context.stale_semantic"],"source_ids":["{A}","{B}"]}},
+            "sources":[],"applicable":false,"created_at":"2026-12-16T00:00:00Z"}}]}}"#,
+        finding("context.stale_semantic", &[A, B], "medium")
+    );
+    let out = run(&json);
+    assert_eq!(out.findings.len(), 1);
+    assert_eq!(out.proposals.len(), 1);
+    assert!(!out.proposals[0].id.is_empty());
+    assert_eq!(
+        out.proposals[0].evidence,
+        vec![
+            "context.stale_semantic".to_owned(),
+            A.to_owned(),
+            B.to_owned()
+        ]
+    );
+}
+
+#[test]
+fn one_unreadable_proposal_is_dropped_without_losing_the_rest() {
+    let json = format!(
+        r#"{{"schema_version":1,"findings":[{}],"proposals":[{{"reason":"no shape"}},{}]}}"#,
+        finding("context.conflict", &[A, B], "high"),
+        proposal("AGENTS.md", "instruction", Some(A), true)
+    );
+    let out = run(&json);
+    assert_eq!(out.findings.len(), 1);
+    assert_eq!(out.proposals.len(), 1);
+    assert_eq!(out.dropped, 1);
 }
