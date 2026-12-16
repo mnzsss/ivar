@@ -94,6 +94,10 @@ const INTERNAL_FLOW_LABEL: &str = "ivar oauth";
 
 pub(super) trait FlowOps {
     fn provider(&self) -> crate::domain::provider::Provider;
+    /// The alias the user gave for this login, when any.
+    fn account_label(&self) -> Option<&str> {
+        None
+    }
     fn preregister(
         &self,
         server: &McpServerDef,
@@ -130,9 +134,13 @@ struct RealFlowOps {
     layout: Layout,
     manifest: Manifest,
     provider: crate::domain::provider::Provider,
+    account_label: Option<String>,
 }
 
 impl FlowOps for RealFlowOps {
+    fn account_label(&self) -> Option<&str> {
+        self.account_label.as_deref()
+    }
     fn provider(&self) -> crate::domain::provider::Provider {
         self.provider
     }
@@ -242,8 +250,10 @@ pub(super) fn run_internal_flow_inner(
     manifest: &Manifest,
     server: &McpServerDef,
     provider: crate::domain::provider::Provider,
+    account_label: Option<&str>,
 ) -> Result<ProviderRun, FlowFailure> {
     let ops = RealFlowOps {
+        account_label: account_label.map(str::to_owned),
         layout: layout.clone(),
         manifest: manifest.clone(),
         provider,
@@ -375,6 +385,9 @@ pub(super) fn run_internal_flow_pipeline(
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
         expires_at: tokens.expires_at,
+        // A new login replaces the previous label, even with none.
+        account_label: ops.account_label().map(str::to_owned),
+        login_id: Some(mcp_tokens::new_login_id()),
     };
     store_token(ops, &server.name, &token)?;
 

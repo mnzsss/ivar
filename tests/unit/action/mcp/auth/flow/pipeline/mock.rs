@@ -16,6 +16,7 @@ pub(super) struct MockOps {
     /// `discover` asks the server at the URL, for a loopback one.
     pub(super) real_discovery: bool,
     pub(super) provider: Provider,
+    pub(super) label: Option<String>,
     /// How many exchanges are still to be refused with `invalid_client`.
     pub(super) invalid_client: std::cell::Cell<u8>,
 }
@@ -30,12 +31,16 @@ impl Default for MockOps {
             token_endpoint: None,
             real_discovery: false,
             provider: Provider::OpenCode,
+            label: None,
             invalid_client: std::cell::Cell::new(0),
         }
     }
 }
 
 impl FlowOps for MockOps {
+    fn account_label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
     fn provider(&self) -> Provider {
         self.provider
     }

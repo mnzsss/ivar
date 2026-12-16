@@ -25,6 +25,8 @@ fn a_token_with_no_expiry_serves_until_the_server_rejects_it() {
         access_token: "at-1".to_owned(),
         refresh_token: None,
         expires_at: None,
+        account_label: None,
+        login_id: None,
     };
     mcp_tokens::write(&layout, "linear", &token).unwrap();
     let source = HallTokens {

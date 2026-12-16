@@ -25,6 +25,8 @@ fn token(refresh: Option<&str>, expires_at: Option<f64>) -> McpToken {
         access_token: "at".to_owned(),
         refresh_token: refresh.map(str::to_owned),
         expires_at,
+        account_label: None,
+        login_id: None,
     }
 }
 
