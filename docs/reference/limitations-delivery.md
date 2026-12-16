@@ -101,8 +101,10 @@ unreliable.
 One narrow exception: a shell command whose cwd, `cd` or `git -C` directory, or
 path argument lands in `.ivar/repos/<repo>/<default-branch>` is denied unless
 every command in it is on a read-only allowlist (`git log`/`status`/`diff`/`show`
-and other read subcommands, `rg`, `cat`, `ls`, `sed -n`, `find` without
-`-delete`/`-exec`, `cargo test`/`check`/`build`/`clippy` without `--fix`). A
+and other read subcommands, `git remote` (list, `-v`, `get-url`, `show`),
+`git clone` whose destination is outside every default checkout, `rg`, `cat`,
+`ls`, `cmp`, `diff`, `comm`, `md5sum`/`sha1sum`/`sha256sum`, `od`, `sed -n`,
+`find` without `-delete`/`-exec`, `cargo test`/`check`/`build`/`clippy` without `--fix`). A
 `>` redirection other than to `/dev/null`, `$(...)` or a backtick counts as a
 write. The parse is a whitespace split, so a quoted path with spaces can slip
 past it. It catches an agent editing `main` by mistake and will not stop a

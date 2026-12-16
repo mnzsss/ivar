@@ -274,3 +274,75 @@ fn a_repeated_destructive_command_is_listed_once() {
     let warning = warning_for("rm -rf a; ls; rm -rf b").unwrap();
     assert_eq!(warning.matches("`rm -rf`").count(), 1, "{warning}");
 }
+
+#[test]
+fn comparison_remote_and_clone_reads_in_the_default_checkout_are_allowed() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let main = root.join(".ivar/repos/api/main");
+    let outside = std::env::temp_dir().join("ivar-clone-out");
+    for command in [
+        "cmp a b",
+        "cmp a b; echo \"rc=$?\"",
+        "diff a b",
+        "diff a b && echo SAME",
+        "comm a b",
+        "md5sum a",
+        "sha1sum a",
+        "sha256sum a",
+        "od a",
+        "git remote",
+        "git remote -v",
+        "git remote --verbose",
+        "git remote get-url origin",
+        "git remote show origin",
+        &format!("git clone -q . {}", outside.display()),
+    ] {
+        assert!(!denied(&decision_for(command, &main)), "{command}");
+    }
+    assert!(!denied(&decision_for(
+        "git clone .ivar/repos/api/main /tmp/x",
+        &root
+    )));
+}
+
+#[test]
+fn remote_writes_and_clones_into_the_default_checkout_are_denied() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let main = root.join(".ivar/repos/api/main");
+    for command in [
+        "git remote add x url",
+        "git remote set-url origin url",
+        "git remote -v update",
+        "git remote remove origin",
+        "git remote prune origin",
+        "git clone url",
+        "git -C .ivar/repos/api/main clone url sub",
+        "git clone url .ivar/repos/api/main/sub",
+        "git clone --separate-git-dir=.ivar/repos/api/main/g url /tmp/x",
+        "git clone --unknown url /tmp/x",
+        "diff a b > file",
+        "xxd a b",
+    ] {
+        assert!(
+            denied(&decision_for(command, &root)) || denied(&decision_for(command, &main)),
+            "{command}"
+        );
+    }
+    assert!(denied(&decision_for(
+        "git clone url .ivar/repos/api/main/sub",
+        &root
+    )));
+    assert!(denied(&decision_for("git clone url", &main)));
+    assert!(denied(&decision_for(
+        "git -C .ivar/repos/api/main clone url sub",
+        &root
+    )));
+    assert!(denied(&decision_for(
+        "git clone --separate-git-dir=.ivar/repos/api/main/g url /tmp/x",
+        &root
+    )));
+    assert!(denied(&decision_for("diff a b > file", &main)));
+    assert!(denied(&decision_for("xxd a b", &main)));
+    assert!(denied(&decision_for("git remote add x url", &main)));
+    assert!(denied(&decision_for("git remote -v update", &main)));
+}

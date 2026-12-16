@@ -20,10 +20,43 @@ use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
 /// Commands that only read, whatever their arguments.
-const READ_ONLY: [&str; 29] = [
-    "cd", "pwd", "ls", "cat", "head", "tail", "wc", "rg", "grep", "echo", "printf", "true", "test",
-    "stat", "file", "tree", "which", "ivar", "sort", "uniq", "cut", "tr", "jq", "nl", "column",
-    "basename", "dirname", "realpath", "readlink",
+const READ_ONLY: [&str; 36] = [
+    "cd",
+    "pwd",
+    "ls",
+    "cat",
+    "head",
+    "tail",
+    "wc",
+    "rg",
+    "grep",
+    "echo",
+    "printf",
+    "true",
+    "test",
+    "stat",
+    "file",
+    "tree",
+    "which",
+    "ivar",
+    "sort",
+    "uniq",
+    "cut",
+    "tr",
+    "jq",
+    "nl",
+    "column",
+    "basename",
+    "dirname",
+    "realpath",
+    "readlink",
+    "cmp",
+    "diff",
+    "comm",
+    "md5sum",
+    "sha1sum",
+    "sha256sum",
+    "od",
 ];
 /// `git` subcommands that only read.
 const GIT_READ: [&str; 13] = [
@@ -88,18 +121,30 @@ pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String>
         {
             dir = dir.join(target);
         }
-        let repo = touched_checkout(&words, &dir, &checkouts).or_else(|| {
-            // Substitutions are lexical words. Keep checking their raw text
-            // for checkout paths without attempting to expand them.
-            if !substitutes {
-                return None;
-            }
-            let raw_words: Vec<_> = segment
-                .split_whitespace()
-                .map(|word| word.trim_matches(['\'', '"']))
-                .collect();
-            touched_checkout(&raw_words, &dir, &checkouts)
-        });
+        // `git clone` only reads its source: judge it by where it writes.
+        let clone_targets = if writes || substitutes {
+            None
+        } else {
+            clone_targets(&words, &dir)
+        };
+        let repo = if let Some(targets) = clone_targets {
+            targets
+                .iter()
+                .find_map(|target| checkout_of(target, &checkouts))
+        } else {
+            touched_checkout(&words, &dir, &checkouts).or_else(|| {
+                // Substitutions are lexical words. Keep checking their raw text
+                // for checkout paths without attempting to expand them.
+                if !substitutes {
+                    return None;
+                }
+                let raw_words: Vec<_> = segment
+                    .split_whitespace()
+                    .map(|word| word.trim_matches(['\'', '"']))
+                    .collect();
+                touched_checkout(&raw_words, &dir, &checkouts)
+            })
+        };
         let Some(repo) = repo else {
             continue;
         };
@@ -298,13 +343,7 @@ fn touched_checkout(
     dir: &Utf8Path,
     checkouts: &[(String, Utf8PathBuf)],
 ) -> Option<String> {
-    let inside = |path: &Utf8Path| {
-        let path = canonicalize_lenient(path);
-        checkouts
-            .iter()
-            .find(|(_, checkout)| path.starts_with(checkout))
-            .map(|(repo, _)| repo.clone())
-    };
+    let inside = |path: &Utf8Path| checkout_of(path, checkouts);
     inside(dir).or_else(|| {
         words
             .iter()
@@ -313,6 +352,133 @@ fn touched_checkout(
             .filter(|word| word.contains('/') || word.starts_with('.'))
             .find_map(|word| inside(&dir.join(word)))
     })
+}
+
+/// The repo whose default checkout contains `path`.
+fn checkout_of(path: &Utf8Path, checkouts: &[(String, Utf8PathBuf)]) -> Option<String> {
+    let path = canonicalize_lenient(path);
+    checkouts
+        .iter()
+        .find(|(_, checkout)| path.starts_with(checkout))
+        .map(|(repo, _)| repo.clone())
+}
+
+/// Clone options that take their value as the next word.
+const CLONE_VALUE_OPTIONS: [&str; 20] = [
+    "-b",
+    "--branch",
+    "-o",
+    "--origin",
+    "-u",
+    "--upload-pack",
+    "--reference",
+    "--reference-if-able",
+    "--depth",
+    "--shallow-since",
+    "--shallow-exclude",
+    "-c",
+    "--config",
+    "--template",
+    "-j",
+    "--jobs",
+    "--filter",
+    "--server-option",
+    "--bundle-uri",
+    "--ref-format",
+];
+/// Clone options without a value.
+const CLONE_FLAGS: [&str; 24] = [
+    "--quiet",
+    "--verbose",
+    "--progress",
+    "--no-checkout",
+    "--bare",
+    "--mirror",
+    "--local",
+    "--no-local",
+    "--no-hardlinks",
+    "--shared",
+    "--recursive",
+    "--recurse-submodules",
+    "--shallow-submodules",
+    "--no-shallow-submodules",
+    "--single-branch",
+    "--no-single-branch",
+    "--no-tags",
+    "--tags",
+    "--reject-shallow",
+    "--no-reject-shallow",
+    "--sparse",
+    "--remote-submodules",
+    "--dissociate",
+    "--also-filter-submodules",
+];
+
+/// The paths a `git [global options] clone ...` command writes, or `None` when
+/// the command is not a clone or the analysis is not conclusive.
+fn clone_targets(words: &[&str], dir: &Utf8Path) -> Option<Vec<Utf8PathBuf>> {
+    let mut words = words
+        .iter()
+        .copied()
+        .skip_while(|w| w.contains('=') && !w.starts_with('-'));
+    let program = words.next()?;
+    if program.rsplit('/').next()? != "git" {
+        return None;
+    }
+    let mut base = dir.to_owned();
+    loop {
+        match words.next()? {
+            "-C" => base = base.join(words.next()?),
+            "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
+                words.next()?;
+            }
+            "clone" => break,
+            option if option.starts_with('-') => {}
+            _ => return None,
+        }
+    }
+    let unresolvable = |w: &str| w.contains(['$', '~', '*', '?', '[', '{']);
+    let mut targets = Vec::new();
+    let mut positional = Vec::new();
+    while let Some(arg) = words.next() {
+        if arg == "--" {
+            positional.extend(words.by_ref());
+        } else if arg == "--separate-git-dir" {
+            targets.push(base.join(words.next()?));
+        } else if let Some(value) = arg.strip_prefix("--separate-git-dir=") {
+            targets.push(base.join(value));
+        } else if CLONE_VALUE_OPTIONS.contains(&arg) {
+            words.next()?;
+        } else if let Some(letters) = arg.strip_prefix('-') {
+            let bare = arg.split_once('=').map_or(arg, |(name, _)| name);
+            let short_flags = !letters.is_empty()
+                && !letters.starts_with('-')
+                && letters.chars().all(|c| "qvnlsf46".contains(c));
+            let long_value = arg.contains('=')
+                && (CLONE_VALUE_OPTIONS.contains(&bare) || CLONE_FLAGS.contains(&bare));
+            if !(short_flags || CLONE_FLAGS.contains(&arg) || long_value) {
+                return None;
+            }
+        } else {
+            positional.push(arg);
+        }
+    }
+    if targets.iter().any(|t| unresolvable(t.as_str()))
+        || positional.iter().any(|p| unresolvable(p))
+    {
+        return None;
+    }
+    match positional.as_slice() {
+        [source] => {
+            // The destination defaults to the source's name in the base directory.
+            let name = source.trim_end_matches('/').rsplit(['/', ':']).next()?;
+            targets.push(base.join(name.strip_suffix(".git").unwrap_or(name)));
+            targets.push(base);
+        }
+        [_, destination] => targets.push(base.join(destination)),
+        _ => return None,
+    }
+    Some(targets)
 }
 
 /// Skip the allowlisted redirects only when the lexer sees redirect syntax.
@@ -482,6 +648,13 @@ fn git_reads(args: &[&str]) -> bool {
                 return args.all(|a| {
                     matches!(*a, "--show-current" | "-a" | "-r" | "--list" | "-v" | "-vv")
                 });
+            }
+            "remote" => {
+                let mut rest = args.skip_while(|a| matches!(**a, "-v" | "--verbose"));
+                return match rest.next() {
+                    None => true,
+                    Some(sub) => matches!(*sub, "get-url" | "show"),
+                };
             }
             "config" => return args.any(|a| matches!(*a, "--get" | "--get-all" | "--list" | "-l")),
             sub => return GIT_READ.contains(&sub),
