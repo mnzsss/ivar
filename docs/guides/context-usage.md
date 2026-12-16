@@ -9,7 +9,8 @@ ivar context usage --since 7d # only the last 7 days
 ivar --json context usage     # the `ivar.context.usage/1` schema
 ```
 
-- **Skills** lists each skill in the inventory with its invocations, distinct
+- **Skills** lists each skill in the inventory with its invocations (any recorded call that loads or touches the skill, not only
+  `Skill` tool calls), distinct
   sessions, last use, the bytes it loads before the first prompt and the ratio
   of those bytes to invocations. A skill never used shows the ratio `never`
   (`never_used: true` and a `null` ratio in JSON) and sorts first.

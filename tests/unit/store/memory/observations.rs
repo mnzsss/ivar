@@ -124,3 +124,31 @@ fn a_session_has_activity_only_with_a_prompt_or_a_tool() {
     assert!(session_has_activity(db.conn(), "n1").unwrap());
     assert!(!session_has_activity(db.conn(), "other").unwrap());
 }
+
+#[test]
+fn visiting_retained_tools_keeps_observations_at_or_after_since() {
+    let (_dir, mut db) = open();
+    insert_batch(
+        &mut db,
+        &[
+            scoped("a", "s", "", "2026-11-04T09:59:59.000000000Z"),
+            scoped("b", "s", "", "2026-11-04T10:00:00.000000000Z"),
+            scoped("c", "s", "", "2026-11-04T10:00:01.000000000Z"),
+        ],
+    )
+    .unwrap();
+    let count = |since: Option<&str>| {
+        let mut n = 0;
+        visit_retained_tools(
+            db.conn(),
+            "2026-01-01T00:00:00.000000000Z",
+            since,
+            |_, _, _, _| n += 1,
+        )
+        .unwrap();
+        n
+    };
+
+    assert_eq!(count(None), 3);
+    assert_eq!(count(Some("2026-11-04T10:00:00.000000000Z")), 2);
+}

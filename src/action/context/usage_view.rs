@@ -258,7 +258,7 @@ pub fn run(ctx: &Ctx, input: &UsageInput) -> Outcome<UsageReport> {
         &retention_cutoff,
         since.as_deref(),
         |session, at, importance, body| {
-            let failed = importance >= failure_importance;
+            let failed = importance == failure_importance;
             let used = index.attribute(body);
             calls += 1;
             if !sessions.contains(session) {
@@ -329,7 +329,7 @@ impl WriteHuman for UsageReport {
         );
         writeln!(
             w,
-            "Observed {} calls in {} sessions over {span}{}. ivar keeps tool calls {} days.",
+            "Observed {} calls in {} sessions over {span}{}. ivar keeps tool calls for {} days.",
             window.calls,
             window.sessions,
             window
