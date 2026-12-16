@@ -97,6 +97,8 @@ mod mcp_auth;
 #[path = "cli/mcp_edit_remove.rs"]
 mod mcp_edit_remove;
 
+#[path = "cli/mcp_health.rs"]
+mod mcp_health;
 #[path = "cli/mcp_proxy.rs"]
 mod mcp_proxy;
 

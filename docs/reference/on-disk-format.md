@@ -41,6 +41,7 @@ half-understood state file is worse than no state file.
   .ivar/secrets/agents.env      local        agent secrets, NAME=value, mode 600
   .ivar/secrets/                local        secret material (hand-maintained files, mcp.env, mcp-tokens/, mcp-clients/)
   .ivar/secrets/mcp-tokens/     local        one token file per MCP server, mode 600
+  .ivar/context/mcp-health/     local        last HTTP `tools/call` outcome per MCP server (`<sha256 of name>.json`, mode 600, no payload)
   .ivar/secrets/mcp-clients/    local        this machine's OAuth client per MCP server, mode 600
   .ivar/graph.db                local        codebase dependency graph and text FTS index (derived)
   .ivar/graph.lock              local        graph index writer lock

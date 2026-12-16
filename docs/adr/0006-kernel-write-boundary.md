@@ -65,6 +65,12 @@ the sandbox explicitly grants write rights to paths required for normal tool ope
   grant is not part of the `WritableSet`, so `ivar guard` still refuses a file tool on it.
   Accepted cost: a session's processes, which can already read `.ivar/secrets/`, can change
   a token file. A `runtime: host` agent run is granted the same directory.
+- The MCP health directory (`.ivar/context/mcp-health/`): the HTTP MCP proxy runs under this
+  ruleset and records there the last `tools/call` outcome per server, with no payload. The
+  grant is not part of the `WritableSet`, so `ivar guard` still refuses a file tool on it.
+  Accepted cost, approved by the maintainer: a session's agent can write that directory and so
+  forge a "last success". The summary is a diagnostic hint, never a gate. A `runtime: host`
+  run is not granted it, so its proxy keeps no summary.
 
 ### D4 — Advisory hook demoted to diagnostic role
 

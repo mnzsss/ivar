@@ -181,6 +181,14 @@ impl Layout {
         self.ivar_dir().join("context").join("proposals")
     }
 
+    /// `<hall>/.ivar/context/mcp-health/` — one `<sha256 of the server name>.json`
+    /// per MCP server: the last `tools/call` outcome the HTTP proxy saw, with no
+    /// payload. Local and gitignored by `.ivar/*`.
+    #[must_use]
+    pub fn mcp_health_dir(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("context").join("mcp-health")
+    }
+
     /// `<hall>/.ivar/context/semantic-cache.json` — what `ivar doctor
     /// --semantic` found for one set of source hashes: codes, ids, severity
     /// and confidence, never text. Local and gitignored by `.ivar/*`.

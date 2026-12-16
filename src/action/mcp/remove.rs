@@ -9,6 +9,7 @@ use crate::domain::mcp::McpServerDef;
 use crate::error::{Outcome, Report, WriteHuman};
 use crate::store::manifest::Manifest;
 use crate::store::mcp_clients;
+use crate::store::mcp_health;
 use crate::store::mcp_secrets::{Change, McpSecrets};
 use crate::store::mcp_tokens;
 
@@ -76,6 +77,7 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<McpRemoved> {
     // the token.
     let token_removed = mcp_tokens::remove(&layout, &input.name)?;
     let client_removed = mcp_clients::remove(&layout, &input.name)?;
+    mcp_health::forget_server(&layout, &input.name)?;
     Manifest::write(&layout, &updated)?;
     let providers = super::materialise_all(&layout, &updated)?;
     let secret_removed = match orphan {
