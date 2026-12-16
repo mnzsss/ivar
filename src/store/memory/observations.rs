@@ -188,7 +188,9 @@ pub fn session_tool_bodies(conn: &Connection, session: &str) -> rusqlite::Result
     .collect()
 }
 
-/// Visits each retained tool observation with its session key, timestamp and body.
+/// Visits each retained tool observation with its session key, timestamp,
+/// importance and body. `since` keeps only observations at or after that
+/// `occurred_at` text.
 ///
 /// # Errors
 ///
@@ -196,19 +198,22 @@ pub fn session_tool_bodies(conn: &Connection, session: &str) -> rusqlite::Result
 pub fn visit_retained_tools(
     conn: &Connection,
     retention_cutoff: &str,
-    mut visit: impl FnMut(&str, &str, &str),
+    since: Option<&str>,
+    mut visit: impl FnMut(&str, &str, u8, &str),
 ) -> rusqlite::Result<()> {
     let retained = retained_sql("?1");
     let mut stmt = conn.prepare(&format!(
-        "SELECT COALESCE(NULLIF(o.native_session_id, ''), o.session_id), o.occurred_at, o.body
-           FROM observations o WHERE o.source_event = 'session.tool' AND {retained}"
+        "SELECT COALESCE(NULLIF(o.native_session_id, ''), o.session_id), o.occurred_at, o.importance, o.body
+           FROM observations o
+          WHERE o.source_event = 'session.tool' AND o.occurred_at >= ?2 AND {retained}"
     ))?;
-    let mut rows = stmt.query([retention_cutoff])?;
+    let mut rows = stmt.query([retention_cutoff, since.unwrap_or_default()])?;
     while let Some(row) = rows.next()? {
         visit(
             &row.get::<_, String>(0)?,
             &row.get::<_, String>(1)?,
-            &row.get::<_, String>(2)?,
+            row.get::<_, u8>(2)?,
+            &row.get::<_, String>(3)?,
         );
     }
     Ok(())

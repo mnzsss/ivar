@@ -83,6 +83,15 @@ Tie a harness subagent to the task it was dispatched for. Appends an attempt to 
 | `agent_id` | yes | The id the harness gave the subagent |
 
 
+## `ivar context usage`
+
+Show which skills, tools and MCP servers recorded sessions used. Reads the tool calls `memory.db` already holds, kept 30 days: per skill the invocations, sessions, last use, bytes loaded at start and their ratio (a skill never used sorts first); per tool and MCP server the calls, sessions and failures. Names and counts only, never a call's input. `--json` prints the `ivar.context.usage/1` schema.
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--since` | `<Nd>` |  | Only calls from the last N days, as `7d` (limited to the 30-day retention) |
+
+
 ## `ivar context check`
 
 Say whether the context a task's agent received is still current. Hashes every source of the `agent:<feature>/<task>` snapshot again. `context: stale` names the sources that changed or vanished and the action to take; `unknown` means a source was never recorded.

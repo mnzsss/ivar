@@ -285,14 +285,14 @@ impl<'a> Inventory<'a> {
         let mut sessions = BTreeSet::new();
         let mut oldest = String::new();
         let mut used = BTreeSet::new();
-        if observations::visit_retained_tools(&conn, &cutoff, |session, at, body| {
+        if observations::visit_retained_tools(&conn, &cutoff, None, |session, at, _, body| {
             if !sessions.contains(session) {
                 sessions.insert(session.to_owned());
             }
             if oldest.is_empty() || at < oldest.as_str() {
                 at.clone_into(&mut oldest);
             }
-            usage.record(body, &mut used);
+            used.extend(usage.attribute(body).ids);
         })
         .is_err()
         {
