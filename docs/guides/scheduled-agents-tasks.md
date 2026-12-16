@@ -45,20 +45,26 @@ combined with `at`.
 
 ### Rehearsal versus timer run
 
-Only a run fired by the timer concludes a task, whatever its outcome except `skipped`:
-`succeeded`, `failed`, `blocked` and `timed_out` all conclude it. A `skipped` run (the
-previous run was still going) never ran, so the task stays pending.
+Only a `succeeded` run concludes a task. A `failed`, `blocked`, `timed_out` or `skipped`
+run leaves the file in `agents/`, so the task stays pending and `ivar agent status`
+shows it with its last result. A provider login that is missing or expired (Claude's
+`Failed to authenticate` / `OAuth session expired` with a non-zero exit) counts as
+`blocked`, so `ivar agent resume` covers it.
 
 `ivar agent run <name>` is a rehearsal. It runs the same path, writes a receipt and
 notifies, but the task stays pending and its timer is untouched. A rehearsal's receipt
 carries `trigger: manual`.
 
-There is no automatic retry. A task that `failed` is concluded; copy it back from
-`agents/done/` to `agents/` with a new `at` to run it again.
+There is no automatic retry. After a timer run that ran but did not succeed, run the
+task again with `ivar agent run <name>` or `ivar agent resume <name>`; a later run that
+`succeeded` concludes the task, even with `trigger: manual`. `ivar agent sync` does not
+fire a task again whose last timer run (not `skipped`) has the same `at`; change `at` to
+enable the timer again. If the file is already in `agents/done/`, `ivar agent run` names
+it in its `agent.not_found` error: move it back to `agents/<name>.md` and set a new `at`.
 
 ### Conclusion
 
-When a timer run concludes a task:
+When a successful run concludes a task:
 
 - The file moves to `agents/done/<name>.<at as YYYY-MM-DDTHHMM>.md`, for example
   `agents/done/recheck-prices.2026-11-08T0900.md`. If that name exists, the run id is

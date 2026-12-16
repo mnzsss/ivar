@@ -187,8 +187,8 @@ stopped at once; the run declared it, see below; the provider check failed; or
 `ivar` refused a precondition before launching, such as a secrets file that is not
 owner-only; `ivar agent resume` runs it again), `skipped` (the previous
 run was still going), `timed_out`. Receipts live in
-`.ivar/agents/runs/<agent>/<run-id>.json`. For an Agent Task, every outcome
-except `skipped` concludes it when the timer fired the run; see
+`.ivar/agents/runs/<agent>/<run-id>.json`. For an Agent Task, only a
+`succeeded` run concludes it; see
 [Agent Tasks](#agent-tasks).
 
 Before the repos are mounted, every run fetches and fast-forwards each repo's

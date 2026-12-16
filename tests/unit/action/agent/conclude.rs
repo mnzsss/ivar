@@ -75,18 +75,34 @@ fn spooled(layout: &Layout) -> Vec<Value> {
 }
 
 #[test]
-fn a_timer_run_concludes_the_task_whatever_its_outcome_but_skipped() {
+fn a_successful_timer_run_concludes_the_task() {
+    let (_guard, root) = hall_with_task("");
+    let _docker = with_docker(&root, &[("DOCKER_FAKE_OUTPUT", "all clear")]);
+
+    let report = run_task(&root, Trigger::Schedule);
+
+    let receipt = &report.value;
+    assert_eq!(receipt.outcome, AgentRunOutcome::Succeeded);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert!(!pending(&root));
+    assert_eq!(done_names(&root), ["recheck.2026-11-08T0900.md"]);
+    let kept =
+        std::fs::read_to_string(root.join("agents/done/recheck.2026-11-08T0900.md")).unwrap();
+    assert!(kept.contains("Look again."));
+    assert_eq!(receipt.scheduled_at.as_deref(), Some(AT));
+    let lines = spooled(&Layout::at(root));
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["source_event"], "agent_task.concluded");
+}
+
+#[test]
+fn an_unsuccessful_timer_run_leaves_the_task_pending() {
     type Case = (
         &'static str,
         &'static [(&'static str, &'static str)],
         AgentRunOutcome,
     );
-    let cases: [Case; 4] = [
-        (
-            "",
-            &[("DOCKER_FAKE_OUTPUT", "all clear")],
-            AgentRunOutcome::Succeeded,
-        ),
+    let cases: [Case; 3] = [
         ("", &[("DOCKER_FAKE_EXIT", "1")], AgentRunOutcome::Failed),
         (
             "",
@@ -108,20 +124,31 @@ fn a_timer_run_concludes_the_task_whatever_its_outcome_but_skipped() {
 
         let report = run_task(&root, Trigger::Schedule);
 
-        let receipt = &report.value;
-        assert_eq!(receipt.outcome, expected);
-        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
-        assert!(!pending(&root), "{expected:?} left the task pending");
-        assert_eq!(done_names(&root), ["recheck.2026-11-08T0900.md"]);
-        let kept =
-            std::fs::read_to_string(root.join("agents/done/recheck.2026-11-08T0900.md")).unwrap();
-        assert!(kept.contains("Look again."));
-        assert_eq!(receipt.scheduled_at.as_deref(), Some(AT));
-        let layout = Layout::at(root);
-        let lines = spooled(&layout);
-        assert_eq!(lines.len(), 1, "{expected:?}");
-        assert_eq!(lines[0]["source_event"], "agent_task.concluded");
+        assert_eq!(report.value.outcome, expected);
+        assert!(pending(&root), "{expected:?} moved the task");
+        assert!(done_names(&root).is_empty());
+        assert!(spooled(&Layout::at(root)).is_empty(), "{expected:?}");
     }
+}
+
+#[test]
+fn a_successful_run_after_a_failed_timer_run_concludes_the_task() {
+    let (_guard, root) = hall_with_task("");
+    {
+        let _docker = with_docker(&root, &[("DOCKER_FAKE_EXIT", "1")]);
+        assert_eq!(
+            run_task(&root, Trigger::Schedule).value.outcome,
+            AgentRunOutcome::Failed
+        );
+    }
+    assert!(pending(&root));
+    let _docker = with_docker(&root, &[("DOCKER_FAKE_OUTPUT", "fixed")]);
+
+    let receipt = run_task(&root, Trigger::Manual).value;
+
+    assert_eq!(receipt.outcome, AgentRunOutcome::Succeeded);
+    assert!(!pending(&root));
+    assert_eq!(done_names(&root), ["recheck.2026-11-08T0900.md"]);
 }
 
 #[test]
@@ -306,8 +333,12 @@ fn the_observation_reaches_memory_db_after_the_drain_as_a_binary_event() {
 fn a_failed_task_outranks_a_successful_one() {
     let (_guard, root) = hall_with_task("");
     let _docker = with_docker(&root, &[("DOCKER_FAKE_EXIT", "2")]);
-    run_task(&root, Trigger::Schedule);
-    let lines = spooled(&Layout::at(root));
+    let receipt = run_task(&root, Trigger::Schedule).value;
+    assert_eq!(receipt.outcome, AgentRunOutcome::Failed);
+    let layout = Layout::at(root);
+    let spec = crate::store::agent::load(&layout, "recheck").unwrap();
+    record_concluded(&layout, &spec, &receipt).unwrap();
+    let lines = spooled(&layout);
     assert_eq!(lines[0]["importance"], 7);
 }
 
@@ -368,4 +399,26 @@ fn a_file_that_cannot_move_is_a_warning_and_records_no_event() {
             .is_some()
     );
     assert!(spooled(&layout).is_empty());
+}
+
+#[test]
+fn an_expired_login_with_a_failing_exit_is_blocked_and_resumable() {
+    let out = "Failed to authenticate: OAuth session expired";
+    let (_guard, root) = hall_with_task("");
+    {
+        let _docker = with_docker(
+            &root,
+            &[("DOCKER_FAKE_OUTPUT", out), ("DOCKER_FAKE_EXIT", "1")],
+        );
+        let receipt = run_task(&root, Trigger::Schedule).value;
+        assert_eq!(receipt.outcome, AgentRunOutcome::Blocked);
+        assert!(receipt.is_resumable());
+        assert!(pending(&root));
+    }
+    let _docker = with_docker(
+        &root,
+        &[("DOCKER_FAKE_OUTPUT", out), ("DOCKER_FAKE_EXIT", "0")],
+    );
+    let ok = run_task(&root, Trigger::Manual).value;
+    assert_eq!(ok.outcome, AgentRunOutcome::Succeeded);
 }

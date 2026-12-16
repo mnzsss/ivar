@@ -375,3 +375,24 @@ fn a_malformed_current_run_reads_as_none() {
     std::fs::write(layout.agent_current_run("nightly"), "{not json").unwrap();
     assert_eq!(read_current_run(&layout, "nightly"), None);
 }
+
+#[test]
+fn a_missing_task_names_its_latest_concluded_copy() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    std::fs::create_dir_all(layout.agents_done_dir()).unwrap();
+    for file in ["recheck.2026-11-07T0900.md", "recheck.2026-11-08T0900.md"] {
+        std::fs::write(layout.agents_done_dir().join(file), "").unwrap();
+    }
+
+    let failure = load(&layout, "recheck").unwrap_err();
+
+    assert_eq!(failure.code, "agent.not_found");
+    assert!(
+        failure.what.contains("recheck.2026-11-08T0900.md"),
+        "{}",
+        failure.what
+    );
+    assert!(failure.what.contains("mv "), "{}", failure.what);
+    assert!(!failure.what.contains("2026-11-07"), "{}", failure.what);
+}

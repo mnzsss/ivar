@@ -316,7 +316,14 @@ fn fire_due_tasks(
             at.epoch_secs(clock.local_epoch_secs)
                 .is_some_and(|secs| secs <= clock.now_secs)
         });
-        if due && !is_running(layout, &spec.name)? {
+        // No automatic retry: a task the timer already tried for this `at`
+        // stays pending until its `at` changes or someone runs it.
+        let tried = due
+            && super::conclude::timer_attempted(
+                spec,
+                store::agent::latest_receipt(layout, &spec.name)?.as_ref(),
+            );
+        if due && !tried && !is_running(layout, &spec.name)? {
             systemd::start_no_block(&format!("{}.service", unit_stem(hash, &spec.name)))?;
             fired.push(spec.name.clone());
         }

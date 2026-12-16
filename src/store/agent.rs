@@ -93,16 +93,29 @@ pub fn parse(file: &AgentFile) -> Result<AgentSpec, Failure> {
 pub fn load(layout: &Layout, name: &str) -> Result<AgentSpec, Failure> {
     let path = layout.agent_file(name);
     let Some(source) = fs::read_text(&path)? else {
-        return Err(Failure::failed(
-            "agent.not_found",
-            format!("no agent `{name}` at {path}"),
-        ));
+        let hint = latest_done_file(layout, name)?
+            .map(|done| {
+                format!(
+                    "; a concluded copy exists at {done}. To run it again: `mv {done} {path}` and set a new `at`"
+                )
+            })
+            .unwrap_or_default();
+        let what = format!("no agent `{name}` at {path}{hint}");
+        return Err(Failure::failed("agent.not_found", what));
     };
     parse(&AgentFile {
         name: name.to_owned(),
         path,
         source,
     })
+}
+
+/// The most recent concluded file of `name` in `agents/done/`.
+fn latest_done_file(layout: &Layout, name: &str) -> Result<Option<Utf8PathBuf>, Failure> {
+    Ok(entries(&layout.agents_done_dir())?
+        .into_iter()
+        .filter(|path| path.file_name().is_some_and(|f| is_done_file_of(f, name)))
+        .max())
 }
 
 /// True when `file` is `<name>.<YYYY-MM-DDTHHMM>.md` or `<name>.<stamp>.<run id>.md`,

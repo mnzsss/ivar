@@ -64,7 +64,7 @@ A feature's portable files also travel outside every branch, on
 holds them ([ADR-0013](../adr/0013-feature-snapshots-travel-on-a-hall-ref.md)).
 
 `agents/` is hand-edited, and `ivar` does not write to it, with one explicit
-exception: when a timer-fired run concludes an Agent Task, `ivar` moves that task's
+exception: when a `succeeded` run concludes an Agent Task, `ivar` moves that task's
 file from `agents/<name>.md` to `agents/done/`, under a name that never overwrites
 an existing file. Nothing else under `agents/` is created, edited or deleted by
 the binary (`ivar agent notify telegram setup` edits only the `notify:` line of

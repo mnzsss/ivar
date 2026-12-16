@@ -215,6 +215,24 @@ impl Tool {
         self.blocked_markers().iter().any(|m| lower.contains(m))
     }
 
+    /// Provider messages for a login that is missing or expired. Not part of
+    /// `blocked_markers`: those also stop a live run, and an agent that only
+    /// mentions authenticating elsewhere must not be killed. Codex and Opencode
+    /// have no known marker yet.
+    pub fn auth_failure_markers(self) -> &'static [&'static str] {
+        match self {
+            Self::Claude => &["failed to authenticate", "oauth session expired"],
+            Self::Codex | Self::Opencode => &[],
+        }
+    }
+
+    pub fn is_auth_failure(self, output: &str) -> bool {
+        let lower = output.to_lowercase();
+        self.auth_failure_markers()
+            .iter()
+            .any(|m| lower.contains(m))
+    }
+
     pub fn cost_usd(self, output: &str) -> Option<f64> {
         let key = match self {
             Self::Claude => "total_cost_usd",

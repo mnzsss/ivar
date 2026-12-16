@@ -323,6 +323,10 @@ fn completed(
         Finished::TimedOut => (None, true),
         Finished::Stopped => (None, false),
     };
+    let blocked = blocked
+        || (!timed_out
+            && exit_code != Some(0)
+            && tool.is_some_and(|t| t.is_auth_failure(&raw_output)));
     let mut receipt = AgentRunReceipt {
         outcome: classify(exit_code, timed_out, blocked, declared),
         exit_code,
@@ -346,11 +350,16 @@ pub(crate) fn finish(
     mut receipt: AgentRunReceipt,
 ) -> Outcome<AgentRunReceipt> {
     receipt.scheduled_at = spec.at().map(|at| at.to_string());
+    let previous = if spec.is_task() {
+        store::agent::latest_receipt(layout, &spec.name)?
+    } else {
+        None
+    };
     notify::deliver(layout, spec, &mut receipt);
     notify::problem(layout, spec, &mut receipt);
     store::agent::write_receipt(layout, &receipt)?;
     let mut report = Report::new(receipt);
-    if conclude::concludes(spec, &report.value) {
+    if conclude::concludes(spec, &report.value, previous.as_ref()) {
         match conclude::move_to_done(layout, spec, &report.value.run_id) {
             Ok(_) => conclude::report_concluded(layout, spec, &report.value),
             Err(failure) => report.warn(Warning::new(

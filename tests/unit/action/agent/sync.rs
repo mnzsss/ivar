@@ -433,6 +433,50 @@ fn a_due_task_whose_run_is_still_going_is_not_started_again() {
 }
 
 #[test]
+fn a_due_task_the_timer_already_tried_is_not_fired_again() {
+    use crate::domain::agent::receipt::{AgentRunOutcome, AgentRunReceipt, Trigger};
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let fake = FakeSystemctl::install(&root);
+    let _r = fake_systemctl_on_this_thread(&fake);
+    for name in ["failed", "skipped", "stale", "fresh"] {
+        task(&root, name, "2026-11-05T09:00");
+    }
+    let receipt = |name: &str, id: &str, outcome, at: &str| {
+        let mut r = AgentRunReceipt::skipped(id.into(), name.into(), Trigger::Schedule, "t".into());
+        r.outcome = outcome;
+        r.scheduled_at = Some(at.into());
+        crate::store::agent::write_receipt(&layout, &r).unwrap();
+    };
+    receipt(
+        "failed",
+        "20261105T090000Z-aaaaaaaa",
+        AgentRunOutcome::Failed,
+        "2026-11-05T09:00",
+    );
+    receipt(
+        "skipped",
+        "20261105T090000Z-bbbbbbbb",
+        AgentRunOutcome::Skipped,
+        "2026-11-05T09:00",
+    );
+    receipt(
+        "stale",
+        "20261104T090000Z-cccccccc",
+        AgentRunOutcome::Failed,
+        "2026-11-04T09:00",
+    );
+
+    let outcome = sync_with(&Ctx::new(root.clone()), &env(root.join("units")))
+        .unwrap()
+        .value;
+
+    let mut fired = outcome.fired.clone();
+    fired.sort();
+    assert_eq!(fired, ["fresh", "skipped", "stale"]);
+}
+
+#[test]
 fn the_service_carries_the_path_sync_ran_with() {
     let (_guard, root) = seeded_hall();
     let units = root.join("units");
