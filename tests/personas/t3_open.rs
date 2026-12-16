@@ -6,6 +6,7 @@ use super::support::{home, isolated_ivar, one_repo_hall, run_ok};
 use crate::common::hall_root;
 
 fn fake_t3(root: &Utf8Path, thread_ok: bool) -> Utf8PathBuf {
+    // `root` is `<per-test tempdir>/hall`, so its parent is unique to this test.
     let dir = root.parent().unwrap().join(format!("fake-t3-{thread_ok}"));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("t3");
@@ -49,8 +50,10 @@ fn t3_hall(root: &Utf8Path) {
     run_ok(root, &["feature", "create", "checkout"]);
 }
 
-fn warning_codes(body: &serde_json::Value) -> String {
-    body["warnings"].to_string()
+fn has_warning(body: &serde_json::Value, code: &str) -> bool {
+    body["warnings"]
+        .as_array()
+        .is_some_and(|all| all.iter().any(|w| w["code"] == code))
 }
 
 #[test]
@@ -62,10 +65,7 @@ fn t3_open_failure_is_not_reported_as_opened() {
     let body = start(&root, &t3, &[]);
 
     assert!(body.get("opened_in_host").is_none(), "{body}");
-    assert!(
-        warning_codes(&body).contains("session.t3_open_failed"),
-        "{body}"
-    );
+    assert!(has_warning(&body, "session.t3_open_failed"), "{body}");
     assert!(Utf8Path::new(body["view_dir"].as_str().unwrap()).exists());
 }
 
@@ -78,10 +78,7 @@ fn t3_open_success_is_reported_as_opened() {
     let body = start(&root, &t3, &[]);
 
     assert_eq!(body["opened_in_host"], true, "{body}");
-    assert!(
-        !warning_codes(&body).contains("session.t3_open_failed"),
-        "{body}"
-    );
+    assert!(!has_warning(&body, "session.t3_open_failed"), "{body}");
 }
 
 #[test]
@@ -93,8 +90,5 @@ fn t3_detached_start_does_not_try_to_open() {
     let body = start(&root, &t3, &["--detached"]);
 
     assert!(body.get("opened_in_host").is_none(), "{body}");
-    assert!(
-        !warning_codes(&body).contains("session.t3_open_failed"),
-        "{body}"
-    );
+    assert!(!has_warning(&body, "session.t3_open_failed"), "{body}");
 }

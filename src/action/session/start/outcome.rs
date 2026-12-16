@@ -58,6 +58,8 @@ impl WriteHuman for StartOutcome {
                 self.view_dir
             );
         }
+        // A non-detached T3 start always attempts the open, so reaching here
+        // means it failed; nothing else is printed for such a session.
         if self.provider == Provider::T3 && !self.detached {
             return writeln!(
                 w,
