@@ -99,7 +99,8 @@ fn explore_investigates_before_asking_and_treats_steps_as_a_guide() {
         "a guide, not a script",
         "ask only what only the user can answer",
         "Ask the user one question at a time; investigate as much as you need between questions.",
-        "These are the only hard rules",
+        "These rules are hard.",
+        "The gate and confirmation steps above are hard too.",
     ] {
         assert!(text.contains(phrase), "missing: {phrase}");
     }
