@@ -138,6 +138,32 @@ fn values_in_the_hall_env_file_are_redacted_from_the_spool() {
 }
 
 #[test]
+fn a_tool_call_larger_than_the_body_limit_is_spooled_as_valid_json() {
+    let (_guard, root) = crate::test_support::seeded_hall();
+    let layout = Layout::at(root.clone());
+    let payload = serde_json::json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "n",
+        "tool_name": "Edit",
+        "tool_input": {"command": "echo ".to_owned() + &"a".repeat(9000)},
+        "tool_response": "b".repeat(9000),
+    })
+    .to_string();
+
+    capture(Provider::ClaudeCode, &payload, &env_in(&root));
+
+    let body = spooled(&layout, "sess-1")[0]["body"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(value.is_object(), "{body}");
+    assert_eq!(value["truncated"], true, "{body}");
+    assert_eq!(value["tool"], "Edit");
+    assert!(body.len() <= crate::domain::sanitize::SanitizeContext::DEFAULT_BODY_LIMIT);
+}
+
+#[test]
 fn a_missing_hall_or_a_bad_payload_leaves_nothing_behind() {
     let env = CaptureEnv {
         hall: None,
