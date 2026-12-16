@@ -28,27 +28,63 @@ pub struct Diagnostic {
     pub transport: String,
     /// What the last-result signal is about: the server, whichever provider
     /// or session reached it.
-    pub observation_scope: &'static str,
+    pub observation_scope: ObservationScope,
     pub last_result: LastResult,
     pub last_success: LastSuccess,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Origin {
-    /// `hall_manifest`: declared in `ivar.json`.
-    pub kind: &'static str,
-    pub file: &'static str,
-    pub field: &'static str,
+    pub kind: OriginKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OriginKind {
+    /// Declared in the `mcp` field of the hall's `ivar.json`.
+    HallManifest,
+}
+
+impl OriginKind {
+    /// Where to look, as `file:field`.
+    pub fn location(self) -> &'static str {
+        match self {
+            Self::HallManifest => "ivar.json:mcp",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservationScope {
+    /// The server, whichever provider or session reached it.
+    Server,
+}
+
+impl ObservationScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileChooser {
     Session,
-    LocalOverride,
-    HallDefault,
     Implicit,
     Unknown,
+}
+
+impl ProfileChooser {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Session => "session",
+            Self::Implicit => "implicit",
+            Self::Unknown => "unknown",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -66,6 +102,16 @@ pub enum AccountSource {
     None,
     /// The server has no login to label.
     NotApplicable,
+}
+
+impl AccountSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UserLabel => "user_label",
+            Self::None => "none",
+            Self::NotApplicable => "not_applicable",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -130,17 +176,18 @@ impl<'a> Explainer<'a> {
     pub(crate) fn explain(&self, server: &McpServerDef, provider: Provider) -> Diagnostic {
         Diagnostic {
             origin: Origin {
-                kind: "hall_manifest",
-                file: "ivar.json",
-                field: "mcp",
+                kind: OriginKind::HallManifest,
             },
             profile: self.profile(provider),
             account: self.account(server),
             transport: server.type_.clone(),
-            observation_scope: "server",
+            observation_scope: ObservationScope::Server,
             last_result: self.last_result(server),
             last_success: LastSuccess {
-                at: self.health(server).and_then(|h| h.last_success_at),
+                at: mcp_health::enabled(self.layout)
+                    .then(|| self.health(server))
+                    .flatten()
+                    .and_then(|h| h.last_success_at),
             },
         }
     }

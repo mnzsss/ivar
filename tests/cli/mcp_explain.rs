@@ -154,7 +154,7 @@ fn the_same_configuration_is_explained_for_two_providers() {
     assert!(providers.len() >= 2, "{providers:?}");
     for row in open {
         let d = &row["diagnostic"];
-        assert_eq!(d["origin"]["file"], "ivar.json");
+        assert_eq!(d["origin"]["kind"], "hall_manifest");
         assert_eq!(d["transport"], "http");
         assert_eq!(d["observation_scope"], "server");
         // No session proves a profile.
@@ -237,6 +237,12 @@ fn a_changed_definition_drops_the_old_observation() {
 fn telemetry_off_shows_disabled() {
     let (_guard, root) = hall();
     proxy_one_call(&root, "open");
+    let health_path = health_file(&root);
+    let mut health: Value =
+        serde_json::from_str(&std::fs::read_to_string(&health_path).unwrap()).unwrap();
+    let seen = health["last_result_at"].as_u64().unwrap();
+    health["last_success_at"] = (seen - 5).into();
+    std::fs::write(&health_path, health.to_string()).unwrap();
     let path = root.join("ivar.json");
     let mut manifest: Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();

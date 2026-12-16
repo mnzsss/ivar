@@ -69,18 +69,18 @@ fn write_diagnostic(w: &mut impl io::Write, row: &StatusRow, d: &Diagnostic) -> 
     let label = d.account.label.as_deref().unwrap_or("-");
     let profile = d.profile.name.as_deref().unwrap_or("-");
     writeln!(w, "\n{} ({})", row.server, row.provider.id())?;
-    writeln!(w, "  origin:       {}:{}", d.origin.file, d.origin.field)?;
+    writeln!(w, "  origin:       {}", d.origin.kind.location())?;
     writeln!(
         w,
-        "  profile:      {profile} (chosen by {:?})",
-        d.profile.chosen_by
+        "  profile:      {profile} (chosen by {})",
+        d.profile.chosen_by.as_str()
     )?;
-    writeln!(w, "  account:      {label} ({:?})", d.account.source)?;
+    writeln!(w, "  account:      {label} ({})", d.account.source.as_str())?;
     writeln!(w, "  transport:    {}", d.transport)?;
     writeln!(
         w,
         "  observed for: the {}, any provider",
-        d.observation_scope
+        d.observation_scope.as_str()
     )?;
     writeln!(w, "  last result:  {}", result_text(&d.last_result))?;
     let success = d
