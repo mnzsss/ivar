@@ -67,14 +67,6 @@ impl ViewerServer {
         self.shutdown.clone()
     }
 
-    pub fn db_clone(&self) -> Arc<Mutex<GraphDb>> {
-        self.db.clone()
-    }
-
-    pub fn seed_clone(&self) -> ViewSeed {
-        self.seed.clone()
-    }
-
     pub fn handle_connection(&self, mut stream: TcpStream) -> Result<(), ViewError> {
         stream.set_nonblocking(false).map_err(ViewError::Io)?;
         stream

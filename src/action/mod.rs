@@ -39,13 +39,11 @@ pub mod skill;
 pub mod sync;
 pub mod upgrade;
 
-use std::io;
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use serde::Serialize;
 
-use crate::error::{Failure, FixAction, WriteHuman};
+use crate::error::{Failure, FixAction};
 use crate::infra::proc;
 use crate::infra::progress::{self, Progress};
 
@@ -61,15 +59,6 @@ use self::memory::delivery::{self, DeliverySink, Emitter};
 /// advisory; this is what actually runs it.
 pub(crate) const SETUP_INTERPRETER: &str = "bash";
 
-/// The outcome of a verb that has nothing to report — it simply completed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Done;
-
-impl WriteHuman for Done {
-    fn write_human(&self, _w: &mut impl io::Write) -> io::Result<()> {
-        Ok(())
-    }
-}
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 

@@ -21,16 +21,6 @@ pub enum PageKind {
 }
 
 impl PageKind {
-    pub const DURABLE: [PageKind; 7] = [
-        PageKind::Product,
-        PageKind::Update,
-        PageKind::Decision,
-        PageKind::Gotcha,
-        PageKind::Procedure,
-        PageKind::Concept,
-        PageKind::Preference,
-    ];
-
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

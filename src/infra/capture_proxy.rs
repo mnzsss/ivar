@@ -95,22 +95,6 @@ pub struct Proxy {
 }
 
 impl Proxy {
-    /// Start a proxy on a free loopback port with a capture writer.
-    ///
-    /// Only a request whose path starts with `/<token>` is served: the prefix
-    /// is removed before the request is forwarded. Any other request gets an
-    /// empty `404`, reaches no upstream and is not written.
-    ///
-    /// # Errors
-    /// Returns an error if binding or starting the listener fails.
-    pub fn start(
-        upstream: Upstream,
-        token: String,
-        save: impl Fn(Exchange) -> io::Result<()> + Send + Sync + 'static,
-    ) -> io::Result<Self> {
-        Self::listen(upstream, upstream.base().to_owned(), token, save)
-    }
-
     #[cfg(test)]
     pub(crate) fn start_test(
         upstream: Upstream,
@@ -126,6 +110,7 @@ impl Proxy {
         )
     }
 
+    #[cfg(test)]
     fn listen(
         upstream: Upstream,
         base: String,

@@ -153,18 +153,6 @@ pub fn is_github_https(url: &str) -> bool {
     url.starts_with("https://github.com/")
 }
 
-/// Read a response body into a String using the ureq 3.x Response API.
-fn read_body<T: Read>(mut reader: T) -> Result<String, Failure> {
-    let mut buf = String::new();
-    reader.read_to_string(&mut buf).map_err(|e| {
-        Failure::failed(
-            "github.read_body",
-            format!("could not read response body: {e}"),
-        )
-    })?;
-    Ok(buf)
-}
-
 /// Fetch the raw tarball of a GitHub repository at a given ref.
 ///
 /// # Errors
@@ -212,57 +200,6 @@ pub fn fetch_tarball(repo: &str, r#ref: &str) -> Result<Vec<u8>, Failure> {
     }
 
     Ok(bytes)
-}
-
-/// Resolve a GitHub ref (branch, tag, or SHA) to a commit SHA via the API.
-///
-/// # Errors
-///
-/// Returns [`Failure`] if no token is available, the request fails,
-/// the API responds with a non-200 status, or the response body is
-/// not valid JSON with an `object.sha` field.
-pub fn resolve_ref(repo: &str, r#ref: &str) -> Result<String, Failure> {
-    let token = get_token()?;
-    let url = format!("https://api.github.com/repos/{repo}/git/ref/heads/{ref}");
-
-    let response = ureq::get(&url)
-        .header("Authorization", &format!("Bearer {token}"))
-        .header("Accept", "application/vnd.github.v3+json")
-        .call()
-        .map_err(|e| {
-            Failure::failed("github.resolve_ref", format!("could not resolve ref: {e}"))
-                .expected(format!("{repo}/{ref} to exist"))
-                .actual(format!("HTTP error: {e}"))
-        })?;
-
-    let status = response.status();
-    let body = read_body(response.into_body().as_reader())?;
-
-    if status != 200 {
-        return Err(Failure::failed(
-            "github.resolve_ref_http",
-            format!("GitHub API returned {status}"),
-        )
-        .expected("HTTP 200")
-        .actual(body));
-    }
-
-    let parsed: serde_json::Value = serde_json::from_str(&body).map_err(|e| {
-        Failure::failed(
-            "github.resolve_ref_parse",
-            format!("could not parse JSON: {e}"),
-        )
-    })?;
-
-    parsed
-        .get("object")
-        .and_then(|object| object.get("sha"))
-        .and_then(serde_json::Value::as_str)
-        .map(String::from)
-        .ok_or_else(|| {
-            Failure::failed("github.resolve_ref_parse", "response missing object.sha")
-                .expected("an object.sha field in the API response")
-        })
 }
 
 /// Capture stdout from a `gh` subcommand.

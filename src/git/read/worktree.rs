@@ -7,18 +7,6 @@ use crate::git::{Error, WorktreeDiff};
 
 use super::{open, resolve};
 
-/// Whether git ignores `path` inside the worktree at `worktree` according to
-/// its `.gitignore` rules and git attributes.
-pub(crate) fn is_path_ignored(worktree: &Utf8Path, path: &Utf8Path) -> Result<bool, Error> {
-    let repository = open(worktree)?;
-    repository
-        .is_path_ignored(path.as_std_path())
-        .map_err(|source| Error::Refused {
-            command: format!("git -C {worktree} check-ignore {path}"),
-            detail: source.message().to_owned(),
-        })
-}
-
 /// Differences between a base commit's tree (or empty tree if `since_commit` is `None`)
 /// and the current working directory, including untracked files.
 pub(crate) fn diff_worktree_files(

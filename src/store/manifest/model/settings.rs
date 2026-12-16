@@ -17,12 +17,7 @@ pub struct Graph {
     pub(super) paths: Vec<String>,
 }
 
-impl Graph {
-    #[must_use]
-    pub fn paths(&self) -> &[String] {
-        &self.paths
-    }
-}
+impl Graph {}
 
 /// The one directory of `.ivar` a graph path may name: the hall's committed skills.
 const HALL_SKILLS_DIR: &str = "skills";

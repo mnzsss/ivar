@@ -40,14 +40,7 @@ pub enum SyncHealth {
     },
 }
 
-impl SyncHealth {
-    /// Whether the sync is stopped until someone acts: an operation half-done,
-    /// or a divergence. An unpushed commit is not blocked, only waiting.
-    #[must_use]
-    pub fn is_blocked(&self) -> bool {
-        matches!(self, Self::InProgress(_) | Self::Diverged { .. })
-    }
-}
+impl SyncHealth {}
 
 /// The sync health of the hall at `layout`. A repository that cannot be read
 /// is [`SyncHealth::Healthy`]: this answers "is the sync stuck?", and a hall

@@ -200,3 +200,7 @@ fn upstream_of(repository: &git2::Repository, branch: &str, local_ref: &str) -> 
         name: tracking,
     })
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/git/read_state.rs"]
+mod tests;

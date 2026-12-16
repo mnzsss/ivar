@@ -183,12 +183,6 @@ impl Screen {
         available
     }
 
-    /// The viewport size.
-    #[must_use]
-    pub fn size(&self) -> (u16, u16) {
-        (self.width, self.height)
-    }
-
     /// Resize the viewport. The emulator reflows; content beyond the new
     /// size is dropped, content below is blank.
     pub fn resize(&mut self, width: u16, height: u16) {

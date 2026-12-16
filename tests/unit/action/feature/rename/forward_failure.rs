@@ -136,9 +136,6 @@ impl git::Git for FailingGit {
     fn worktree_dirty(&self, path: &Utf8Path) -> Result<bool, git::Error> {
         self.dummy.worktree_dirty(path)
     }
-    fn diff_worktree(&self, path: &Utf8Path) -> Result<String, git::Error> {
-        self.dummy.diff_worktree(path)
-    }
     fn commit_patch_id(&self, worktree: &Utf8Path, commit: &str) -> Result<String, git::Error> {
         self.dummy.commit_patch_id(worktree, commit)
     }
@@ -261,16 +258,6 @@ impl git::Git for FailingGit {
             });
         }
         self.dummy.move_worktree(git_dir, from, to)
-    }
-    fn publish_remote_branch(
-        &self,
-        git_dir: &Utf8Path,
-        remote: &str,
-        branch: &str,
-        at: &str,
-    ) -> Result<(), git::Error> {
-        self.dummy
-            .publish_remote_branch(git_dir, remote, branch, at)
     }
     fn delete_remote_branch(
         &self,

@@ -331,17 +331,6 @@ impl GraphDb {
         Ok(())
     }
 
-    /// Delete a layer record by id.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GraphDbError`] if the delete statement fails.
-    pub fn delete_layer_record(&self, layer_id: i64) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM layers WHERE id = ?1", params![layer_id])?;
-        Ok(())
-    }
-
     /// Update a layer's fingerprint and head commit.
     ///
     /// # Errors

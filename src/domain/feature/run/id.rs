@@ -28,12 +28,6 @@ impl RunId {
         uuid::Uuid::parse_str(&value).map_err(|_| InvalidRunId(value.clone()))?;
         Ok(Self(value))
     }
-
-    /// The validated value, borrowed.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 impl fmt::Debug for RunId {

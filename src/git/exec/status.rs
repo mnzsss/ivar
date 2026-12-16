@@ -153,17 +153,6 @@ pub(crate) fn paths_changed_since_fork(
         .collect())
 }
 
-/// `git -C <worktree> diff HEAD` — the worktree's uncommitted divergence from
-/// its last commit, staged and unstaged.
-///
-/// Empty when the worktree is clean. Untracked files are invisible to
-/// `git diff` by design, so "clean" means "no tracked content diverged" — the
-/// caller (reconcile) wants the code divergence an executor left uncommitted,
-/// which is always a tracked edit.
-pub(crate) fn diff_worktree(path: &Utf8Path) -> Result<String, Error> {
-    run(&git().cwd(path).arg("diff").arg("HEAD"))
-}
-
 /// `git show <commit> --format= | git patch-id --stable` — the stable
 /// patch-id of one commit's diff.
 ///
