@@ -72,8 +72,9 @@ fn citations(source: &str, text: &str) -> Vec<Citation> {
 /// the required shape is what gets parsed.
 fn argv(invocation: &str) -> Vec<String> {
     let mut in_optional = false;
-    invocation
-        .split_whitespace()
+    join_quoted(invocation)
+        .iter()
+        .map(String::as_str)
         .filter_map(|token| {
             if in_optional {
                 in_optional = !token.ends_with(']');
@@ -96,6 +97,32 @@ fn argv(invocation: &str) -> Vec<String> {
             })
         })
         .collect()
+}
+
+/// Split on whitespace, keeping a `"two words"` span as one token so a
+/// quoted multi-word argument is a single argv entry.
+///
+/// The quote characters stay in the token; `argv` trims them afterwards.
+/// A quote left open at the end of the invocation is a typo in the cited
+/// text, so it panics with the invocation instead of silently merging
+/// every following word into one argument.
+fn join_quoted(invocation: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    let mut open = false;
+    for word in invocation.split_whitespace() {
+        if open {
+            let last = tokens.last_mut().expect("an open quote has a token");
+            last.push(' ');
+            last.push_str(word);
+        } else {
+            tokens.push(word.to_owned());
+        }
+        if word.matches('"').count() % 2 == 1 {
+            open = !open;
+        }
+    }
+    assert!(!open, "unbalanced `\"` in cited invocation: {invocation}");
+    tokens
 }
 
 /// The dummy value a `<placeholder>` stands for.
@@ -341,5 +368,34 @@ impl FirstLine for clap::Error {
             .next()
             .unwrap_or_default()
             .to_owned()
+    }
+}
+
+#[cfg(test)]
+mod join_quoted_tests {
+    use super::{argv, join_quoted};
+
+    #[test]
+    fn keeps_a_quoted_span_as_one_token_with_its_quotes() {
+        assert_eq!(
+            join_quoted(r#"a "two words" b"#),
+            vec!["a", r#""two words""#, "b"]
+        );
+    }
+
+    #[test]
+    fn a_single_quoted_word_does_not_open_a_span() {
+        assert_eq!(join_quoted(r#"a "x" b"#), vec!["a", r#""x""#, "b"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "unbalanced")]
+    fn a_stray_quote_is_reported() {
+        join_quoted(r#"a "b c"#);
+    }
+
+    #[test]
+    fn argv_strips_the_quotes() {
+        assert_eq!(argv(r#"a "two words" b"#), vec!["a", "two words", "b"]);
     }
 }
