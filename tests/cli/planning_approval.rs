@@ -246,6 +246,43 @@ fn finishing_a_changed_bundle_preserves_the_report_without_finishing() {
 }
 
 #[test]
+fn a_succeeded_finish_with_a_failed_check_is_refused_and_a_corrected_one_accepted() {
+    let (_guard, root) = hall_with_approved_plan_bundle();
+    command(&root, &["feature", "execute", "start", "checkout"], 0);
+    let send = |status: &str, code: i32| {
+        std::fs::write(
+            root.join("report.json"),
+            format!(
+                r#"{{"summary":"s","tasks":[{{"title":"t","status":"completed","result":"ok"}}],
+                "verification":[{{"command":"cargo test","status":"passed","summary":"p"}},
+                {{"command":"cargo test","status":"{status}","summary":"SECRET-TEXT"}}]}}"#
+            ),
+        )
+        .unwrap();
+        command(
+            &root,
+            &[
+                "feature",
+                "execute",
+                "finish",
+                "checkout",
+                "--report-json",
+                "report.json",
+                "--outcome",
+                "succeeded",
+            ],
+            code,
+        )
+    };
+    let refused = send("failed", 2);
+    assert_eq!(refused["code"], "execute.report_inconsistent");
+    assert!(refused.to_string().contains("failed_check"));
+    assert!(!refused.to_string().contains("SECRET-TEXT"));
+    assert_eq!(run_status(&root)["receipts"][0]["status"], "active");
+    send("skipped", 0);
+}
+
+#[test]
 fn packetless_approval_does_not_grant_a_legacy_blocked_run_approval_for_packets() {
     let (_guard, root) = hall_with_approved_plan_bundle();
     let path = root.join(".ivar/features/checkout/tasks/01-item.md");
