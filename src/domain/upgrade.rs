@@ -8,9 +8,6 @@ use serde::{Serialize, Serializer};
 /// Time in seconds before checking again for a newer release.
 pub const CHECK_INTERVAL_SECS: u64 = 20 * 60 * 60;
 
-/// Base URL to fetch the install script.
-pub const INSTALLER_URL: &str = "https://ivar.run/install";
-
 /// A semver version parsed as `major.minor.patch`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Version {

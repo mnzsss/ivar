@@ -95,16 +95,6 @@ macro_rules! git_status_methods {
             Ok(read::is_rebase_in_progress(path))
         }
 
-        /// The worktree at `path`'s uncommitted divergence from its last commit —
-        /// `git diff HEAD`, staged and unstaged, tracked files only. Empty when
-        /// the worktree is clean; untracked files are invisible to `git diff` by
-        /// design.
-        ///
-        /// # Errors
-        ///
-        /// Returns [`Error`] if `git diff` cannot be run at `path`.
-        fn diff_worktree(&self, path: &Utf8Path) -> Result<String, Error>;
-
         /// Every path in the worktree at `path` that diverges from its last
         /// commit, worktree-relative — tracked edits *and* untracked files.
         ///
@@ -161,16 +151,6 @@ macro_rules! git_status_methods {
             exec::conflicts(worktree)
         }
 
-        /// Whether git ignores `path` inside the repository or worktree at
-        /// `worktree` according to `.gitignore` rules and attributes.
-        ///
-        /// # Errors
-        ///
-        /// Returns [`Error`] if `worktree` is not a git repository.
-        fn is_path_ignored(&self, worktree: &Utf8Path, path: &Utf8Path) -> Result<bool, Error> {
-            read::is_path_ignored(worktree, path)
-        }
-
         /// Differences between a base commit's tree (or empty tree if `since_commit` is `None`)
         /// and the current working directory, including untracked files.
         ///
@@ -218,16 +198,8 @@ macro_rules! system_status_methods {
             exec::worktree_dirty(path)
         }
 
-        fn diff_worktree(&self, path: &Utf8Path) -> Result<String, Error> {
-            exec::diff_worktree(path)
-        }
-
         fn changed_paths(&self, path: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Error> {
             exec::changed_paths(path)
-        }
-
-        fn is_path_ignored(&self, worktree: &Utf8Path, path: &Utf8Path) -> Result<bool, Error> {
-            read::is_path_ignored(worktree, path)
         }
 
         fn diff_worktree_files(

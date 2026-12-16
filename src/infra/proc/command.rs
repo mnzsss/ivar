@@ -105,10 +105,10 @@ impl Command {
     /// and uses it as the message, verbatim, where the same text passed as a
     /// positional argument comes back wrapped in the CLI's own quoting.
     ///
-    /// Honoured by [`stream`](super::stream) only. [`capture`](super::capture) keeps stdin on `/dev/null`
-    /// and [`inherit`](super::inherit) keeps it on the terminal, deliberately — neither runs a
-    /// program this crate has input to give, and neither will notice this
-    /// field being set.
+    /// Honoured by [`capture`](super::capture);
+    /// [`inherit`](super::inherit) keeps stdin on the terminal, deliberately —
+    /// it runs no program this crate has input to give, and will not notice
+    /// this field being set.
     #[must_use]
     pub fn stdin(mut self, text: impl Into<String>) -> Self {
         self.stdin = Some(text.into());

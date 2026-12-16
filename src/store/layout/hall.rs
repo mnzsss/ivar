@@ -237,13 +237,6 @@ impl Layout {
         self.root().join(provider.skills_dir())
     }
 
-    /// `<hall>/.opencode/plugins/` — the provider-native plugin directory.
-    /// Returns `None` for providers that have no plugin system (Claude Code).
-    #[must_use]
-    pub fn plugins_dir(&self, provider: &Provider) -> Option<Utf8PathBuf> {
-        provider.plugins_dir().map(|dir| self.root().join(dir))
-    }
-
     /// Hall-root paths no session may write although they sit outside
     /// `.ivar/`, because each launches code outside any sandbox: the hall's
     /// git hooks and config, every provider's hook config (where `ivar guard`

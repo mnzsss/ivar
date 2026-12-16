@@ -95,12 +95,7 @@ pub enum DeliveryVerdict {
     Blocked(Vec<DeliveryBlocker>),
 }
 
-impl DeliveryVerdict {
-    #[must_use]
-    pub fn is_delivered(&self) -> bool {
-        matches!(self, DeliveryVerdict::Delivered)
-    }
-}
+impl DeliveryVerdict {}
 
 /// Classify feature delivery without reading from the filesystem or invoking git.
 #[must_use]

@@ -1,6 +1,5 @@
 //! The promotion record: `Feature`, per-repo `Promotion` and `WorktreeState`,
-//! the `PromotionOutcome` a closed feature records, and the `FeatureBoard`
-//! approval record.
+//! and the `PromotionOutcome` a closed feature records.
 //!
 //! Pure data, no I/O — reading and writing these values is `store::feature`'s
 //! job. See the module doc in `mod.rs` for the feature model as a whole.
@@ -13,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Failure, FixAction};
 
 use super::super::name::{BranchName, FeatureName, RepoName};
-use super::delivery::Guard;
 use super::integration::{IntegrationOverride, IntegrationReceipt};
 
 /// The schema version of `feature.json`, stamped by `store::feature`.
@@ -269,33 +267,6 @@ impl From<UnknownOutcome> for Failure {
             "feature.valid_outcome",
             "Use one of: delivered, integrated, abandoned.",
         ))
-    }
-}
-
-/// A feature's delivery approval state and guard checks.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FeatureBoard {
-    /// Whether the feature has been approved for execution.
-    pub approved: bool,
-    /// The guard checks, each named, each with whether it passed.
-    pub guards: Vec<Guard>,
-}
-
-impl FeatureBoard {
-    /// A fresh, unapproved board with no guards recorded.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            approved: false,
-            guards: Vec::new(),
-        }
-    }
-}
-
-impl Default for FeatureBoard {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

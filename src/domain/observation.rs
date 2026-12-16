@@ -112,21 +112,12 @@ pub enum Origin {
 }
 
 impl Origin {
-    const ALL: [Self; 2] = [Self::User, Self::Harness];
-
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::User => "user",
             Self::Harness => "harness",
         }
-    }
-
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|origin| origin.as_str() == value)
     }
 }
 

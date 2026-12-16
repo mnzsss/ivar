@@ -28,15 +28,11 @@ pub(crate) use history::{
 pub(crate) use state::{
     head_branch, is_rebase_in_progress, repo_state, target_state, worktree_git_dir,
 };
-pub(crate) use worktree::{diff_worktree_files, is_path_ignored, tracked_files};
+pub(crate) use worktree::{diff_worktree_files, tracked_files};
 
 // The unit tests reach these through `use super::*`.
 #[cfg(test)]
-use super::{Operation, TargetState};
-#[cfg(test)]
 use crate::infra::hash;
-#[cfg(test)]
-use state::operation_in_progress;
 
 /// Resolve `rev` to a commit id in `repository`, or say why it could not be —
 /// git's own sentence for a revision that does not exist.

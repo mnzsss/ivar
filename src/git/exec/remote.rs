@@ -252,6 +252,7 @@ fn origin_url(git_dir: &Utf8Path) -> Option<String> {
 /// refused rather than overwriting an unexpected branch someone else
 /// published under this name. On success, [`record_push`] updates the local
 /// tracking ref exactly as [`push`] does.
+#[cfg(test)]
 pub(crate) fn publish_remote_branch(
     git_dir: &Utf8Path,
     remote: &str,

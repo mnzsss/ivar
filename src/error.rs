@@ -523,16 +523,6 @@ impl<T> Report<T> {
     pub fn is_clean(&self) -> bool {
         self.warnings.iter().all(Warning::is_advisory)
     }
-
-    /// Replace the value, keeping the warnings.
-    #[must_use]
-    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Report<U> {
-        Report {
-            ok: true,
-            value: f(self.value),
-            warnings: self.warnings,
-        }
-    }
 }
 
 /// How a value renders for a human.

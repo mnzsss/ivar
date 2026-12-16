@@ -108,15 +108,6 @@ pub fn enabled(skills: Vec<Skill>, disabled: &skill::DisabledSkills) -> Vec<Skil
         .collect()
 }
 
-/// Drop the skills scoped to repos (`repos:`): they never materialise at the
-/// hall root, only in sessions that work on a listed repo.
-pub fn hall_wide(skills: Vec<Skill>) -> Vec<Skill> {
-    skills
-        .into_iter()
-        .filter(|skill| !skill.is_repo_scoped())
-        .collect()
-}
-
 /// A warning per `repos:` entry that names no repo of the manifest.
 pub fn unknown_repo_warnings(
     skills: &[Skill],

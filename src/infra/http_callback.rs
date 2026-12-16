@@ -23,6 +23,9 @@
 //! never contains the authorization code, state, or PKCE verifier.
 //! Failures never carry these values in their `actual` field.
 
+mod loopback;
+mod percent;
+
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,6 +33,8 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use self::loopback::loopback_unavailable;
+use self::percent::url_decode;
 use crate::error::Failure;
 
 /// Default OAuth callback port used by [`OAUTH_REDIRECT_URI`].
@@ -94,15 +99,6 @@ impl std::fmt::Debug for CallbackServer {
 }
 
 impl CallbackServer {
-    /// Bind to `127.0.0.1:19876` — the production callback address.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Failure`] if the port is already in use.
-    pub fn bind(expected_state: &str, timeout: Duration) -> Result<Self, Failure> {
-        Self::bind_port(expected_state, timeout, OAUTH_CALLBACK_PORT)
-    }
-
     /// Bind to `127.0.0.1:<port>` for a client with a specific loopback port.
     ///
     /// # Errors
@@ -219,13 +215,6 @@ impl CallbackServer {
     #[must_use]
     pub fn addr(&self) -> std::net::SocketAddr {
         self.addr
-    }
-
-    /// The full authorization callback URL to print for the user.
-    #[must_use]
-    pub fn authorization_callback_url(&self) -> String {
-        let addr = self.addr();
-        format!("http://{addr}/callback")
     }
 
     /// Block until the callback arrives or the timeout expires.
@@ -541,68 +530,6 @@ impl Drop for CallbackServer {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
-    }
-}
-
-fn loopback_unavailable(error: &io::Error) -> bool {
-    if matches!(
-        error.kind(),
-        io::ErrorKind::AddrNotAvailable | io::ErrorKind::Unsupported
-    ) {
-        return true;
-    }
-    #[cfg(unix)]
-    let address_family_unsupported = rustix::io::Errno::AFNOSUPPORT.raw_os_error();
-    #[cfg(windows)]
-    let address_family_unsupported = 10047; // WSAEAFNOSUPPORT
-
-    #[cfg(any(unix, windows))]
-    {
-        error.raw_os_error() == Some(address_family_unsupported)
-    }
-    #[cfg(not(any(unix, windows)))]
-    false
-}
-
-/// Percent-decode a query-string component: `%XX` → byte, `+` → space.
-fn url_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes.get(i) {
-            Some(b'+') => {
-                out.push(b' ');
-                i += 1;
-            }
-            Some(b'%') if i + 2 < bytes.len() => {
-                if let (Some(hi), Some(lo)) = (
-                    hex_val(*bytes.get(i + 1).unwrap_or(&0)),
-                    hex_val(*bytes.get(i + 2).unwrap_or(&0)),
-                ) {
-                    out.push(hi * 16 + lo);
-                    i += 3;
-                } else if let Some(b) = bytes.get(i) {
-                    out.push(*b);
-                    i += 1;
-                }
-            }
-            Some(b) => {
-                out.push(*b);
-                i += 1;
-            }
-            None => break,
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
     }
 }
 

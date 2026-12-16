@@ -136,17 +136,6 @@ impl Artifact {
             Self::Plan => "plan.md",
         }
     }
-
-    /// The gate this artifact backs. One mapping, shared by `create` and the
-    /// gate rule, so the two can never disagree about which file is which.
-    #[must_use]
-    pub const fn gate(self) -> Gate {
-        match self {
-            Self::Requirements => Gate::Requirements,
-            Self::Analysis => Gate::Analysis,
-            Self::Plan => Gate::Plan,
-        }
-    }
 }
 
 /// The first gate upstream of `gate` whose artifact exists on disk and is not

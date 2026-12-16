@@ -149,31 +149,6 @@ macro_rules! git_remote_methods {
             exec::push_with_lease(git_dir, remote, from, to, expected_tip)
         }
 
-        /// Publish `branch` at exactly `at` on `remote`, but only if `remote`
-        /// does not already have `branch` — `git push
-        /// --force-with-lease="refs/heads/<branch>:" <remote>
-        /// <at>:refs/heads/<branch>`.
-        ///
-        /// The empty expected-tip form of `--force-with-lease` is git's own
-        /// "create, never overwrite" compare-and-swap: the push is refused if
-        /// `branch` already exists on `remote`, which is what keeps a rename from
-        /// clobbering a branch someone else published under the destination name
-        /// between preflight and this call. On success the local
-        /// `refs/remotes/origin/<branch>` tracking ref is updated to `at`, the
-        /// same bookkeeping [`Self::push`] performs, and under the same condition
-        /// (only when `remote` is origin's own configured URL).
-        ///
-        /// # Errors
-        ///
-        /// Returns [`Error`] if `branch` already exists on `remote` (the compare-and-swap fails) or the push otherwise fails.
-        fn publish_remote_branch(
-            &self,
-            git_dir: &Utf8Path,
-            remote: &str,
-            branch: &str,
-            at: &str,
-        ) -> Result<(), Error>;
-
         /// Delete `branch` on `remote`, but only if it is still at `expected_tip`
         /// — `git push --force-with-lease="refs/heads/<branch>:<expected_tip>"
         /// <remote> :refs/heads/<branch>`.
@@ -277,16 +252,6 @@ macro_rules! system_remote_methods {
             to: &str,
         ) -> Result<(), Error> {
             exec::push(git_dir, remote, from, to)
-        }
-
-        fn publish_remote_branch(
-            &self,
-            git_dir: &Utf8Path,
-            remote: &str,
-            branch: &str,
-            at: &str,
-        ) -> Result<(), Error> {
-            exec::publish_remote_branch(git_dir, remote, branch, at)
         }
 
         fn delete_remote_branch(

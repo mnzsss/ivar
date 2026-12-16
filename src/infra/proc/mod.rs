@@ -1,7 +1,7 @@
 //! The subprocess boundary. Nothing else in this crate touches
 //! `std::process`.
 //!
-//! `ivar` shells out for exactly four reasons, and they want different
+//! `ivar` shells out for exactly three reasons, and they want different
 //! things from this module:
 //!
 //! - **git mutations and anything touching a remote** (ADR-0001 §3). Short,
@@ -12,14 +12,6 @@
 //!   the user wants to watch it. Capturing would leave them staring at a frozen
 //!   line, which is the failure the predecessor's own setup runner was written
 //!   to avoid — it inherits the terminal on purpose. So they [`inherit`].
-//! - **a provider process speaking a line-oriented protocol** — `claude -p
-//!   --output-format stream-json`, `opencode run --format json`. Nobody is
-//!   watching it and there is no final answer to capture: the whole point is
-//!   the lines that arrive *while it runs*, so a caller can parse and react to
-//!   them as they come rather than discovering the transcript only once the
-//!   process is already dead. So they [`stream`]. This is also the only runner
-//!   that will *write* to its child, via [`Command::stdin`] — a prompt is
-//!   input, and one CLI here wants it there rather than on argv.
 //! - **a program that is meant to outlive `ivar`** — the editor
 //!   `ivar feature workspace` opens. There is nothing to capture and nobody
 //!   to watch: the command's own output is already written by the time the
@@ -27,7 +19,7 @@
 //!   the editor is. So they [`detach`], which spawns, drops the child on the
 //!   floor, and returns.
 //!
-//! The first three block the calling thread for as long as they're asked to
+//! The first two block the calling thread for as long as they're asked to
 //! wait; [`detach`] never blocks at all.
 //! There is no async runtime in this crate, and adding one is an
 //! architectural change, not a dependency bump.
@@ -65,7 +57,6 @@ use crate::error::{Failure, FixAction};
 mod alive;
 mod command;
 mod cwd;
-mod streaming;
 mod to_log;
 
 pub use alive::{is_alive, start_time};
@@ -73,7 +64,6 @@ pub use command::Command;
 #[cfg(test)]
 pub(crate) use command::{Redirect, redirect_on_this_thread};
 pub use cwd::is_program_running_in;
-pub use streaming::{Stream, stream};
 pub(crate) use to_log::stop_group;
 pub use to_log::{Finished, last_log_line, to_log, to_log_with_deadline};
 

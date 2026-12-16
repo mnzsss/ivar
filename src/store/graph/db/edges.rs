@@ -51,17 +51,6 @@ impl GraphDb {
         })
     }
 
-    /// Deletes all edges originating from or associated with a specific file ID.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GraphDbError`] if the delete statement fails.
-    pub fn delete_edges_for_file(&self, file_id: i64) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM edges WHERE file_id = ?1", params![file_id])?;
-        Ok(())
-    }
-
     /// Re-links dangling edges where `to_symbol_id` is null by matching `to_name` with symbols in the same repository.
     ///
     /// # Errors

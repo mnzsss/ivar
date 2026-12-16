@@ -38,11 +38,7 @@ pub struct ExploreCandidates {
     pub weak_files: HashSet<(String, String)>,
 }
 
-impl ExploreCandidates {
-    pub fn is_empty(&self) -> bool {
-        self.symbols.is_empty() && self.files.is_empty()
-    }
-}
+impl ExploreCandidates {}
 
 /// Symbols in files whose path names the term `?1` or its plural, repo `?2`.
 pub(super) const PATH_TIER_SQL: &str = "WITH matched_files AS MATERIALIZED (

@@ -154,9 +154,6 @@ fn absence_of_preview_evidence_none_err_skips_whole_batch() {
         fn worktree_dirty(&self, path: &Utf8Path) -> Result<bool, crate::git::Error> {
             self.0.worktree_dirty(path)
         }
-        fn diff_worktree(&self, path: &Utf8Path) -> Result<String, crate::git::Error> {
-            self.0.diff_worktree(path)
-        }
         fn changed_paths(&self, path: &Utf8Path) -> Result<Vec<Utf8PathBuf>, crate::git::Error> {
             self.0.changed_paths(path)
         }
@@ -280,15 +277,6 @@ fn absence_of_preview_evidence_none_err_skips_whole_batch() {
             to: &Utf8Path,
         ) -> Result<(), crate::git::Error> {
             self.0.move_worktree(git_dir, from, to)
-        }
-        fn publish_remote_branch(
-            &self,
-            git_dir: &Utf8Path,
-            remote: &str,
-            branch: &str,
-            at: &str,
-        ) -> Result<(), crate::git::Error> {
-            self.0.publish_remote_branch(git_dir, remote, branch, at)
         }
         fn delete_remote_branch(
             &self,

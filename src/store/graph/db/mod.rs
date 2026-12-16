@@ -154,11 +154,6 @@ impl GraphDb {
         &self.conn
     }
 
-    /// Mutably borrows the underlying SQLite connection.
-    pub fn conn_mut(&mut self) -> &mut Connection {
-        &mut self.conn
-    }
-
     /// Returns high-level statistics of the indexed codebase graph.
     ///
     /// # Errors

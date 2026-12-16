@@ -23,10 +23,6 @@ impl ViewSession {
         &self.outcome.url
     }
 
-    pub fn outcome(&self) -> &GraphViewOutcome {
-        &self.outcome
-    }
-
     pub fn serve(self) -> Result<(), ViewError> {
         self.server.serve()
     }

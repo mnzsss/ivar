@@ -8,7 +8,7 @@
 //! # What lives here
 //!
 //! `promotion` — the promotion record: which repos, and each one's
-//! [`WorktreeState`], plus the `FeatureBoard` approval record. `approval` —
+//! [`WorktreeState`]. `approval` —
 //! the three SPDD approval gates (Requirements, Analysis, Plan) and their
 //! fingerprints. `run` — the Run Receipt: one provider-coordinated execution
 //! of an approved plan, its lifecycle, its coordinator lineage, and its
@@ -57,7 +57,7 @@ pub use cleanup::{
 };
 pub use delivery::{
     DeliveryAction, DeliveryMode, DeliveryPreview, DeliveryRepo, DeliveryRun, DeliveryTreeBlocker,
-    DraftAction, Guard, MemoryReviewGate, MergedPr, RunGate,
+    DraftAction, MemoryReviewGate, MergedPr, RunGate,
 };
 pub use integration::{
     ClassificationFacts, FeatureIntegrationState, IntegrationOverride, IntegrationPolicy,
@@ -65,9 +65,7 @@ pub use integration::{
     UnknownIntegrationStrategy, UnknownIntegrationVia, VerificationEvidence, VerificationResult,
     classify,
 };
-pub use promotion::{
-    Feature, FeatureBoard, Promotion, PromotionOutcome, UnknownOutcome, WorktreeState,
-};
+pub use promotion::{Feature, Promotion, PromotionOutcome, UnknownOutcome, WorktreeState};
 pub use run::{
     AgentRole, ChangeKind, CheckStatus, CheckpointKind, CoordinatorEntry, CoordinatorReport,
     InvalidRunId, LegacyEvidence, LegacyJournalEntry, LegacyWorkstream, PathChange, PathEvidence,

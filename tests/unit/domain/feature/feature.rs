@@ -231,10 +231,9 @@ fn a_v2_feature_json_with_no_parent_or_integration_field_still_deserialises() {
 }
 
 #[test]
-fn a_new_feature_has_no_promotions_and_is_unapproved() {
+fn a_new_feature_has_no_promotions() {
     let feature = feature();
     assert!(feature.promotions.is_empty());
-    assert!(!FeatureBoard::new().approved);
 }
 
 #[test]
