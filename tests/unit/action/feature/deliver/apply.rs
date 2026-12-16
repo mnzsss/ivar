@@ -154,6 +154,7 @@ fn the_human_apply_surface_reports_each_push() {
             repos: vec![delivery_repo("api", vec![])],
             tree_blockers: Vec::new(),
             memory_review: MemoryReviewGate::Reviewed,
+            run: Default::default(),
             fingerprint: "abc123".to_owned(),
         },
         blockers: Vec::new(),

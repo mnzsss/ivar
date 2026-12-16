@@ -143,6 +143,7 @@ pub(crate) fn blockers(preview: &DeliveryPreview, waivers: Waivers) -> Vec<Strin
             blocker.feature, blocker.state, blocker.reason
         )
     });
+    let run = super::run_gate::blockers(&preview.run, &preview.repos);
     let plan = (preview.plan_gate != GateState::Approved && !waivers.waives_plan(preview.plan_gate))
         .then(|| {
             if preview.plan_gate == GateState::Pending && !waivers.plan_artifacts {
@@ -167,6 +168,7 @@ pub(crate) fn blockers(preview: &DeliveryPreview, waivers: Waivers) -> Vec<Strin
             .map(move |blocker| format!("{}: {blocker}", repo.repo))
     });
     descendants
+        .chain(run)
         .chain(plan)
         .chain(memory)
         .chain(land)

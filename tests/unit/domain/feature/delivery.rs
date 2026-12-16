@@ -75,6 +75,7 @@ fn a_delivery_preview_round_trips_through_serde() {
         repos: vec![repo],
         tree_blockers: Vec::new(),
         memory_review: MemoryReviewGate::Reviewed,
+        run: Default::default(),
         fingerprint: "abc123".to_owned(),
     };
 

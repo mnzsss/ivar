@@ -163,6 +163,7 @@ fn land_preview_names_the_target_and_the_mode() {
             }],
             tree_blockers: Vec::new(),
             memory_review: MemoryReviewGate::Reviewed,
+            run: Default::default(),
             fingerprint: "abc123".to_owned(),
         },
         blockers: Vec::new(),
