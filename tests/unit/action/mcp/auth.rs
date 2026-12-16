@@ -108,6 +108,7 @@ fn auth_refuses_an_unknown_server_before_any_dispatch() {
             provider: None,
             all_providers: false,
             force: false,
+            account_label: None,
         },
     )
     .unwrap_err();
@@ -131,6 +132,7 @@ fn auth_refuses_an_unknown_provider_before_any_dispatch() {
             provider: Some("bogus".to_owned()),
             all_providers: false,
             force: false,
+            account_label: None,
         },
     )
     .unwrap_err();
@@ -153,6 +155,7 @@ fn auth_refuses_an_unknown_server_for_all_providers_too() {
             provider: None,
             all_providers: true,
             force: false,
+            account_label: None,
         },
     )
     .unwrap_err();
@@ -219,6 +222,7 @@ fn input(all_providers: bool, force: bool) -> AuthInput {
         provider: None,
         all_providers,
         force,
+        account_label: None,
     }
 }
 

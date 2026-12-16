@@ -7,6 +7,7 @@
 use camino::Utf8PathBuf;
 
 use crate::domain::mcp::CredentialState;
+use crate::domain::sanitize::find_secrets;
 use crate::error::Failure;
 use crate::infra::fs;
 use crate::infra::oauth::{AuthMode, REFRESH_REJECTED, Tokens};
@@ -30,11 +31,75 @@ pub struct McpToken {
     /// Unix seconds. `None`: valid until the server says otherwise. `0`: the
     /// server refused it and nothing can renew it.
     pub expires_at: Option<f64>,
+    /// A display alias the user gave at login (`--account-label`). Never read
+    /// from the remote server: ivar does not claim to know the account.
+    #[serde(default)]
+    pub account_label: Option<String>,
+    /// A random identifier of this login, new for every login and kept by a
+    /// refresh.
+    #[serde(default)]
+    pub login_id: Option<LoginId>,
 }
 
+/// The longest account label, in characters.
+const ACCOUNT_LABEL_MAX: usize = 32;
+
+/// Refuse an account label that is not 1-32 characters of `[A-Za-z0-9_-]` or
+/// that looks like a secret. The label is never echoed back.
+///
+/// # Errors
+///
+/// Returns [`Failure`] naming the rule that failed.
+pub fn validate_account_label(label: &str) -> Result<(), Failure> {
+    let well_formed = !label.is_empty()
+        && label.chars().count() <= ACCOUNT_LABEL_MAX
+        && label
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !well_formed {
+        return Err(Failure::blocked(
+            "mcp.account_label_invalid",
+            "the account label must be 1-32 characters of letters, digits, `_` or `-`",
+        )
+        .expected("--account-label of 1-32 characters from [A-Za-z0-9_-]"));
+    }
+    if !find_secrets(label).is_empty() {
+        return Err(Failure::blocked(
+            "mcp.account_label_secret",
+            "the account label looks like a secret",
+        )
+        .expected("a short alias for the account, not a credential"));
+    }
+    Ok(())
+}
+
+/// The random identifier of one login: new for every login, kept by a refresh.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct LoginId(String);
+
+impl LoginId {
+    /// A new random login identifier.
+    #[must_use]
+    pub fn generate() -> Self {
+        Self(uuid::Uuid::new_v4().simple().to_string())
+    }
+
+    /// The identifier as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Redacted: only the non-secret `account_label` and `login_id` are shown, so a
+/// new field has to be added here on purpose.
 impl std::fmt::Debug for McpToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("McpToken(<redacted>)")
+        f.debug_struct("McpToken")
+            .field("account_label", &self.account_label)
+            .field("login_id", &self.login_id)
+            .finish_non_exhaustive()
     }
 }
 

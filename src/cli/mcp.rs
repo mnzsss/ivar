@@ -179,6 +179,10 @@ pub struct McpAuthArgs {
     /// Log in even when a valid token is already stored.
     #[arg(long)]
     pub force: bool,
+    /// A display alias for the account used in this login: 1-32 characters of
+    /// `[A-Za-z0-9_-]`. Needs `--force` and an HTTP server.
+    #[arg(long)]
+    pub account_label: Option<String>,
 }
 
 impl From<McpAuthArgs> for mcp_auth::AuthInput {
@@ -188,12 +192,14 @@ impl From<McpAuthArgs> for mcp_auth::AuthInput {
             provider,
             all_providers,
             force,
+            account_label,
         } = args;
         Self {
             server,
             provider,
             all_providers,
             force,
+            account_label,
         }
     }
 }

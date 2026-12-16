@@ -299,6 +299,8 @@ pub(crate) fn store_mcp_token(
             access_token: "access".to_owned(),
             refresh_token: refresh_token.map(str::to_owned),
             expires_at,
+            account_label: None,
+            login_id: None,
         },
     )
     .unwrap();

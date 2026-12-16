@@ -108,8 +108,9 @@ fn successful_flow_builds_the_hall_token_under_the_manifest_name() {
     let ops = MockOps::default();
     let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
     let _ = flow::run_internal_flow_pipeline(&ops, &server);
-    let (name, token) = ops.written.borrow().clone().unwrap();
+    let (name, mut token) = ops.written.borrow().clone().unwrap();
     assert_eq!(name, "figma");
+    assert_eq!(token.login_id.take().map(|id| id.as_str().len()), Some(32));
     assert_eq!(
         token,
         McpToken {
@@ -122,8 +123,27 @@ fn successful_flow_builds_the_hall_token_under_the_manifest_name() {
             access_token: "at".to_owned(),
             refresh_token: None,
             expires_at: None,
+            account_label: None,
+            login_id: None,
         }
     );
+}
+
+#[test]
+fn each_login_gets_a_new_id_and_the_label_of_that_login_only() {
+    let server = McpServerDef::new("figma", "http").url("https://mcp.figma.com/mcp");
+    let labelled = MockOps {
+        label: Some("work".to_owned()),
+        ..Default::default()
+    };
+    flow::run_internal_flow_pipeline(&labelled, &server).unwrap();
+    let first = labelled.written.borrow().clone().unwrap().1;
+    let plain = MockOps::default();
+    flow::run_internal_flow_pipeline(&plain, &server).unwrap();
+    let second = plain.written.borrow().clone().unwrap().1;
+    assert_eq!(first.account_label.as_deref(), Some("work"));
+    assert_eq!(second.account_label, None);
+    assert_ne!(first.login_id, second.login_id);
 }
 
 // -- fresh-registration regression --------------------------------------

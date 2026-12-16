@@ -58,6 +58,7 @@ Authenticate one MCP server, once per hall and machine. Every provider reaches e
 | `--provider` | `<PROVIDER>` |  | Kept for compatibility; changes nothing: ivar keeps one login per server for every provider. Conflicts with `--all-providers` |
 | `--all-providers` |  |  | Kept for compatibility; changes nothing but how a failed login is reported: as a failed run for every provider the hall lists instead of a refusal. Conflicts with `--provider` |
 | `--force` |  |  | Log in even when a valid token is already stored |
+| `--account-label` | `<ACCOUNT_LABEL>` |  | A display alias for the account used in this login: 1-32 characters of `[A-Za-z0-9_-]`. Needs `--force` and an HTTP server |
 
 
 ## `ivar mcp status`

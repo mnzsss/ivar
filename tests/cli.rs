@@ -91,6 +91,8 @@ mod init;
 
 #[path = "cli/mcp_add.rs"]
 mod mcp_add;
+#[path = "cli/mcp_auth.rs"]
+mod mcp_auth;
 
 #[path = "cli/mcp_edit_remove.rs"]
 mod mcp_edit_remove;

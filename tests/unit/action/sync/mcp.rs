@@ -328,6 +328,8 @@ fn linear_token(server_url: &str) -> crate::store::mcp_tokens::McpToken {
         access_token: "access".to_owned(),
         refresh_token: Some("refresh".to_owned()),
         expires_at: None,
+        account_label: None,
+        login_id: None,
     }
 }
 
