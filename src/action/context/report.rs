@@ -25,6 +25,7 @@ use super::gateway::{self, GatewayReport};
 use super::request_capture::{self, CapturedSession};
 use super::usage::{ImportBatch, Imported, Roots};
 
+pub mod feature;
 pub mod list;
 
 /// The schema name of `--json`.

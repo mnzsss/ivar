@@ -177,6 +177,35 @@ pub fn totals(conn: &Connection, reference: Option<&str>) -> rusqlite::Result<Ve
     read_totals(&mut stmt, params![reference, OMNIROUTER])
 }
 
+/// The sessions one harness session id names, a gateway never among them.
+///
+/// # Errors
+///
+/// When `SQLite` fails.
+pub fn totals_for_native(
+    conn: &Connection,
+    native_session_id: &str,
+) -> rusqlite::Result<Vec<Totals>> {
+    let mut stmt = conn.prepare(
+        "SELECT * FROM context_session_totals
+         WHERE harness <> ?2 AND native_session_id = ?1 ORDER BY harness",
+    )?;
+    read_totals(&mut stmt, params![native_session_id, OMNIROUTER])
+}
+
+/// Whether a parent session's import holds requests of the subagent `agent_id`.
+///
+/// # Errors
+///
+/// When `SQLite` fails.
+pub fn subagent_counted(conn: &Connection, agent_id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM context_requests WHERE agent_id = ?1)",
+        [agent_id],
+        |row| row.get(0),
+    )
+}
+
 /// Every session one source imported, by native id.
 ///
 /// # Errors
