@@ -196,3 +196,11 @@ fn every_tool_names_the_api_keys_that_log_it_in() {
     assert!(Tool::Codex.api_key_vars().contains(&"OPENAI_API_KEY"));
     assert!(!Tool::Opencode.api_key_vars().is_empty());
 }
+
+#[test]
+fn claude_recognises_an_expired_login_but_not_other_talk() {
+    let out = "Failed to authenticate: OAuth session expired, run /login";
+    assert!(Tool::Claude.is_auth_failure(out));
+    assert!(!Tool::Claude.is_blocked(out));
+    assert!(!Tool::Claude.is_auth_failure("all clear"));
+}

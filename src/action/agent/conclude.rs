@@ -14,6 +14,7 @@ use crate::domain::sanitize::Sanitized;
 use crate::domain::session::rfc3339_now;
 use crate::error::Failure;
 use crate::infra::fs;
+use crate::store;
 use crate::store::layout::Layout;
 use crate::store::memory::spool::{self, Appended, SpoolKey};
 
@@ -21,12 +22,32 @@ use crate::store::memory::spool::{self, Appended, SpoolKey};
 /// never cut into invalid JSON.
 const MAX_BODY_BYTES: usize = 4000;
 
-/// Only a timer-fired run concludes a task, and a `skipped` one never ran: it
-/// stays pending. A manual run is a rehearsal.
-pub(crate) fn concludes(spec: &AgentSpec, receipt: &AgentRunReceipt) -> bool {
+/// Only a successful run concludes a task: the timer's own, or a later run of
+/// a task the timer already tried (`timer_tried`, see [`timer_attempted`]). A
+/// failed, blocked or timed-out run leaves it pending, and a manual run before
+/// any timer run is a rehearsal.
+pub(crate) fn concludes(spec: &AgentSpec, receipt: &AgentRunReceipt, timer_tried: bool) -> bool {
     spec.is_task()
-        && receipt.trigger == Trigger::Schedule
-        && receipt.outcome != AgentRunOutcome::Skipped
+        && receipt.outcome == AgentRunOutcome::Succeeded
+        && (receipt.trigger == Trigger::Schedule || timer_tried)
+}
+
+/// True when any recorded run of the task was a timer run that ran (not
+/// `skipped`) for the task's current `at`, whatever runs came after it.
+///
+/// # Errors
+///
+/// Returns a [`Failure`] when the runs directory cannot be read.
+pub(crate) fn timer_attempted(layout: &Layout, spec: &AgentSpec) -> Result<bool, Failure> {
+    let Some(at) = spec.at() else {
+        return Ok(false);
+    };
+    let at = at.to_string();
+    Ok(store::agent::receipts(layout, &spec.name)?.iter().any(|r| {
+        r.trigger == Trigger::Schedule
+            && r.outcome != AgentRunOutcome::Skipped
+            && r.scheduled_at.as_deref() == Some(at.as_str())
+    }))
 }
 
 /// Moves the task's file to `agents/done/<name>.<at as YYYY-MM-DDTHHMM>.md`, or

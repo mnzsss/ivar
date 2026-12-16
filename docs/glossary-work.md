@@ -131,7 +131,7 @@ runs in a container. See [Scheduled agents](guides/scheduled-agents.md).
 of the cron expression, and its file stays in `agents/`.
 
 **Agent Task** — an agent with `at:` instead of `schedule:`: it runs once, from its
-timer, at an absolute time, and then its file moves to `agents/done/`. It serves
+timer, at an absolute time, and then, once a run succeeds, its file moves to `agents/done/`. It serves
 deferred checks. Unrelated to the tasks of a feature plan. See
 [Agent Tasks](guides/scheduled-agents.md#agent-tasks).
 

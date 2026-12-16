@@ -323,6 +323,10 @@ fn completed(
         Finished::TimedOut => (None, true),
         Finished::Stopped => (None, false),
     };
+    let blocked = blocked
+        || (!timed_out
+            && exit_code != Some(0)
+            && tool.is_some_and(|t| t.is_auth_failure(&raw_output)));
     let mut receipt = AgentRunReceipt {
         outcome: classify(exit_code, timed_out, blocked, declared),
         exit_code,
@@ -346,11 +350,14 @@ pub(crate) fn finish(
     mut receipt: AgentRunReceipt,
 ) -> Outcome<AgentRunReceipt> {
     receipt.scheduled_at = spec.at().map(|at| at.to_string());
+    // Read before this receipt is written; a receipt that cannot be read must
+    // not lose this run's, so a failure counts as "not tried".
+    let timer_tried = spec.is_task() && conclude::timer_attempted(layout, spec).unwrap_or(false);
     notify::deliver(layout, spec, &mut receipt);
     notify::problem(layout, spec, &mut receipt);
     store::agent::write_receipt(layout, &receipt)?;
     let mut report = Report::new(receipt);
-    if conclude::concludes(spec, &report.value) {
+    if conclude::concludes(spec, &report.value, timer_tried) {
         match conclude::move_to_done(layout, spec, &report.value.run_id) {
             Ok(_) => conclude::report_concluded(layout, spec, &report.value),
             Err(failure) => report.warn(Warning::new(

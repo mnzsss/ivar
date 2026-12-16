@@ -56,8 +56,9 @@ validates is skipped with an `agent.invalid` warning and the others still run. A
 that is blocked again stays resumable. The command never retries by itself: nothing
 runs again until you ask.
 
-A concluded Agent Task has left `agents/`, so it is not resumed; copy it back from
-`agents/done/` with a new `at`.
+An Agent Task whose timer run was `failed` or `blocked` is still in `agents/`, so it is
+resumed like any agent, and a `succeeded` run concludes it. Only a task that already
+succeeded has left `agents/`; copy it back from `agents/done/` with a new `at`.
 
 ## Hall problem notifier
 
