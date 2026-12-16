@@ -29,15 +29,20 @@ pub struct SessionLine {
     pub cost_usd: Option<f64>,
 }
 
-/// Missing values make a total unknown only for sessions with requests.
-/// Reported costs count even for sessions with no requests.
+/// A missing count makes its total unknown for sessions with requests. The
+/// cost is the exception: it sums the sessions that have one, and
+/// `cost_unpriced_sessions` counts the sessions with requests that have none,
+/// so a partial total is never read as the whole.
 #[derive(Debug, Clone, Serialize)]
 pub struct ListTotal {
     pub requests: u64,
     pub observed_input: u64,
     pub cached: Count,
     pub output: u64,
-    pub cost_usd: Option<f64>,
+    /// The sum of the sessions with a cost.
+    pub cost_usd: f64,
+    /// Sessions with requests and no cost (a model outside the price table).
+    pub cost_unpriced_sessions: u64,
 }
 
 pub(super) fn read(conn: &Connection) -> rusqlite::Result<SessionList> {
@@ -62,10 +67,10 @@ pub(super) fn read(conn: &Connection) -> rusqlite::Result<SessionList> {
         cached: Count(with_requests().map(|s| s.cached.0).sum()),
         output: with_requests().map(|s| s.output).sum(),
         // Not `sum`: an empty float sum is -0.0.
-        cost_usd: sessions.iter().try_fold(0.0, |sum, s| {
-            let cost = s.cost_usd.or_else(|| (s.requests == 0).then_some(0.0))?;
-            Some(sum + cost)
-        }),
+        cost_usd: sessions
+            .iter()
+            .fold(0.0, |sum, s| sum + s.cost_usd.unwrap_or(0.0)),
+        cost_unpriced_sessions: with_requests().filter(|s| s.cost_usd.is_none()).count() as u64,
     };
     Ok(SessionList { sessions, total })
 }
@@ -100,15 +105,23 @@ impl WriteHuman for SessionList {
             )?;
         }
         let t = &self.total;
+        let partial = if t.cost_unpriced_sessions > 0 {
+            format!(
+                " (partial: {} session(s) without a price are not counted)",
+                t.cost_unpriced_sessions
+            )
+        } else {
+            String::new()
+        };
         writeln!(
             w,
-            "total of {} sessions: {} requests, {} input observed ({} cached), {} output, cost {}",
+            "total of {} sessions: {} requests, {} input observed ({} cached), {} output, cost ${:.4}{partial}",
             self.sessions.len(),
             t.requests,
             t.observed_input,
             t.cached,
             t.output,
-            money(t.cost_usd)
+            t.cost_usd
         )
     }
 }

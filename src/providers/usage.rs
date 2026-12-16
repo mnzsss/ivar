@@ -23,3 +23,15 @@ pub const fn declaration(harness: Harness) -> Declaration {
         Harness::Codex => codex::usage::DECLARATION,
     }
 }
+
+/// The hook output the log of `harness` shows before the main agent's first
+/// request. Empty when the harness's log does not carry it.
+pub fn hook_output_before_first_request(
+    harness: Harness,
+    lines: impl Iterator<Item = io::Result<String>>,
+) -> String {
+    match harness {
+        Harness::ClaudeCode => claude_code::usage::hook_output_before_first_request(lines),
+        Harness::Codex => String::new(),
+    }
+}

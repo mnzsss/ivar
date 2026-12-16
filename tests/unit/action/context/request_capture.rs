@@ -481,3 +481,48 @@ fn calibrate_prints_numbers_only_and_writes_nothing() {
     assert!(!serde_json::to_string(&found).unwrap().contains(SECRET));
     assert_eq!(db_bytes(&root), before);
 }
+
+#[test]
+fn a_capture_is_split_into_system_tool_schema_and_hook_classes() {
+    let reminder = "<system-reminder>\nSessionStart:startup hook success: HOOK-OUTPUT-TEXT\n</system-reminder>";
+    let envelope = json!({
+        "meta": {"provider": "anthropic", "complete": false, "status": 200},
+        "body": {
+            "model": "claude-sonnet-5-5",
+            "system": [{"type": "text", "text": "You are a harness. ".repeat(40)}],
+            "tools": [
+                {"name": "Bash", "input_schema": {"type": "object", "properties": {"command": {"type": "string"}}}},
+                {"name": "mcp__hall__search", "input_schema": {"type": "object", "properties": {"q": {"type": "string"}}}}
+            ],
+            "messages": [
+                {"role": "user", "content": [
+                    {"type": "text", "text": reminder},
+                    {"type": "text", "text": "<system-reminder>\nplain reminder\n</system-reminder>"},
+                    {"type": "text", "text": "hello"}
+                ]}
+            ]
+        }
+    });
+
+    let sample = parse("0001", &envelope, None);
+
+    let c = sample.classes;
+    for class in [
+        c.system,
+        c.native_tool_schema,
+        c.mcp_tool_schema,
+        c.hook_output,
+    ] {
+        assert!(class.0.is_some_and(|r| r.max > 0), "{c:?}");
+    }
+    let hook = c.hook_output.0.unwrap();
+    let total = tokenize::estimate("claude-sonnet-5-5", reminder);
+    assert!(
+        hook.max <= total.max + 8,
+        "only the hook reminder counts: {hook:?}"
+    );
+    assert!(is_hook_reminder(reminder));
+    assert!(!is_hook_reminder(
+        "<system-reminder>\nplain reminder\n</system-reminder>"
+    ));
+}

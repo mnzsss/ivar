@@ -217,3 +217,64 @@ fn a_resume_keeps_the_snapshot_of_a_database_an_upgrade_left_outdated() {
 
     assert_eq!(check(&root, "checkout/01-thing")["context"], "stale");
 }
+
+fn agent_dispatch(task: &str) -> String {
+    include_str!("../fixtures/claude_code/post_tool_use_agent.json")
+        .replace("context-outcomes/T1", task)
+}
+
+fn capture(root: &Utf8Path, payload: &str) {
+    crate::common::ivar()
+        .current_dir(root)
+        .env("IVAR_HALL", root)
+        .args(["memory", "capture", "--provider", "claude-code"])
+        .write_stdin(payload.to_owned())
+        .assert()
+        .success();
+}
+
+#[test]
+fn a_dispatch_seen_by_the_hook_binds_the_task_once_even_with_a_manual_bind() {
+    let alpha = including("memory:decision/alpha");
+    let (_guard, root) = approved_hall(&[("01-thing", &alpha)]);
+    json(&root, &START, 0);
+
+    capture(&root, &agent_dispatch("checkout/01-thing"));
+    // A hook seen twice, and the coordinator's own bind, keep one attempt.
+    capture(&root, &agent_dispatch("checkout/01-thing"));
+    let manual = json(
+        &root,
+        &["context", "bind", "checkout/01-thing", "a2819c629aef6eb0d"],
+        0,
+    );
+    assert_eq!(
+        (manual["attempt"].as_u64(), manual["retry"].as_bool()),
+        (Some(1), Some(false))
+    );
+    let next = json(
+        &root,
+        &["context", "bind", "checkout/01-thing", "agent-b"],
+        0,
+    );
+    assert_eq!(next["attempt"], 2);
+}
+
+#[test]
+fn a_dispatch_without_marker_or_agent_id_binds_nothing() {
+    let (_guard, root) = approved_hall(&[("01-thing", "")]);
+    json(&root, &START, 0);
+    capture(
+        &root,
+        &agent_dispatch("checkout/01-thing").replace("agent:checkout", "agentless:checkout"),
+    );
+    capture(
+        &root,
+        &agent_dispatch("checkout/01-thing").replace("agentId", "other"),
+    );
+    let first = json(
+        &root,
+        &["context", "bind", "checkout/01-thing", "agent-a"],
+        0,
+    );
+    assert_eq!(first["attempt"], 1);
+}

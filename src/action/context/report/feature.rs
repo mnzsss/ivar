@@ -16,6 +16,7 @@ use crate::store::memory::db::MemoryDb;
 use crate::store::memory::observations::{self, SessionIdentity};
 use crate::store::memory::{task_attempts, telemetry};
 
+use super::super::outcomes::Outcomes;
 use super::super::usage::{ImportBatch, Imported, Roots};
 
 mod link;
@@ -47,6 +48,10 @@ pub struct FeatureUsageReport {
     /// Sessions that observations tie to this feature by name only. They are
     /// listed and never counted.
     pub unattributed: Vec<Unattributed>,
+    /// Delivery events, denied tool calls and prompts recorded under the
+    /// feature. Observations carry no agent id, so they are not split by
+    /// attempt; retries per task are in `ivar context report`.
+    pub outcomes: Outcomes,
 }
 
 /// How much of the feature's native sessions could be counted.
@@ -211,6 +216,7 @@ pub(super) fn feature_report_with(
         time: measured.time,
         time_gaps: measured.gaps,
         unattributed,
+        outcomes: Outcomes::of_feature(db.conn(), feature.as_str()).map_err(|e| failed(&e))?,
     })
 }
 
@@ -303,6 +309,7 @@ fn disabled(feature: &FeatureName, links: Links, measured: time::Measured) -> Fe
         time: measured.time,
         time_gaps: measured.gaps,
         unattributed: Vec::new(),
+        outcomes: Outcomes::default(),
     }
 }
 
@@ -444,6 +451,7 @@ impl WriteHuman for FeatureUsageReport {
         if !self.time_gaps.is_empty() {
             writeln!(w, "  time gaps: {}", self.time_gaps.join(", "))?;
         }
+        self.outcomes.write_human(w)?;
         let c = &self.coverage;
         writeln!(
             w,

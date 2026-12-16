@@ -51,7 +51,11 @@ required action) or is `unknown`. A warning is never a reason to skip the task.
 
 ## Bind the subagent
 
-Right after each dispatch and each re-dispatch, call
+Begin every dispatch and re-dispatch prompt with `agent:<feature>/<task>` as its
+first word. The capture hook reads that marker and the agent id in the tool
+result and binds the subagent itself; binding the same id twice keeps one
+attempt. As the fallback, when the hook did not (no id in the tool result, or a
+background launch), call
 `ivar context bind <feature>/<task> <agent_id>` with the id the harness gave the
 subagent (the id that appears as `agent_id` in its telemetry). The first bind of
 a task is its own attempt; every later one is a retry, which `ivar context report`

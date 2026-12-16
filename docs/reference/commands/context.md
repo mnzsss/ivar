@@ -75,7 +75,7 @@ Delete what the context module stores. With no flag, delete all of it
 
 ## `ivar context bind`
 
-Tie a harness subagent to the task it was dispatched for. Appends an attempt to `<feature>/<task>`: the first is the task's own agent, every later one a retry. `ivar context report` then sums usage per task by these ids. Call it right after each dispatch, with the id the harness gave the subagent; when it gave none, do not call it.
+Tie a harness subagent to the task it was dispatched for. Appends an attempt to `<feature>/<task>`: the first is the task's own agent, every later one a retry. `ivar context report` then sums usage per task by these ids. You rarely call it: when a subagent prompt starts with `agent:<feature>/<task>`, the capture hook binds the `agentId` of the tool result by itself, once per id. Call it as the fallback, with the id the harness gave the subagent; when it gave none, do not call it.
 
 | argument | required | description |
 | --- | --- | --- |
@@ -103,7 +103,7 @@ Say whether the context a task's agent received is still current. Hashes every s
 
 ## `ivar context report`
 
-Report the tokens a session's requests used, as its harness logged them. Imports what is new in the Claude Code and Codex logs, then shows what was observed, cached, attributed to the inventory and what it cost. Prompts and outputs are never stored. When the session has request captures, a captured section compares the input tokens the provider reported with ivar's approximate estimate for the same request body, lists captured tools the session's profile denies, and says whether tool schemas were deferred.
+Report the tokens a session's requests used, as its harness logged them. Imports what is new in the Claude Code and Codex logs, then shows what was observed, cached, attributed to the inventory and what it cost. Prompts and outputs are never stored. When the session has request captures, a captured section compares the input tokens the provider reported with ivar's approximate estimate for the same request body, lists captured tools the session's profile denies, and says whether tool schemas were deferred. Each session also carries `outcomes` (`delivery.*`, `guard.denied` and prompt counts) and, when a capture or the transcript measured it, `first_request` (the first request by class). `--list` sums the cost of the sessions that have one and reports `cost_unpriced_sessions`.
 
 | argument | required | description |
 | --- | --- | --- |

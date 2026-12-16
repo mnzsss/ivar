@@ -176,7 +176,7 @@ fn entries(dir: &Utf8Path) -> Vec<Utf8PathBuf> {
 }
 
 /// `<projects>/<project>/<id>.jsonl` and its subagents' transcripts.
-fn claude_logs(roots: &Roots, id: &str) -> Vec<Utf8PathBuf> {
+pub(super) fn claude_logs(roots: &Roots, id: &str) -> Vec<Utf8PathBuf> {
     let Some(projects) = roots.claude_projects.as_deref() else {
         return Vec::new();
     };

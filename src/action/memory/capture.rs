@@ -1,6 +1,8 @@
 //! `ivar memory capture`: turns one provider hook payload into a sanitized
-//! Observation appended to the session's spool file. It never opens the memory
-//! database and swallows every failure so an agent is never blocked by it.
+//! Observation appended to the session's spool file. It opens the memory
+//! database only to bind a dispatched subagent to its task (only at the
+//! current schema, never migrating, waiting at most 250 ms for a lock), and
+//! swallows every failure so an agent is never blocked by it.
 //!
 //! The one thing it does besides spooling: when a session that has no feature
 //! ends, it starts `ivar hall sync` in a process of its own and returns without
@@ -69,6 +71,7 @@ fn try_capture(provider: Provider, stdin: &str, env: &CaptureEnv) -> Option<()> 
     let sanitized = Sanitized::sanitize(observation, &sanitize_context(&layout)).ok()?;
     let key = SpoolKey::new(env.session_id.as_deref(), &event.native_session_id);
     spool::append(&layout.memory_spool_dir(), &key, &sanitized).ok()?;
+    bind_dispatched_agent(&event.kind, &layout);
     if wants_native_snapshot(&event.kind, env.session_id.as_deref()) {
         snapshot_detached(&layout, provider, &event.native_session_id);
     }
@@ -76,6 +79,23 @@ fn try_capture(provider: Provider, stdin: &str, env: &CaptureEnv) -> Option<()> 
         sync_hall_detached(&layout);
     }
     Some(())
+}
+
+/// A finished subagent dispatch whose prompt opens with `agent:<feature>/<task>`
+/// is bound to that task, so the attempt exists without the coordinator's help.
+/// This is the one write to the database; it is rare, idempotent and best
+/// effort, and it skips a database that is busy or needs a migration.
+fn bind_dispatched_agent(kind: &CaptureKind, layout: &Layout) {
+    if let CaptureKind::Tool {
+        name,
+        input,
+        failed: false,
+        result,
+    } = kind
+        && matches!(name.as_str(), "Agent" | "Task")
+    {
+        let _ = crate::action::context::bind::bind_dispatch(layout, input, result.as_deref());
+    }
 }
 
 fn wants_native_snapshot(kind: &CaptureKind, session_id: Option<&str>) -> bool {

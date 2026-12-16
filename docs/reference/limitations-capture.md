@@ -21,7 +21,7 @@ adds an entry beside the guard on every tool call. On Codex `.codex/hooks.json` 
 `ivar memory capture` entry per event (`SessionStart`, `UserPromptSubmit`, `PostToolUse`,
 `SessionEnd`). On OMP and OpenCode the plugin spawns one process per event. The process reads at most 8 MiB of the payload, cuts
 the event body to 32 KiB before redaction and 4 KiB after, and only appends a line to a file under
-`.ivar/spool/memory/`; it never opens SQLite. A body that is a JSON object is cut
+`.ivar/spool/memory/`; it opens SQLite only to bind a finished subagent dispatch to its `agent:<feature>/<task>` task (current schema only, no migration, 250 ms lock wait). The marker must be the prompt's first word, with a space after the task: `agent:feat/t1,` is ignored without a diagnostic. A body that is a JSON object is cut
 field by field instead. It stays a valid JSON object, cut strings end in `…`, and
 the object gets `"truncated": true`. If the object cannot be made to fit, only
 `tool`, `truncated` and `fields_dropped` remain. The whole body is parsed first. Measured on an optimised binary,
