@@ -116,11 +116,14 @@ pub(super) fn emit_land_outcome(
     land: &[LandResult],
 ) {
     for result in land {
-        let Some(repo) = repos.iter().find(|repo| repo.repo == result.repo) else {
-            continue;
-        };
+        let repo = repos.iter().find(|repo| repo.repo == result.repo);
+        debug_assert!(repo.is_some(), "land result for a repo outside the preview");
+        let scope = repo.map_or_else(
+            || DeliveryScope::for_repo(feature, result.repo.as_str(), ""),
+            |repo| repo_scope(feature, repo),
+        );
         emitter.emit(
-            repo_scope(feature, repo),
+            scope,
             DeliveryEvent::Landed {
                 merged: result.merged,
                 pushed: result.pushed,

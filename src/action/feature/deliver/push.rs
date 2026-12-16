@@ -66,17 +66,19 @@ pub(super) fn execute_with(
 
     // -- Phase 2: create PRs for repos that need them -------------------------
     let mut pr_results: Vec<(RepoName, Result<PullRequest, Failure>)> = Vec::new();
-    for repo in preview.repos.iter().filter(|_| !interrupted) {
-        if let Some(entry) = create_pr_for_repo(
-            git,
-            manifest,
-            layout,
-            feature_name,
-            repo,
-            &mut pushes,
-            &mut warnings,
-        ) {
-            pr_results.push(entry);
+    if !interrupted {
+        for repo in &preview.repos {
+            if let Some(entry) = create_pr_for_repo(
+                git,
+                manifest,
+                layout,
+                feature_name,
+                repo,
+                &mut pushes,
+                &mut warnings,
+            ) {
+                pr_results.push(entry);
+            }
         }
     }
 
@@ -169,26 +171,27 @@ fn check_and_push_all(
     let feature_name = &feature.name;
     for repo in &preview.repos {
         let check_result = run_repo_checks(layout, manifest, feature, repo)?;
-        // Checks take time: re-read the evidence before this repo's write.
-        // Before any write it refuses; after one it stops the rest and keeps
-        // what was already pushed.
-        if check_result.passed
-            && let Err(failure) = evidence::revalidate(git, layout, manifest, preview)
-        {
-            if !batch.pushes.iter().any(|push| push.ok) {
-                return Err(failure);
+        // Checks take time: re-read this repo's evidence (and the plan's)
+        // before its write. Before any write it refuses; after one it stops
+        // the rest and keeps what was already pushed.
+        if check_result.passed {
+            let changes = evidence::changes_for_repo(git, layout, manifest, preview, repo)?;
+            if !changes.is_empty() {
+                if !batch.pushes.iter().any(|push| push.ok) {
+                    return Err(evidence::evidence_changed(preview, &changes));
+                }
+                batch.warnings.push(Warning::new(
+                    "deliver.evidence_changed",
+                    repo.repo.as_str(),
+                    format!(
+                        "{}; `{}` and the repos after it were not pushed, and no pull request was opened or edited. Run `ivar feature deliver {feature_name} --preview` again and apply the new fingerprint",
+                        changes.join("; "),
+                        repo.repo,
+                    ),
+                ));
+                batch.checks.push(check_result);
+                return Ok(true);
             }
-            batch.warnings.push(Warning::new(
-                "deliver.evidence_changed",
-                repo.repo.as_str(),
-                format!(
-                    "{}; `{}` and the repos after it were not pushed, and no pull request was opened or edited. Run `ivar feature deliver {feature_name} --preview` again and apply the new fingerprint",
-                    failure.actual.as_deref().unwrap_or(&failure.what),
-                    repo.repo,
-                ),
-            ));
-            batch.checks.push(check_result);
-            return Ok(true);
         }
         let mut repo_warnings = Vec::new();
         let push = if check_result.passed {
