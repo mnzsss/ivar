@@ -315,9 +315,9 @@ impl<'a> Inventory<'a> {
                         "context.unused",
                         subject.clone(),
                         format!(
-                            "{subject} is loaded, but none of the {sessions} sessions observed since {since} used it, so it costs context for nothing"
+                            "no session of the {sessions} observed since {since} used {subject}: none called it through `Skill`, read its `SKILL.md` or used a tool it declares"
                         ),
-                        "Remove it or keep it out of this hall's sessions. Suppress the finding if you keep it on purpose.",
+                        "Check that no hook or other tool uses it before you remove it or keep it out of this hall's sessions. Suppress the finding if you keep it on purpose.",
                     )
                     .with_command("ivar context optimize")
                     .with_evidence(Evidence::new(

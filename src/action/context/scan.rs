@@ -21,6 +21,7 @@ use crate::domain::provider::Provider;
 use crate::infra::fs;
 use crate::store::layout::Layout;
 
+mod hooks;
 mod instructions;
 mod plugins;
 
@@ -84,6 +85,9 @@ pub(super) struct Scan {
     pub exclusions: Vec<Exclusion>,
     pub broken_imports: Vec<BrokenImport>,
     pub plugin_skills: HashMap<SourceId, String>,
+    /// Skills a `SessionStart` hook names: the harness injects them, so no
+    /// tool call needs to show their use.
+    pub hook_injected: HashSet<SourceId>,
 }
 
 impl Scan {
@@ -211,6 +215,21 @@ impl Walker {
             path: path.to_owned(),
             why,
         });
+    }
+
+    /// Read `path` quietly: nothing is recorded, whatever the outcome. It must
+    /// resolve to a regular file inside `roots` and be at most `max` bytes.
+    fn read_within(path: &Utf8Path, roots: &[Utf8PathBuf], max: u64) -> Option<String> {
+        let real = fs::canonicalize(path).ok()?;
+        if !roots.iter().any(|r| real.starts_with(r)) {
+            return None;
+        }
+        let meta = fs::stat(&real).ok()??;
+        if !meta.is_file() || meta.len() > max {
+            return None;
+        }
+        let bytes = fs::read_bytes(&real).ok()??;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// Read `path` when it lies inside the roots and is small enough.
@@ -413,6 +432,7 @@ impl Walker {
         for (plugin, name) in self.plugin_roots(hall, home) {
             self.plugin_skills(&plugin, home, &name);
         }
+        self.settings_hooks(hall, home);
     }
 
     fn skills(
