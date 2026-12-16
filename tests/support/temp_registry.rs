@@ -80,11 +80,22 @@ pub(crate) fn sweep(registry: &Path) {
     }
 }
 
-/// Linux asks `/proc`; elsewhere a list untouched for a day counts as gone.
+/// Linux asks `/proc`, other unixes `kill -0`; elsewhere a list untouched for
+/// a day counts as gone.
 // ponytail: a reused pid spares its dirs until a later run; harmless.
 fn owner_is_gone(list: &Path, pid: &str) -> bool {
+    if pid.parse::<u32>().is_err() {
+        return false;
+    }
     if cfg!(target_os = "linux") {
-        return pid.parse::<u32>().is_ok() && !Path::new("/proc").join(pid).exists();
+        return !Path::new("/proc").join(pid).exists();
+    }
+    if cfg!(unix) {
+        return std::process::Command::new("kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| !s.success());
     }
     std::fs::metadata(list)
         .and_then(|m| m.modified())
