@@ -167,12 +167,19 @@ pub(crate) fn blockers(preview: &DeliveryPreview, waivers: Waivers) -> Vec<Strin
             .iter()
             .map(move |blocker| format!("{}: {blocker}", repo.repo))
     });
+    let contracts = preview.contracts.iter().flat_map(|contract| {
+        contract
+            .blockers
+            .iter()
+            .map(move |blocker| format!("contract `{}`: {blocker}", contract.id))
+    });
     descendants
         .chain(run)
         .chain(plan)
         .chain(memory)
         .chain(land)
         .chain(repos)
+        .chain(contracts)
         .collect()
 }
 

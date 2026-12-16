@@ -91,6 +91,12 @@ pub struct DeliveryPreview {
     /// status or a changed head reads as drift.
     #[serde(default)]
     pub run: DeliveryRun,
+    /// The cross-repo contracts (`ivar.contracts.json`) this feature's diff
+    /// triggers, in ascending id order. Empty when the hall declares none or
+    /// none is triggered. Fingerprinted, so a changed contract file, decision,
+    /// script or participant revision reads as drift.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contracts: Vec<super::super::contract::DeliveryContract>,
     /// Composite gate for apply: `<preview_hash>.<options_hash>`. The preview
     /// hash covers this summary; the options hash covers the flags typed
     /// (`--name`, `--body`, `--draft`, `--repo`, `--only`, `--land`), so apply

@@ -216,6 +216,44 @@ fn write_human_push_preview(w: &mut impl io::Write, outcome: &DeliverOutcome) ->
             }
         }
     }
+    write_contracts(w, &outcome.preview)?;
+    Ok(())
+}
+
+fn write_contracts(w: &mut impl io::Write, preview: &DeliveryPreview) -> io::Result<()> {
+    for contract in &preview.contracts {
+        writeln!(
+            w,
+            "  {}",
+            paint(HEADER, &format!("contract {}:", contract.id))
+        )?;
+        for (role, side) in [
+            ("producer", &contract.producer),
+            ("consumer", &contract.consumer),
+        ] {
+            writeln!(
+                w,
+                "    {role}: {} ({:?}) {} @ {}",
+                side.repo,
+                side.source,
+                side.paths.join(", "),
+                side.sha.as_deref().unwrap_or("unknown")
+            )?;
+        }
+        writeln!(
+            w,
+            "    {} {} / {}",
+            paint(MUTED, "verifies:"),
+            contract.decision,
+            contract.script
+        )?;
+        for pending in &contract.pending {
+            writeln!(w, "    {} {pending}", paint(MUTED, "pending:"))?;
+        }
+        for blocker in &contract.blockers {
+            writeln!(w, "    {} {blocker}", paint(CAUTION, "blocker:"))?;
+        }
+    }
     Ok(())
 }
 
