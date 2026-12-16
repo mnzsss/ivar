@@ -11,6 +11,8 @@ fn repo(base: &str) -> DeliveryRepo {
     DeliveryRepo {
         repo: RepoName::new("api").unwrap(),
         local_branch: BranchName::new("checkout").unwrap(),
+        source_sha: None,
+        checks_fingerprint: String::new(),
         remote: "https://example.invalid/api.git".to_owned(),
         ref_prefix: None,
         push_refspec: "checkout:refs/heads/checkout".to_owned(),
@@ -38,6 +40,8 @@ fn delivery_repo(repo: &str) -> DeliveryRepo {
     DeliveryRepo {
         repo: RepoName::new(repo).unwrap(),
         local_branch: BranchName::new("checkout").unwrap(),
+        source_sha: None,
+        checks_fingerprint: String::new(),
         remote: "git@example.com:acme/api.git".to_owned(),
         ref_prefix: None,
         push_refspec: "checkout:refs/heads/checkout".to_owned(),
@@ -67,6 +71,7 @@ fn a_delivery_preview_round_trips_through_serde() {
         feature: FeatureName::new("checkout").unwrap(),
         mode: DeliveryMode::Push,
         plan_gate: GateState::Approved,
+        plan_identity: None,
         repos: vec![repo],
         tree_blockers: Vec::new(),
         memory_review: MemoryReviewGate::Reviewed,

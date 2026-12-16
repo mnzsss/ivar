@@ -3,9 +3,7 @@
 //! missing.
 
 use super::input::{DeliverInput, PullRequestMetadata};
-use crate::domain::feature::{
-    DeliveryMode, DeliveryPreview, DeliveryRepo, DeliveryTreeBlocker, GateState, MemoryReviewGate,
-};
+use crate::domain::feature::{DeliveryMode, DeliveryPreview, GateState, MemoryReviewGate};
 use crate::domain::name::FeatureName;
 use crate::error::{Failure, FixAction};
 use crate::infra::{hash, json};
@@ -62,24 +60,12 @@ fn shell_word(value: &str) -> String {
     }
 }
 
-pub(crate) fn fingerprint_for(
-    feature: &FeatureName,
-    mode: DeliveryMode,
-    plan_gate: GateState,
-    memory_review: MemoryReviewGate,
-    tree_blockers: &[DeliveryTreeBlocker],
-    repos: &[DeliveryRepo],
-) -> Result<String, Failure> {
-    let preview = DeliveryPreview {
-        feature: feature.clone(),
-        mode,
-        plan_gate,
-        repos: repos.to_vec(),
-        tree_blockers: tree_blockers.to_vec(),
-        memory_review,
-        fingerprint: String::new(),
-    };
-    let rendered = json::to_canonical_string(&preview)?;
+/// The preview hash: SHA-256 of the canonical summary with its own
+/// `fingerprint` blanked, so it is never part of its own digest.
+pub(crate) fn fingerprint_for(summary: &DeliveryPreview) -> Result<String, Failure> {
+    let mut hashed = summary.clone();
+    hashed.fingerprint = String::new();
+    let rendered = json::to_canonical_string(&hashed)?;
     Ok(hash::text(&rendered))
 }
 

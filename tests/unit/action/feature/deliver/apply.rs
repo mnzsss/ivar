@@ -150,6 +150,7 @@ fn the_human_apply_surface_reports_each_push() {
             feature: FeatureName::new("checkout").unwrap(),
             mode: DeliveryMode::Push,
             plan_gate: GateState::Approved,
+            plan_identity: None,
             repos: vec![delivery_repo("api", vec![])],
             tree_blockers: Vec::new(),
             memory_review: MemoryReviewGate::Reviewed,

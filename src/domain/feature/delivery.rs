@@ -64,6 +64,12 @@ pub struct DeliveryPreview {
     /// crossing the gate after a preview reads as drift, exactly like a new
     /// commit would.
     pub plan_gate: GateState,
+    /// The effective identity of the plan on disk — the normalized `plan.md`
+    /// together with its `tasks/*.md` packets — or `null` when the feature
+    /// has no `plan.md`. Fingerprinted, so editing a packet and approving the
+    /// plan again reads as drift.
+    #[serde(default)]
+    pub plan_identity: Option<String>,
     /// One entry per promoted repo, in push order.
     pub repos: Vec<DeliveryRepo>,
     /// The descendants that block this root's delivery — active, failed,
@@ -120,6 +126,16 @@ pub struct DeliveryRepo {
     pub repo: RepoName,
     /// The feature branch this repo's worktree is on.
     pub local_branch: BranchName,
+    /// The full commit SHA `refs/heads/<local_branch>` points at, or `null`
+    /// when the branch does not exist. Fingerprinted: an amend that keeps the
+    /// commit count still changes it.
+    #[serde(default)]
+    pub source_sha: Option<String>,
+    /// Fingerprint of the repo's configured checks, in order (the empty list
+    /// included). Fingerprinted, so editing the checks in `ivar.json` reads as
+    /// drift.
+    #[serde(default)]
+    pub checks_fingerprint: String,
     /// The remote the branch is pushed to — the repo's `url` from the
     /// manifest.
     pub remote: String,

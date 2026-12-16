@@ -5,24 +5,10 @@ use super::super::*;
 fn push_and_land_previews_of_the_same_state_fingerprint_differently() {
     let feature = FeatureName::new("checkout").unwrap();
     let repos = vec![];
-    let push = fingerprint_for(
-        &feature,
-        DeliveryMode::Push,
-        GateState::Approved,
-        MemoryReviewGate::Reviewed,
-        &[],
-        &repos,
-    )
-    .expect("push fingerprint");
-    let land = fingerprint_for(
-        &feature,
-        DeliveryMode::Land,
-        GateState::Approved,
-        MemoryReviewGate::Reviewed,
-        &[],
-        &repos,
-    )
-    .expect("land fingerprint");
+    let push =
+        fingerprint_for(&summary(&feature, DeliveryMode::Push, &repos)).expect("push fingerprint");
+    let land =
+        fingerprint_for(&summary(&feature, DeliveryMode::Land, &repos)).expect("land fingerprint");
     assert_ne!(
         push, land,
         "a push-approved fingerprint must not authorise a land"
@@ -151,9 +137,12 @@ fn land_preview_names_the_target_and_the_mode() {
             feature: FeatureName::new("checkout").unwrap(),
             mode: DeliveryMode::Land,
             plan_gate: GateState::Approved,
+            plan_identity: None,
             repos: vec![DeliveryRepo {
                 repo: RepoName::new("api").unwrap(),
                 local_branch: BranchName::new("land-on-default").unwrap(),
+                source_sha: None,
+                checks_fingerprint: String::new(),
                 remote: "https://github.com/acme/api".to_owned(),
                 ref_prefix: None,
                 push_refspec: "land-on-default:refs/heads/land-on-default".to_owned(),

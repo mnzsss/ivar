@@ -265,3 +265,105 @@ fn a_converted_discovery_delivers_after_a_review_confirmed_from_the_cli() {
         .assert()
         .success();
 }
+
+fn preview(root: &Utf8Path) -> serde_json::Value {
+    run_ok(root, &["feature", "deliver", "ship", "--preview"])["preview"].clone()
+}
+
+fn packet(version: &str) -> String {
+    format!(
+        "### Task 1: Ship\n\n**Readers:**\n\n```text\nno readers outside the declared files\n```\n\n- [ ] Verify {version}\n"
+    )
+}
+
+fn set_checks(root: &Utf8Path, checks: &[&str]) {
+    let path = root.join("ivar.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["repos"][0]["checks"] = serde_json::json!(checks);
+    std::fs::write(&path, serde_json::to_string(&manifest).unwrap()).unwrap();
+}
+
+#[test]
+fn an_unchanged_preview_keeps_its_fingerprint_and_shows_the_revision() {
+    let (_guard, root) = hall_root();
+    feature_with_a_slice(&root);
+    approve_plan(&root);
+
+    let first = preview(&root);
+    let second = preview(&root);
+
+    assert_eq!(first["fingerprint"], second["fingerprint"]);
+    let sha = first["repos"][0]["source_sha"].as_str().unwrap();
+    assert_eq!(sha.len(), 40, "the full SHA is shown: {first}");
+    assert!(first["repos"][0]["checks_fingerprint"].is_string());
+    assert!(first["plan_identity"].is_string(), "{first}");
+}
+
+#[test]
+fn amending_the_last_commit_changes_the_source_sha_and_the_fingerprint() {
+    let (_guard, root) = hall_root();
+    feature_with_a_slice(&root);
+    approve_plan(&root);
+    let before = preview(&root);
+
+    let worktree = root.join(".ivar/repos/app/ship");
+    std::fs::write(worktree.join("slice.md"), "amended\n").unwrap();
+    crate::common::git(&worktree, &["add", "slice.md"]);
+    crate::common::git(&worktree, &["commit", "--amend", "-m", "ship"]);
+    let after = preview(&root);
+
+    assert_ne!(
+        before["repos"][0]["source_sha"],
+        after["repos"][0]["source_sha"]
+    );
+    assert_ne!(before["fingerprint"], after["fingerprint"]);
+}
+
+#[test]
+fn editing_a_packet_and_reapproving_the_plan_changes_the_plan_identity() {
+    let (_guard, root) = hall_root();
+    feature_with_a_slice(&root);
+    approve_plan(&root);
+    let before = preview(&root);
+
+    let tasks = root.join(".ivar/features/ship/tasks");
+    std::fs::create_dir_all(&tasks).unwrap();
+    std::fs::write(tasks.join("01-first.md"), packet("one")).unwrap();
+    run_ok(&root, &["plan", "approve", "ship", "plan"]);
+    let with_packet = preview(&root);
+    std::fs::write(tasks.join("01-first.md"), packet("two")).unwrap();
+    run_ok(&root, &["plan", "approve", "ship", "plan"]);
+    let edited = preview(&root);
+
+    assert_ne!(before["plan_identity"], with_packet["plan_identity"]);
+    assert_ne!(with_packet["plan_identity"], edited["plan_identity"]);
+    assert_ne!(with_packet["fingerprint"], edited["fingerprint"]);
+}
+
+#[test]
+fn a_feature_without_a_plan_previews_a_null_plan_identity() {
+    let (_guard, root) = hall_root();
+    feature_with_a_slice(&root);
+
+    let preview = preview(&root);
+
+    assert!(preview["plan_identity"].is_null(), "{preview}");
+}
+
+#[test]
+fn editing_the_checks_in_the_manifest_changes_the_checks_fingerprint() {
+    let (_guard, root) = hall_root();
+    feature_with_a_slice(&root);
+    approve_plan(&root);
+    let before = preview(&root);
+
+    set_checks(&root, &["true"]);
+    let after = preview(&root);
+
+    assert_ne!(
+        before["repos"][0]["checks_fingerprint"],
+        after["repos"][0]["checks_fingerprint"]
+    );
+    assert_ne!(before["fingerprint"], after["fingerprint"]);
+}

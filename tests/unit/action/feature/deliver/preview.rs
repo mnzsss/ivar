@@ -122,37 +122,14 @@ fn preview_shows_the_recorded_base_not_always_the_default_branch() {
 fn preview_fingerprint_changes_when_pr_metadata_changes() {
     let feature = FeatureName::new("checkout").unwrap();
     let mut repo = delivery_repo("api", Vec::new());
-    let fp_none = fingerprint_for(
-        &feature,
-        DeliveryMode::Push,
-        GateState::Approved,
-        MemoryReviewGate::Reviewed,
-        &[],
-        &[repo.clone()],
-    )
-    .unwrap();
+    let fp_none = fingerprint_for(&summary(&feature, DeliveryMode::Push, &[repo.clone()])).unwrap();
 
     repo.pr_title = Some("feat: something new".to_owned());
-    let fp_title = fingerprint_for(
-        &feature,
-        DeliveryMode::Push,
-        GateState::Approved,
-        MemoryReviewGate::Reviewed,
-        &[],
-        &[repo.clone()],
-    )
-    .unwrap();
+    let fp_title =
+        fingerprint_for(&summary(&feature, DeliveryMode::Push, &[repo.clone()])).unwrap();
 
     repo.pr_body = Some("detailed body".to_owned());
-    let fp_both = fingerprint_for(
-        &feature,
-        DeliveryMode::Push,
-        GateState::Approved,
-        MemoryReviewGate::Reviewed,
-        &[],
-        &[repo.clone()],
-    )
-    .unwrap();
+    let fp_both = fingerprint_for(&summary(&feature, DeliveryMode::Push, &[repo.clone()])).unwrap();
 
     assert_ne!(fp_none, fp_title);
     assert_ne!(fp_title, fp_both);
@@ -311,37 +288,15 @@ fn preview_fingerprint_changes_when_draft_action_differs() {
     let feature = FeatureName::new("checkout").unwrap();
 
     let mut repo_none = delivery_repo("api", Vec::new());
-    let fp_none = fingerprint_for(
-        &feature,
-        DeliveryMode::Push,
-        GateState::Approved,
-        MemoryReviewGate::Reviewed,
-        &[],
-        &[repo_none.clone()],
-    )
-    .unwrap();
+    let fp_none =
+        fingerprint_for(&summary(&feature, DeliveryMode::Push, &[repo_none.clone()])).unwrap();
 
     repo_none.draft = Some(DraftAction::CreateAsDraft);
-    let fp_draft = fingerprint_for(
-        &feature,
-        DeliveryMode::Push,
-        GateState::Approved,
-        MemoryReviewGate::Reviewed,
-        &[],
-        &[repo_none.clone()],
-    )
-    .unwrap();
+    let fp_draft =
+        fingerprint_for(&summary(&feature, DeliveryMode::Push, &[repo_none.clone()])).unwrap();
 
     repo_none.draft = Some(DraftAction::ConvertToDraft);
-    let fp_convert = fingerprint_for(
-        &feature,
-        DeliveryMode::Push,
-        GateState::Approved,
-        MemoryReviewGate::Reviewed,
-        &[],
-        &[repo_none],
-    )
-    .unwrap();
+    let fp_convert = fingerprint_for(&summary(&feature, DeliveryMode::Push, &[repo_none])).unwrap();
 
     assert_ne!(
         fp_none, fp_draft,
