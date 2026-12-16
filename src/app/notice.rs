@@ -30,7 +30,11 @@ fn is_machine_verb(command: &Command) -> bool {
             command,
             Command::Upgrade(_)
                 | Command::UpgradeNotice(_)
-                | Command::Context(ContextCommand::Inspect(_) | ContextCommand::Suggest { .. })
+                | Command::Context(
+                    ContextCommand::Inspect(_)
+                        | ContextCommand::Suggest { .. }
+                        | ContextCommand::Usage(_)
+                )
         )
 }
 

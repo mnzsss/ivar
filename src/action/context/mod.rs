@@ -20,7 +20,9 @@ pub(crate) mod snapshot;
 pub mod suggest;
 mod task_records;
 pub(crate) mod task_sources;
+pub(crate) mod tool_usage;
 pub(crate) mod usage;
+pub mod usage_view;
 
 #[cfg(test)]
 #[path = "../../../tests/unit/action/context/mod.rs"]

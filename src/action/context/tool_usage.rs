@@ -1,4 +1,16 @@
+//! Attributing recorded `session.tool` observations to the context inventory.
+//!
+//! Shared by `ivar doctor` (`context.unused`) and `ivar context usage`, so
+//! both read one definition of "this call used that source".
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::action::context::inspect::DoctorScan;
 use crate::action::memory::classify::{bash_skill_paths, tool_file_path};
+use crate::domain::context::tool_filter::claude_name;
+use crate::domain::context::{ContextSource, SourceClass, SourceId};
+use crate::domain::mcp::McpServerDef;
+use crate::domain::name::HallName;
 
 /// Each alias resolves to one source group. An ambiguous alias supplies no
 /// attribution, but a file path can still identify the exact source.
@@ -16,16 +28,19 @@ fn index_alias<'a>(aliases: &mut UsageAliases<'a>, alias: String, id: &'a str) {
 }
 
 #[derive(Default)]
-struct UsageIndex<'a> {
-    candidates: BTreeMap<String, Vec<String>>,
+pub(crate) struct UsageIndex<'a> {
+    /// Source ids that count as one loaded unit, by the id that uses attribute to.
+    pub candidates: BTreeMap<String, Vec<String>>,
     servers: BTreeMap<String, String>,
+    /// Hall server name, by source id.
+    server_names: BTreeMap<String, String>,
     skills: UsageAliases<'a>,
     paths: UsageAliases<'a>,
     fingerprints: UsageAliases<'a>,
 }
 
 impl<'a> UsageIndex<'a> {
-    fn new(
+    pub(crate) fn new(
         scan: &'a DoctorScan,
         sources: &[&'a ContextSource],
         hall: &HallName,
@@ -37,6 +52,7 @@ impl<'a> UsageIndex<'a> {
             let claude = claude_name(&server.materialised_name(hall));
             index.servers.insert(claude.replace('-', "_"), id.clone());
             index.servers.insert(claude, id.clone());
+            index.server_names.insert(id.clone(), server.name.clone());
             index.candidates.insert(id.clone(), vec![id]);
         }
         for source in sources {
@@ -73,30 +89,48 @@ impl<'a> UsageIndex<'a> {
         index
     }
 
-    fn record(&self, body: &str, used: &mut BTreeSet<String>) {
+    /// What one recorded call used: its tool, the MCP server it reached and the
+    /// inventory ids it exercised. An ambiguous alias attributes nothing.
+    pub(crate) fn attribute(&self, body: &str) -> Attribution {
         let call = RecordedTool::from_body(body);
-        let tool = call.tool.as_deref().unwrap_or_default();
-        if let Some(tool) = tool.strip_prefix("mcp__")
-            && let Some(id) = tool.rmatch_indices("__").find_map(|(end, separator)| {
-                let (server, rest) = tool.split_at(end);
-                (rest.len() > separator.len())
+        let tool = call.tool.clone().unwrap_or_default();
+        let mut attribution = Attribution {
+            tool: tool.clone(),
+            ..Attribution::default()
+        };
+        if let Some(rest) = tool.strip_prefix("mcp__") {
+            let hall = rest.rmatch_indices("__").find_map(|(end, separator)| {
+                let (server, tail) = rest.split_at(end);
+                (tail.len() > separator.len())
                     .then(|| self.servers.get(server))
                     .flatten()
-            })
-            && !used.contains(id)
-        {
-            used.insert(id.clone());
+            });
+            if let Some(id) = hall {
+                attribution.ids.insert(id.clone());
+                attribution.server = Some(
+                    self.server_names
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| id.clone()),
+                );
+            } else {
+                attribution.server = rest
+                    .split("__")
+                    .next()
+                    .filter(|server| !server.is_empty())
+                    .map(str::to_owned);
+            }
         }
         if tool == "Skill"
             && let Some(skill) = call.input.get("skill").and_then(serde_json::Value::as_str)
         {
-            Self::record_alias(&self.skills, skill, used);
+            Self::attribute_alias(&self.skills, skill, &mut attribution.ids);
         }
         if !call.skill_paths.is_empty() {
             for fingerprint in &call.skill_paths {
-                Self::record_alias(&self.fingerprints, fingerprint, used);
+                Self::attribute_alias(&self.fingerprints, fingerprint, &mut attribution.ids);
             }
-            return;
+            return attribution;
         }
         for path in call
             .path
@@ -104,31 +138,42 @@ impl<'a> UsageIndex<'a> {
             .into_iter()
             .chain(tool_file_path(&call.input))
         {
-            self.record_path(path, used);
+            self.attribute_path(path, &mut attribution.ids);
         }
-        if matches!(tool, "Bash" | "bash")
+        if matches!(tool.as_str(), "Bash" | "bash")
             && let Some(command) = call
                 .input
                 .get("command")
                 .and_then(serde_json::Value::as_str)
         {
             for path in bash_skill_paths(command) {
-                self.record_path(&path, used);
+                self.attribute_path(&path, &mut attribution.ids);
             }
         }
+        attribution
     }
 
-    fn record_path(&self, path: &str, used: &mut BTreeSet<String>) {
-        Self::record_alias(&self.paths, path.strip_prefix("./").unwrap_or(path), used);
+    fn attribute_path(&self, path: &str, ids: &mut BTreeSet<String>) {
+        Self::attribute_alias(&self.paths, path.strip_prefix("./").unwrap_or(path), ids);
     }
 
-    fn record_alias(aliases: &UsageAliases<'_>, alias: &str, used: &mut BTreeSet<String>) {
-        if let Some(Some(id)) = aliases.get(alias)
-            && !used.contains(*id)
-        {
-            used.insert((*id).to_owned());
+    fn attribute_alias(aliases: &UsageAliases<'_>, alias: &str, ids: &mut BTreeSet<String>) {
+        if let Some(Some(id)) = aliases.get(alias) {
+            ids.insert((*id).to_owned());
         }
     }
+}
+
+/// What a recorded tool call used.
+#[derive(Debug, Default)]
+pub(crate) struct Attribution {
+    /// The raw tool name; empty when the body names none.
+    pub tool: String,
+    /// The MCP server the call reached: the hall server's name, or the name
+    /// the harness gave a server outside the hall.
+    pub server: Option<String>,
+    /// Inventory ids the call used.
+    pub ids: BTreeSet<String>,
 }
 
 #[derive(Default)]

@@ -45,6 +45,14 @@ pub enum ContextCommand {
     /// per task by these ids. Call it right after each dispatch, with the id the
     /// harness gave the subagent; when it gave none, do not call it.
     Bind(BindArgs),
+    /// Show which skills, tools and MCP servers recorded sessions used.
+    ///
+    /// Reads the tool calls `memory.db` already holds, kept 30 days: per
+    /// skill the invocations, sessions, last use, bytes loaded at start and
+    /// their ratio (a skill never used sorts first); per tool and MCP server
+    /// the calls, sessions and failures. Names and counts only, never a
+    /// call's input. `--json` prints the `ivar.context.usage/1` schema.
+    Usage(UsageArgs),
     #[command(hide = true)]
     Snapshot(SnapshotArgs),
     /// Say whether the context a task's agent received is still current.
@@ -336,6 +344,32 @@ impl From<InspectArgs> for crate::action::context::inspect::InspectInput {
             full,
             home: None,
             hall_only: false,
+        }
+    }
+}
+
+/// Options for `ivar context usage`.
+#[derive(Debug, Args)]
+pub struct UsageArgs {
+    /// Only calls from the last N days, as `7d` (limited to the 30-day retention).
+    #[arg(long, value_name = "Nd", value_parser = parse_days)]
+    pub since: Option<u64>,
+}
+
+fn parse_days(value: &str) -> Result<u64, String> {
+    value
+        .strip_suffix('d')
+        .unwrap_or(value)
+        .parse::<u64>()
+        .ok()
+        .filter(|days| *days > 0)
+        .ok_or_else(|| format!("`{value}` is not a number of days like `7d`"))
+}
+
+impl From<UsageArgs> for crate::action::context::usage_view::UsageInput {
+    fn from(args: UsageArgs) -> Self {
+        Self {
+            since_days: args.since,
         }
     }
 }
