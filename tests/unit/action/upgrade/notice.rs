@@ -221,3 +221,184 @@ fn finish_gives_up_at_the_deadline() {
     );
     drop(release);
 }
+
+#[test]
+fn chat_upgrade_cold_read_snooze_ignore_and_advance() {
+    use crate::action::upgrade::chat::{check_with, save_with};
+    let (_dir, root) = utf8_temp_dir();
+    let path = root.join("update-check.json");
+    let src = fake(Ok(TAG_13));
+    let check = |now| {
+        check_with(
+            true,
+            src.clone(),
+            Some(path.clone()),
+            now,
+            current(),
+            NOTICE_BUDGET,
+        )
+    };
+    let v = Version::parse("0.13.0").unwrap();
+    assert_eq!(check(NOW), Some(v));
+    assert_eq!(check(NOW + 1), Some(v));
+    assert_eq!(src.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        save_with(&path, current(), v, NOW, true).unwrap(),
+        Some(NOW + 86400)
+    );
+    assert_eq!(check(NOW + 86399), None);
+    assert_eq!(check(NOW + 86400), Some(v));
+    assert_eq!(
+        save_with(&path, current(), v, NOW + 86400, false).unwrap(),
+        None
+    );
+    assert_eq!(check(NOW + 86401), None);
+    assert!(cache::write(
+        &path,
+        &CacheEntry {
+            last_checked_at: NOW + 86402,
+            latest_version: Some("0.14.0".into())
+        }
+    ));
+    assert_eq!(check(NOW + 86402), Version::parse("0.14.0"));
+    assert!(save_with(&path, current(), v, NOW + 86402, false).is_err());
+}
+
+#[test]
+fn chat_upgrade_races_terminal_and_rejects_invalid_preferences() {
+    use crate::action::upgrade::chat::check_with;
+    let (_dir, root) = utf8_temp_dir();
+    let path = root.join("update-check.json");
+    let src = fake(Ok(TAG_13));
+    let check = |enabled, now| {
+        check_with(
+            enabled,
+            src.clone(),
+            Some(path.clone()),
+            now,
+            current(),
+            NOTICE_BUDGET,
+        )
+    };
+    assert_eq!(check(false, NOW), None);
+    assert!(!path.exists());
+    let pending = Notice::start_with(
+        &on(),
+        src.clone(),
+        Some(path.clone()),
+        NOW,
+        current(),
+        NOTICE_BUDGET,
+    );
+    let _ = check(true, NOW);
+    assert_eq!(finish(pending), "");
+    assert_eq!(src.calls.load(Ordering::SeqCst), 1);
+    std::fs::write(root.join("chat-upgrade.json"), br#"{"version":"0.13.0"}"#).unwrap();
+    assert!(check(true, NOW + 1).is_some());
+    assert!(check(true, NOW + CHECK_INTERVAL_SECS).is_some());
+    assert_eq!(src.calls.load(Ordering::SeqCst), 2);
+    assert!(check(true, NOW - 1).is_some());
+    assert_eq!(src.calls.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn chat_upgrade_wire_contract() {
+    use crate::action::upgrade::chat::{Input, run_with};
+    use serde_json::json;
+    let (_dir, root) = utf8_temp_dir();
+    let path = root.join("update-check.json");
+    let src = fake(Ok(TAG_13));
+    let invoke = |op, p| run_with(op, true, src.clone(), p, NOW, current(), NOTICE_BUDGET);
+    let call = |op| serde_json::to_value(invoke(op, Some(path.clone())).unwrap()).unwrap();
+    assert_eq!(
+        call(Input::Check),
+        json!({"ok":true,"action":"available","current":"0.12.0","latest":"0.13.0"})
+    );
+    assert_eq!(
+        call(Input::Later {
+            version: "0.13.0".into()
+        }),
+        json!({"ok":true,"action":"saved","version":"0.13.0","until":NOW+86400})
+    );
+    assert_eq!(call(Input::Check), json!({"ok":true,"action":"quiet"}));
+    assert_eq!(
+        call(Input::Ignore {
+            version: "0.13.0".into()
+        }),
+        json!({"ok":true,"action":"saved","version":"0.13.0","until":null})
+    );
+    let stale = invoke(
+        Input::Ignore {
+            version: "0.14.0".into(),
+        },
+        Some(path.clone()),
+    )
+    .unwrap_err();
+    assert_eq!(
+        serde_json::to_value(stale).unwrap(),
+        json!({"ok":false,"kind":"blocked","code":"upgrade.notice_stale","what":"update offer changed"})
+    );
+    let err = invoke(
+        Input::Later {
+            version: "0.13.0".into(),
+        },
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(
+        serde_json::to_value(err).unwrap(),
+        json!({"ok":false,"kind":"failed","code":"upgrade.notice_write","what":"could not save update choice"})
+    );
+    assert_eq!(src.calls.load(Ordering::SeqCst), 1);
+    let code = include_str!("../../../../src/action/upgrade/chat.rs");
+    for forbidden in [
+        "upgrade_with(",
+        "command::upgrade",
+        "proc::",
+        "std::process",
+        "upgrade_plan(",
+    ] {
+        assert!(!code.contains(forbidden));
+    }
+}
+
+#[test]
+fn chat_upgrade_failures_stay_silent_and_keep_the_reservation() {
+    use crate::action::upgrade::chat::check_with;
+    let (_dir, root) = utf8_temp_dir();
+    let path = root.join("update-check.json");
+    let src = fake(Err("net"));
+    let check = |now| {
+        check_with(
+            true,
+            src.clone(),
+            Some(path.clone()),
+            now,
+            current(),
+            NOTICE_BUDGET,
+        )
+    };
+    assert_eq!(check(NOW), None);
+    assert_eq!(check(NOW + 1), None);
+    assert_eq!(src.calls.load(Ordering::SeqCst), 1);
+    std::fs::write(&path, b"not json").unwrap();
+    assert_eq!(check(NOW + 2), None);
+    assert_eq!(
+        check_with(true, src.clone(), None, NOW, current(), NOTICE_BUDGET),
+        None
+    );
+}
+
+#[test]
+fn chat_upgrade_busy_lock_never_queries() {
+    use crate::action::upgrade::chat::check_with;
+    let (_dir, root) = utf8_temp_dir();
+    let path = root.join("update-check.json");
+    let _held = cache::acquire(&path).unwrap();
+    let src = fake(Ok(TAG_13));
+    assert_eq!(
+        check_with(true, src.clone(), Some(path), NOW, current(), NOTICE_BUDGET),
+        None
+    );
+    assert_eq!(src.calls.load(Ordering::SeqCst), 0);
+}

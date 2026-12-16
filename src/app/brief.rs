@@ -2,7 +2,7 @@ use std::io::{self, Read as _, Write as _};
 
 use camino::Utf8PathBuf;
 
-use crate::action::memory::brief::brief_for;
+use crate::action::memory::brief::brief_with_chat;
 use crate::action::memory::drain::epoch_secs_now;
 
 /// The hook payload only carries a `cwd`; a larger one is cut and ignored.
@@ -21,7 +21,14 @@ pub(super) fn brief_event(provider: Option<&str>) {
     let hall = non_empty("IVAR_HALL");
     let ambient = non_empty("IVAR_SESSION_ID");
     let now = i64::try_from(epoch_secs_now()).unwrap_or(i64::MAX);
-    let text = brief_for(&cwd, hall.as_deref(), ambient.as_deref(), provider, now);
+    let text = brief_with_chat(
+        &cwd,
+        hall.as_deref(),
+        ambient.as_deref(),
+        provider,
+        now,
+        super::notice::chat_enabled(),
+    );
     let _ = io::stdout().write_all(text.as_bytes());
 }
 

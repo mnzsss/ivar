@@ -40,6 +40,30 @@ pub fn write(path: &Utf8Path, entry: &CacheEntry) -> bool {
     fs::ensure_dir(parent).is_ok() && fs::write_atomic(path, &bytes).is_ok()
 }
 
+/// Take the exclusive guard over the update-check files next to `path`, or
+/// `None` when it is busy or cannot be created. Dropping the file releases it.
+pub fn acquire(path: &Utf8Path) -> Option<std::fs::File> {
+    fs::try_lock_exclusive(&path.with_file_name("update-check.lock"))
+        .ok()
+        .flatten()
+}
+
+/// [`acquire`], retrying briefly while another process holds the guard.
+/// Guard holders never wait on the network, so a short bound is enough.
+pub fn acquire_wait(path: &Utf8Path) -> Option<std::fs::File> {
+    const ATTEMPTS: u32 = 20;
+    const PAUSE: std::time::Duration = std::time::Duration::from_millis(25);
+    for attempt in 0..ATTEMPTS {
+        if let Some(guard) = acquire(path) {
+            return Some(guard);
+        }
+        if attempt + 1 < ATTEMPTS {
+            std::thread::sleep(PAUSE);
+        }
+    }
+    None
+}
+
 /// Current time in Unix seconds. Returns `0` on pre-epoch clocks.
 pub fn now_secs() -> u64 {
     SystemTime::now()

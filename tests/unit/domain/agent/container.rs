@@ -88,3 +88,12 @@ fn filter_denies_by_default_and_anchors_each_domain() {
         "^api\\.anthropic\\.com$\n^host\\.docker\\.internal$\n"
     );
 }
+
+#[test]
+fn chat_upgrade_container_never_prompts() {
+    let mut p = plan();
+    p.env.push(("IVAR_NO_UPDATE_CHECK".into(), String::new()));
+    let argv = agent_run_args(&p);
+    assert!(argv.join(" ").contains("-e IVAR_NO_UPDATE_CHECK=1 "));
+    assert!(!argv.iter().any(|s| s == "IVAR_NO_UPDATE_CHECK="));
+}

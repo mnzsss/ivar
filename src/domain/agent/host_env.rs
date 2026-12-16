@@ -47,6 +47,9 @@ pub fn host_env(
     env.extend(secrets.iter().cloned());
     env.extend(tool.env());
     env.extend(tool.state_env(state));
+    // A run is never a person's chat: no update offer, whatever the parent set.
+    env.retain(|(k, _)| k != "IVAR_NO_UPDATE_CHECK");
+    env.push(("IVAR_NO_UPDATE_CHECK".to_owned(), "1".to_owned()));
     env
 }
 

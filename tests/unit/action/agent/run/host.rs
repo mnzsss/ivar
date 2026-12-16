@@ -169,8 +169,9 @@ fn a_host_run_cannot_reach_the_memory_spool() {
 
     assert_eq!(receipt.outcome, AgentRunOutcome::Succeeded);
     let env = fake.read("env.txt");
+    // Only the update opt-out the run sets itself may carry the prefix.
     assert!(
-        !env.contains("IVAR_"),
+        !env.replace("IVAR_NO_UPDATE_CHECK=1", "").contains("IVAR_"),
         "an IVAR_ variable reached the run: {env}"
     );
     let argv = fake.read("launcher.log");

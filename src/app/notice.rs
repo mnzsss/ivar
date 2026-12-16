@@ -1,7 +1,6 @@
 //! Which runs may print the update notice. The decision itself is
 //! `domain::upgrade::notice_enabled`; this reads the process state it needs.
 
-use crate::action::upgrade::notice::{current_version, is_dev_build};
 use crate::cli::GraphCommand;
 use crate::cli::context::ContextCommand;
 use crate::cli::root::{Command, McpCommand, SessionCommand};
@@ -30,6 +29,7 @@ fn is_machine_verb(command: &Command) -> bool {
         || matches!(
             command,
             Command::Upgrade(_)
+                | Command::UpgradeNotice(_)
                 | Command::Context(ContextCommand::Inspect(_) | ContextCommand::Suggest { .. })
         )
 }
@@ -41,10 +41,12 @@ pub(super) fn notice_context(json: bool, command: &Command) -> NoticeContext {
         stderr_tty: term::is_tty(term::Stream::Stderr),
         machine_output: json,
         machine_verb: is_machine_verb(command),
-        release_build: !cfg!(debug_assertions)
-            && !is_dev_build()
-            && current_version().is_some_and(|v| v.to_string() != "0.0.0"),
+        release_build: crate::action::upgrade::notice::release_build(),
     }
+}
+
+pub(crate) fn chat_enabled() -> bool {
+    crate::action::upgrade::notice::chat_enabled()
 }
 
 #[cfg(test)]

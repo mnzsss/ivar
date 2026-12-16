@@ -14,6 +14,7 @@ mod worktree_scope;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 
+use camino::Utf8Path;
 use serde_json::{Value, json};
 
 use crate::action::graph::freshness::ensure_session_freshness_watched;
@@ -298,7 +299,13 @@ where
                     "name": "ivar",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": format!("{INSTRUCTIONS}\n\n{}", crate::action::memory::mcp::MEMORY_INSTRUCTIONS)
+                "instructions": format!("{INSTRUCTIONS}\n\n{}", crate::action::memory::mcp::instructions_for(
+                    client.map_or("unknown", |c| c.provider.as_str()),
+                    workdir.hall_root.is_some_and(|root| {
+                        Utf8Path::from_path(root)
+                            .is_some_and(|root| crate::infra::fs::is_file(&Layout::at(root).manifest()).unwrap_or(false))
+                    }) && crate::action::upgrade::notice::chat_enabled(),
+                ))
             }
         })),
 
