@@ -212,7 +212,9 @@ ivar did not create stays, and a second run changes nothing. The shipped `ivar-*
 root.
 
 - The first session after a clone has its skills with no sync.
-- An agent opened at the hall root, outside a session, gets no hall skills.
+- An agent opened at the hall root, outside a session, gets no hall skills. Skill commands
+  (`create`, `add`, `remove`, `enable`, `disable`, `sync`) refresh the open sessions' view dirs;
+  `ivar skill doctor` reports a hand-made root link as `skill.root_link_unmanaged`.
 - `ivar skill status` lists no root target, and `ivar skill doctor` reports a link left at the root as
   `skill.root_link_stale` (fix: `ivar skill sync`). `skill.target_missing`, `skill.wrong_link`,
   `skill.not_a_symlink`, `skill.broken_symlink`, `skill.target_orphaned` and `skill.orphaned_state`

@@ -140,3 +140,44 @@ fn disable_of_a_skill_that_is_gone_is_still_refused() {
         "skill.not_found"
     );
 }
+
+/// Materialise a discovery session under the hall's default provider, the way
+/// `session start` does, and return its view dir and the skills dir in it.
+fn open_session(
+    root: &camino::Utf8Path,
+    profile: Option<&str>,
+) -> (camino::Utf8PathBuf, camino::Utf8PathBuf) {
+    let layout = crate::store::layout::Layout::at(root.to_owned());
+    let manifest = crate::store::manifest::Manifest::read(&layout)
+        .unwrap()
+        .unwrap();
+    let provider = manifest.providers().default_provider();
+    let view = layout.discovery_session(
+        &crate::domain::name::SessionId::new("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b").unwrap(),
+    );
+    let mut state = crate::domain::session::SessionState::new(provider, "2026-01-01T00:00:00Z");
+    state.profile = profile.map(str::to_owned);
+    crate::action::session::view::materialise(&layout, &manifest, None, provider, &view).unwrap();
+    state.write(&view).unwrap();
+    let skills = view.join(provider.skills_dir());
+    (view, skills)
+}
+
+fn link_exists(path: &camino::Utf8Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+#[test]
+fn disable_unlinks_and_enable_relinks_in_an_open_session() {
+    let (_guard, root) = seeded_hall();
+    write_skill(root.join(".ivar/skills"), "skill-a");
+    let ctx = Ctx::new(root.clone());
+    let (_view, skills) = open_session(&root, None);
+    assert!(link_exists(&skills.join("skill-a")));
+
+    disable(&ctx, &input("skill-a")).unwrap();
+    assert!(!link_exists(&skills.join("skill-a")));
+
+    enable(&ctx, &input("skill-a")).unwrap();
+    assert!(link_exists(&skills.join("skill-a")));
+}

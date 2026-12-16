@@ -53,6 +53,21 @@ directory empty, ivar removes that directory and nothing above it. `ivar skill
 doctor` reports a leftover link as `skill.root_link_stale`, fixed by `ivar
 skill sync`.
 
+A link made by hand from a hall-root skill dir (for example `.claude/skills/x` to
+`.ivar/skills/x`) is not ivar's, so it stays. A harness reads the root's skill dirs
+whatever a session's profile says, so such a link exposes the skill to every profile;
+`ivar skill doctor` reports it as `skill.root_link_unmanaged`. Remove the link: the
+skill reaches a session through its view dir.
+
+## Open sessions
+
+`ivar skill create`, `add`, `remove`, `enable`, `disable` and `sync` refresh the view
+dir of every open session, respecting each session's profile, with no restart. A
+session that cannot be refreshed is a `skill.session_not_refreshed` warning (reconnect
+it with `ivar session connect <id>`); the command still succeeds. A harness that is
+already running may not reload its skill dirs, so reopen the thread to see the change.
+Outside a session, at the hall root, a skill does not appear.
+
 ## Authoring one
 
 ```sh
