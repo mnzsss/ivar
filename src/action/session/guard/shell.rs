@@ -20,43 +20,12 @@ use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
 /// Commands that only read, whatever their arguments.
+#[rustfmt::skip]
 const READ_ONLY: [&str; 36] = [
-    "cd",
-    "pwd",
-    "ls",
-    "cat",
-    "head",
-    "tail",
-    "wc",
-    "rg",
-    "grep",
-    "echo",
-    "printf",
-    "true",
-    "test",
-    "stat",
-    "file",
-    "tree",
-    "which",
-    "ivar",
-    "sort",
-    "uniq",
-    "cut",
-    "tr",
-    "jq",
-    "nl",
-    "column",
-    "basename",
-    "dirname",
-    "realpath",
-    "readlink",
-    "cmp",
-    "diff",
-    "comm",
-    "md5sum",
-    "sha1sum",
-    "sha256sum",
-    "od",
+    "cd", "pwd", "ls", "cat", "head", "tail", "wc", "rg", "grep", "echo", "printf", "true", "test",
+    "stat", "file", "tree", "which", "ivar", "sort", "uniq", "cut", "tr", "jq", "nl", "column",
+    "basename", "dirname", "realpath", "readlink", "cmp", "diff", "comm", "md5sum", "sha1sum",
+    "sha256sum", "od",
 ];
 /// `git` subcommands that only read.
 const GIT_READ: [&str; 13] = [
@@ -425,10 +394,17 @@ fn clone_targets(words: &[&str], dir: &Utf8Path) -> Option<Vec<Utf8PathBuf>> {
     if program.rsplit('/').next()? != "git" {
         return None;
     }
+    let unresolvable = |w: &str| w.contains(['$', '~', '*', '?', '[', '{']);
     let mut base = dir.to_owned();
     loop {
         match words.next()? {
-            "-C" => base = base.join(words.next()?),
+            "-C" => {
+                let value = words.next()?;
+                if unresolvable(value) {
+                    return None;
+                }
+                base = base.join(value);
+            }
             "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
                 words.next()?;
             }
@@ -437,7 +413,6 @@ fn clone_targets(words: &[&str], dir: &Utf8Path) -> Option<Vec<Utf8PathBuf>> {
             _ => return None,
         }
     }
-    let unresolvable = |w: &str| w.contains(['$', '~', '*', '?', '[', '{']);
     let mut targets = Vec::new();
     let mut positional = Vec::new();
     while let Some(arg) = words.next() {
