@@ -248,6 +248,19 @@ pub fn latest_receipt(layout: &Layout, agent: &str) -> Result<Option<AgentRunRec
     }
 }
 
+/// Every readable receipt of `agent`, oldest first. A receipt that cannot be
+/// read or parsed is left out.
+///
+/// # Errors
+///
+/// Returns a [`Failure`] when the runs directory cannot be read.
+pub fn receipts(layout: &Layout, agent: &str) -> Result<Vec<AgentRunReceipt>, Failure> {
+    Ok(stems_with(&layout.agent_runs_dir(agent), "json")?
+        .into_iter()
+        .filter_map(|(run_id, _)| read_receipt(layout, agent, &run_id).ok().flatten())
+        .collect())
+}
+
 /// # Errors
 ///
 /// Returns a [`Failure`] when a runs directory or the receipt cannot be read.

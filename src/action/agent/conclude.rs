@@ -14,6 +14,7 @@ use crate::domain::sanitize::Sanitized;
 use crate::domain::session::rfc3339_now;
 use crate::error::Failure;
 use crate::infra::fs;
+use crate::store;
 use crate::store::layout::Layout;
 use crate::store::memory::spool::{self, Appended, SpoolKey};
 
@@ -22,29 +23,31 @@ use crate::store::memory::spool::{self, Appended, SpoolKey};
 const MAX_BODY_BYTES: usize = 4000;
 
 /// Only a successful run concludes a task: the timer's own, or a later run of
-/// a task the timer already tried (`previous` is the receipt before this one,
-/// with the same `at`). A failed, blocked or timed-out run leaves it pending,
-/// and a manual run before any timer run is a rehearsal.
-pub(crate) fn concludes(
-    spec: &AgentSpec,
-    receipt: &AgentRunReceipt,
-    previous: Option<&AgentRunReceipt>,
-) -> bool {
+/// a task the timer already tried (`timer_tried`, see [`timer_attempted`]). A
+/// failed, blocked or timed-out run leaves it pending, and a manual run before
+/// any timer run is a rehearsal.
+pub(crate) fn concludes(spec: &AgentSpec, receipt: &AgentRunReceipt, timer_tried: bool) -> bool {
     spec.is_task()
         && receipt.outcome == AgentRunOutcome::Succeeded
-        && (receipt.trigger == Trigger::Schedule || timer_attempted(spec, previous))
+        && (receipt.trigger == Trigger::Schedule || timer_tried)
 }
 
-/// True when `last` is a timer run that ran (not `skipped`) for the task's current `at`.
-pub(crate) fn timer_attempted(spec: &AgentSpec, last: Option<&AgentRunReceipt>) -> bool {
+/// True when any recorded run of the task was a timer run that ran (not
+/// `skipped`) for the task's current `at`, whatever runs came after it.
+///
+/// # Errors
+///
+/// Returns a [`Failure`] when the runs directory cannot be read.
+pub(crate) fn timer_attempted(layout: &Layout, spec: &AgentSpec) -> Result<bool, Failure> {
     let Some(at) = spec.at() else {
-        return false;
+        return Ok(false);
     };
-    last.is_some_and(|r| {
+    let at = at.to_string();
+    Ok(store::agent::receipts(layout, &spec.name)?.iter().any(|r| {
         r.trigger == Trigger::Schedule
             && r.outcome != AgentRunOutcome::Skipped
-            && r.scheduled_at.as_deref() == Some(at.to_string().as_str())
-    })
+            && r.scheduled_at.as_deref() == Some(at.as_str())
+    }))
 }
 
 /// Moves the task's file to `agents/done/<name>.<at as YYYY-MM-DDTHHMM>.md`, or

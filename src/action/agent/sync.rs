@@ -318,11 +318,7 @@ fn fire_due_tasks(
         });
         // No automatic retry: a task the timer already tried for this `at`
         // stays pending until its `at` changes or someone runs it.
-        let tried = due
-            && super::conclude::timer_attempted(
-                spec,
-                store::agent::latest_receipt(layout, &spec.name)?.as_ref(),
-            );
+        let tried = due && super::conclude::timer_attempted(layout, spec)?;
         if due && !tried && !is_running(layout, &spec.name)? {
             systemd::start_no_block(&format!("{}.service", unit_stem(hash, &spec.name)))?;
             fired.push(spec.name.clone());
