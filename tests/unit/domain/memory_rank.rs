@@ -32,3 +32,27 @@ fn the_tier_tie_break_weight_is_bounded_and_ordered() {
         assert!((0.8..=1.2).contains(&tier_tie_break_weight(tier)));
     }
 }
+
+#[test]
+fn follow_ups_in_the_query_are_detected_from_normalised_terms() {
+    let terms = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    for word in ["follow-ups", "follow-up", "followups", "followup"] {
+        assert!(query_names_follow_ups(&terms(&["worktree", word])));
+    }
+    assert!(!query_names_follow_ups(&terms(&["worktree", "teardown"])));
+    assert!(!query_names_follow_ups(&[]));
+}
+
+#[test]
+fn an_adjacent_follow_ups_pair_is_detected_but_a_bare_follow_is_not() {
+    let terms = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    assert!(query_names_follow_ups(&terms(&["review", "follow", "ups"])));
+    assert!(!query_names_follow_ups(&terms(&["follow", "symlinks"])));
+    assert!(!query_names_follow_ups(&terms(&[
+        "how",
+        "to",
+        "follow",
+        "redirects"
+    ])));
+    assert!(!query_names_follow_ups(&terms(&["ups", "follow"])));
+}

@@ -26,8 +26,9 @@ script approvals. What session capture does not record is in
   `last_reindex_at` is the last pass that changed the index, not the last tick.
 - Wikilinks resolve by slug. Two pages with the same slug in different kinds make a
   bare `[[slug]]` ambiguous; write `[[kind/slug]]`.
-- Ranking constants (the fusion constant, the tier tie-break weights, the pinned bonus) belong
-  to the binary and are not configurable.
+- Ranking constants (the fusion constant, the tier tie-break weights, the pinned bonus,
+  the `follow-ups` prior that demotes pages tagged `follow-ups` unless the query or
+  `--tag` names them) belong to the binary and are not configurable.
 - Link expansion adds the neighbours of the ten best matches, ranked behind them. It is
   skipped when `--kind`, `--tier` or `--tag` is set.
 - Anchors are absent: a page is found as a whole, never at a heading, and the lint has no

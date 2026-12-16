@@ -147,3 +147,30 @@ fn run_skips_unlabelled_lines_and_warns_about_missing_pages() {
     assert_eq!(out.queries[0].missing, ["docs/memory/gotcha/gone.md"]);
     assert!((out.queries[0].recall - 1.0).abs() < f64::EPSILON);
 }
+
+#[test]
+fn run_hits_the_subject_page_a_follow_ups_page_used_to_outrank() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    page(
+        &layout,
+        "docs/memory/gotcha/worktree-teardown.md",
+        "# Cleanup notes\nWorktree teardown removes the directory after a long unrelated preamble: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega.\n",
+    );
+    page(
+        &layout,
+        "docs/memory/decision/follow-ups-in-sync.md",
+        "---\ntags: [follow-ups]\n---\n# Follow-ups in sync: worktree teardown removes directory\nworktree teardown removes directory\n",
+    );
+    let file = labels(
+        &layout,
+        &[
+            r#"{"query":"worktree teardown removes directory","expected":["docs/memory/gotcha/worktree-teardown.md"]}"#,
+        ],
+    );
+
+    let out = run(&Ctx::new(root), &file, 3).unwrap().value;
+
+    assert!(out.queries[0].hit);
+    assert!((out.queries[0].reciprocal_rank - 1.0).abs() < f64::EPSILON);
+}

@@ -12,7 +12,8 @@ use crate::action::{Ctx, discover_hall};
 use crate::domain::memory_anchor::AnchorView;
 use crate::domain::memory_page::{PageKind, Tier};
 use crate::domain::memory_rank::{
-    NEIGHBOUR_SEEDS, PINNED_BONUS, fts_expression, rrf_contribution, tier_tie_break_weight,
+    FOLLOW_UPS_PRIOR, FOLLOW_UPS_TAG, NEIGHBOUR_SEEDS, PINNED_BONUS, fts_expression,
+    query_names_follow_ups, rrf_contribution, tier_tie_break_weight,
 };
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
@@ -241,15 +242,21 @@ fn sort_hits(hits: &mut [QueryHit]) {
     });
 }
 
-fn into_query_hit(ranked: Ranked, explain: bool) -> QueryHit {
+fn into_query_hit(ranked: Ranked, explain: bool, demote_follow_ups: bool) -> QueryHit {
     let Ranked {
         hit,
         score,
         sources,
     } = ranked;
     let pinned_bonus = if hit.pinned { PINNED_BONUS } else { 1.0 };
+    let follow_ups_prior = if demote_follow_ups && hit.tags.iter().any(|tag| tag == FOLLOW_UPS_TAG)
+    {
+        FOLLOW_UPS_PRIOR
+    } else {
+        1.0
+    };
     QueryHit {
-        score: score * pinned_bonus,
+        score: score * pinned_bonus * follow_ups_prior,
         path: hit.path,
         kind: hit.kind.as_str().to_owned(),
         tier: hit.tier.as_str().to_owned(),
@@ -373,17 +380,14 @@ pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcom
     };
     let db = MemoryDb::open(layout.memory_db().as_std_path())
         .map_err(|error| Failure::failed("memory.db_unavailable", error.to_string()))?;
-    let mut pages: Vec<QueryHit> = fuse(
-        &db,
-        &expression,
-        &query_terms(&input.text),
-        &filter,
-        filtered,
-    )
-    .map_err(|error| sqlite_failure(&error))?
-    .into_iter()
-    .map(|ranked| into_query_hit(ranked, input.explain))
-    .collect();
+    let terms = query_terms(&input.text);
+    let demote_follow_ups =
+        !query_names_follow_ups(&terms) && input.tag.as_deref() != Some(FOLLOW_UPS_TAG);
+    let mut pages: Vec<QueryHit> = fuse(&db, &expression, &terms, &filter, filtered)
+        .map_err(|error| sqlite_failure(&error))?
+        .into_iter()
+        .map(|ranked| into_query_hit(ranked, input.explain, demote_follow_ups))
+        .collect();
     sort_hits(&mut pages);
     pages.truncate(limit);
     let attached = anchors::attach_graph(db.conn(), &layout.graph_db()).is_attached();

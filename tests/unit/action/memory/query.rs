@@ -521,3 +521,74 @@ fn every_query_records_usage_and_an_empty_result_records_a_miss() {
         .unwrap();
     assert_eq!((kind.as_str(), usage_id, fallback), ("empty", 2, 0));
 }
+
+fn follow_ups_corpus(layout: &Layout) {
+    page(
+        layout,
+        "docs/memory/gotcha/worktree-teardown.md",
+        "# Cleanup notes\nWorktree teardown removes the directory after a long unrelated preamble: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega.\n",
+    );
+    page(
+        layout,
+        "docs/memory/decision/follow-ups-in-sync.md",
+        "---\ntags: [follow-ups]\n---\n# Follow-ups in sync: worktree teardown removes directory\nworktree teardown removes directory\n",
+    );
+}
+
+#[test]
+fn a_follow_ups_page_does_not_outrank_the_subject_page() {
+    let (_guard, root) = seeded_hall();
+    follow_ups_corpus(&Layout::at(root.clone()));
+
+    let outcome = query(
+        &Ctx::new(root),
+        &input("worktree teardown removes directory"),
+    )
+    .unwrap()
+    .value;
+
+    assert_eq!(
+        outcome.pages[0].path,
+        "docs/memory/gotcha/worktree-teardown.md"
+    );
+}
+
+#[test]
+fn a_query_naming_follow_ups_keeps_them_first() {
+    let (_guard, root) = seeded_hall();
+    follow_ups_corpus(&Layout::at(root.clone()));
+
+    let outcome = query(
+        &Ctx::new(root),
+        &input("follow-ups worktree teardown removes directory"),
+    )
+    .unwrap()
+    .value;
+
+    assert_eq!(
+        outcome.pages[0].path,
+        "docs/memory/decision/follow-ups-in-sync.md"
+    );
+}
+
+#[test]
+fn the_follow_ups_tag_filter_skips_the_prior() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    follow_ups_corpus(&layout);
+    page(
+        &layout,
+        "docs/memory/decision/follow-ups-in-other.md",
+        "---\ntags: [follow-ups]\n---\n# Follow-ups in other\nworktree\n",
+    );
+    let mut filtered = input("worktree teardown removes directory");
+    filtered.tag = Some("follow-ups".into());
+
+    let outcome = query(&Ctx::new(root), &filtered).unwrap().value;
+
+    assert_eq!(
+        outcome.pages[0].path,
+        "docs/memory/decision/follow-ups-in-sync.md"
+    );
+    assert!((outcome.pages[0].score - rrf_contribution(0)).abs() < 1e-12);
+}

@@ -41,6 +41,7 @@ pub struct PageHit {
     pub pinned: bool,
     pub snippet: String,
     pub fts_rank: f64,
+    pub tags: Vec<String>,
 }
 
 fn conversion_error(index: usize, text: &str) -> rusqlite::Error {
@@ -62,6 +63,10 @@ fn hit_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PageHit> {
         pinned: row.get(4)?,
         snippet: row.get(5)?,
         fts_rank: row.get(6)?,
+        tags: {
+            let raw: String = row.get(7)?;
+            serde_json::from_str(&raw).map_err(|_| conversion_error(7, &raw))?
+        },
     })
 }
 
@@ -246,7 +251,7 @@ pub fn search_pages(
     limit: usize,
 ) -> rusqlite::Result<Vec<PageHit>> {
     let mut sql = format!(
-        "SELECT p.path, p.kind, p.tier, p.title, p.pinned, {SNIPPET}, {BM25}
+        "SELECT p.path, p.kind, p.tier, p.title, p.pinned, {SNIPPET}, {BM25}, p.tags
            FROM pages_fts
            JOIN pages p ON p.id = pages_fts.rowid
           WHERE pages_fts MATCH ?"
@@ -327,7 +332,7 @@ pub fn page_by_path(
     let conn = db.conn();
     let Some(mut hit) = conn
         .query_row(
-            "SELECT p.path, p.kind, p.tier, p.title, p.pinned, pages_fts.body, 0.0
+            "SELECT p.path, p.kind, p.tier, p.title, p.pinned, pages_fts.body, 0.0, p.tags
                FROM pages p JOIN pages_fts ON pages_fts.rowid = p.id
               WHERE p.path = ?1
                 AND (?2 IS NULL OR p.expires_at IS NULL OR p.expires_at >= ?2)",
