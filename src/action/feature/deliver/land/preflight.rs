@@ -92,8 +92,12 @@ fn plan_repo_land(
     }
 
     let bare = layout.repo_bare(&repo.repo);
+    // Resolve the branch once: the ancestry check, the approval comparison and
+    // the merge (`ff_merge_one` merges this SHA, never the branch name) all use
+    // the same commit, so a later commit on the branch cannot land unreviewed.
+    let tip = git.revision_commit(&bare, feature.branch.as_str())?;
 
-    if !git.is_ancestor(&bare, default_branch.as_str(), feature.branch.as_str())? {
+    if !git.is_ancestor(&bare, default_branch.as_str(), &tip)? {
         return Err(Failure::blocked(
             "deliver.land_not_fast_forward",
             format!(
@@ -120,7 +124,6 @@ fn plan_repo_land(
         ));
     }
 
-    let tip = git.revision_commit(&bare, feature.branch.as_str())?;
     // What lands is the revision the preview approved; a branch that moved
     // since is new evidence, refused before the default branch changes.
     if repo.source_sha.as_deref() != Some(tip.as_str()) {
