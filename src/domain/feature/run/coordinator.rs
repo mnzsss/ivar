@@ -1,7 +1,46 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::status::RunOutcome;
 use crate::error::{Failure, FixAction};
+
+/// One way a report contradicts a `succeeded` outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportInconsistency {
+    /// No task is `completed`.
+    NoCompletedTask,
+    /// No verification is `passed`.
+    NoPassedCheck,
+    /// A task is `failed`.
+    FailedTask,
+    /// A task is `blocked`.
+    BlockedTask,
+    /// An agent role is `failed`.
+    FailedAgent,
+    /// An agent role is `blocked`.
+    BlockedAgent,
+    /// A verification is `failed`.
+    FailedCheck,
+    /// `blockers` has an entry.
+    OpenBlocker,
+}
+
+impl ReportInconsistency {
+    /// Stable machine-readable code.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::NoCompletedTask => "no_completed_task",
+            Self::NoPassedCheck => "no_passed_check",
+            Self::FailedTask => "failed_task",
+            Self::BlockedTask => "blocked_task",
+            Self::FailedAgent => "failed_agent",
+            Self::BlockedAgent => "blocked_agent",
+            Self::FailedCheck => "failed_check",
+            Self::OpenBlocker => "open_blocker",
+        }
+    }
+}
 
 /// One task the coordinator's subagents carried out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -125,6 +164,43 @@ pub struct CoordinatorReport {
 }
 
 impl CoordinatorReport {
+    /// The contradictions between this report and `outcome`.
+    ///
+    /// Only `succeeded` demands coherence; `failed` and `blocked` accept
+    /// failing rows. Every row counts on its own: rows are never grouped by
+    /// title or command. Free text is not evaluated.
+    #[must_use]
+    pub fn consistency(&self, outcome: RunOutcome) -> Vec<ReportInconsistency> {
+        if outcome != RunOutcome::Succeeded {
+            return Vec::new();
+        }
+        let task = |s: TaskStatus| self.tasks.iter().any(|t| t.status == s);
+        let agent = |s: TaskStatus| self.agents.iter().any(|a| a.status == s);
+        let check = |s: CheckStatus| self.verification.iter().any(|c| c.status == s);
+        [
+            (
+                !task(TaskStatus::Completed),
+                ReportInconsistency::NoCompletedTask,
+            ),
+            (
+                !check(CheckStatus::Passed),
+                ReportInconsistency::NoPassedCheck,
+            ),
+            (task(TaskStatus::Failed), ReportInconsistency::FailedTask),
+            (task(TaskStatus::Blocked), ReportInconsistency::BlockedTask),
+            (agent(TaskStatus::Failed), ReportInconsistency::FailedAgent),
+            (
+                agent(TaskStatus::Blocked),
+                ReportInconsistency::BlockedAgent,
+            ),
+            (check(CheckStatus::Failed), ReportInconsistency::FailedCheck),
+            (!self.blockers.is_empty(), ReportInconsistency::OpenBlocker),
+        ]
+        .into_iter()
+        .filter_map(|(hit, why)| hit.then_some(why))
+        .collect()
+    }
+
     /// Refuse a report that cannot serve as evidence.
     ///
     /// The three rules are the ones a coordinator gets wrong when it is

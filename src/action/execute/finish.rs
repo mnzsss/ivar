@@ -7,7 +7,7 @@ use crate::action::{Ctx, discover_hall};
 use crate::domain::feature::{CoordinatorReport, RunOutcome, RunReceipt};
 use crate::domain::name::FeatureName;
 use crate::domain::session::rfc3339_now;
-use crate::error::{Failure, Outcome, Report, WriteHuman};
+use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
 use crate::infra::fs;
 use crate::store::feature::run;
 
@@ -92,6 +92,21 @@ pub fn finish(ctx: &Ctx, input: FinishInput) -> Outcome<FinishOutcome> {
     )?;
     if input.plan.is_some() && plan != pinned_path {
         super::require_plan_approval(&layout, &feature, &PlanIdentity::require(&plan)?)?;
+    }
+    let inconsistencies = report.consistency(outcome);
+    if !inconsistencies.is_empty() {
+        let codes: Vec<&str> = inconsistencies.iter().map(|i| i.code()).collect();
+        return Err(Failure::blocked(
+            "execute.report_inconsistent",
+            format!(
+                "the report contradicts outcome `succeeded`: {}",
+                codes.join(", ")
+            ),
+        )
+        .fix(FixAction::safe(
+            "execute.report_consistent",
+            "Correct the report and resubmit, or finish with `--outcome failed` or `--outcome blocked`.",
+        )));
     }
     let diff = snapshot::diff(&receipt.baseline)?;
     let now = rfc3339_now();

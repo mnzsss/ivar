@@ -71,8 +71,8 @@ pub use promotion::{
 pub use run::{
     AgentRole, ChangeKind, CheckStatus, CheckpointKind, CoordinatorEntry, CoordinatorReport,
     InvalidRunId, LegacyEvidence, LegacyJournalEntry, LegacyWorkstream, PathChange, PathEvidence,
-    PathState, RUN_CURRENT_VERSION, RepoBaseline, RepoDiff, RunBaseline, RunCheckpoint, RunDiff,
-    RunId, RunMode, RunOutcome, RunProvenance, RunReceipt, RunStatus, RunTransition, TaskResult,
-    TaskStatus, UnknownRunMode, UnknownRunOutcome, VerificationCheck, WaveProgress,
-    classify_change,
+    PathState, RUN_CURRENT_VERSION, RepoBaseline, RepoDiff, ReportInconsistency, RunBaseline,
+    RunCheckpoint, RunDiff, RunId, RunMode, RunOutcome, RunProvenance, RunReceipt, RunStatus,
+    RunTransition, TaskResult, TaskStatus, UnknownRunMode, UnknownRunOutcome, VerificationCheck,
+    WaveProgress, classify_change,
 };

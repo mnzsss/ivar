@@ -50,7 +50,8 @@ pub const RUN_CURRENT_VERSION: u32 = 2;
 
 pub use checkpoint::{CheckpointKind, CoordinatorEntry, RunCheckpoint, WaveProgress};
 pub use coordinator::{
-    AgentRole, CheckStatus, CoordinatorReport, TaskResult, TaskStatus, VerificationCheck,
+    AgentRole, CheckStatus, CoordinatorReport, ReportInconsistency, TaskResult, TaskStatus,
+    VerificationCheck,
 };
 pub use evidence::{
     ChangeKind, PathChange, PathEvidence, PathState, RepoBaseline, RepoDiff, RunBaseline, RunDiff,

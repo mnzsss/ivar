@@ -339,3 +339,128 @@ fn status_without_flags_shows_a_run_finished_as_failed() {
     assert_eq!(shown.value.receipts[0].id, run_id);
     assert_eq!(shown.value.receipts[0].status, RunStatus::Failed);
 }
+
+fn start_run(
+    layout: &crate::store::layout::Layout,
+    feature: &FeatureName,
+    ctx: &Ctx,
+) -> Utf8PathBuf {
+    let plan_path = layout.plan_dir(feature).join("plan.md");
+    fs::write_text(&plan_path, "# Plan\nContent\n").unwrap();
+    approve_plan(ctx, feature);
+    let receipt = RunReceipt::start(
+        RunId::new("00000000-0000-4000-8000-000000000001").unwrap(),
+        feature.clone(),
+        plan_path.clone(),
+        hash::file(&plan_path).unwrap(),
+        RunBaseline::empty(),
+        SessionId::new("00000000-0000-4000-8000-000000000002").unwrap(),
+        Provider::ClaudeCode,
+        rfc3339_now(),
+    );
+    receipt.write(layout).unwrap();
+    plan_path
+}
+
+#[test]
+fn contradicted_succeeded_is_refused_and_leaves_run_active_then_corrected_is_accepted() {
+    let (_guard, root) = seeded_hall();
+    let ctx = Ctx::new(root);
+    let layout = discover_hall(&ctx).unwrap();
+    let feature = FeatureName::new("child-feature").unwrap();
+    let plan_path = start_run(&layout, &feature, &ctx);
+    let report_path = layout.feature_dir(&feature).join("report.json");
+    let run = |report: &CoordinatorReport, outcome: &str| {
+        fs::write_text(&report_path, &serde_json::to_string(report).unwrap()).unwrap();
+        finish(
+            &ctx,
+            FinishInput {
+                feature: feature.to_string(),
+                plan: Some(plan_path.to_string()),
+                report_json: report_path.to_string(),
+                outcome: outcome.to_owned(),
+            },
+        )
+    };
+
+    let mut bad = valid_report();
+    bad.verification.push(VerificationCheck {
+        command: "cargo test".to_owned(),
+        status: CheckStatus::Failed,
+        summary: "boom".to_owned(),
+    });
+    let err = run(&bad, "succeeded").unwrap_err();
+    assert_eq!(err.code, "execute.report_inconsistent");
+    assert!(err.to_string().contains("failed_check"));
+    assert!(!err.to_string().contains("boom"));
+    assert!(RunReceipt::read(&layout, &feature).unwrap().is_some());
+    assert_eq!(run::history(&layout, &feature).unwrap().len(), 1);
+    assert_eq!(
+        RunReceipt::read(&layout, &feature).unwrap().unwrap().status,
+        RunStatus::Active
+    );
+
+    assert!(run(&bad, "failed").is_ok());
+    assert!(RunReceipt::read(&layout, &feature).unwrap().is_none());
+}
+
+#[test]
+fn consistency_lists_every_contradiction_of_succeeded() {
+    use crate::domain::feature::{AgentRole, ReportInconsistency as R};
+    let mut report = valid_report();
+    assert!(report.consistency(RunOutcome::Succeeded).is_empty());
+    report.tasks[0].status = TaskStatus::Skipped;
+    report.verification[0].status = CheckStatus::Skipped;
+    report.agents = vec![
+        AgentRole {
+            role: "a".into(),
+            status: TaskStatus::Failed,
+        },
+        AgentRole {
+            role: "b".into(),
+            status: TaskStatus::Blocked,
+        },
+    ];
+    report.blockers = vec!["x".into()];
+    let codes: Vec<_> = report
+        .consistency(RunOutcome::Succeeded)
+        .into_iter()
+        .map(R::code)
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            "no_completed_task",
+            "no_passed_check",
+            "failed_agent",
+            "blocked_agent",
+            "open_blocker"
+        ]
+    );
+    assert!(report.consistency(RunOutcome::Failed).is_empty());
+    assert!(report.consistency(RunOutcome::Blocked).is_empty());
+}
+
+#[test]
+fn passed_and_failed_rows_of_the_same_command_are_refused() {
+    let mut report = valid_report();
+    report.verification.push(VerificationCheck {
+        command: "cargo test".to_owned(),
+        status: CheckStatus::Failed,
+        summary: String::new(),
+    });
+    report.tasks.push(TaskResult {
+        status: TaskStatus::Failed,
+        ..report.tasks[0].clone()
+    });
+    report.tasks.push(TaskResult {
+        status: TaskStatus::Blocked,
+        ..report.tasks[0].clone()
+    });
+    let codes: Vec<_> = report
+        .consistency(RunOutcome::Succeeded)
+        .into_iter()
+        .map(|i| i.code())
+        .collect();
+    assert_eq!(codes, ["failed_task", "blocked_task", "failed_check"]);
+}
