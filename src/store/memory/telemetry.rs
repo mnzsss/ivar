@@ -294,6 +294,23 @@ pub fn requests(
     rows.collect()
 }
 
+/// `(agent_id, at)` of every request of one native session that names an agent.
+///
+/// # Errors
+///
+/// When `SQLite` fails.
+pub fn agent_request_dates(
+    conn: &Connection,
+    native_session_id: &str,
+) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT agent_id, at FROM context_requests
+         WHERE native_session_id = ?1 AND agent_id <> '' AND at <> '' ORDER BY at",
+    )?;
+    let rows = stmt.query_map([native_session_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect()
+}
+
 /// What the main agent of one session loaded, as one range; `None` when no
 /// load was recorded.
 ///

@@ -323,6 +323,7 @@ fn the_json_report_carries_the_documented_fields_and_no_content() {
         "sessions",
         "total",
         "time",
+        "time_gaps",
         "unattributed",
     ] {
         assert!(value.get(key).is_some(), "{key}");

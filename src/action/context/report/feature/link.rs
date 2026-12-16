@@ -51,7 +51,7 @@ pub(super) fn linked(
 
 /// The current run and the archived ones, each run once: when the archive
 /// still holds a copy of the current run, the current copy wins.
-fn runs(layout: &Layout, feature: &FeatureName) -> Result<Vec<RunReceipt>, Failure> {
+pub(super) fn runs(layout: &Layout, feature: &FeatureName) -> Result<Vec<RunReceipt>, Failure> {
     let current = RunReceipt::read(layout, feature)?;
     let mut seen = BTreeSet::new();
     let mut receipts = Vec::new();

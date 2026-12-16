@@ -14,14 +14,16 @@ use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::memory::db::MemoryDb;
 use crate::store::memory::observations::{self, SessionIdentity};
-use crate::store::memory::telemetry;
+use crate::store::memory::{task_attempts, telemetry};
 
 use super::super::usage::{ImportBatch, Imported, Roots};
 
 mod link;
 mod sums;
+pub mod time;
 
 use sums::{Acc, Level, Usage};
+use time::{FeatureTime, Retry};
 
 /// The schema name of `--json`.
 pub const SCHEMA: &str = "ivar.context.feature/1";
@@ -37,8 +39,11 @@ pub struct FeatureUsageReport {
     pub sessions: Vec<FeatureSession>,
     /// The sum of `sessions`.
     pub total: Usage,
-    /// Time per feature is reported apart; always `null` here.
-    pub time: serde_json::Value,
+    /// Observed, waiting and rework time, with the rule that measured them.
+    pub time: FeatureTime,
+    /// Why `time` is not complete: `no_run`, `run_open`, `run_dates_invalid`,
+    /// `run_legacy_import`, `rework_unattributed`.
+    pub time_gaps: Vec<&'static str>,
     /// Sessions that observations tie to this feature by name only. They are
     /// listed and never counted.
     pub unattributed: Vec<Unattributed>,
@@ -113,7 +118,8 @@ pub(super) fn feature_report_with(
     let failed =
         |e: &dyn std::fmt::Display| Failure::failed("context.telemetry_failed", e.to_string());
     if !manifest.context_telemetry() {
-        return Ok(disabled(feature, links));
+        let measured = time::measure(&link::runs(layout, feature)?, None);
+        return Ok(disabled(feature, links, measured));
     }
     let mut db = MemoryDb::open(layout.memory_db().as_std_path()).map_err(|e| failed(&e))?;
     let ids: Vec<String> = links.keys().cloned().collect();
@@ -179,6 +185,8 @@ pub(super) fn feature_report_with(
             },
         )
         .collect();
+    let retries = retries_of(db.conn(), feature, &claimed).map_err(|e| failed(&e))?;
+    let measured = time::measure(&link::runs(layout, feature)?, Some(&retries));
     let (counted, native_total) = total.units();
     let state = if counted == native_total {
         "complete"
@@ -200,9 +208,39 @@ pub(super) fn feature_report_with(
         },
         sessions,
         total: total.usage(),
-        time: serde_json::Value::Null,
+        time: measured.time,
+        time_gaps: measured.gaps,
         unattributed,
     })
+}
+
+/// The retried attempts of this feature's tasks, each with the request dates
+/// of its agent when exactly one counted native session holds that agent.
+fn retries_of(
+    conn: &rusqlite::Connection,
+    feature: &FeatureName,
+    natives: &BTreeSet<String>,
+) -> rusqlite::Result<Vec<Retry>> {
+    let prefix = format!("{}/", feature.as_str());
+    // Note: this scans every task attempt and queries once per native session;
+    // a per-feature query would scale better as the memory DB grows.
+    let mut rows = Vec::new();
+    for native in natives {
+        for (agent, at) in telemetry::agent_request_dates(conn, native)? {
+            rows.push((native.clone(), agent, at));
+        }
+    }
+    let by_agent = time::dates_by_agent(&rows);
+    Ok(task_attempts::all(conn)?
+        .into_iter()
+        .filter(|a| a.attempt > 1 && a.task.strip_prefix(&prefix).is_some_and(|t| !t.is_empty()))
+        .map(|a| Retry {
+            dates: by_agent
+                .get(&a.agent_id)
+                .filter(|(natives, _)| *natives == 1)
+                .map(|(_, dates)| dates.clone()),
+        })
+        .collect())
 }
 
 /// What one session's usage amounts to.
@@ -230,7 +268,7 @@ fn state_of(
 type Links = BTreeMap<String, BTreeSet<&'static str>>;
 
 /// What the report says when telemetry is off: the links, and no usage.
-fn disabled(feature: &FeatureName, links: Links) -> FeatureUsageReport {
+fn disabled(feature: &FeatureName, links: Links, measured: time::Measured) -> FeatureUsageReport {
     let mut total = Acc::default();
     let sessions = links
         .into_iter()
@@ -264,7 +302,8 @@ fn disabled(feature: &FeatureName, links: Links) -> FeatureUsageReport {
         },
         sessions,
         total: total.usage(),
-        time: serde_json::Value::Null,
+        time: measured.time,
+        time_gaps: measured.gaps,
         unattributed: Vec::new(),
     }
 }
@@ -393,6 +432,20 @@ impl WriteHuman for FeatureUsageReport {
         }
         write!(w, "  total: ")?;
         usage_line(w, &self.total)?;
+        let t = &self.time;
+        let s = |v: Option<u64>| v.map_or_else(|| "unknown".to_owned(), |v| format!("{v}s"));
+        writeln!(
+            w,
+            "  time: observed {}, waiting {}, rework {}, unclassified {}, {} open run(s)",
+            s(t.observed_seconds),
+            s(t.waiting_seconds),
+            s(t.rework_seconds),
+            s(t.unclassified_seconds),
+            t.open_intervals
+        )?;
+        if !self.time_gaps.is_empty() {
+            writeln!(w, "  time gaps: {}", self.time_gaps.join(", "))?;
+        }
         let c = &self.coverage;
         writeln!(
             w,
