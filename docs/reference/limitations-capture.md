@@ -20,7 +20,7 @@ Each captured event is one `ivar memory capture` process. On Claude Code the hoo
 adds an entry beside the guard on every tool call. On Codex `.codex/hooks.json` runs one
 `ivar memory capture` entry per event (`SessionStart`, `UserPromptSubmit`, `PostToolUse`,
 `SessionEnd`). On OMP and OpenCode the plugin spawns one process per event. The process reads at most 8 MiB of the payload, cuts
-the event body to 32 KiB before redaction and 4 KiB after, and only appends a line to a file under
+the event body to 32 KiB before redaction and 4 KiB after (a body that is a JSON object is cut field by field instead: it stays a valid JSON object, cut strings end in `…`, and the object gets `"truncated": true`), and only appends a line to a file under
 `.ivar/spool/memory/`; it never opens SQLite. Measured on an optimised binary,
 the hook's p95 was about 15.8 ms per event. A slow disk or a debug build costs more.
 

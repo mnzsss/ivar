@@ -80,7 +80,8 @@ The tools are in [MCP tools](mcp-tools-memory.md).
 
 - A captured write counts as a written page only when the provider's hook exposes its
   path (`file_path`, `filePath` or `path`). A body cut at 4 KiB keeps the path in most
-  cases, because the path is searched in the raw text too.
+  cases. Bodies written since the structured cut are still JSON, with `"truncated": true`;
+  the raw-text search of the path only matters for older rows, whose cut body is invalid JSON.
 - A stale page comes from the feature's diff against its merge base, uncommitted and
   untracked files included. Deliver refuses an uncommitted worktree, so at apply the
   set is `merge-base..HEAD`.
@@ -93,7 +94,7 @@ The tools are in [MCP tools](mcp-tools-memory.md).
   When that command was not captured, any captured `memory_query` in the feature's
   sessions counts.
 - A page removed or renamed by a captured Bash command (`rm`, `mv`, `sed -i`) is not
-  seen, so it stays in `written`. A cut body is searched as raw text, so a write that
+  seen, so it stays in `written`. An old cut body (invalid JSON) is searched as raw text, so a write that
   quotes a `docs/memory/` path in its content can count as that page.
 - A stale page is found only through its anchors. A page that cites the changed code in
   prose without an anchor is not listed.

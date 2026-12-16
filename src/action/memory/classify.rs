@@ -138,7 +138,8 @@ pub(super) fn tool_body_at(
     cwd: Option<&Utf8Path>,
 ) -> String {
     // Put attribution before potentially large inputs, which can be truncated
-    // when the observation is sanitized.
+    // when the observation is sanitized (the sanitizer cuts the longest
+    // fields and keeps the body a valid JSON object).
     #[derive(serde::Serialize)]
     struct Body<'a> {
         tool: &'a str,

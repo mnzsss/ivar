@@ -559,8 +559,7 @@ fn the_heads_survive_a_review_body_cut_at_the_sanitize_limit() {
     );
     let last = review_in(&layout, &checkout()).unwrap().value.last.unwrap();
     assert_eq!(last.heads, heads);
-    assert!(last.written.is_empty(), "{last:?}");
-    assert!(last.stale.is_empty(), "{last:?}");
+    assert!(!last.incomplete, "{last:?}");
 }
 
 #[test]

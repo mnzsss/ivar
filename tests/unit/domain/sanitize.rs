@@ -1,4 +1,9 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 
 use super::*;
 use crate::domain::observation::{Importance, Observation};
@@ -214,4 +219,62 @@ fn find_secrets_is_empty_for_clean_text_and_unbounded_for_long_text() {
 
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found.first().unwrap().line, 50_002);
+}
+
+fn json_body(sanitized: &Sanitized<Observation>) -> serde_json::Value {
+    serde_json::from_str(&sanitized.as_observation().body).unwrap()
+}
+
+#[test]
+fn a_json_body_over_the_limit_stays_a_json_object_with_a_truncated_marker() {
+    let body = serde_json::json!({
+        "tool": "Bash",
+        "input": {"command": "x ".repeat(6000)},
+        "result": "é".repeat(3000),
+    })
+    .to_string();
+
+    let clean = Sanitized::sanitize(observation(&body), &ctx()).unwrap();
+
+    let value = json_body(&clean);
+    assert!(clean.as_observation().body.len() <= SanitizeContext::DEFAULT_BODY_LIMIT);
+    assert_eq!(value["tool"], "Bash");
+    assert_eq!(value["truncated"], true);
+    assert!(value["result"].as_str().unwrap().ends_with('…'));
+}
+
+#[test]
+fn redaction_at_the_end_of_a_json_string_does_not_break_the_json() {
+    let body = serde_json::json!({
+        "tool": "Bash",
+        "input": {"command": "export GITHUB_TOKEN=ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"},
+        "result": "see https://user:hunter2pass@example.com/x",
+    })
+    .to_string();
+
+    let clean = Sanitized::sanitize(observation(&body), &ctx()).unwrap();
+
+    let text = &clean.as_observation().body;
+    assert!(
+        !text.contains("ghp_") && !text.contains("hunter2"),
+        "{text}"
+    );
+    assert_eq!(json_body(&clean)["tool"], "Bash");
+}
+
+#[test]
+fn sanitizing_a_truncated_json_body_twice_changes_nothing() {
+    let body = serde_json::json!({"tool": "Read", "result": "line\n".repeat(5000)}).to_string();
+
+    let once = Sanitized::sanitize(observation(&body), &ctx()).unwrap();
+    let twice = Sanitized::sanitize(once.as_observation().clone(), &ctx()).unwrap();
+
+    assert_eq!(once.as_observation(), twice.as_observation());
+}
+
+#[test]
+fn free_text_that_is_not_a_json_object_keeps_the_text_path() {
+    let clean = Sanitized::sanitize(observation("[1, 2] and /home/other/x"), &ctx()).unwrap();
+
+    assert_eq!(clean.as_observation().body, "[1, 2] and <outside-hall>");
 }
