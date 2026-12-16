@@ -17,8 +17,7 @@ use crate::domain::contract::{
     Contract, ContractParticipant, ContractSide, DeliveryContract, ParticipantSource, invalid,
     parse_contracts,
 };
-use crate::domain::feature::DeliveryPreview;
-use crate::domain::feature::{DeliveryRepo, Feature};
+use crate::domain::feature::{DeliveryPreview, DeliveryRepo, Feature};
 use crate::domain::name::RepoName;
 use crate::domain::script::{ScriptKind, parse};
 use crate::domain::script_approval::state as approval_state;
@@ -530,15 +529,18 @@ pub(super) fn refuse_vanished_declaration(layout: &Layout) -> Result<(), Failure
     if read_regular(layout.root(), &layout.root().join(FILE), None)?.is_some() {
         return Ok(());
     }
-    // An unreadable database cannot say; with no declaration nothing runs.
-    let approved = read_approvals(layout).is_ok_and(|recorded| recorded.contains_key(FILE));
-    if !approved {
-        return Ok(());
-    }
-    Err(invalid(
-        None,
-        "the file was approved before and is gone; restore it, or approve a file with an empty `contracts` list",
-    )
+    // A missing database reads as empty, so an error here means it exists but
+    // cannot be read: it cannot rule out an earlier approval, so refuse.
+    let reason = match read_approvals(layout) {
+        Ok(recorded) if !recorded.contains_key(FILE) => return Ok(()),
+        Ok(_) => {
+            "the file was approved before and is gone; restore it, or approve a file with an empty `contracts` list"
+        }
+        Err(_) => {
+            "the file is gone and the approvals database cannot be read, so an earlier approval cannot be ruled out; restore the file or repair the database"
+        }
+    };
+    Err(invalid(None, reason)
     .fix(FixAction::safe(
         "deliver.restore_contracts",
         format!(
