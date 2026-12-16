@@ -9,6 +9,7 @@ use super::*;
 
 mod apply;
 mod attribution;
+mod contracts;
 mod draft;
 mod events;
 pub(super) mod fixture;

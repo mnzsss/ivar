@@ -155,6 +155,7 @@ fn the_human_apply_surface_reports_each_push() {
             tree_blockers: Vec::new(),
             memory_review: MemoryReviewGate::Reviewed,
             run: Default::default(),
+            contracts: Vec::new(),
             fingerprint: "abc123".to_owned(),
         },
         blockers: Vec::new(),

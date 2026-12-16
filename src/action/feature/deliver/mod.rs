@@ -6,6 +6,7 @@ pub mod metadata;
 pub mod outcome;
 
 pub(crate) mod attribution;
+mod contracts;
 mod events;
 mod evidence;
 mod memory_gate;
@@ -118,6 +119,8 @@ fn preflight_and_resolve(
     let plan_identity = PlanIdentity::read(&layout.plan_dir(&feature_name).join("plan.md"))?
         .map(|identity| identity.fingerprint);
 
+    let contracts = contracts::for_preview(git, layout, manifest, &feature, &selection, &repos)?;
+
     let run = run_gate::evaluate_run(layout, &feature_name, plan_identity.as_deref(), &repos);
 
     let mut preview = DeliveryPreview {
@@ -129,6 +132,7 @@ fn preflight_and_resolve(
         tree_blockers,
         memory_review,
         run,
+        contracts,
         // Placeholder only: `fingerprint_for` hashes the preview with this
         // field blanked, so it is filled in on the next line, before the
         // preview is used anywhere.
@@ -159,6 +163,16 @@ fn preflight_and_resolve(
             _ => {}
         }
     }
+    warn_untitled(&preview, &feature_name, &mut warnings);
+
+    Ok((feature_name, feature, preview, warnings))
+}
+
+fn warn_untitled(
+    preview: &DeliveryPreview,
+    feature_name: &FeatureName,
+    warnings: &mut Vec<Warning>,
+) {
     for repo in &preview.repos {
         if repo.action == DeliveryAction::NewPr && repo.pr_title.is_none() {
             warnings.push(Warning::new(
@@ -171,8 +185,6 @@ fn preflight_and_resolve(
             .advisory());
         }
     }
-
-    Ok((feature_name, feature, preview, warnings))
 }
 
 fn run_land_checks(

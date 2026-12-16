@@ -503,6 +503,7 @@ pub(super) fn summary(
         tree_blockers: Vec::new(),
         memory_review: MemoryReviewGate::Reviewed,
         run: Default::default(),
+        contracts: Vec::new(),
         fingerprint: String::new(),
     }
 }
