@@ -343,7 +343,7 @@ pub fn status(ctx: &Ctx, input: StatusInput) -> Outcome<StatusOutcome> {
     };
 
     let attention = if input.attention {
-        Some(attention(&git, &layout, &manifest, &name, true)?)
+        Some(attention(&git, &layout, &manifest, &name)?)
     } else {
         None
     };

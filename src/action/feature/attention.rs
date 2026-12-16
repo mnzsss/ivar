@@ -158,6 +158,9 @@ impl Attention {
             "attention.memory_outdated" => "the branch moved since the memory review",
             "attention.memory_pending" => "the capture spool holds records not yet consolidated",
             "attention.memory_unreadable" => "memory could not be read",
+            "attention.feature_unreadable" => "the feature record cannot be read",
+            "attention.gate_unreadable" => "the approval record cannot be read",
+            "attention.comments_unreadable" => "the review comments cannot be read",
             "attention.clear" => "nothing blocks the feature",
             _ => "see the next action",
         }
@@ -252,56 +255,89 @@ struct Ranked {
     item: AttentionItem,
 }
 
+/// One finding before it is aged and ranked.
+struct Finding<'a> {
+    code: &'static str,
+    state: AttentionState,
+    owner: AttentionOwner,
+    next_action: String,
+    feature: &'a FeatureName,
+    repo: Option<&'a RepoName>,
+    observed_at: Option<&'a str>,
+}
+
+impl<'a> Finding<'a> {
+    fn new(
+        (code, state, owner, next_action): (&'static str, AttentionState, AttentionOwner, String),
+        feature: &'a FeatureName,
+    ) -> Self {
+        Self {
+            code,
+            state,
+            owner,
+            next_action,
+            feature,
+            repo: None,
+            observed_at: None,
+        }
+    }
+
+    fn repo(mut self, repo: &'a RepoName) -> Self {
+        self.repo = Some(repo);
+        self
+    }
+
+    fn observed(mut self, at: Option<&'a str>) -> Self {
+        self.observed_at = at;
+        self
+    }
+}
+
 struct Sink {
     now: i64,
     items: Vec<Ranked>,
 }
 
 impl Sink {
-    #[allow(clippy::too_many_arguments)]
-    fn push(
-        &mut self,
-        depth: usize,
-        code: &str,
-        state: AttentionState,
-        owner: AttentionOwner,
-        next_action: String,
-        feature: &FeatureName,
-        repo: Option<&RepoName>,
-        observed_at: Option<&str>,
-    ) {
-        let age_seconds = observed_at
+    fn push(&mut self, depth: usize, finding: Finding<'_>) {
+        let age_seconds = finding
+            .observed_at
             .and_then(epoch_secs_from_rfc3339)
             .map(|at| u64::try_from((self.now - at).max(0)).unwrap_or(0));
         self.items.push(Ranked {
             depth,
             item: AttentionItem {
-                code: code.to_owned(),
-                state,
-                owner,
-                next_action,
-                feature: feature.clone(),
-                repo: repo.cloned(),
-                observed_at: observed_at.map(str::to_owned),
+                code: finding.code.to_owned(),
+                state: finding.state,
+                owner: finding.owner,
+                next_action: finding.next_action,
+                feature: finding.feature.clone(),
+                repo: finding.repo.cloned(),
+                observed_at: finding.observed_at.map(str::to_owned),
                 age_seconds,
             },
         });
+    }
+
+    /// The instant of this read, for evidence read live.
+    #[allow(clippy::cast_precision_loss)] // epoch seconds are far below 2^53
+    fn observed_now(&self) -> String {
+        rfc3339_from_epoch_secs(self.now as f64)
     }
 }
 
 /// Gather what blocks `root` and its subtree.
 ///
-/// `live_pr` allows the reads of GitHub (pull request head and required
-/// checks) for a promotion with an open recorded pull request; without it
-/// such a promotion is reported `unknown`.
+/// Every recorded pull request in the subtree is read from GitHub (head and
+/// required checks); only an open one yields CI items, and one that cannot be
+/// read is reported `unknown`.
 pub(crate) fn attention(
     git: &impl Git,
     layout: &Layout,
     manifest: &Manifest,
     root: &FeatureName,
-    live_pr: bool,
 ) -> Result<Attention, Failure> {
-    attention_at(git, layout, manifest, root, live_pr, now_epoch_secs())
+    attention_at(git, layout, manifest, root, now_epoch_secs())
 }
 
 fn attention_at(
@@ -309,7 +345,6 @@ fn attention_at(
     layout: &Layout,
     manifest: &Manifest,
     root: &FeatureName,
-    live_pr: bool,
     now: i64,
 ) -> Result<Attention, Failure> {
     let tree = relations::subtree_status(git, layout, manifest, root)?;
@@ -317,17 +352,38 @@ fn attention_at(
         now,
         items: Vec::new(),
     };
+    let mut root_feature = None;
     for entry in &tree {
-        let feature = relations::read_feature(layout, &entry.feature)?;
-        gate_items(layout, entry, &mut sink)?;
-        run_items(git, layout, entry, &feature, &mut sink);
+        gate_items(layout, entry, &mut sink);
         integration_items(entry, &mut sink);
-        comment_items(layout, entry, &mut sink)?;
+        comment_items(layout, entry, &mut sink);
+        match relations::read_feature(layout, &entry.feature) {
+            Ok(feature) => {
+                run_items(git, layout, entry, &feature, &mut sink);
+                pull_request_items(git, layout, manifest, &feature, entry.depth, &mut sink);
+                if entry.feature == *root {
+                    root_feature = Some(feature);
+                }
+            }
+            Err(_) => sink.push(
+                entry.depth,
+                Finding::new(
+                    (
+                        "attention.feature_unreadable",
+                        AttentionState::Unknown,
+                        AttentionOwner::Unknown,
+                        "repair the feature record: ivar doctor".to_owned(),
+                    ),
+                    &entry.feature,
+                ),
+            ),
+        }
     }
-    let root_feature = relations::read_feature(layout, root)?;
-    if root_feature.parent.is_none() {
-        memory_items(layout, root, &root_feature, &mut sink);
-        pull_request_items(git, layout, manifest, &root_feature, live_pr, &mut sink);
+    if let Some(feature) = root_feature
+        .as_ref()
+        .filter(|feature| feature.parent.is_none())
+    {
+        memory_items(layout, root, feature, &mut sink);
     }
 
     if sink
@@ -337,13 +393,15 @@ fn attention_at(
     {
         sink.push(
             0,
-            "attention.clear",
-            AttentionState::Clear,
-            AttentionOwner::Reviewer,
-            format!("ivar feature deliver {root} --preview"),
-            root,
-            None,
-            None,
+            Finding::new(
+                (
+                    "attention.clear",
+                    AttentionState::Clear,
+                    AttentionOwner::Reviewer,
+                    format!("ivar feature deliver {root} --preview"),
+                ),
+                root,
+            ),
         );
     }
     sink.items.sort_by(|a, b| {
@@ -365,46 +423,62 @@ fn attention_at(
     let items: Vec<AttentionItem> = sink.items.into_iter().map(|r| r.item).collect();
     Ok(Attention {
         primary: items.first().cloned(),
-        suggestions: contract_suggestions(layout, &root_feature),
+        suggestions: root_feature
+            .as_ref()
+            .map_or_else(Vec::new, |feature| contract_suggestions(layout, feature)),
         items,
     })
 }
 
-/// The first gate (upstream first) that is not approved.
-fn gate_items(layout: &Layout, entry: &TreeEntry, sink: &mut Sink) -> Result<(), Failure> {
-    let approvals = ApprovalState::read(layout, &entry.feature)?;
+/// The first gate (upstream first) that is not approved. An approval record
+/// that cannot be read is `unknown`, never approved.
+fn gate_items(layout: &Layout, entry: &TreeEntry, sink: &mut Sink) {
+    let approvals = match ApprovalState::read(layout, &entry.feature) {
+        Ok(approvals) => approvals,
+        Err(_) => {
+            sink.push(
+                entry.depth,
+                Finding::new(
+                    (
+                        "attention.gate_unreadable",
+                        AttentionState::Unknown,
+                        AttentionOwner::Unknown,
+                        format!(
+                            "repair the approval record of `{}`: ivar doctor",
+                            entry.feature
+                        ),
+                    ),
+                    &entry.feature,
+                ),
+            );
+            return;
+        }
+    };
     for gate in Gate::ALL {
         let state = approvals
             .as_ref()
             .and_then(|a| a.state(gate))
             .unwrap_or(GateState::Pending);
         if state != GateState::Approved {
-            let observed = approvals
-                .as_ref()
-                .and_then(|a| a.record(gate))
-                .and_then(|record| serde_json::to_value(record).ok())
-                .and_then(|v| {
-                    v.get("approved_at")
-                        .or_else(|| v.get("updated_at"))
-                        .and_then(|t| t.as_str().map(str::to_owned))
-                });
+            // An approval record carries no timestamp, so there is no age.
             sink.push(
                 entry.depth,
-                "attention.gate_pending",
-                AttentionState::NeedsHuman,
-                AttentionOwner::Human,
-                format!(
-                    "review the {gate} and approve it: ivar plan approve {} {gate}",
-                    entry.feature
+                Finding::new(
+                    (
+                        "attention.gate_pending",
+                        AttentionState::NeedsHuman,
+                        AttentionOwner::Human,
+                        format!(
+                            "review the {gate} and approve it: ivar plan approve {} {gate}",
+                            entry.feature
+                        ),
+                    ),
+                    &entry.feature,
                 ),
-                &entry.feature,
-                None,
-                observed.as_deref(),
             );
             break;
         }
     }
-    Ok(())
 }
 
 /// The run of one feature, judged by the delivery run gate.
@@ -474,13 +548,7 @@ fn run_items(
     };
     sink.push(
         entry.depth,
-        code,
-        state,
-        owner,
-        next,
-        feature_name,
-        None,
-        observed.as_deref(),
+        Finding::new((code, state, owner, next), feature_name).observed(observed.as_deref()),
     );
 }
 
@@ -542,92 +610,91 @@ fn integration_items(entry: &TreeEntry, sink: &mut Sink) {
     };
     sink.push(
         entry.depth,
-        code,
-        state,
-        owner,
-        next,
-        &entry.feature,
-        None,
-        None,
+        Finding::new((code, state, owner, next), &entry.feature),
     );
 }
 
-/// Open comments, counted only; no body is read into the output.
-fn comment_items(layout: &Layout, entry: &TreeEntry, sink: &mut Sink) -> Result<(), Failure> {
-    let open = ReviewComments::read(layout, &entry.feature)?
-        .comments
-        .iter()
-        .filter(|c| c.status == CommentStatus::Open)
-        .count();
-    if open > 0 {
-        sink.push(
-            entry.depth,
-            "attention.comments_open",
-            AttentionState::Review,
-            AttentionOwner::Coordinator,
+/// Open comments, counted only; no body is read into the output. Comments
+/// that cannot be read are `unknown`.
+fn comment_items(layout: &Layout, entry: &TreeEntry, sink: &mut Sink) {
+    let finding = match ReviewComments::read(layout, &entry.feature) {
+        Err(_) => (
+            "attention.comments_unreadable",
+            AttentionState::Unknown,
+            AttentionOwner::Unknown,
             format!(
-                "resolve {open} open comment(s): ivar review comment list {} --status open",
+                "repair the review comments of `{}`: ivar doctor",
                 entry.feature
             ),
-            &entry.feature,
-            None,
-            None,
-        );
-    }
-    Ok(())
+        ),
+        Ok(comments) => {
+            let open = comments
+                .comments
+                .iter()
+                .filter(|c| c.status == CommentStatus::Open)
+                .count();
+            if open == 0 {
+                return;
+            }
+            (
+                "attention.comments_open",
+                AttentionState::Review,
+                AttentionOwner::Coordinator,
+                format!(
+                    "resolve {open} open comment(s): ivar review comment list {} --status open",
+                    entry.feature
+                ),
+            )
+        }
+    };
+    sink.push(entry.depth, Finding::new(finding, &entry.feature));
 }
 
 /// Memory, read without draining: only consolidated records count.
 fn memory_items(layout: &Layout, root: &FeatureName, feature: &Feature, sink: &mut Sink) {
     let review_cmd = format!("ivar memory review {root} --confirm");
-    if SpoolStatus::read(&layout.memory_spool_dir()).files > 0 {
-        sink.push(
-            0,
-            "attention.memory_pending",
-            AttentionState::Unknown,
-            AttentionOwner::Unknown,
-            "drain the capture spool, then read again: ivar memory status".to_owned(),
-            root,
-            None,
-            None,
-        );
-        return;
-    }
-    if !layout.memory_db().exists() {
-        sink.push(
-            0,
+    let unreviewed = |review_cmd: String| {
+        (
             "attention.memory_unreviewed",
             AttentionState::Review,
             AttentionOwner::Coordinator,
             review_cmd,
-            root,
-            None,
-            None,
+        )
+    };
+    if SpoolStatus::read(&layout.memory_spool_dir()).files > 0 {
+        sink.push(
+            0,
+            Finding::new(
+                (
+                    "attention.memory_pending",
+                    AttentionState::Unknown,
+                    AttentionOwner::Unknown,
+                    "drain the capture spool, then read again: ivar memory status".to_owned(),
+                ),
+                root,
+            ),
         );
+        return;
+    }
+    if !layout.memory_db().exists() {
+        sink.push(0, Finding::new(unreviewed(review_cmd), root));
         return;
     }
     match review_read_only_in(layout, root) {
         Err(_) => sink.push(
             0,
-            "attention.memory_unreadable",
-            AttentionState::Unknown,
-            AttentionOwner::Unknown,
-            "repair memory: ivar doctor".to_owned(),
-            root,
-            None,
-            None,
+            Finding::new(
+                (
+                    "attention.memory_unreadable",
+                    AttentionState::Unknown,
+                    AttentionOwner::Unknown,
+                    "repair memory: ivar doctor".to_owned(),
+                ),
+                root,
+            ),
         ),
         Ok(report) => match &report.value.last {
-            None => sink.push(
-                0,
-                "attention.memory_unreviewed",
-                AttentionState::Review,
-                AttentionOwner::Coordinator,
-                review_cmd,
-                root,
-                None,
-                None,
-            ),
+            None => sink.push(0, Finding::new(unreviewed(review_cmd), root)),
             Some(last) => {
                 let current = feature_heads(layout, feature);
                 let moved = current
@@ -636,13 +703,16 @@ fn memory_items(layout: &Layout, root: &FeatureName, feature: &Feature, sink: &m
                 if moved {
                     sink.push(
                         0,
-                        "attention.memory_outdated",
-                        AttentionState::Review,
-                        AttentionOwner::Coordinator,
-                        review_cmd,
-                        root,
-                        None,
-                        Some(&last.occurred_at),
+                        Finding::new(
+                            (
+                                "attention.memory_outdated",
+                                AttentionState::Review,
+                                AttentionOwner::Coordinator,
+                                review_cmd,
+                            ),
+                            root,
+                        )
+                        .observed(Some(&last.occurred_at)),
                     );
                 }
             }
@@ -650,45 +720,43 @@ fn memory_items(layout: &Layout, root: &FeatureName, feature: &Feature, sink: &m
     }
 }
 
-/// Open recorded pull requests: head first, CI only for the expected head.
+/// Recorded pull requests of one feature: head first, CI only for the
+/// expected head. Only a pull request the forge reports open yields items; one
+/// that cannot be read is `unknown`, since its state is then not known.
 fn pull_request_items(
     git: &impl Git,
     layout: &Layout,
     manifest: &Manifest,
     feature: &Feature,
-    live_pr: bool,
+    depth: usize,
     sink: &mut Sink,
 ) {
-    let root = &feature.name;
+    let name = &feature.name;
     for (repo, promotion) in &feature.promotions {
         let Some(url) = &promotion.pr_url else {
             continue;
         };
-        let unknown = |sink: &mut Sink, code: &str, owner| {
+        let unknown = |sink: &mut Sink| {
             sink.push(
-                0,
-                code,
-                AttentionState::Unknown,
-                owner,
-                format!(
-                    "check the pull request yourself, then: ivar feature status {root} --attention"
-                ),
-                root,
-                Some(repo),
-                None,
+                depth,
+                Finding::new(
+                    (
+                        "attention.pr_unknown",
+                        AttentionState::Unknown,
+                        AttentionOwner::Unknown,
+                        format!(
+                            "check the pull request yourself, then: ivar feature status {name} --attention"
+                        ),
+                    ),
+                    name,
+                )
+                .repo(repo),
             );
         };
-        if !live_pr {
-            unknown(sink, "attention.pr_unknown", AttentionOwner::Unknown);
-            continue;
-        }
         let bare = layout.repo_bare(repo);
-        let pr = match observe_pull_request(&bare, url) {
-            Ok(pr) => pr,
-            Err(_) => {
-                unknown(sink, "attention.pr_unknown", AttentionOwner::Unknown);
-                continue;
-            }
+        let Ok(pr) = observe_pull_request(&bare, url) else {
+            unknown(sink);
+            continue;
         };
         if pr.state != "OPEN" {
             continue;
@@ -707,20 +775,26 @@ fn pull_request_items(
         .and_then(|repos| repos.into_iter().next())
         .and_then(|delivery| delivery.source_sha);
         let (Some(expected), Some(head)) = (expected, pr.head_oid.clone()) else {
-            unknown(sink, "attention.pr_unknown", AttentionOwner::Unknown);
+            unknown(sink);
             continue;
         };
-        let observed = rfc3339_from_epoch_secs(sink.now as f64);
+        let observed = sink.observed_now();
         let head_changed = |sink: &mut Sink| {
             sink.push(
-                0,
-                "attention.pr_head_changed",
-                AttentionState::Review,
-                AttentionOwner::Coordinator,
-                format!("preview the delivery of the current branch: ivar feature deliver {root} --preview"),
-                root,
-                Some(repo),
-                Some(&observed),
+                depth,
+                Finding::new(
+                    (
+                        "attention.pr_head_changed",
+                        AttentionState::Review,
+                        AttentionOwner::Coordinator,
+                        format!(
+                            "preview the delivery of the current branch: ivar feature deliver {name} --preview"
+                        ),
+                    ),
+                    name,
+                )
+                .repo(repo)
+                .observed(Some(&observed)),
             );
         };
         if head != expected {
@@ -737,13 +811,14 @@ fn pull_request_items(
             head_changed(sink);
             continue;
         }
-        ci_item(root, repo, checks, &observed, sink);
+        ci_item(name, repo, depth, checks, &observed, sink);
     }
 }
 
 fn ci_item(
     root: &FeatureName,
     repo: &RepoName,
+    depth: usize,
     checks: Result<Vec<crate::domain::feature::PrCheckResult>, Failure>,
     observed: &str,
     sink: &mut Sink,
@@ -805,14 +880,10 @@ fn ci_item(
         }
     };
     sink.push(
-        0,
-        code,
-        state,
-        owner,
-        next,
-        root,
-        Some(repo),
-        Some(observed),
+        depth,
+        Finding::new((code, state, owner, next), root)
+            .repo(repo)
+            .observed(Some(observed)),
     );
 }
 

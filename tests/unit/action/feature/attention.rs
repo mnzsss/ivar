@@ -56,13 +56,16 @@ fn age_is_never_negative() {
     let f = FeatureName::new("f").unwrap();
     sink.push(
         0,
-        "attention.x",
-        AttentionState::Review,
-        AttentionOwner::Human,
-        String::new(),
-        &f,
-        None,
-        Some("2026-01-01T00:00:00Z"),
+        Finding::new(
+            (
+                "attention.x",
+                AttentionState::Review,
+                AttentionOwner::Human,
+                String::new(),
+            ),
+            &f,
+        )
+        .observed(Some("2026-01-01T00:00:00Z")),
     );
     assert_eq!(sink.items[0].item.age_seconds, Some(0));
 }
