@@ -36,7 +36,7 @@ fn the_tier_tie_break_weight_is_bounded_and_ordered() {
 #[test]
 fn follow_ups_in_the_query_are_detected_from_normalised_terms() {
     let terms = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
-    for word in ["follow-ups", "follow-up", "followups", "follow"] {
+    for word in ["follow-ups", "follow-up", "followups", "followup"] {
         assert!(query_names_follow_ups(&terms(&["worktree", word])));
     }
     assert!(!query_names_follow_ups(&terms(&["worktree", "teardown"])));
@@ -44,8 +44,15 @@ fn follow_ups_in_the_query_are_detected_from_normalised_terms() {
 }
 
 #[test]
-fn the_follow_ups_prior_is_a_moderate_demotion() {
-    let prior = std::hint::black_box(FOLLOW_UPS_PRIOR);
-    assert!(prior > 0.0 && prior < 1.0);
-    assert_eq!(FOLLOW_UPS_TAG, "follow-ups");
+fn an_adjacent_follow_ups_pair_is_detected_but_a_bare_follow_is_not() {
+    let terms = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    assert!(query_names_follow_ups(&terms(&["review", "follow", "ups"])));
+    assert!(!query_names_follow_ups(&terms(&["follow", "symlinks"])));
+    assert!(!query_names_follow_ups(&terms(&[
+        "how",
+        "to",
+        "follow",
+        "redirects"
+    ])));
+    assert!(!query_names_follow_ups(&terms(&["ups", "follow"])));
 }

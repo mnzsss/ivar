@@ -58,12 +58,13 @@ its exit code to 1. A failure goes to `_reindex.json` and `ivar doctor` instead.
 
 `ivar memory query` fuses page FTS (bm25 weighted toward title and tags) and the
 one-hop link neighbourhood by reciprocal-rank fusion (k = 60), then applies a `pinned`
-bonus. Pages tagged `follow-ups` are demoted by a fixed factor (`FOLLOW_UPS_PRIOR`)
-after fusion, unless the query names follow-ups or `--tag follow-ups` is set. The tier only breaks ties between equal scores (then the path); it never moves
-a page past one the fused order ranks higher. Every term of the user's text is quoted,
-so it never reaches the FTS5 parser as syntax. Link expansion is skipped under any
-filter, and link neighbours rank behind their seeds. With no page hit and no filter,
-observations answer in a separate section.
+bonus. Pages tagged `follow-ups` are demoted by a fixed factor
+(`FOLLOW_UPS_PRIOR`) after fusion, unless the query names follow-ups or
+`--tag follow-ups` is set. The tier only breaks ties between equal scores (then the
+path); it never moves a page past one the fused order ranks higher. Every term of the
+user's text is quoted, so it never reaches the FTS5 parser as syntax. Link expansion is
+skipped under any filter, and link neighbours rank behind their seeds. With no page hit
+and no filter, observations answer in a separate section.
 
 Rejected: AND-first with an OR fallback, as extra code for no tested need.
 

@@ -63,7 +63,10 @@ fn hit_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PageHit> {
         pinned: row.get(4)?,
         snippet: row.get(5)?,
         fts_rank: row.get(6)?,
-        tags: serde_json::from_str(&row.get::<_, String>(7)?).unwrap_or_default(),
+        tags: {
+            let raw: String = row.get(7)?;
+            serde_json::from_str(&raw).map_err(|_| conversion_error(7, &raw))?
+        },
     })
 }
 
