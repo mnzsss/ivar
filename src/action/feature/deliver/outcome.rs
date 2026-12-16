@@ -64,6 +64,51 @@ pub struct RepoCheckResult {
     pub results: Vec<VerificationResult>,
 }
 
+/// The role an artifact plays in a contract's evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactRole {
+    /// The artifact already released, the one consumers run against today.
+    Released,
+    /// The artifact this delivery would release.
+    Candidate,
+}
+
+impl ArtifactRole {
+    /// The word evidence and failure details use.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Released => "released",
+            Self::Candidate => "candidate",
+        }
+    }
+}
+
+/// One artifact a contract script vouched for: its role, hash and verdict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ContractArtifact {
+    pub role: ArtifactRole,
+    pub sha256: String,
+    pub passed: bool,
+}
+
+/// What running one approved contract script produced. Only identifiers,
+/// hashes and the exit code: never the script's raw output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ContractResult {
+    pub id: String,
+    pub producer_sha: String,
+    pub consumer_sha: String,
+    pub config_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision_sha256: Option<String>,
+    pub script_sha256: String,
+    pub exit_code: i32,
+    /// Empty when the script printed nothing and only its exit code counted.
+    pub artifacts: Vec<ContractArtifact>,
+}
+
 /// What `ivar feature deliver` produced.
 ///
 /// One value for both modes, so `--json` and the human surface cannot drift:
@@ -91,6 +136,10 @@ pub struct DeliverOutcome {
     /// Verification checks run per root repo before delivery.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<RepoCheckResult>,
+    /// What each triggered contract's approved script produced, run before
+    /// the first delivery write. Present in apply mode when any triggered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contract_results: Vec<ContractResult>,
 }
 
 pub(crate) fn action_word(action: DeliveryAction, draft: Option<DraftAction>) -> String {

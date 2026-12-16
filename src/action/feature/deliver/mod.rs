@@ -17,7 +17,9 @@ pub(crate) mod repos;
 pub(crate) mod run_gate;
 
 pub use input::{DeliverInput, PullRequestMetadata, RepoMetadataOverride};
-pub use outcome::{DeliverOutcome, LandResult, PullRequestRef, PushResult, RepoCheckResult};
+pub use outcome::{
+    ContractResult, DeliverOutcome, LandResult, PullRequestRef, PushResult, RepoCheckResult,
+};
 
 use crate::action::Ctx;
 use crate::action::discover_hall;
@@ -263,23 +265,11 @@ fn run(
     let plan_artifacts = plan_skip::any_artifact(layout, &feature_name);
 
     if input.preview {
-        let apply_command = apply_command(&input, &preview.fingerprint);
-        return Ok(Report::with_warnings(
-            DeliverOutcome {
-                root: layout.root().to_path_buf(),
-                blockers: blockers(
-                    &preview,
-                    Waivers {
-                        plan_artifacts,
-                        ..Waivers::default()
-                    },
-                ),
-                preview,
-                apply_command: Some(apply_command),
-                pushes: Vec::new(),
-                land: Vec::new(),
-                checks: Vec::new(),
-            },
+        return Ok(preview_report(
+            layout,
+            &input,
+            preview,
+            plan_artifacts,
             memory_warnings,
         ));
     }
@@ -309,8 +299,9 @@ fn run(
         }
         let mut warnings = memory_warnings;
         evidence::revalidate(&git, layout, &manifest, &preview)?;
+        contracts::refuse_vanished_declaration(layout)?;
         let checks = run_land_checks(&manifest, layout, &feature, &preview, emitter)?;
-        evidence::revalidate(&git, layout, &manifest, &preview)?;
+        let contract_results = run_approved_contracts(&git, layout, &manifest, &feature, &preview)?;
         let land_results = land::execute(&git, layout, &plans, &mut warnings)?;
         events::emit_land_outcome(emitter, &feature, &preview.repos, &land_results);
         if let Some(reason) = &skipped {
@@ -325,6 +316,7 @@ fn run(
                 pushes: Vec::new(),
                 land: land_results,
                 checks,
+                contract_results,
             },
             warnings,
         ));
@@ -337,6 +329,10 @@ fn run(
     }
     evidence::revalidate(&git, layout, &manifest, &preview)?;
     run_gate::recheck_no_open_pull_request(layout, &feature_name, &preview.run, &preview.repos)?;
+    // The push's repo checks are interleaved with its writes, so the contract
+    // scripts run first: nothing is sent unless they all verify.
+    contracts::refuse_vanished_declaration(layout)?;
+    let contract_results = run_approved_contracts(&git, layout, &manifest, &feature, &preview)?;
     let result = push::execute_with(
         &git,
         layout,
@@ -348,6 +344,7 @@ fn run(
     )
     .map(|mut report| {
         report.warnings.splice(0..0, memory_warnings);
+        report.value.contract_results = contract_results;
         report
     });
     if result.is_ok()
@@ -356,6 +353,51 @@ fn run(
         memory_gate::record_skip(layout, &feature_name, reason);
     }
     result
+}
+
+fn preview_report(
+    layout: &Layout,
+    input: &DeliverInput,
+    preview: DeliveryPreview,
+    plan_artifacts: bool,
+    warnings: Vec<Warning>,
+) -> Report<DeliverOutcome> {
+    let apply_command = apply_command(input, &preview.fingerprint);
+    Report::with_warnings(
+        DeliverOutcome {
+            root: layout.root().to_path_buf(),
+            blockers: blockers(
+                &preview,
+                Waivers {
+                    plan_artifacts,
+                    ..Waivers::default()
+                },
+            ),
+            preview,
+            apply_command: Some(apply_command),
+            pushes: Vec::new(),
+            land: Vec::new(),
+            checks: Vec::new(),
+            contract_results: Vec::new(),
+        },
+        warnings,
+    )
+}
+
+/// Run the triggered contracts' approved scripts, then re-read every
+/// participant and the local evidence before the first write.
+fn run_approved_contracts(
+    git: &git::System,
+    layout: &Layout,
+    manifest: &Manifest,
+    feature: &Feature,
+    preview: &DeliveryPreview,
+) -> Result<Vec<ContractResult>, Failure> {
+    let roots = contracts::participant_roots(layout, manifest, feature, &preview.contracts);
+    let results = contracts::run_contracts(layout, &preview.contracts, &roots)?;
+    contracts::reverify(git, layout, manifest, feature, preview)?;
+    evidence::revalidate(git, layout, manifest, preview)?;
+    Ok(results)
 }
 
 fn refuse_descendants(

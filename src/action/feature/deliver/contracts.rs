@@ -2,27 +2,36 @@
 //! contracts the feature's diff triggers, who participates, and what blocks.
 //!
 //! The preview only reads. It never runs a contract's script and never
-//! fetches or changes a checkout; executing the verification is a later step.
+//! fetches or changes a checkout. Applying runs each triggered contract's
+//! approved script ([`run_contracts`]) before the first delivery write, then
+//! re-reads every participant ([`reverify`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::OpenOptionsExt;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use serde::Deserialize;
 
 use crate::domain::contract::{
-    ContractParticipant, ContractSide, DeliveryContract, ParticipantSource, invalid,
+    Contract, ContractParticipant, ContractSide, DeliveryContract, ParticipantSource, invalid,
     parse_contracts,
 };
+use crate::domain::feature::DeliveryPreview;
 use crate::domain::feature::{DeliveryRepo, Feature};
 use crate::domain::name::RepoName;
-use crate::error::Failure;
+use crate::domain::script::{ScriptKind, parse};
+use crate::domain::script_approval::state as approval_state;
+use crate::error::{Failure, FixAction};
 use crate::git::{Git, TargetState};
-use crate::infra::hash;
+use crate::infra::{hash, proc};
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
+use crate::store::memory::approvals;
 
 use super::super::base;
+use super::evidence;
+use super::outcome::{ArtifactRole, ContractArtifact, ContractResult};
 
 /// The hall file that declares contracts.
 const FILE: &str = "ivar.contracts.json";
@@ -63,6 +72,7 @@ pub(crate) fn applicable_contracts(
         return Ok(Vec::new());
     }
     let config_sha256 = hash::bytes(&bytes);
+    let recorded = read_approvals(layout);
 
     let mut promoted: BTreeMap<RepoName, Promoted> = BTreeMap::new();
     let mut triggered = Vec::new();
@@ -89,33 +99,11 @@ pub(crate) fn applicable_contracts(
             continue;
         }
 
-        let decision_sha256 = hash_file(
-            layout.root(),
-            &layout
-                .docs_memory_dir()
-                .join("decision")
-                .join(format!("{}.md", contract.decision)),
-            &contract.id,
-        )?;
-        let script_sha256 = hash_file(
-            layout.root(),
-            &layout.hall_scripts().join(&contract.script),
-            &contract.id,
-        )?;
-
-        let mut blockers = Vec::new();
-        if decision_sha256.is_none() {
-            blockers.push(format!(
-                "decision `{0}` is missing: docs/memory/decision/{0}.md does not exist",
-                contract.decision
-            ));
-        }
-        if script_sha256.is_none() {
-            blockers.push(format!(
-                "script `{0}` is missing: .ivar/scripts/{0} does not exist",
-                contract.script
-            ));
-        }
+        let FileEvidence {
+            decision_sha256,
+            script_sha256,
+            mut blockers,
+        } = file_evidence(layout, contract, &config_sha256, &recorded)?;
         let producer = participant(
             git,
             layout,
@@ -144,13 +132,68 @@ pub(crate) fn applicable_contracts(
             producer,
             consumer,
             pending: vec![format!(
-                "script `{}` has not run: the preview never executes commands",
+                "script `{}` has not run: the preview never executes commands; applying runs it before the first write",
                 contract.script
             )],
             blockers,
         });
     }
     Ok(triggered)
+}
+
+/// What reading a triggered contract's files found.
+struct FileEvidence {
+    decision_sha256: Option<String>,
+    script_sha256: Option<String>,
+    blockers: Vec<String>,
+}
+
+/// The hashes of a triggered contract's decision and script, and what blocks
+/// it for want of either file or an approval.
+fn file_evidence(
+    layout: &Layout,
+    contract: &Contract,
+    config_sha256: &str,
+    recorded: &Result<BTreeMap<String, String>, String>,
+) -> Result<FileEvidence, Failure> {
+    let decision_sha256 = hash_file(
+        layout.root(),
+        &layout
+            .docs_memory_dir()
+            .join("decision")
+            .join(format!("{}.md", contract.decision)),
+        &contract.id,
+    )?;
+    let script_sha256 = hash_file(
+        layout.root(),
+        &layout.hall_scripts().join(&contract.script),
+        &contract.id,
+    )?;
+
+    let mut blockers = Vec::new();
+    if decision_sha256.is_none() {
+        blockers.push(format!(
+            "decision `{0}` is missing: docs/memory/decision/{0}.md does not exist",
+            contract.decision
+        ));
+    }
+    if script_sha256.is_none() {
+        blockers.push(format!(
+            "script `{0}` is missing: .ivar/scripts/{0} does not exist",
+            contract.script
+        ));
+    }
+    blockers.extend(approval_blockers(
+        recorded,
+        config_sha256,
+        &contract.script,
+        script_sha256.as_deref(),
+    ));
+    Ok(FileEvidence {
+        decision_sha256,
+        script_sha256,
+        blockers,
+    })
 }
 
 /// The contracts a preview lists: the triggered ones, with each promoted
@@ -402,4 +445,411 @@ fn read_regular(
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(|_| unreadable())?;
     Ok(Some(bytes))
+}
+
+/// The approvals recorded in `memory.db`, or why they cannot be read.
+fn read_approvals(layout: &Layout) -> Result<BTreeMap<String, String>, String> {
+    approvals::read_all(layout.memory_db().as_std_path()).map_err(|error| error.to_string())
+}
+
+/// The hall-relative path approvals are keyed by for a contract's script.
+fn script_rel(script: &str) -> String {
+    format!(".ivar/scripts/{script}")
+}
+
+/// What stops a contract from running for want of approval: the declaration
+/// and the script must both be approved for their current content.
+fn approval_blockers(
+    recorded: &Result<BTreeMap<String, String>, String>,
+    config_sha256: &str,
+    script: &str,
+    script_sha256: Option<&str>,
+) -> Vec<String> {
+    let recorded = match recorded {
+        Ok(recorded) => recorded,
+        Err(_) => {
+            return vec![
+                "the script approvals in memory.db cannot be read, so no contract can run"
+                    .to_owned(),
+            ];
+        }
+    };
+    let mut found = Vec::new();
+    let mut check = |rel: &str, sha256: &str| {
+        let state = approval_state(recorded.get(rel).map(String::as_str), sha256);
+        if let Some(reason) = state.reason() {
+            found.push(format!(
+                "`{rel}` is not approved ({}): review it, then run `ivar script approve {rel}`",
+                reason.as_str()
+            ));
+        }
+    };
+    check(FILE, config_sha256);
+    if let Some(sha256) = script_sha256 {
+        check(&script_rel(script), sha256);
+    }
+    found
+}
+
+/// Where each participant's checkout is: the feature branch's worktree for a
+/// promoted repo, the default checkout for a context one.
+pub(super) fn participant_roots(
+    layout: &Layout,
+    manifest: &Manifest,
+    feature: &Feature,
+    contracts: &[DeliveryContract],
+) -> BTreeMap<RepoName, Utf8PathBuf> {
+    let mut roots = BTreeMap::new();
+    for side in contracts
+        .iter()
+        .flat_map(|contract| [&contract.producer, &contract.consumer])
+    {
+        let root = match side.source {
+            ParticipantSource::Promoted => Some(layout.repo_worktree(&side.repo, &feature.branch)),
+            ParticipantSource::Context => manifest
+                .repos()
+                .iter()
+                .find(|declared| declared.name() == &side.repo)
+                .map(|declared| layout.repo_worktree(&side.repo, declared.default_branch())),
+        };
+        if let Some(root) = root {
+            roots.insert(side.repo.clone(), root);
+        }
+    }
+    roots
+}
+
+/// Refuse when `ivar.contracts.json` was approved once and is now gone: a
+/// deleted declaration must not silently turn the checks off.
+///
+/// # Errors
+///
+/// `deliver.contract_invalid`, with the way out: restore the file, or approve
+/// an empty list.
+pub(super) fn refuse_vanished_declaration(layout: &Layout) -> Result<(), Failure> {
+    if read_regular(layout.root(), &layout.root().join(FILE), None)?.is_some() {
+        return Ok(());
+    }
+    // An unreadable database cannot say; with no declaration nothing runs.
+    let approved = read_approvals(layout).is_ok_and(|recorded| recorded.contains_key(FILE));
+    if !approved {
+        return Ok(());
+    }
+    Err(invalid(
+        None,
+        "the file was approved before and is gone; restore it, or approve a file with an empty `contracts` list",
+    )
+    .fix(FixAction::safe(
+        "deliver.restore_contracts",
+        format!(
+            "Restore `{FILE}`, or write `{{\"version\":1,\"contracts\":[]}}` there and run `ivar script approve {FILE}`."
+        ),
+    )))
+}
+
+/// Re-read every participant and the declaration after the scripts ran, and
+/// refuse with `deliver.evidence_changed` if a triggered contract is no
+/// longer what the approved preview listed.
+///
+/// # Errors
+///
+/// `deliver.evidence_changed`, or `deliver.contract_invalid` when the
+/// declaration became invalid.
+pub(super) fn reverify(
+    git: &impl Git,
+    layout: &Layout,
+    manifest: &Manifest,
+    feature: &Feature,
+    preview: &DeliveryPreview,
+) -> Result<(), Failure> {
+    if preview.contracts.is_empty() {
+        return Ok(());
+    }
+    let selected: Vec<RepoName> = preview.repos.iter().map(|repo| repo.repo.clone()).collect();
+    let fresh = applicable_contracts(git, layout, manifest, feature, &selected)?;
+    let mut changes = Vec::new();
+    for approved in &preview.contracts {
+        match fresh.iter().find(|now| now.id == approved.id) {
+            Some(now) if now == approved => {}
+            Some(_) => changes.push(format!(
+                "contract `{}`: its participants, files or approvals changed",
+                approved.id
+            )),
+            None => changes.push(format!("contract `{}` is no longer triggered", approved.id)),
+        }
+    }
+    for now in &fresh {
+        if !preview
+            .contracts
+            .iter()
+            .any(|approved| approved.id == now.id)
+        {
+            changes.push(format!("contract `{}` is newly triggered", now.id));
+        }
+    }
+    if changes.is_empty() {
+        Ok(())
+    } else {
+        Err(evidence::evidence_changed(preview, &changes))
+    }
+}
+
+/// The evidence a script may print: exactly two artifacts, one per role.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEvidence {
+    version: u64,
+    artifacts: Vec<RawArtifact>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawArtifact {
+    role: ArtifactRole,
+    sha256: String,
+    passed: bool,
+}
+
+/// Parse a script's stdout. Empty means "judge by exit code only".
+fn parse_evidence(stdout: &str) -> Result<Vec<ContractArtifact>, &'static str> {
+    if stdout.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let raw: RawEvidence = serde_json::from_str(stdout).map_err(|_| "evidence_malformed")?;
+    if raw.version != 1 || raw.artifacts.len() != 2 {
+        return Err("evidence_malformed");
+    }
+    let [first, second] = raw.artifacts.as_slice() else {
+        return Err("evidence_malformed");
+    };
+    if first.role == second.role {
+        return Err("evidence_malformed");
+    }
+    let valid = |sha: &str| {
+        sha.len() == 64
+            && sha
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    if !valid(&first.sha256) || !valid(&second.sha256) {
+        return Err("evidence_malformed");
+    }
+    Ok(raw
+        .artifacts
+        .into_iter()
+        .map(|artifact| ContractArtifact {
+            role: artifact.role,
+            sha256: artifact.sha256,
+            passed: artifact.passed,
+        })
+        .collect())
+}
+
+/// The refusal for a contract that did not verify: structured details for
+/// the pair, never the script's own output.
+fn contract_failed(
+    contract: &DeliveryContract,
+    reason: &str,
+    exit_code: Option<i32>,
+    failed_roles: &[ArtifactRole],
+) -> Failure {
+    let roles: Vec<&str> = failed_roles.iter().map(|role| role.as_str()).collect();
+    Failure::blocked(
+        "deliver.contract_failed",
+        format!(
+            "contract `{}` did not verify between `{}` and `{}`: {reason}; nothing was delivered",
+            contract.id, contract.producer.repo, contract.consumer.repo
+        ),
+    )
+    .expected("the approved contract script to exit 0 and report every artifact as passed")
+    .actual(reason.to_owned())
+    .details(serde_json::json!({
+        "contract": contract.id,
+        "reason": reason,
+        "producer": { "repo": contract.producer.repo, "sha": contract.producer.sha },
+        "consumer": { "repo": contract.consumer.repo, "sha": contract.consumer.sha },
+        "script": contract.script,
+        "script_sha256": contract.script_sha256,
+        "exit_code": exit_code,
+        "failed_roles": roles,
+    }))
+    .fix(FixAction::safe(
+        "deliver.fix_contract",
+        format!(
+            "Fix the mismatch between `{}` and `{}`, then run `ivar feature deliver <feature> --preview` again.",
+            contract.producer.repo, contract.consumer.repo
+        ),
+    ))
+}
+
+/// Run each triggered contract's approved script, in order, stopping at the
+/// first failure. `roots` maps each participant repo to its checkout
+/// (see [`participant_roots`]).
+///
+/// The script runs from an in-memory copy of the bytes that were hashed and
+/// checked against the approval, fed to `bash` on stdin, so the file on disk
+/// is never reopened between the check and the run.
+///
+/// # Errors
+///
+/// `deliver.contract_failed` for an unapproved or edited script, an
+/// unreadable approvals database, a non-zero exit, malformed or failing
+/// evidence; `deliver.evidence_changed` when a file differs from the preview.
+pub(crate) fn run_contracts(
+    layout: &Layout,
+    contracts: &[DeliveryContract],
+    roots: &BTreeMap<RepoName, Utf8PathBuf>,
+) -> Result<Vec<ContractResult>, Failure> {
+    if contracts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Ok(recorded) = read_approvals(layout) else {
+        return Err(contracts.first().map_or_else(
+            || invalid(None, "the approvals cannot be read"),
+            |first| contract_failed(first, "approvals_unreadable", None, &[]),
+        ));
+    };
+    let config = read_regular(layout.root(), &layout.root().join(FILE), None)?
+        .ok_or_else(|| invalid(None, "the file is gone"))?;
+    let config_sha256 = hash::bytes(&config);
+
+    let mut results = Vec::with_capacity(contracts.len());
+    for contract in contracts {
+        results.push(run_one(layout, contract, &recorded, &config_sha256, roots)?);
+    }
+    Ok(results)
+}
+
+/// The script's text and hash, once the declaration and the script both
+/// match the preview and their approvals. These bytes are what runs.
+fn approved_script(
+    layout: &Layout,
+    contract: &DeliveryContract,
+    recorded: &BTreeMap<String, String>,
+    config_sha256: &str,
+) -> Result<(String, String), Failure> {
+    let fail = |reason: &str| contract_failed(contract, reason, None, &[]);
+    let changed = |what: &str| {
+        Failure::blocked(
+            "deliver.evidence_changed",
+            format!(
+                "contract `{}`: {what} changed since the approved preview",
+                contract.id
+            ),
+        )
+        .expected("the files the preview approved")
+        .actual(format!("{what} differs"))
+        .fix(FixAction::safe(
+            "deliver.re_preview",
+            "Run `ivar feature deliver <feature> --preview` again and apply with the new fingerprint.",
+        ))
+    };
+    if config_sha256 != contract.config_sha256 {
+        return Err(changed("the contracts declaration"));
+    }
+    if approval_state(recorded.get(FILE).map(String::as_str), config_sha256)
+        .reason()
+        .is_some()
+    {
+        return Err(fail("declaration_not_approved"));
+    }
+    let script_path = layout.hall_scripts().join(&contract.script);
+    let bytes = read_regular(layout.root(), &script_path, Some(&contract.id))?
+        .ok_or_else(|| fail("script_missing"))?;
+    let script_sha256 = hash::bytes(&bytes);
+    if contract.script_sha256.as_deref() != Some(script_sha256.as_str()) {
+        return Err(changed("the script"));
+    }
+    if approval_state(
+        recorded
+            .get(&script_rel(&contract.script))
+            .map(String::as_str),
+        &script_sha256,
+    )
+    .reason()
+    .is_some()
+    {
+        return Err(fail("script_not_approved"));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| fail("script_not_utf8"))?;
+    match parse(&contract.script, &text) {
+        Ok(script) if script.kind == ScriptKind::Shell => {}
+        Ok(_) => return Err(fail("script_not_shell")),
+        Err(_) => return Err(fail("script_header_invalid")),
+    }
+    Ok((text, script_sha256))
+}
+
+fn run_one(
+    layout: &Layout,
+    contract: &DeliveryContract,
+    recorded: &BTreeMap<String, String>,
+    config_sha256: &str,
+    roots: &BTreeMap<RepoName, Utf8PathBuf>,
+) -> Result<ContractResult, Failure> {
+    let (text, script_sha256) = approved_script(layout, contract, recorded, config_sha256)?;
+    let fail = |reason: &str| contract_failed(contract, reason, None, &[]);
+    let (Some(producer_sha), Some(consumer_sha)) =
+        (contract.producer.sha.clone(), contract.consumer.sha.clone())
+    else {
+        return Err(fail("participant_revision_unknown"));
+    };
+    let (Some(producer_root), Some(consumer_root)) = (
+        roots.get(&contract.producer.repo),
+        roots.get(&contract.consumer.repo),
+    ) else {
+        return Err(fail("participant_checkout_unknown"));
+    };
+
+    let command = proc::Command::new("bash")
+        .args(["--noprofile", "--norc", "-s", "--"])
+        .arg(producer_root.as_str())
+        .arg(consumer_root.as_str())
+        .arg(producer_sha.as_str())
+        .arg(consumer_sha.as_str())
+        .env("BASH_ENV", "")
+        .cwd(consumer_root.clone())
+        .stdin(text);
+    let output = proc::capture(&command).map_err(|_| fail("script_not_started"))?;
+    let evidence = parse_evidence(&output.stdout);
+    let failed_roles: Vec<ArtifactRole> = evidence
+        .as_ref()
+        .map(|artifacts| {
+            artifacts
+                .iter()
+                .filter(|artifact| !artifact.passed)
+                .map(|artifact| artifact.role)
+                .collect()
+        })
+        .unwrap_or_default();
+    if output.code != Some(0) {
+        return Err(contract_failed(
+            contract,
+            "script_exit_nonzero",
+            output.code,
+            &failed_roles,
+        ));
+    }
+    let artifacts = match evidence {
+        Ok(artifacts) => artifacts,
+        Err(reason) => return Err(contract_failed(contract, reason, output.code, &[])),
+    };
+    if !failed_roles.is_empty() {
+        return Err(contract_failed(
+            contract,
+            "artifact_failed",
+            output.code,
+            &failed_roles,
+        ));
+    }
+    Ok(ContractResult {
+        id: contract.id.clone(),
+        producer_sha,
+        consumer_sha,
+        config_sha256: config_sha256.to_owned(),
+        decision_sha256: contract.decision_sha256.clone(),
+        script_sha256,
+        exit_code: 0,
+        artifacts,
+    })
 }

@@ -144,6 +144,7 @@ pub(super) fn execute_with(
             pushes,
             land: Vec::new(),
             checks,
+            contract_results: Vec::new(),
         },
         warnings,
     ))
