@@ -154,6 +154,9 @@ impl Attention {
             "attention.ci_unreadable" => "CI could not be read",
             "attention.pr_head_changed" => "the pull request head is not the local branch tip",
             "attention.pr_unknown" => "the pull request could not be observed",
+            "attention.pr_expected_unknown" => {
+                "the head the pull request should have could not be computed locally"
+            }
             "attention.memory_unreviewed" => "no consolidated memory review exists",
             "attention.memory_outdated" => "the branch moved since the memory review",
             "attention.memory_pending" => "the capture spool holds records not yet consolidated",
@@ -736,12 +739,12 @@ fn pull_request_items(
         let Some(url) = &promotion.pr_url else {
             continue;
         };
-        let unknown = |sink: &mut Sink| {
+        let unknown = |sink: &mut Sink, code: &'static str| {
             sink.push(
                 depth,
                 Finding::new(
                     (
-                        "attention.pr_unknown",
+                        code,
                         AttentionState::Unknown,
                         AttentionOwner::Unknown,
                         format!(
@@ -755,7 +758,7 @@ fn pull_request_items(
         };
         let bare = layout.repo_bare(repo);
         let Ok(pr) = observe_pull_request(&bare, url) else {
-            unknown(sink);
+            unknown(sink, "attention.pr_unknown");
             continue;
         };
         if pr.state != "OPEN" {
@@ -774,8 +777,12 @@ fn pull_request_items(
         .ok()
         .and_then(|repos| repos.into_iter().next())
         .and_then(|delivery| delivery.source_sha);
-        let (Some(expected), Some(head)) = (expected, pr.head_oid.clone()) else {
-            unknown(sink);
+        let Some(expected) = expected else {
+            unknown(sink, "attention.pr_expected_unknown");
+            continue;
+        };
+        let Some(head) = pr.head_oid.clone() else {
+            unknown(sink, "attention.pr_unknown");
             continue;
         };
         let observed = sink.observed_now();

@@ -184,7 +184,9 @@ impl<'a> Explainer<'a> {
             observation_scope: ObservationScope::Server,
             last_result: self.last_result(server),
             last_success: LastSuccess {
-                at: mcp_health::enabled(self.layout)
+                at: self
+                    .manifest
+                    .context_telemetry()
                     .then(|| self.health(server))
                     .flatten()
                     .and_then(|h| h.last_success_at),
@@ -247,7 +249,7 @@ impl<'a> Explainer<'a> {
         if server.declares_login() && generation.is_none() {
             return None;
         }
-        mcp_health::read(
+        mcp_health::read_stored(
             self.layout,
             &server.name,
             &mcp_health::definition_digest(server),
@@ -265,7 +267,7 @@ impl<'a> Explainer<'a> {
         if server.url.is_none() {
             return unknown("stdio_passthrough");
         }
-        if !mcp_health::enabled(self.layout) {
+        if !self.manifest.context_telemetry() {
             return LastResult {
                 status: ResultStatus::Disabled,
                 at: None,

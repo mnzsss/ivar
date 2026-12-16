@@ -86,6 +86,28 @@ pub fn all(conn: &Connection) -> rusqlite::Result<Vec<Attempt>> {
     rows.collect()
 }
 
+/// The attempts of the tasks of `feature` (`<feature>/<task>`), by task and
+/// attempt number, read with an index range rather than a full scan.
+///
+/// # Errors
+///
+/// When `SQLite` fails.
+pub fn for_feature(conn: &Connection, feature: &str) -> rusqlite::Result<Vec<Attempt>> {
+    // `0` is the character after `/`, so this range is every `<feature>/…`.
+    let mut stmt = conn.prepare(
+        "SELECT task, attempt, agent_id FROM context_task_attempts
+         WHERE task >= ?1 AND task < ?2 ORDER BY task, attempt",
+    )?;
+    let rows = stmt.query_map([format!("{feature}/"), format!("{feature}0")], |row| {
+        Ok(Attempt {
+            task: row.get(0)?,
+            attempt: row.get(1)?,
+            agent_id: row.get(2)?,
+        })
+    })?;
+    rows.collect()
+}
+
 /// Delete the attempts of `task`, or every attempt.
 ///
 /// # Errors

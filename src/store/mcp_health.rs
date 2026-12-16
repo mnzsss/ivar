@@ -153,6 +153,19 @@ pub fn read(
     if !enabled(layout) {
         return None;
     }
+    read_stored(layout, server, definition_digest, login_id, now)
+}
+
+/// [`read`] for a caller that already knows telemetry is on, so the manifest
+/// is not parsed again for every server.
+#[must_use]
+pub fn read_stored(
+    layout: &Layout,
+    server: &str,
+    definition_digest: &str,
+    login_id: Option<&str>,
+    now: u64,
+) -> Option<McpHealth> {
     let text = fs::read_text(&file(layout, server)).ok().flatten()?;
     let mut health: McpHealth = serde_json::from_str(&text).ok()?;
     let fresh = |at: u64| at <= now && now - at <= MAX_AGE_S;

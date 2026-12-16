@@ -689,8 +689,10 @@ fn contract_failed(
 /// (see [`participant_roots`]).
 ///
 /// The script runs from an in-memory copy of the bytes that were hashed and
-/// checked against the approval, fed to `bash` on stdin, so the file on disk
-/// is never reopened between the check and the run.
+/// checked against the approval, written to a private temp file and run by
+/// `bash` with stdin on `/dev/null` and a timeout, so the file on disk is
+/// never reopened between the check and the run. The script inherits the
+/// caller's environment (it needs `PATH` and git's settings).
 ///
 /// # Errors
 ///
@@ -782,6 +784,21 @@ fn approved_script(
     Ok((text, script_sha256))
 }
 
+/// How long one contract script may run before it is killed and the
+/// delivery blocked.
+const SCRIPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Write `bytes` to a new file readable only by the owner.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)
+}
+
 fn run_one(
     layout: &Layout,
     contract: &DeliveryContract,
@@ -803,16 +820,26 @@ fn run_one(
         return Err(fail("participant_checkout_unknown"));
     };
 
+    // The approved bytes go to a private (0600) file in a private directory,
+    // so the script's own stdin is `/dev/null` and a script that reads stdin
+    // cannot consume its own source.
+    let scratch = tempfile::tempdir().map_err(|_| fail("script_not_started"))?;
+    let script_file = scratch.path().join("contract.sh");
+    write_private(&script_file, text.as_bytes()).map_err(|_| fail("script_not_started"))?;
+    let script_arg = script_file.to_string_lossy().into_owned();
+
     let command = proc::Command::new("bash")
-        .args(["--noprofile", "--norc", "-s", "--"])
+        .args(["--noprofile", "--norc", "--"])
+        .arg(script_arg)
         .arg(producer_root.as_str())
         .arg(consumer_root.as_str())
         .arg(producer_sha.as_str())
         .arg(consumer_sha.as_str())
         .env("BASH_ENV", "")
-        .cwd(consumer_root.clone())
-        .stdin(text);
-    let output = proc::capture(&command).map_err(|_| fail("script_not_started"))?;
+        .cwd(consumer_root.clone());
+    let output = proc::capture_with_timeout(&command, SCRIPT_TIMEOUT)
+        .map_err(|_| fail("script_not_started"))?
+        .ok_or_else(|| fail("script_timed_out"))?;
     let evidence = parse_evidence(&output.stdout);
     let failed_roles: Vec<ArtifactRole> = evidence
         .as_ref()
@@ -833,6 +860,8 @@ fn run_one(
         ));
     }
     let artifacts = match evidence {
+        // By design a script that prints nothing is judged by its exit code
+        // alone (it is approved code, and `|| true` is its author's choice).
         Ok(artifacts) => artifacts,
         Err(reason) => return Err(contract_failed(contract, reason, output.code, &[])),
     };

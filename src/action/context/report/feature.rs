@@ -222,8 +222,6 @@ fn retries_of(
     natives: &BTreeSet<String>,
 ) -> rusqlite::Result<Vec<Retry>> {
     let prefix = format!("{}/", feature.as_str());
-    // Note: this scans every task attempt and queries once per native session;
-    // a per-feature query would scale better as the memory DB grows.
     let mut rows = Vec::new();
     for native in natives {
         for (agent, at) in telemetry::agent_request_dates(conn, native)? {
@@ -231,7 +229,7 @@ fn retries_of(
         }
     }
     let by_agent = time::dates_by_agent(&rows);
-    Ok(task_attempts::all(conn)?
+    Ok(task_attempts::for_feature(conn, feature.as_str())?
         .into_iter()
         .filter(|a| a.attempt > 1 && a.task.strip_prefix(&prefix).is_some_and(|t| !t.is_empty()))
         .map(|a| Retry {
