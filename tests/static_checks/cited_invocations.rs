@@ -72,8 +72,9 @@ fn citations(source: &str, text: &str) -> Vec<Citation> {
 /// the required shape is what gets parsed.
 fn argv(invocation: &str) -> Vec<String> {
     let mut in_optional = false;
-    invocation
-        .split_whitespace()
+    join_quoted(invocation)
+        .iter()
+        .map(String::as_str)
         .filter_map(|token| {
             if in_optional {
                 in_optional = !token.ends_with(']');
@@ -96,6 +97,26 @@ fn argv(invocation: &str) -> Vec<String> {
             })
         })
         .collect()
+}
+
+/// Split on whitespace, keeping a `"two words"` span as one token so a
+/// quoted multi-word argument is a single argv entry.
+fn join_quoted(invocation: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    let mut open = false;
+    for word in invocation.split_whitespace() {
+        if open {
+            let last = tokens.last_mut().expect("an open quote has a token");
+            last.push(' ');
+            last.push_str(word);
+        } else {
+            tokens.push(word.to_owned());
+        }
+        if word.matches('"').count() % 2 == 1 {
+            open = !open;
+        }
+    }
+    tokens
 }
 
 /// The dummy value a `<placeholder>` stands for.

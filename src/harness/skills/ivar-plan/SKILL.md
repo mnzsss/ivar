@@ -79,6 +79,11 @@ default is the only guard, and the rest is on you.
 ## Phase 1: Requirements
 
 1. Research the feature and its context (repos, existing code, user needs).
+   When those do not settle a point, research outside the hall too (the web,
+   GitHub, papers, trying tools in the session's `.tmp/`), following the
+   discovery search preference (`discovery-external-search`, or any
+   preference page that governs discovery searches) when one exists.
+   Without one, ask and save the answer as `ivar-explore` step 3 describes.
    Read the confirmed `../../discovery.md` when present. Follow its links to
    decisions relevant to this feature.
 
