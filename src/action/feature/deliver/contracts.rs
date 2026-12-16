@@ -4,8 +4,9 @@
 //! The preview only reads. It never runs a contract's script and never
 //! fetches or changes a checkout; executing the verification is a later step.
 
-use std::collections::BTreeMap;
-use std::io::ErrorKind;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{ErrorKind, Read};
+use std::os::unix::fs::OpenOptionsExt;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -54,10 +55,10 @@ pub(crate) fn applicable_contracts(
     let Some(bytes) = read_regular(layout.root(), &file, None)? else {
         return Ok(Vec::new());
     };
-    let text = String::from_utf8(bytes.clone())
-        .map_err(|_| invalid(None, "the file is not valid UTF-8"))?;
+    let text =
+        std::str::from_utf8(&bytes).map_err(|_| invalid(None, "the file is not valid UTF-8"))?;
     let repos: Vec<RepoName> = manifest.repos().iter().map(|r| r.name().clone()).collect();
-    let contracts = parse_contracts(&text, &repos)?;
+    let contracts = parse_contracts(text, &repos)?;
     if contracts.is_empty() {
         return Ok(Vec::new());
     }
@@ -66,20 +67,6 @@ pub(crate) fn applicable_contracts(
     let mut promoted: BTreeMap<RepoName, Promoted> = BTreeMap::new();
     let mut triggered = Vec::new();
     for contract in &contracts {
-        let decision_sha256 = hash_file(
-            layout.root(),
-            &layout
-                .docs_memory_dir()
-                .join("decision")
-                .join(format!("{}.md", contract.decision)),
-            &contract.id,
-        )?;
-        let script_sha256 = hash_file(
-            layout.root(),
-            &layout.hall_scripts().join(&contract.script),
-            &contract.id,
-        )?;
-
         for side in [&contract.producer, &contract.consumer] {
             if feature.promotions.contains_key(&side.repo) && !promoted.contains_key(&side.repo) {
                 promoted.insert(
@@ -96,15 +83,25 @@ pub(crate) fn applicable_contracts(
         let touched = |side: &ContractSide| {
             promoted
                 .get(&side.repo)
-                .is_some_and(|state| match &state.changed {
-                    Ok(files) => files.iter().any(|file| side.covers(file)),
-                    // An uncertain diff of a pertinent participant triggers.
-                    Err(_) => true,
-                })
+                .is_some_and(|state| side_changed(state, side))
         };
         if !touched(&contract.producer) && !touched(&contract.consumer) {
             continue;
         }
+
+        let decision_sha256 = hash_file(
+            layout.root(),
+            &layout
+                .docs_memory_dir()
+                .join("decision")
+                .join(format!("{}.md", contract.decision)),
+            &contract.id,
+        )?;
+        let script_sha256 = hash_file(
+            layout.root(),
+            &layout.hall_scripts().join(&contract.script),
+            &contract.id,
+        )?;
 
         let mut blockers = Vec::new();
         if decision_sha256.is_none() {
@@ -163,31 +160,40 @@ pub(super) fn for_preview(
     layout: &Layout,
     manifest: &Manifest,
     feature: &Feature,
-    selection: &std::collections::BTreeSet<RepoName>,
+    selection: &BTreeSet<RepoName>,
     repos: &[DeliveryRepo],
 ) -> Result<Vec<DeliveryContract>, Failure> {
     let selected: Vec<RepoName> = selection.iter().cloned().collect();
     let mut contracts = applicable_contracts(git, layout, manifest, feature, &selected)?;
-    reconcile(&mut contracts, repos);
+    reconcile(&mut contracts, selection, repos);
     Ok(contracts)
 }
 
 /// Check each promoted participant's revision against the revision the
 /// delivery will push, and block a contract where they disagree.
-fn reconcile(contracts: &mut [DeliveryContract], repos: &[DeliveryRepo]) {
+fn reconcile(
+    contracts: &mut [DeliveryContract],
+    selection: &BTreeSet<RepoName>,
+    repos: &[DeliveryRepo],
+) {
     for contract in contracts {
         let mut found = Vec::new();
         for side in [&contract.producer, &contract.consumer] {
             if side.source != ParticipantSource::Promoted {
                 continue;
             }
-            if let Some(repo) = repos.iter().find(|repo| repo.repo == side.repo)
-                && repo.source_sha != side.sha
-            {
-                found.push(format!(
+            match repos.iter().find(|repo| repo.repo == side.repo) {
+                Some(repo) if repo.source_sha != side.sha => found.push(format!(
                     "`{}` revision read for the contract differs from the revision delivery will push; preview again",
                     side.repo
-                ));
+                )),
+                Some(_) => {}
+                None if selection.contains(&side.repo) => found.push(format!(
+                    "`{}` is promoted and selected but absent from the delivery's repos; the contract cannot be checked against what delivery will push",
+                    side.repo
+                )),
+                // Not selected: `participant` already blocks on it.
+                None => {}
             }
         }
         contract.blockers.extend(found);
@@ -233,6 +239,15 @@ fn read_promoted(
     }
 }
 
+/// Whether a promoted side's diff touches its paths. An uncertain diff of a
+/// pertinent participant counts as touched.
+fn side_changed(state: &Promoted, side: &ContractSide) -> bool {
+    match &state.changed {
+        Ok(files) => files.iter().any(|file| side.covers(file)),
+        Err(_) => true,
+    }
+}
+
 fn participant(
     git: &impl Git,
     layout: &Layout,
@@ -244,7 +259,7 @@ fn participant(
 ) -> ContractParticipant {
     if let Some(state) = promoted.get(&side.repo) {
         let changed = match &state.changed {
-            Ok(files) => files.iter().any(|file| side.covers(file)),
+            Ok(_) => side_changed(state, side),
             Err(reason) => {
                 blockers.push(format!("`{}`: diff is uncertain: {reason}", side.repo));
                 false
@@ -371,13 +386,20 @@ fn read_regular(
             }
         }
     }
-    if !std::fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
+    // O_NOFOLLOW closes the window between the check above and the open.
+    let unreadable = || invalid(contract, &format!("`{relative}` cannot be read"));
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
+        .open(path)
+        .map_err(|_| unreadable())?;
+    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
         return Err(invalid(
             contract,
             &format!("`{relative}` is not a regular file"),
         ));
     }
-    std::fs::read(path)
-        .map(Some)
-        .map_err(|_| invalid(contract, &format!("`{relative}` cannot be read")))
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|_| unreadable())?;
+    Ok(Some(bytes))
 }
