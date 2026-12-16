@@ -84,6 +84,13 @@ pub struct DeliveryPreview {
     /// as drift; apply refuses `Missing`.
     #[serde(default)]
     pub memory_review: MemoryReviewGate,
+    /// What the root feature's most recent run says about delivering. The id,
+    /// gate and reasons are fingerprinted (the reasons carry the status, the
+    /// plan link, the report's consistency and the repo coverage, and never a
+    /// timestamp, a path, a summary or provider data), so a new run, a changed
+    /// status or a changed head reads as drift.
+    #[serde(default)]
+    pub run: DeliveryRun,
     /// Composite gate for apply: `<preview_hash>.<options_hash>`. The preview
     /// hash covers this summary; the options hash covers the flags typed
     /// (`--name`, `--body`, `--draft`, `--repo`, `--only`, `--land`), so apply
@@ -98,6 +105,43 @@ pub enum MemoryReviewGate {
     Reviewed,
     #[default]
     Missing,
+}
+
+/// How the root feature's current run bears on delivering it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunGate {
+    /// The feature has never had a run: the earlier flow, said explicitly.
+    #[default]
+    Absent,
+    /// A run is in flight, blocked, paused or diverged. Blocks every mode.
+    Active,
+    /// The run failed, or reported success its own report contradicts.
+    Failed,
+    /// The run is not current proof: another plan, head or participant, or it
+    /// was interrupted or imported from a legacy board. A warning, never
+    /// validation.
+    Stale,
+    /// The run succeeded, coherently, for this plan and these heads.
+    Coherent,
+    /// The run cannot be read, is from a future version or names another
+    /// feature. Refused, never read as absence.
+    Unreadable,
+}
+
+/// The run evidence delivery was previewed against.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeliveryRun {
+    /// The most recent run's id, or `null` when there is none.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// How that run bears on delivery.
+    #[serde(default)]
+    pub gate: RunGate,
+    /// Why, one stable sentence each.
+    #[serde(default)]
+    pub reasons: Vec<String>,
 }
 
 /// One descendant that blocks a root's delivery.

@@ -13,6 +13,7 @@ mod plan_skip;
 mod preview;
 mod push;
 mod repos;
+mod run_gate;
 
 pub use input::{DeliverInput, PullRequestMetadata, RepoMetadataOverride};
 pub use outcome::{DeliverOutcome, LandResult, PullRequestRef, PushResult, RepoCheckResult};
@@ -29,7 +30,7 @@ use crate::action::read_manifest;
 use crate::domain::delivery_event::DeliveryScope;
 use crate::domain::feature::{
     DeliveryAction, DeliveryMode, DeliveryPreview, DeliveryTreeBlocker, Feature,
-    FeatureIntegrationState, Gate, GateState, MemoryReviewGate,
+    FeatureIntegrationState, Gate, GateState, MemoryReviewGate, RunGate,
 };
 use crate::domain::name::FeatureName;
 use crate::error::{Failure, FixAction, Outcome, Report, Warning};
@@ -117,6 +118,8 @@ fn preflight_and_resolve(
     let plan_identity = PlanIdentity::read(&layout.plan_dir(&feature_name).join("plan.md"))?
         .map(|identity| identity.fingerprint);
 
+    let run = run_gate::evaluate_run(layout, &feature_name, plan_identity.as_deref(), &repos)?;
+
     let mut preview = DeliveryPreview {
         feature: feature_name.clone(),
         mode,
@@ -125,6 +128,7 @@ fn preflight_and_resolve(
         repos,
         tree_blockers,
         memory_review,
+        run,
         // Placeholder only: `fingerprint_for` hashes the preview with this
         // field blanked, so it is filled in on the next line, before the
         // preview is used anywhere.
@@ -134,6 +138,27 @@ fn preflight_and_resolve(
     attribution::check(layout, &preview)?;
 
     let mut warnings = memory_warnings;
+    for reason in &preview.run.reasons {
+        match preview.run.gate {
+            RunGate::Stale => warnings.push(
+                Warning::new(
+                    "deliver.run_not_current",
+                    feature_name.to_string(),
+                    reason.clone(),
+                )
+                .advisory(),
+            ),
+            RunGate::Failed if run_gate::draft_diagnostic(&preview.repos) => warnings.push(
+                Warning::new(
+                    "deliver.run_diagnostic_draft",
+                    feature_name.to_string(),
+                    format!("{reason}; delivering only as a new draft pull request"),
+                )
+                .advisory(),
+            ),
+            _ => {}
+        }
+    }
     for repo in &preview.repos {
         if repo.action == DeliveryAction::NewPr && repo.pr_title.is_none() {
             warnings.push(Warning::new(
@@ -299,6 +324,7 @@ fn run(
         events::emit_plan_skipped(emitter, &feature, reason);
     }
     evidence::revalidate(&git, layout, &manifest, &preview)?;
+    run_gate::recheck_no_open_pull_request(layout, &feature_name, &preview.run, &preview.repos)?;
     let result = push::execute_with(
         &git,
         layout,

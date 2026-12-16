@@ -502,6 +502,7 @@ pub(super) fn summary(
         repos: repos.to_vec(),
         tree_blockers: Vec::new(),
         memory_review: MemoryReviewGate::Reviewed,
+        run: Default::default(),
         fingerprint: String::new(),
     }
 }

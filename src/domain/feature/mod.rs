@@ -56,8 +56,8 @@ pub use cleanup::{
     classify_cleanup, classify_delivery, classify_descendant_cleanup,
 };
 pub use delivery::{
-    DeliveryAction, DeliveryMode, DeliveryPreview, DeliveryRepo, DeliveryTreeBlocker, DraftAction,
-    Guard, MemoryReviewGate, MergedPr,
+    DeliveryAction, DeliveryMode, DeliveryPreview, DeliveryRepo, DeliveryRun, DeliveryTreeBlocker,
+    DraftAction, Guard, MemoryReviewGate, MergedPr, RunGate,
 };
 pub use integration::{
     ClassificationFacts, FeatureIntegrationState, IntegrationOverride, IntegrationPolicy,
