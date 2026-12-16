@@ -119,8 +119,8 @@ pub(super) fn feature_report_with(
     let ids: Vec<String> = links.keys().cloned().collect();
     let identities = observations::session_identities(db.conn(), &ids).map_err(|e| failed(&e))?;
     let imported = import_linked(&mut db, roots, &identities).map_err(|e| failed(&e))?;
-    // A native session belongs to the first ivar session that names it, so a
-    // provider switch inside one session, or a resume from another, counts once.
+    // A native session belongs to the first ivar session that names it, in
+    // session-id order (not start time), so a provider switch inside one session, or a resume from another, counts once.
     let mut claimed: BTreeSet<String> = BTreeSet::new();
     let mut sessions = Vec::new();
     let mut total = Acc::default();
@@ -231,18 +231,26 @@ type Links = BTreeMap<String, BTreeSet<&'static str>>;
 
 /// What the report says when telemetry is off: the links, and no usage.
 fn disabled(feature: &FeatureName, links: Links) -> FeatureUsageReport {
+    let mut total = Acc::default();
     let sessions = links
         .into_iter()
-        .map(|(session, via)| FeatureSession {
-            session,
-            linked_by: via.into_iter().collect(),
-            state: "disabled",
-            native_sessions: Vec::new(),
-            usage: Acc::default().usage(),
+        .map(|(session, via)| {
+            let mut acc = Acc::default();
+            acc.uncounted();
+            total.merge(&acc);
+            FeatureSession {
+                session,
+                linked_by: via.into_iter().collect(),
+                state: "disabled",
+                native_sessions: Vec::new(),
+                usage: acc.usage(),
+            }
         })
         .collect::<Vec<_>>();
-    let mut total = Acc::default();
-    total.uncounted();
+    // With no linked session the total is still unobserved, not zero.
+    if sessions.is_empty() {
+        total.uncounted();
+    }
     FeatureUsageReport {
         schema: SCHEMA,
         feature: feature.as_str().to_owned(),
@@ -299,7 +307,7 @@ fn natives_of(identities: &[SessionIdentity], session: &str) -> BTreeMap<String,
     natives
 }
 
-/// Claude Code and Codex write the logs ivar imports; T3 only hosts them.
+/// Claude Code and Codex write the logs ivar imports; T3 sessions are read through the same logs.
 fn reads_logs(provider: &str) -> bool {
     provider
         .parse::<Provider>()
