@@ -159,7 +159,6 @@ fn a_tool_call_larger_than_the_body_limit_is_spooled_as_valid_json() {
     let value: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert!(value.is_object(), "{body}");
     assert_eq!(value["truncated"], true, "{body}");
-    assert_eq!(value["truncated"], true);
     assert_eq!(value["tool"], "Edit");
     assert!(body.len() <= crate::domain::sanitize::SanitizeContext::DEFAULT_BODY_LIMIT);
 }

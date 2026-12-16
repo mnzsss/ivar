@@ -114,7 +114,10 @@ const MIN_LEAF_BYTES: usize = 16;
 
 /// Sanitizes a body that is a JSON object field by field, so the result is
 /// still a JSON object within `ctx.body_limit`. A cut field ends in `…` and
-/// the object gets `"truncated": true`.
+/// the object gets `"truncated": true` (an existing `truncated` field moves to
+/// `payload_truncated`). Keys are cut to at most an eighth of the limit, and
+/// keys that collide afterwards get a `#n` suffix. When even the shortest
+/// strings do not fit, only `tool`, `truncated` and `fields_dropped` remain.
 fn clean_object(
     object: Map<String, Value>,
     ctx: &SanitizeContext,
@@ -128,6 +131,9 @@ fn clean_object(
     let mut text = value.to_string();
     if truncated || text.len() > ctx.body_limit {
         if let Value::Object(map) = &mut value {
+            if let Some(original) = map.remove("truncated") {
+                map.insert("payload_truncated".to_owned(), original);
+            }
             map.insert("truncated".to_owned(), Value::Bool(true));
         }
         text = shrink_to_fit(&mut value, ctx.body_limit);
@@ -220,16 +226,19 @@ fn clean_value(
                 .map(|item| clean_value(item, ctx, redact, cap, truncated))
                 .collect(),
         ),
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .map(|(key, item)| {
-                    (
-                        clean_leaf(&key, ctx, redact, cap, truncated),
-                        clean_value(item, ctx, redact, cap, truncated),
-                    )
-                })
-                .collect(),
-        ),
+        Value::Object(map) => {
+            Value::Object(map.into_iter().fold(Map::new(), |mut out, (key, item)| {
+                let key_cap = cap.min(ctx.body_limit / 8).max(MIN_LEAF_BYTES);
+                let mut name = clean_leaf(&key, ctx, redact, key_cap, truncated);
+                let mut n = 1;
+                while out.contains_key(&name) {
+                    n += 1;
+                    name = format!("{name}#{n}");
+                }
+                out.insert(name, clean_value(item, ctx, redact, cap, truncated));
+                out
+            }))
+        }
         other => other,
     }
 }
@@ -243,39 +252,42 @@ fn shrink_to_fit(value: &mut Value, limit: usize) -> String {
             return text;
         }
         let excess = text.len() - limit;
-        if !shorten_longest(value, excess) {
+        if !shorten_strings(value, excess) {
             return minimal_object(value);
         }
     }
 }
 
-fn longest_len(value: &mut Value) -> usize {
-    let mut best = 0;
-    for_each_string(value, &mut |leaf| best = best.max(leaf.len()));
-    best
-}
-
-/// Cuts the longest string by at least `excess` bytes (down to a floor).
-/// False when no string can be shortened.
-fn shorten_longest(value: &mut Value, excess: usize) -> bool {
-    let target = longest_len(value);
-    if target <= MIN_LEAF_BYTES + '…'.len_utf8() {
-        return false;
+/// Cuts every string longer than a shared cap in one pass, so the cost does
+/// not grow with the number of strings. False when nothing could be shortened.
+fn shorten_strings(value: &mut Value, excess: usize) -> bool {
+    let mut lengths = Vec::new();
+    for_each_string(value, &mut |leaf| lengths.push(leaf.len()));
+    let ellipsis = '…'.len_utf8();
+    let budget = lengths
+        .iter()
+        .sum::<usize>()
+        .saturating_sub(excess.saturating_add(ellipsis.saturating_mul(lengths.len())));
+    let (mut low, mut high) = (0, lengths.iter().copied().max().unwrap_or(0));
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        if lengths.iter().map(|len| (*len).min(mid)).sum::<usize>() <= budget {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
     }
-    let mut done = false;
+    let cap = low.max(MIN_LEAF_BYTES);
+    let mut changed = false;
     for_each_string(value, &mut |leaf| {
-        if !done && leaf.len() == target {
-            let keep = target
-                .saturating_sub(excess)
-                .saturating_sub('…'.len_utf8())
-                .max(MIN_LEAF_BYTES);
-            let cut = leaf.floor_char_boundary(keep);
+        if leaf.len() > cap + ellipsis {
+            let cut = leaf.floor_char_boundary(cap);
             leaf.truncate(cut);
             leaf.push('…');
-            done = true;
+            changed = true;
         }
     });
-    done
+    changed
 }
 
 fn minimal_object(value: &Value) -> String {
@@ -286,6 +298,7 @@ fn minimal_object(value: &Value) -> String {
         map.insert("tool".to_owned(), Value::String(tool.clone()));
     }
     map.insert("truncated".to_owned(), Value::Bool(true));
+    map.insert("fields_dropped".to_owned(), Value::Bool(true));
     Value::Object(map).to_string()
 }
 
