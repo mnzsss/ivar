@@ -73,6 +73,7 @@ Report credential status across declared MCP servers and available providers. Ev
 | --- | --- | --- | --- |
 | `--provider` | `<PROVIDER>` |  | The provider to inspect. Defaults to checking all available providers in the hall |
 | `--live` |  |  | Kept for compatibility; changes nothing. No provider holds a token of its own for a hall server, so there is no provider CLI to ask |
+| `--explain` |  |  | Explain each row: where the server is declared, the profile and account that apply, the transport, and the last outcome seen for the server (a success is never inferred from a saved credential). Reads local files only; makes no call |
 
 
 ## `ivar mcp proxy`

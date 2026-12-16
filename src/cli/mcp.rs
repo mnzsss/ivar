@@ -222,6 +222,9 @@ pub struct McpStatusArgs {
     /// Kept for compatibility; changes nothing. No provider holds a token of its own for a hall server, so there is no provider CLI to ask.
     #[arg(long)]
     pub live: bool,
+    /// Explain each row: where the server is declared, the profile and account that apply, the transport, and the last outcome seen for the server (a success is never inferred from a saved credential). Reads local files only; makes no call.
+    #[arg(long)]
+    pub explain: bool,
 }
 
 impl From<McpStatusArgs> for mcp_status::StatusInput {
@@ -230,11 +233,13 @@ impl From<McpStatusArgs> for mcp_status::StatusInput {
             server,
             provider,
             live,
+            explain,
         } = args;
         Self {
             server,
             provider,
             live,
+            explain,
         }
     }
 }

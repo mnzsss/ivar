@@ -100,6 +100,7 @@ fn status_report_generates_warnings_for_attention_states() {
             provider: Provider::ClaudeCode,
             state: CredentialState::Missing,
             source: StateSource::Local,
+            diagnostic: None,
         },
         StatusRow {
             server: "linear".to_owned(),
@@ -107,6 +108,7 @@ fn status_report_generates_warnings_for_attention_states() {
             provider: Provider::OpenCode,
             state: CredentialState::Authenticated,
             source: StateSource::Local,
+            diagnostic: None,
         },
     ];
 
@@ -131,6 +133,7 @@ fn no_token_or_secret_appears_in_serialized_or_debug_output() {
         provider: Provider::ClaudeCode,
         state: CredentialState::Authenticated,
         source: StateSource::Local,
+        diagnostic: None,
     };
     let outcome = StatusOutcome { rows: vec![row] };
 
@@ -152,6 +155,7 @@ fn table_rendering_formats_kebab_case_and_aligns_long_server_names() {
             provider: Provider::ClaudeCode,
             state: CredentialState::NotApplicable,
             source: StateSource::Local,
+            diagnostic: None,
         },
         StatusRow {
             server: "figma".to_owned(),
@@ -159,6 +163,7 @@ fn table_rendering_formats_kebab_case_and_aligns_long_server_names() {
             provider: Provider::OpenCode,
             state: CredentialState::Authenticated,
             source: StateSource::Local,
+            diagnostic: None,
         },
     ];
 
@@ -200,6 +205,7 @@ fn status_lists_no_row_for_a_hosted_provider() {
             server: None,
             provider: None,
             live: false,
+            explain: false,
         },
     )
     .unwrap();
@@ -251,6 +257,7 @@ fn report_of(
         server: server.map(str::to_owned),
         provider: provider.map(str::to_owned),
         live,
+        explain: false,
     };
     status(&crate::action::Ctx::new(root.to_path_buf()), &input).unwrap()
 }
@@ -322,6 +329,7 @@ fn an_unreadable_hall_token_never_suggests_live() {
         provider,
         state: CredentialState::Unknown,
         source: StateSource::Local,
+        diagnostic: None,
     };
 
     let report = status_report(vec![row(Provider::ClaudeCode), row(Provider::Codex)]);
