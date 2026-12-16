@@ -6,7 +6,7 @@ use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use crate::domain::feature::{
-    DeliveryAction, DeliveryMode, DeliveryPreview, DraftAction, VerificationResult,
+    DeliveryAction, DeliveryMode, DeliveryPreview, DeliveryRepo, DraftAction, VerificationResult,
 };
 use crate::domain::name::RepoName;
 use crate::error::{CAUTION, FixAction, HEADER, MUTED, WriteHuman, paint};
@@ -107,11 +107,32 @@ pub(crate) fn action_word(action: DeliveryAction, draft: Option<DraftAction>) ->
     }
 }
 
+fn write_revision(w: &mut impl io::Write, repo: &DeliveryRepo) -> io::Result<()> {
+    writeln!(
+        w,
+        "    {}  {}",
+        paint(MUTED, "source:"),
+        repo.source_sha.as_deref().unwrap_or("-")
+    )?;
+    writeln!(
+        w,
+        "    {}  {}",
+        paint(MUTED, "checks:"),
+        repo.checks_fingerprint
+    )
+}
+
 fn write_human_push_preview(w: &mut impl io::Write, outcome: &DeliverOutcome) -> io::Result<()> {
     writeln!(
         w,
         "Delivery preview for `{}` in {}:",
         outcome.preview.feature, outcome.root
+    )?;
+    writeln!(
+        w,
+        "  {} {}",
+        paint(MUTED, "plan identity:"),
+        outcome.preview.plan_identity.as_deref().unwrap_or("none")
     )?;
     if outcome.preview.repos.is_empty() {
         writeln!(w, "  no repos promoted")?;
@@ -119,6 +140,7 @@ fn write_human_push_preview(w: &mut impl io::Write, outcome: &DeliverOutcome) ->
     for repo in &outcome.preview.repos {
         writeln!(w, "  {}", paint(HEADER, &format!("{}:", repo.repo)))?;
         writeln!(w, "    {}  {}", paint(MUTED, "branch:"), repo.local_branch)?;
+        write_revision(w, repo)?;
         writeln!(w, "    {}  {}", paint(MUTED, "remote:"), repo.remote)?;
         writeln!(w, "    {} {}", paint(MUTED, "refspec:"), repo.push_refspec)?;
         writeln!(
@@ -223,6 +245,12 @@ fn write_human_land_preview(w: &mut impl io::Write, outcome: &DeliverOutcome) ->
             .as_ref()
             .map_or_else(|| "-".to_owned(), |b| repo.remote_branch(b.as_str()));
         writeln!(w, "    then push {pushed} to {}", repo.remote)?;
+        writeln!(
+            w,
+            "    source {}  checks {}",
+            repo.source_sha.as_deref().unwrap_or("-"),
+            repo.checks_fingerprint
+        )?;
         for blocker in &repo.blockers {
             writeln!(w, "    blocker: {blocker}")?;
         }

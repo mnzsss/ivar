@@ -23,6 +23,7 @@ use crate::action::feature::relations;
 use crate::action::feature::relations::read_feature;
 use crate::action::feature::verification;
 use crate::action::memory::delivery::Emitter;
+use crate::action::plan::identity::PlanIdentity;
 use crate::action::read_manifest;
 use crate::domain::delivery_event::DeliveryScope;
 use crate::domain::feature::{
@@ -109,27 +110,26 @@ fn preflight_and_resolve(
     )?;
     repos.sort_by(|a, b| a.repo.cmp(&b.repo));
     order_by_dependencies(&mut repos);
-    let fingerprint = preview::composite_fingerprint(
-        &fingerprint_for(
-            &feature_name,
-            mode,
-            plan_gate,
-            memory_review,
-            &tree_blockers,
-            &repos,
-        )?,
-        input,
-    );
+    // An unreadable plan.md or tasks packet is a hard error on purpose: the
+    // identity is fingerprinted, and a preview that silently skipped it could
+    // be applied against a different plan. A missing plan.md is `None`.
+    let plan_identity = PlanIdentity::read(&layout.plan_dir(&feature_name).join("plan.md"))?
+        .map(|identity| identity.fingerprint);
 
-    let preview = DeliveryPreview {
+    let mut preview = DeliveryPreview {
         feature: feature_name.clone(),
         mode,
         plan_gate,
+        plan_identity,
         repos,
         tree_blockers,
         memory_review,
-        fingerprint,
+        // Placeholder only: `fingerprint_for` hashes the preview with this
+        // field blanked, so it is filled in on the next line, before the
+        // preview is used anywhere.
+        fingerprint: String::new(),
     };
+    preview.fingerprint = preview::composite_fingerprint(&fingerprint_for(&preview)?, input);
     attribution::check(layout, &preview)?;
 
     let mut warnings = memory_warnings;

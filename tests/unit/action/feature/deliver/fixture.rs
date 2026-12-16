@@ -313,6 +313,8 @@ pub(super) fn delivery_repo(name: &str, dependencies: Vec<&str>) -> DeliveryRepo
     DeliveryRepo {
         repo: RepoName::new(name).unwrap(),
         local_branch: BranchName::new("checkout").unwrap(),
+        source_sha: Some("a".repeat(40)),
+        checks_fingerprint: "checks".to_owned(),
         remote: "git@example.com:acme/api.git".to_owned(),
         ref_prefix: None,
         push_refspec: "checkout:refs/heads/checkout".to_owned(),
@@ -484,4 +486,22 @@ pub(super) fn rebase_onto_newer_remote_tip(
         &["fetch", origin.as_str(), "+main:refs/remotes/origin/main"],
     );
     git(worktree, &["rebase", "refs/remotes/origin/main"]);
+}
+
+/// An approved, reviewed preview summary over `repos`, for fingerprint tests.
+pub(super) fn summary(
+    feature: &FeatureName,
+    mode: DeliveryMode,
+    repos: &[DeliveryRepo],
+) -> DeliveryPreview {
+    DeliveryPreview {
+        feature: feature.clone(),
+        mode,
+        plan_gate: GateState::Approved,
+        plan_identity: Some("plan".to_owned()),
+        repos: repos.to_vec(),
+        tree_blockers: Vec::new(),
+        memory_review: MemoryReviewGate::Reviewed,
+        fingerprint: String::new(),
+    }
 }
