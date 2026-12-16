@@ -5,13 +5,14 @@
 //! the task: the first is the task's own, every later one a retry.
 
 use std::io;
+use std::time::Duration;
 
 use serde::Serialize;
 
 use crate::action::{Ctx, discover_hall};
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
-use crate::store::memory::db::MemoryDb;
+use crate::store::memory::db::{MemoryDb, ReadOnlyOpen, open_current_read_only};
 use crate::store::memory::task_attempts;
 
 /// The schema name of `--json`.
@@ -47,6 +48,9 @@ pub(crate) fn valid_task(task: &str) -> bool {
 }
 
 /// The task a dispatch prompt names: its first word is `agent:<feature>/<task>`.
+/// The word is taken whole, so trailing punctuation (`agent:feat/t1,`) makes
+/// the task invalid and the dispatch is ignored without a diagnostic: leave a
+/// space after the marker.
 pub(crate) fn marker_task(prompt: &str) -> Option<&str> {
     let task = prompt.split_whitespace().next()?.strip_prefix("agent:")?;
     valid_task(task).then_some(task)
@@ -73,7 +77,16 @@ pub(crate) fn bind_dispatch(
         .get("agentId")?
         .as_str()
         .filter(|id| valid_agent_id(id))?;
-    let mut db = MemoryDb::open(layout.memory_db().as_std_path()).ok()?;
+    // A hook never migrates and never waits long: a file that is not at the
+    // current schema is left to the next `ivar` command, and a busy one is
+    // skipped after a short wait.
+    let path = layout.memory_db();
+    matches!(
+        open_current_read_only(path.as_std_path()),
+        Ok(ReadOnlyOpen::Current(_))
+    )
+    .then_some(())?;
+    let mut db = MemoryDb::open_waiting(path.as_std_path(), Duration::from_millis(250)).ok()?;
     task_attempts::bind(db.conn_mut(), task, agent_id, &rfc3339_now()).ok()?;
     Some(())
 }

@@ -132,6 +132,9 @@ pub struct Session {
 pub struct RequestRow {
     pub request: String,
     pub agent: String,
+    /// When the request was made; orders requests, never printed.
+    #[serde(skip)]
+    pub at: Option<String>,
     pub model: Option<String>,
     pub observed: u64,
     pub cached: Count,
@@ -169,6 +172,7 @@ fn request_rows(
             RequestRow {
                 request: r.request_id,
                 agent: r.agent_id,
+                at: r.at,
                 model: r.model,
                 observed: r.input,
                 cached: Count(r.cache_read),

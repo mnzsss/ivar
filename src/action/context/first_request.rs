@@ -17,11 +17,30 @@ use super::report::{Range, Session};
 use super::request_capture::{CapturedSession, Estimate};
 use super::usage::{self, Roots};
 
+/// A class of the first request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Class {
+    NativeToolSchema,
+    McpToolSchema,
+    HookOutput,
+}
+
+impl Class {
+    fn label(self) -> &'static str {
+        match self {
+            Self::NativeToolSchema => "native tool schemas",
+            Self::McpToolSchema => "MCP tool schemas",
+            Self::HookOutput => "hook output",
+        }
+    }
+}
+
 /// One class of the first request.
 #[derive(Debug, Clone, Serialize)]
 pub struct ClassShare {
     /// `native_tool_schema`, `mcp_tool_schema` or `hook_output`.
-    pub class: &'static str,
+    pub class: Class,
     /// An estimate: a range of an uncalibrated factor.
     pub tokens: Range,
     /// What measured it: `capture` or `transcript`.
@@ -45,7 +64,19 @@ pub(super) fn of(
     captured: &[CapturedSession],
     roots: &Roots,
 ) -> Option<FirstRequest> {
-    let first = session.per_request.iter().find(|r| r.agent.is_empty())?;
+    // Rows are not promised to be in time order: the first request is the
+    // main-agent one with the earliest timestamp (rows without one last, and
+    // row order among equals).
+    let first = session
+        .per_request
+        .iter()
+        .filter(|r| r.agent.is_empty())
+        .min_by(|a, b| match (&a.at, &b.at) {
+            (Some(x), Some(y)) => x.cmp(y),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        })?;
     let observed = first.observed;
     let from_capture = captured
         .iter()
@@ -54,6 +85,9 @@ pub(super) fn of(
                 || (!c.native_session.is_empty() && c.native_session == session.native_session)
         })
         .flat_map(|c| &c.requests)
+        // Captures are in time order (file stems): the earliest one reporting
+        // the observed input. Two requests with the same count cannot be told
+        // apart by it; the earlier one wins.
         .find(|r| r.reported.0 == Some(observed))
         .map(|r| r.classes);
     let mut classes = Vec::new();
@@ -67,8 +101,12 @@ pub(super) fn of(
         }
     };
     let capture = from_capture.unwrap_or_default();
-    add("native_tool_schema", capture.native_tool_schema, "capture");
-    add("mcp_tool_schema", capture.mcp_tool_schema, "capture");
+    add(
+        Class::NativeToolSchema,
+        capture.native_tool_schema,
+        "capture",
+    );
+    add(Class::McpToolSchema, capture.mcp_tool_schema, "capture");
     let hook = if capture.hook_output.0.is_some() {
         (capture.hook_output, "capture")
     } else {
@@ -77,7 +115,7 @@ pub(super) fn of(
             "transcript",
         )
     };
-    add("hook_output", hook.0, hook.1);
+    add(Class::HookOutput, hook.0, hook.1);
     if classes.is_empty() {
         return None;
     }
@@ -129,18 +167,13 @@ pub(super) fn write_human(
     split: &FirstRequest,
     w: &mut impl std::io::Write,
 ) -> std::io::Result<()> {
-    let label = |class: &str| match class {
-        "native_tool_schema" => "native tool schemas",
-        "mcp_tool_schema" => "MCP tool schemas",
-        _ => "hook output",
-    };
     let parts: Vec<String> = split
         .classes
         .iter()
         .map(|c| {
             format!(
                 "{} {}-{} ({})",
-                label(c.class),
+                c.class.label(),
                 c.tokens.min,
                 c.tokens.max,
                 c.source

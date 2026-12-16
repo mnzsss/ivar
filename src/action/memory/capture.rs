@@ -1,6 +1,8 @@
 //! `ivar memory capture`: turns one provider hook payload into a sanitized
 //! Observation appended to the session's spool file. It opens the memory
-//! database only to bind a dispatched subagent to its task, and swallows every failure so an agent is never blocked by it.
+//! database only to bind a dispatched subagent to its task (only at the
+//! current schema, never migrating, waiting at most 250 ms for a lock), and
+//! swallows every failure so an agent is never blocked by it.
 //!
 //! The one thing it does besides spooling: when a session that has no feature
 //! ends, it starts `ivar hall sync` in a process of its own and returns without
@@ -81,7 +83,8 @@ fn try_capture(provider: Provider, stdin: &str, env: &CaptureEnv) -> Option<()> 
 
 /// A finished subagent dispatch whose prompt opens with `agent:<feature>/<task>`
 /// is bound to that task, so the attempt exists without the coordinator's help.
-/// This is the one write to the database; it is rare, idempotent and best effort.
+/// This is the one write to the database; it is rare, idempotent and best
+/// effort, and it skips a database that is busy or needs a migration.
 fn bind_dispatched_agent(kind: &CaptureKind, layout: &Layout) {
     if let CaptureKind::Tool {
         name,

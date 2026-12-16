@@ -212,8 +212,18 @@ impl MemoryDb {
     /// program, [`MemoryDbError::NewerSchema`] when a newer ivar wrote it, and
     /// [`MemoryDbError::Sqlite`] when `SQLite` fails.
     pub fn open(path: &Path) -> Result<Self, MemoryDbError> {
+        Self::open_waiting(path, Duration::from_secs(10))
+    }
+
+    /// [`Self::open`] that waits at most `wait` for a lock, for callers that
+    /// must not hold up another process (a harness hook).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`].
+    pub fn open_waiting(path: &Path, wait: Duration) -> Result<Self, MemoryDbError> {
         let mut conn = Connection::open(path)?;
-        conn.busy_timeout(Duration::from_secs(10))?;
+        conn.busy_timeout(wait)?;
         // Checked before any pragma, so a file that is not ours (the legacy
         // graph) is never switched to WAL or otherwise written.
         let found = application_id(&conn)?;

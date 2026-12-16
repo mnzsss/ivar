@@ -19,7 +19,9 @@ session with requests is missing that value. The cost total is the exception:
 counts the sessions with requests that have none (a model outside the price
 table, such as Codex `gpt-*` models). The total is partial whenever that count
 is above zero, and the human output says so. Missing values from sessions with
-zero requests count as zero. `--list` takes no session id.
+zero requests count as zero. `--list` takes no session id. `--list --json` is the `list` member of the report and shares its `ivar.context.report/2` schema: `cost_usd` there is always a number, so read `cost_unpriced_sessions` to know whether it is partial.
+
+A session's outcome counts cover the observations of its ivar session id and of its native session id, each row once. An ivar session that ran several harness sessions therefore reports the signals of all of them.
 
 The attributed input is an estimate from the snapshot `ivar` took when the
 session started (`attributed_basis: "start_snapshot"` in `--json`). A session

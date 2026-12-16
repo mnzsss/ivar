@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, ToSql};
 use serde::Serialize;
 
 /// Counts of the outcome signals of one session or feature.
@@ -24,15 +24,21 @@ impl Outcomes {
     /// The signals of the ivar session `session` (when not empty) and of the
     /// harness session `native`.
     ///
+    /// A row counts once, however many of the two ids it matches. The union is
+    /// intended: an ivar session that ran several harness sessions (a resume)
+    /// reports the signals of all of them, so the figure can exceed what the
+    /// one harness session `native` did. A harness session has no such
+    /// overlap when it is asked for with an empty `session`.
+    ///
     /// # Errors
     ///
     /// When `SQLite` fails.
     pub fn of_session(conn: &Connection, session: &str, native: &str) -> rusqlite::Result<Self> {
         Self::count(
             conn,
-            "(?1 <> '' AND session_id = ?1) OR (?2 <> '' AND native_session_id = ?2)",
-            session,
-            native,
+            "(:session <> '' AND session_id = :session)
+             OR (:native <> '' AND native_session_id = :native)",
+            &[(":session", &session), (":native", &native)],
         )
     }
 
@@ -42,17 +48,21 @@ impl Outcomes {
     ///
     /// When `SQLite` fails.
     pub fn of_feature(conn: &Connection, feature: &str) -> rusqlite::Result<Self> {
-        Self::count(conn, "feature = ?1 AND ?2 = ?2", feature, "")
+        Self::count(conn, "feature = :feature", &[(":feature", &feature)])
     }
 
-    fn count(conn: &Connection, scope: &str, a: &str, b: &str) -> rusqlite::Result<Self> {
+    fn count(
+        conn: &Connection,
+        scope: &str,
+        named: &[(&str, &dyn ToSql)],
+    ) -> rusqlite::Result<Self> {
         let mut stmt = conn.prepare(&format!(
             "SELECT source_event, COUNT(*) FROM observations
              WHERE ({scope})
                AND (source_event LIKE 'delivery.%' OR source_event IN ('guard.denied', 'session.prompted'))
              GROUP BY source_event"
         ))?;
-        let rows = stmt.query_map(params![a, b], |row| {
+        let rows = stmt.query_map(named, |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?))
         })?;
         let mut outcomes = Self::default();
