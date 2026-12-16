@@ -5,7 +5,8 @@
 //! tool, a request id, a body, an error message, a person or a token: the
 //! definition and the login are kept as digests and a random generation.
 //!
-//! Nothing is written or read when the manifest turns context telemetry off.
+//! Nothing is read when the manifest turns context telemetry off, and the
+//! callers of [`record`] do not call it then.
 
 use std::io;
 
@@ -59,9 +60,9 @@ pub struct HealthSample {
     pub at: u64,
 }
 
-/// A digest of what makes `server` the same destination: its transport and
-/// its URL, or its command and arguments. A server with no OAuth keeps the
-/// same digest while its name and URL do.
+/// A digest of what makes `server` the same destination: its name, its
+/// transport, and its URL or its command and arguments. Changing any of them,
+/// a rename included, changes the digest.
 #[must_use]
 pub fn definition_digest(server: &McpServerDef) -> String {
     let mut parts: Vec<&str> = vec![&server.type_, &server.name];
@@ -84,7 +85,8 @@ fn file(layout: &Layout, server: &str) -> Utf8PathBuf {
 
 /// Telemetry is on unless the manifest turns it off; a manifest that cannot be
 /// read leaves it off.
-fn enabled(layout: &Layout) -> bool {
+#[must_use]
+pub fn enabled(layout: &Layout) -> bool {
     match Manifest::read(layout) {
         Ok(Some(manifest)) => manifest.context_telemetry(),
         Ok(None) => true,
@@ -98,15 +100,13 @@ fn other(failure: impl std::fmt::Display) -> io::Error {
 
 /// Fold `sample` into the summary of `server`. A sample for another definition
 /// or login replaces it; one older than the last counted outcome only counts
-/// as a success when it is one. Does nothing when telemetry is off.
+/// as a success when it is one. The caller checks that telemetry is on, so the
+/// manifest is not read per call.
 ///
 /// # Errors
 ///
 /// Returns the error of locking or writing the file.
 pub fn record(layout: &Layout, server: &str, sample: HealthSample) -> io::Result<()> {
-    if !enabled(layout) {
-        return Ok(());
-    }
     let _lock = mcp_tokens::lock_server(layout, server).map_err(|f: Failure| other(f.what))?;
     let path = file(layout, server);
     let stored = fs::read_text(&path)

@@ -113,10 +113,12 @@ impl Sandbox {
 
         // 7. The MCP proxy's tool-call summaries: it writes one per server
         // there. Granted here and not in the `WritableSet`, so `ivar guard`
-        // still refuses a file tool. Accepted cost: a session's processes can
-        // forge a "last success".
-        crate::infra::fs::ensure_dir(&layout.mcp_health_dir())?;
-        candidate_roots.push(layout.mcp_health_dir());
+        // still refuses a file tool. Only when context telemetry is on.
+        // Accepted cost: a session's processes can forge a "last success".
+        if crate::store::mcp_health::enabled(layout) {
+            crate::infra::fs::ensure_dir(&layout.mcp_health_dir())?;
+            candidate_roots.push(layout.mcp_health_dir());
+        }
 
         // 8. Provider runtime directories.
         for p_root in provider_runtime_roots(provider) {

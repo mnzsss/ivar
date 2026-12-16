@@ -149,17 +149,14 @@ fn a_damaged_or_future_file_is_unknown() {
 }
 
 #[test]
-fn nothing_is_written_or_read_when_telemetry_is_off() {
+fn nothing_is_read_when_telemetry_is_off() {
     let (_dir, layout) = hall();
     record(&layout, "linear", sample(HealthOutcome::Success, NOW - 5)).unwrap();
     assert!(get(&layout, NOW).is_some());
 
     telemetry_off(&layout);
     assert!(get(&layout, NOW).is_none());
-    let (_other, off) = hall();
-    telemetry_off(&off);
-    record(&off, "linear", sample(HealthOutcome::Success, NOW)).unwrap();
-    assert!(!fs::exists(&off.mcp_health_dir()).unwrap());
+    assert!(!enabled(&layout));
 }
 
 #[test]

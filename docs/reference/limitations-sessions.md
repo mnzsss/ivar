@@ -18,9 +18,10 @@ stay limited to the feature's subtree by `ivar guard`. Every sandboxed session i
 granted `.ivar/secrets/mcp-tokens/`, and nothing else under `.ivar/secrets/`, so that the
 MCP proxy can lock and store a refreshed token. The consequence: the session's processes,
 which can already read `.ivar/secrets/`, can also change a token file. `ivar guard` still
-refuses a file tool there. They are also granted `.ivar/context/mcp-health/`, where the
-HTTP MCP proxy keeps the last `tools/call` outcome per server (no payload): a session's
-agent can forge a "last success" there. `ivar guard` still refuses a file tool. On non-Linux platforms (such as
+refuses a file tool there. When context telemetry is on, they are also granted
+`.ivar/context/mcp-health/`, where the HTTP MCP proxy keeps the last `tools/call`
+outcome per server (no payload). A session's agent can forge a "last success" there.
+`ivar guard` still refuses a file tool. On non-Linux platforms (such as
 macOS) or older kernels, Ivar runs without kernel sandboxing and relies on the advisory
 tool guard. A session opened with the `t3` provider never has the Landlock sandbox on any platform: its agent is a child of T3 Code, not of Ivar, so only the tool guard hook enforces the writable set.
 Ivar does not control or schedule native provider subagents. The active provider
