@@ -16,6 +16,8 @@ mod agent;
 
 #[path = "cli/cli_styling.rs"]
 mod cli_styling;
+#[path = "cli/context_feature.rs"]
+mod context_feature;
 #[path = "cli/context_m1.rs"]
 mod context_m1;
 #[path = "cli/context_optimize.rs"]
@@ -89,10 +91,16 @@ mod init;
 
 #[path = "cli/mcp_add.rs"]
 mod mcp_add;
+#[path = "cli/mcp_auth.rs"]
+mod mcp_auth;
 
 #[path = "cli/mcp_edit_remove.rs"]
 mod mcp_edit_remove;
 
+#[path = "cli/mcp_explain.rs"]
+mod mcp_explain;
+#[path = "cli/mcp_health.rs"]
+mod mcp_health;
 #[path = "cli/mcp_proxy.rs"]
 mod mcp_proxy;
 

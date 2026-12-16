@@ -24,6 +24,32 @@ pub(super) struct Session {
     pub(super) initialized: bool,
 }
 
+/// Why a request got no response, and whether it reached the server.
+pub(super) struct Reason {
+    pub(super) message: String,
+    /// `false` when nothing was sent: no usable token, so nothing is known of
+    /// the server.
+    pub(super) reached: bool,
+}
+
+impl Reason {
+    fn unsent(message: String) -> Self {
+        Self {
+            message,
+            reached: false,
+        }
+    }
+}
+
+impl From<String> for Reason {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            reached: true,
+        }
+    }
+}
+
 /// A response and what its request carried.
 struct Sent {
     response: UpstreamResponse,
@@ -39,7 +65,7 @@ impl<W: Write + Send> Proxy<'_, W> {
         &self,
         message: &Value,
         body: &str,
-    ) -> Result<UpstreamResponse, String> {
+    ) -> Result<UpstreamResponse, Reason> {
         let sent = self.post_with_token(message, body)?;
         let lost = sent
             .session_id
@@ -50,20 +76,20 @@ impl<W: Write + Send> Proxy<'_, W> {
         self.reopen(&lost, sent.token.as_deref())?;
         let response = self.post_with_token(message, body)?.response;
         if response.status == 404 {
-            return Err(self.http_error(404));
+            return Err(self.http_error(404).into());
         }
         Ok(response)
     }
 
     /// One request, repeated once with a newer token when the server answers 401.
-    fn post_with_token(&self, message: &Value, body: &str) -> Result<Sent, String> {
+    fn post_with_token(&self, message: &Value, body: &str) -> Result<Sent, Reason> {
         let first = self.token(None)?;
         let sent = self.post(message, body, first)?;
         if sent.response.status != 401 {
             return Ok(sent);
         }
         let Some(rejected) = &sent.token else {
-            return Err(self.login_needed());
+            return Err(self.login_needed().into());
         };
         let second = self.token(Some(rejected))?;
         let sent = self.post(message, body, second)?;
@@ -72,7 +98,8 @@ impl<W: Write + Send> Proxy<'_, W> {
             return Err(format!(
                 "the MCP server `{0}` rejected a token that was just renewed: run `ivar mcp auth {0} --force`",
                 self.server
-            ));
+            )
+            .into());
         }
         Ok(sent)
     }
@@ -121,16 +148,16 @@ impl<W: Write + Send> Proxy<'_, W> {
 
     /// The token to send, or `None` for a server that needs no login: it
     /// is sent no `Authorization` header.
-    fn token(&self, rejected: Option<&str>) -> Result<Option<String>, String> {
+    fn token(&self, rejected: Option<&str>) -> Result<Option<String>, Reason> {
         match self.tokens.token(rejected) {
             Ok(Some(token)) => Ok(Some(token)),
             Ok(None) if !self.tokens.login_required() => Ok(None),
-            Ok(None) => Err(self.login_needed()),
+            Ok(None) => Err(Reason::unsent(self.login_needed())),
             // Not a missing login: the stored token was left as it was.
-            Err(failure) => Err(format!(
+            Err(failure) => Err(Reason::unsent(format!(
                 "could not obtain or renew the token for `{0}` ({1}: {2}): the next request tries again; if it keeps failing, run `ivar mcp auth {0} --force`",
                 self.server, failure.code, failure.what
-            )),
+            ))),
         }
     }
 
@@ -145,7 +172,7 @@ impl<W: Write + Send> Proxy<'_, W> {
         format!("the MCP server `{}` answered HTTP {status}", self.server)
     }
 
-    fn post(&self, message: &Value, body: &str, token: Option<String>) -> Result<Sent, String> {
+    fn post(&self, message: &Value, body: &str, token: Option<String>) -> Result<Sent, Reason> {
         // The session is not held locked across the network call.
         let (headers, session_id) = {
             let session = self.session();

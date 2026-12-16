@@ -24,6 +24,8 @@ fn token(access: &str, refresh: Option<&str>, expires_at: Option<f64>) -> McpTok
         access_token: access.to_owned(),
         refresh_token: refresh.map(str::to_owned),
         expires_at,
+        account_label: None,
+        login_id: None,
     }
 }
 
@@ -98,7 +100,9 @@ fn the_token_file_is_owner_only() {
 fn debug_shows_no_token_and_no_secret() {
     let stored = token("secret-access", Some("secret-refresh"), None);
 
-    assert_eq!(format!("{stored:?}"), "McpToken(<redacted>)");
+    let shown = format!("{stored:?}");
+    assert!(!shown.contains("secret-access"));
+    assert!(!shown.contains("secret-refresh"));
 }
 
 #[cfg(unix)]
@@ -494,4 +498,66 @@ fn two_callers_on_an_expired_token_refresh_it_once() {
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
     assert_eq!(first.as_deref(), Some("new"));
     assert_eq!(second.as_deref(), Some("new"));
+}
+
+#[test]
+fn account_labels_are_short_plain_aliases() {
+    assert!(validate_account_label("work-1_A").is_ok());
+    assert!(validate_account_label(&"a".repeat(32)).is_ok());
+    for bad in ["", "has space", "a@b.com", "ü", &"a".repeat(33)] {
+        assert!(validate_account_label(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn account_labels_that_look_like_secrets_are_refused() {
+    let failure = validate_account_label("ghp_abcdefghijklmnopqrstuvwxyz0123456789").unwrap_err();
+    assert!(!failure.what.contains("ghp_"));
+}
+
+#[test]
+fn a_legacy_token_file_without_the_new_fields_still_parses() {
+    let mut value = serde_json::to_value(token("at", None, None)).unwrap();
+    let object = value.as_object_mut().unwrap();
+    object.remove("account_label");
+    object.remove("login_id");
+    let parsed: McpToken = serde_json::from_value(value).unwrap();
+    assert_eq!(parsed.account_label, None);
+    assert_eq!(parsed.login_id, None);
+}
+
+#[test]
+fn a_refresh_keeps_the_label_and_login_id() {
+    let (_dir, root) = utf8_temp_dir();
+    let layout = Layout::at(root);
+    let mut stored = token("old", Some("r"), Some(NOW - 10.0));
+    stored.account_label = Some("work".to_owned());
+    let login_id = LoginId::generate();
+    stored.login_id = Some(login_id.clone());
+    write(&layout, "linear", &stored).unwrap();
+    usable_access_token(&layout, "linear", URL, None, NOW, &|_| {
+        Ok(response(Some("r2")))
+    })
+    .unwrap();
+    let after = read(&layout, "linear").unwrap().unwrap();
+    assert_eq!(after.access_token, "new");
+    assert_eq!(after.account_label.as_deref(), Some("work"));
+    assert_eq!(after.login_id, Some(login_id));
+}
+
+#[test]
+fn login_ids_are_new_every_time() {
+    assert_ne!(LoginId::generate(), LoginId::generate());
+}
+
+#[test]
+fn debug_hides_secrets_and_shows_the_label_and_login_id() {
+    let mut stored = token("at-secret", Some("rt-secret"), None);
+    stored.account_label = Some("work".to_owned());
+    stored.login_id = Some(LoginId::generate());
+    let shown = format!("{stored:?}");
+    assert!(shown.contains("work"));
+    assert!(shown.contains("login_id"));
+    assert!(!shown.contains("at-secret"));
+    assert!(!shown.contains("rt-secret"));
 }

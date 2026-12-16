@@ -70,6 +70,7 @@ use crate::error::{Failure, Outcome};
 use crate::harness::config;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
+use crate::store::mcp_tokens::validate_account_label;
 
 use std::collections::BTreeMap;
 
@@ -100,6 +101,9 @@ pub struct AuthInput {
     pub all_providers: bool,
     /// Run every login even for a provider that already holds a valid token.
     pub force: bool,
+    /// A display alias for the account of this login. Needs `force` and a
+    /// server with a `url`.
+    pub account_label: Option<String>,
 }
 
 pub(super) fn provider_order(available: &[Provider]) -> Vec<Provider> {
@@ -140,7 +144,15 @@ fn rematerialise_mcp(
 ///
 /// See the module doc comment for both paths and what each failure means.
 pub fn auth(ctx: &Ctx, input: &AuthInput) -> Outcome<AuthOutcome> {
-    auth_with(ctx, input, prior_states, flow::run_internal_flow_inner)
+    let label = input.account_label.as_deref();
+    auth_with(
+        ctx,
+        input,
+        prior_states,
+        |layout, manifest, server, provider| {
+            flow::run_internal_flow_inner(layout, manifest, server, provider, label)
+        },
+    )
 }
 
 /// The credential state of each of `providers` for a server, read before any
@@ -196,6 +208,28 @@ fn auth_with(
     // where the flag changes nothing.
     resolve_provider(&manifest, input.provider.as_deref())?;
 
+    if let Some(label) = input.account_label.as_deref() {
+        // Structural preconditions first, so the format check only speaks about
+        // a label that could be used.
+        if !input.force {
+            return Err(Failure::blocked(
+                "mcp.account_label_needs_force",
+                "`--account-label` needs `--force`: a label belongs to a new login",
+            )
+            .expected("ivar mcp auth <server> --force --account-label <alias>"));
+        }
+        if server.url.is_none() {
+            return Err(Failure::blocked(
+                "mcp.account_label_stdio",
+                format!(
+                    "`{}` is a stdio server: it has no login to label",
+                    server.name
+                ),
+            )
+            .expected("a server declared with a `url`"));
+        }
+        validate_account_label(label)?;
+    }
     if server.url.is_none() {
         // A stdio server has no login: the proxy only starts its command.
         return Ok(single::no_login_needed(&manifest, server));

@@ -58,6 +58,7 @@ Authenticate one MCP server, once per hall and machine. Every provider reaches e
 | `--provider` | `<PROVIDER>` |  | Kept for compatibility; changes nothing: ivar keeps one login per server for every provider. Conflicts with `--all-providers` |
 | `--all-providers` |  |  | Kept for compatibility; changes nothing but how a failed login is reported: as a failed run for every provider the hall lists instead of a refusal. Conflicts with `--provider` |
 | `--force` |  |  | Log in even when a valid token is already stored |
+| `--account-label` | `<ACCOUNT_LABEL>` |  | A display alias for the account used in this login: 1-32 characters of `[A-Za-z0-9_-]`. Needs `--force` and an HTTP server |
 
 
 ## `ivar mcp status`
@@ -72,6 +73,7 @@ Report credential status across declared MCP servers and available providers. Ev
 | --- | --- | --- | --- |
 | `--provider` | `<PROVIDER>` |  | The provider to inspect. Defaults to checking all available providers in the hall |
 | `--live` |  |  | Kept for compatibility; changes nothing. No provider holds a token of its own for a hall server, so there is no provider CLI to ask |
+| `--explain` |  |  | Explain each row: where the server is declared, the profile and account that apply, the transport, and the last outcome seen for the server (a success is never inferred from a saved credential). Reads local files only; makes no call |
 
 
 ## `ivar mcp proxy`

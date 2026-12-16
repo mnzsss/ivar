@@ -153,6 +153,7 @@ fn a_delivered_pr_is_remembered_and_its_merge_shows_in_status() {
         crate::action::feature::status::StatusInput {
             feature: "checkout".to_owned(),
             recursive: false,
+            attention: false,
         },
     )
     .unwrap();
@@ -175,6 +176,7 @@ fn status_reports_a_gh_failure_instead_of_a_pr_state() {
         crate::action::feature::status::StatusInput {
             feature: "checkout".to_owned(),
             recursive: false,
+            attention: false,
         },
     )
     .unwrap();

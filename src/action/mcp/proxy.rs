@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use self::send::Session;
 use crate::error::Failure;
 use crate::infra::mcp_upstream::{McpUpstream, UpstreamResponse};
+use crate::store::mcp_health::HealthOutcome;
 
 mod hall;
 mod send;
@@ -36,7 +37,19 @@ pub trait TokenSource {
     }
 }
 
+/// Where the outcome of a `tools/call` goes. Nothing it does reaches stdout.
+pub trait HealthSink {
+    /// The login generation now: `Some(None)` for none, `None` when none can
+    /// be trusted, and then no outcome is kept.
+    fn generation(&self) -> Option<Option<String>>;
+
+    /// Keep `outcome`, seen under `generation`. A failure to keep it is the
+    /// sink's to swallow.
+    fn record(&self, generation: Option<String>, outcome: HealthOutcome);
+}
+
 struct Proxy<'a, W> {
+    health: Option<&'a (dyn HealthSink + Sync)>,
     upstream: &'a (dyn McpUpstream + Sync),
     tokens: &'a (dyn TokenSource + Sync),
     server: &'a str,
@@ -59,7 +72,24 @@ pub fn serve<R: std::io::BufRead, W: std::io::Write + Send>(
     tokens: &(dyn TokenSource + Sync),
     server: &str,
 ) -> Result<(), Failure> {
+    serve_with_health(input, output, upstream, tokens, server, None)
+}
+
+/// [`serve`], also telling `health` how each `tools/call` ended.
+///
+/// # Errors
+///
+/// Returns [`Failure`] when `input` cannot be read.
+pub fn serve_with_health<R: std::io::BufRead, W: std::io::Write + Send>(
+    input: R,
+    output: W,
+    upstream: &(dyn McpUpstream + Sync),
+    tokens: &(dyn TokenSource + Sync),
+    server: &str,
+    health: Option<&(dyn HealthSink + Sync)>,
+) -> Result<(), Failure> {
     let proxy = Proxy {
+        health,
         upstream,
         tokens,
         server,
@@ -119,9 +149,35 @@ impl<W: Write + Send> Proxy<'_, W> {
         }
         // A request has a method and an id; only it is owed an answer.
         let id = message.get("method").and(message.get("id"));
+        let watch = self.watch(message, id);
         match self.post_authorised(message, body) {
-            Ok(response) => self.relay(response, message, id, gate),
-            Err(reason) => self.fail(id, &reason),
+            Ok(response) => self.relay(response, message, id, gate, watch.as_ref()),
+            Err(reason) => {
+                // A refusal before anything was sent says nothing of the server.
+                if reason.reached {
+                    self.note(watch.as_ref(), HealthOutcome::Failure);
+                }
+                self.fail(id, &reason.message);
+            }
+        }
+    }
+
+    /// The generation a `tools/call` request starts under, when its outcome
+    /// is to be kept: it has a string or number id, and a sink trusts the login.
+    fn watch(&self, message: &Value, id: Option<&Value>) -> Option<Option<String>> {
+        let health = self.health?;
+        let counted = method(message) == Some("tools/call")
+            && id.is_some_and(|id| id.is_string() || id.is_number());
+        if counted { health.generation() } else { None }
+    }
+
+    /// Keep `outcome` unless the login changed or went away during the call.
+    fn note(&self, watch: Option<&Option<String>>, outcome: HealthOutcome) {
+        let (Some(health), Some(before)) = (self.health, watch) else {
+            return;
+        };
+        if health.generation().as_ref() == Some(before) {
+            health.record(before.clone(), outcome);
         }
     }
 
@@ -131,6 +187,7 @@ impl<W: Write + Send> Proxy<'_, W> {
         message: &Value,
         id: Option<&Value>,
         gate: mpsc::Sender<()>,
+        watch: Option<&Option<String>>,
     ) {
         if let Some(session_id) = &response.session_id {
             self.session().id = Some(session_id.clone());
@@ -146,8 +203,12 @@ impl<W: Write + Send> Proxy<'_, W> {
                         fields.insert("id".to_owned(), id.clone());
                         self.write(&reply.to_string());
                     }
+                    self.note(watch, HealthOutcome::Failure);
                 }
-                _ => self.fail(id, &self.http_error(response.status)),
+                _ => {
+                    self.note(watch, HealthOutcome::Failure);
+                    self.fail(id, &self.http_error(response.status));
+                }
             }
             return;
         }
@@ -162,14 +223,22 @@ impl<W: Write + Send> Proxy<'_, W> {
             if initialize && let Some(version) = protocol_version(&reply) {
                 self.session().protocol_version = Some(version.to_owned());
             }
-            answered |= reply.get("method").is_none() && reply.get("id") == id;
+            let terminal = reply.get("method").is_none() && reply.get("id") == id;
             self.write(&line);
+            if terminal && !answered {
+                // Only the first response counts, once.
+                if let Some(outcome) = outcome(&reply) {
+                    self.note(watch, outcome);
+                }
+            }
+            answered |= terminal;
             if answered {
                 drop(gate.take());
             }
             ControlFlow::Continue(())
         });
         if !answered {
+            self.note(watch, HealthOutcome::Failure);
             self.fail(
                 id,
                 &format!(
@@ -240,6 +309,24 @@ fn json_rpc(text: &str) -> Option<(Value, String)> {
         return None;
     }
     Some((value, text.trim().replace(['\r', '\n'], " ")))
+}
+
+/// How a terminal response to a `tools/call` ended: a failure for a JSON-RPC
+/// error or `result.isError: true`, a success for a `result`, and `None` for
+/// anything ambiguous.
+fn outcome(reply: &Value) -> Option<HealthOutcome> {
+    match (reply.get("result"), reply.get("error")) {
+        (None, Some(error)) if error.is_object() => Some(HealthOutcome::Failure),
+        (Some(result), None) if result.is_object() => {
+            let tool_error = result.get("isError").and_then(Value::as_bool);
+            Some(if tool_error == Some(true) {
+                HealthOutcome::Failure
+            } else {
+                HealthOutcome::Success
+            })
+        }
+        _ => None,
+    }
 }
 
 fn is_error(reply: &Value) -> bool {

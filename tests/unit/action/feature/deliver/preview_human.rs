@@ -9,9 +9,12 @@ fn the_human_preview_surface_lists_each_repo_and_the_fingerprint() {
             feature: FeatureName::new("checkout").unwrap(),
             mode: DeliveryMode::Push,
             plan_gate: GateState::Approved,
+            plan_identity: None,
             repos: vec![delivery_repo("api", vec![])],
             tree_blockers: Vec::new(),
             memory_review: MemoryReviewGate::Reviewed,
+            run: Default::default(),
+            contracts: Vec::new(),
             fingerprint: "abc123".to_owned(),
         },
         blockers: Vec::new(),
@@ -19,6 +22,7 @@ fn the_human_preview_surface_lists_each_repo_and_the_fingerprint() {
         pushes: Vec::new(),
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();
@@ -45,9 +49,12 @@ fn human_preview_renders_new_pr_draft() {
             feature: FeatureName::new("checkout").unwrap(),
             mode: DeliveryMode::Push,
             plan_gate: GateState::Approved,
+            plan_identity: None,
             repos: vec![repo],
             tree_blockers: Vec::new(),
             memory_review: MemoryReviewGate::Reviewed,
+            run: Default::default(),
+            contracts: Vec::new(),
             fingerprint: "abc123".to_owned(),
         },
         blockers: Vec::new(),
@@ -55,6 +62,7 @@ fn human_preview_renders_new_pr_draft() {
         pushes: Vec::new(),
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();
@@ -82,9 +90,12 @@ fn human_preview_renders_convert_pr_to_draft() {
             feature: FeatureName::new("checkout").unwrap(),
             mode: DeliveryMode::Push,
             plan_gate: GateState::Approved,
+            plan_identity: None,
             repos: vec![repo],
             tree_blockers: Vec::new(),
             memory_review: MemoryReviewGate::Reviewed,
+            run: Default::default(),
+            contracts: Vec::new(),
             fingerprint: "abc123".to_owned(),
         },
         blockers: Vec::new(),
@@ -92,6 +103,7 @@ fn human_preview_renders_convert_pr_to_draft() {
         pushes: Vec::new(),
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();
@@ -123,9 +135,12 @@ fn human_preview_without_draft_omits_draft_text() {
             feature: FeatureName::new("checkout").unwrap(),
             mode: DeliveryMode::Push,
             plan_gate: GateState::Approved,
+            plan_identity: None,
             repos: vec![repo],
             tree_blockers: Vec::new(),
             memory_review: MemoryReviewGate::Reviewed,
+            run: Default::default(),
+            contracts: Vec::new(),
             fingerprint: "abc123".to_owned(),
         },
         blockers: Vec::new(),
@@ -133,6 +148,7 @@ fn human_preview_without_draft_omits_draft_text() {
         pushes: Vec::new(),
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();
@@ -156,9 +172,12 @@ fn the_human_preview_prints_the_apply_command_and_what_the_fingerprint_covers() 
             feature: FeatureName::new("checkout").unwrap(),
             mode: DeliveryMode::Push,
             plan_gate: GateState::Approved,
+            plan_identity: None,
             repos: vec![delivery_repo("api", vec![])],
             tree_blockers: Vec::new(),
             memory_review: MemoryReviewGate::Reviewed,
+            run: Default::default(),
+            contracts: Vec::new(),
             fingerprint: "abc123".to_owned(),
         },
         blockers: Vec::new(),
@@ -166,6 +185,7 @@ fn the_human_preview_prints_the_apply_command_and_what_the_fingerprint_covers() 
         pushes: Vec::new(),
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();
@@ -190,9 +210,12 @@ fn the_human_preview_paints_only_its_labels() {
             feature: FeatureName::new("checkout").unwrap(),
             mode: DeliveryMode::Push,
             plan_gate: GateState::Approved,
+            plan_identity: None,
             repos: vec![blocked, delivery_repo("web", vec![])],
             tree_blockers: Vec::new(),
             memory_review: MemoryReviewGate::Reviewed,
+            run: Default::default(),
+            contracts: Vec::new(),
             fingerprint: "abc123".to_owned(),
         },
         blockers: vec!["plan gate is pending".to_owned()],
@@ -200,6 +223,7 @@ fn the_human_preview_paints_only_its_labels() {
         pushes: Vec::new(),
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();
@@ -207,7 +231,10 @@ fn the_human_preview_paints_only_its_labels() {
     let rendered = String::from_utf8(out).unwrap();
 
     for label in [
+        "plan identity:",
         "branch:",
+        "source:",
+        "checks:",
         "remote:",
         "refspec:",
         "base:",
@@ -243,8 +270,11 @@ fn the_human_preview_paints_only_its_labels() {
 
     let plain = concat!(
         "Delivery preview for `checkout` in /hall:\n",
+        "  plan identity: none\n",
         "  api:\n",
         "    branch:  checkout\n",
+        "    source:  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "    checks:  checks\n",
         "    remote:  git@example.com:acme/api.git\n",
         "    refspec: checkout:refs/heads/checkout\n",
         "    base:    main\n",
@@ -253,6 +283,8 @@ fn the_human_preview_paints_only_its_labels() {
         "    blocker: worktree is dirty\n",
         "  web:\n",
         "    branch:  checkout\n",
+        "    source:  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "    checks:  checks\n",
         "    remote:  git@example.com:acme/api.git\n",
         "    refspec: checkout:refs/heads/checkout\n",
         "    base:    main\n",
@@ -280,6 +312,8 @@ fn human_preview_surface_lists_each_repo_and_the_fingerprint() {
     let human = anstream::adapter::strip_str(&String::from_utf8(out).unwrap()).to_string();
     assert!(human.contains("Delivery preview for `checkout`"));
     assert!(human.contains("branch:  checkout"));
+    assert!(human.contains("source:  "));
+    assert!(human.contains("plan identity: "));
     assert!(human.contains("refspec: checkout:refs/heads/checkout"));
     assert!(human.contains("base:    main"));
     // The remote is a local path — push only, no PR.

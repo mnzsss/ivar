@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use camino::Utf8Path;
 
 use crate::action::feature::deliver::input::PullRequestMetadata;
+use crate::action::feature::verification;
 use crate::domain::feature::Feature;
 use crate::domain::feature::{DeliveryAction, DeliveryMode, DeliveryRepo, DraftAction, MergedPr};
 use crate::domain::name::{FeatureName, RepoName};
@@ -342,27 +343,16 @@ fn build_repo_entry(
         .cloned()
         .unwrap_or_default();
 
-    let draft_action = metadata.draft.and_then(|d| {
-        if mode == DeliveryMode::Land || !opens_pull_requests(declared) {
-            return None;
-        }
-        if d {
-            // Intent: draft. Derived from the single observation above,
-            // so the baseline action and this decision can never disagree.
-            match existing {
-                Some(pr) if pr.is_draft => None,              // already draft: no-op
-                Some(_) => Some(DraftAction::ConvertToDraft), // ready → draft
-                None => Some(DraftAction::CreateAsDraft),     // new PR
-            }
-        } else {
-            // Intent: not draft.
-            None
-        }
-    });
+    let source_sha = source_sha(git, &bare, feature)?;
+    let checks_fingerprint =
+        verification::fingerprint(&verification::checks_for(manifest, repo_name))?;
+    let draft_action = draft_action(metadata.draft, mode, declared, existing);
 
     let mut repo = DeliveryRepo {
         repo: repo_name.clone(),
         local_branch: feature.branch.clone(),
+        source_sha,
+        checks_fingerprint,
         remote: declared.url().to_owned(),
         ref_prefix: declared.ref_prefix().map(str::to_owned),
         push_refspec: String::new(),
@@ -395,10 +385,7 @@ fn build_repo_entry(
     if matches!(
         repo.action,
         DeliveryAction::NewPr | DeliveryAction::UpdatePr
-    ) && git
-        .list_branches(&bare)?
-        .iter()
-        .any(|branch| branch == feature.branch.as_str())
+    ) && repo.source_sha.is_some()
         && let Some(failure) = base_failure(git, manifest, &bare, &feature.name, &repo)
     {
         repo.blockers.push(match failure.fix_actions.first() {
@@ -407,6 +394,48 @@ fn build_repo_entry(
         });
     }
     Ok(repo)
+}
+
+/// What the `--draft` intent means for this repo, derived from the single PR
+/// observation so the baseline action and this decision can never disagree.
+fn draft_action(
+    intent: Option<bool>,
+    mode: DeliveryMode,
+    declared: &Repo,
+    existing: Option<&crate::action::feature::pull_requests::PullRequest>,
+) -> Option<DraftAction> {
+    let draft = intent?;
+    if !draft {
+        return None;
+    }
+    if mode == DeliveryMode::Land || !opens_pull_requests(declared) {
+        return None;
+    }
+    match existing {
+        Some(pr) if pr.is_draft => None,              // already draft: no-op
+        Some(_) => Some(DraftAction::ConvertToDraft), // ready -> draft
+        None => Some(DraftAction::CreateAsDraft),     // new PR
+    }
+}
+
+/// The full SHA `refs/heads/<branch>` points at in `bare`, or `None` when the
+/// branch was never materialised.
+fn source_sha(
+    git: &impl git::Git,
+    bare: &Utf8Path,
+    feature: &Feature,
+) -> Result<Option<String>, Failure> {
+    // One `rev-parse` of the full ref: no listing of every branch, and no
+    // window between "exists" and "resolve". Only git's refusal (the ref is not
+    // there) means "never materialised"; an unopenable repo stays an error.
+    // `revparse_single` resolves a full `refs/heads/...` name exactly as it
+    // does a short one.
+    let revision = format!("refs/heads/{}", feature.branch);
+    match git.revision_commit(bare, &revision) {
+        Ok(sha) => Ok(Some(sha)),
+        Err(git::Error::Refused { .. }) => Ok(None),
+        Err(other) => Err(other.into()),
+    }
 }
 
 /// Predict the delivery action's input: only GitHub remotes get a PR. A repo
@@ -545,10 +574,16 @@ pub(crate) fn push_repo(
         )));
     }
 
+    // The approved revision, not the branch name: a commit made after the
+    // preview is never sent.
+    let from = repo
+        .source_sha
+        .as_deref()
+        .unwrap_or_else(|| repo.local_branch.as_str());
     git.push(
         bare,
         &repo.remote,
-        repo.local_branch.as_str(),
+        from,
         &format!("refs/heads/{}", repo.local_branch),
     )?;
     Ok(())

@@ -201,9 +201,8 @@ fn a_land_result_maps_to_landed_and_a_failed_push_is_a_failure() {
 
     crate::action::feature::deliver::events::emit_land_outcome(
         &ctx.emitter(&layout),
-        &git::System,
-        &layout,
         &feature,
+        &[delivery_repo("api", vec![])],
         &land,
     );
 

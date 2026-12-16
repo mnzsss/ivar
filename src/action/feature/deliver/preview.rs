@@ -3,9 +3,7 @@
 //! missing.
 
 use super::input::{DeliverInput, PullRequestMetadata};
-use crate::domain::feature::{
-    DeliveryMode, DeliveryPreview, DeliveryRepo, DeliveryTreeBlocker, GateState, MemoryReviewGate,
-};
+use crate::domain::feature::{DeliveryMode, DeliveryPreview, GateState, MemoryReviewGate};
 use crate::domain::name::FeatureName;
 use crate::error::{Failure, FixAction};
 use crate::infra::{hash, json};
@@ -62,24 +60,12 @@ fn shell_word(value: &str) -> String {
     }
 }
 
-pub(crate) fn fingerprint_for(
-    feature: &FeatureName,
-    mode: DeliveryMode,
-    plan_gate: GateState,
-    memory_review: MemoryReviewGate,
-    tree_blockers: &[DeliveryTreeBlocker],
-    repos: &[DeliveryRepo],
-) -> Result<String, Failure> {
-    let preview = DeliveryPreview {
-        feature: feature.clone(),
-        mode,
-        plan_gate,
-        repos: repos.to_vec(),
-        tree_blockers: tree_blockers.to_vec(),
-        memory_review,
-        fingerprint: String::new(),
-    };
-    let rendered = json::to_canonical_string(&preview)?;
+/// The preview hash: SHA-256 of the canonical summary with its own
+/// `fingerprint` blanked, so it is never part of its own digest.
+pub(crate) fn fingerprint_for(summary: &DeliveryPreview) -> Result<String, Failure> {
+    let mut hashed = summary.clone();
+    hashed.fingerprint = String::new();
+    let rendered = json::to_canonical_string(&hashed)?;
     Ok(hash::text(&rendered))
 }
 
@@ -157,6 +143,7 @@ pub(crate) fn blockers(preview: &DeliveryPreview, waivers: Waivers) -> Vec<Strin
             blocker.feature, blocker.state, blocker.reason
         )
     });
+    let run = super::run_gate::blockers(&preview.run, &preview.repos);
     let plan = (preview.plan_gate != GateState::Approved && !waivers.waives_plan(preview.plan_gate))
         .then(|| {
             if preview.plan_gate == GateState::Pending && !waivers.plan_artifacts {
@@ -180,11 +167,19 @@ pub(crate) fn blockers(preview: &DeliveryPreview, waivers: Waivers) -> Vec<Strin
             .iter()
             .map(move |blocker| format!("{}: {blocker}", repo.repo))
     });
+    let contracts = preview.contracts.iter().flat_map(|contract| {
+        contract
+            .blockers
+            .iter()
+            .map(move |blocker| format!("contract `{}`: {blocker}", contract.id))
+    });
     descendants
+        .chain(run)
         .chain(plan)
         .chain(memory)
         .chain(land)
         .chain(repos)
+        .chain(contracts)
         .collect()
 }
 

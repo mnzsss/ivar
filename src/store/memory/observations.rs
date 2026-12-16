@@ -308,6 +308,69 @@ pub fn feature_observations_on(
     .collect()
 }
 
+/// Who an observation says it came from: identity columns only, never the body.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SessionIdentity {
+    /// The `ivar` session; empty outside one.
+    pub session_id: String,
+    /// The harness's own session; empty when not recorded.
+    pub native_session_id: String,
+    /// The provider id the observation recorded.
+    pub provider: String,
+}
+
+fn identities(conn: &Connection, sql: &str, arg: &str) -> rusqlite::Result<Vec<SessionIdentity>> {
+    conn.prepare(sql)?
+        .query_map([arg], |row| {
+            Ok(SessionIdentity {
+                session_id: row.get(0)?,
+                native_session_id: row.get(1)?,
+                provider: row.get(2)?,
+            })
+        })?
+        .collect()
+}
+
+/// The distinct identities observed for the `ivar` sessions in `sessions`.
+///
+/// # Errors
+///
+/// Returns the `SQLite` error when the query fails.
+pub fn session_identities(
+    conn: &Connection,
+    sessions: &[String],
+) -> rusqlite::Result<Vec<SessionIdentity>> {
+    if sessions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = serde_json::to_string(sessions).unwrap_or_else(|_| "[]".to_owned());
+    identities(
+        conn,
+        "SELECT DISTINCT session_id, native_session_id, provider FROM observations
+          WHERE session_id IN (SELECT value FROM json_each(?1))
+          ORDER BY session_id, native_session_id, provider",
+        &list,
+    )
+}
+
+/// The distinct identities of the observations that name `feature` exactly.
+///
+/// # Errors
+///
+/// Returns the `SQLite` error when the query fails.
+pub fn feature_identities(
+    conn: &Connection,
+    feature: &str,
+) -> rusqlite::Result<Vec<SessionIdentity>> {
+    identities(
+        conn,
+        "SELECT DISTINCT session_id, native_session_id, provider FROM observations
+          WHERE feature = ?1
+          ORDER BY session_id, native_session_id, provider",
+        feature,
+    )
+}
+
 /// The `memory.page_written` rows that no session and no feature claimed,
 /// recorded at or after `since` (an RFC 3339 UTC timestamp), oldest first:
 /// what a memory server started outside any session wrote without `feature`.

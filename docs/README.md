@@ -18,6 +18,8 @@ Then, by task:
   The loop you actually spend your week in.
 - **[Planning and execution](guides/planning-and-execution.md)** — the SPDD
   artifacts, the three approval gates, and the Run Receipt lifecycle.
+- **[Cross-repo contracts](guides/contracts.md)** — `ivar.contracts.json`,
+  approving the script, the evidence format and the pilots.
 - **[Skills](guides/skills.md)** — sharing skills across the hall and
   materialising them per harness.
 - **[Context inspection](guides/context-inspect.md)** ·

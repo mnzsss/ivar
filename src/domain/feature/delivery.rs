@@ -64,6 +64,12 @@ pub struct DeliveryPreview {
     /// crossing the gate after a preview reads as drift, exactly like a new
     /// commit would.
     pub plan_gate: GateState,
+    /// The effective identity of the plan on disk — the normalized `plan.md`
+    /// together with its `tasks/*.md` packets — or `null` when the feature
+    /// has no `plan.md`. Fingerprinted, so editing a packet and approving the
+    /// plan again reads as drift.
+    #[serde(default)]
+    pub plan_identity: Option<String>,
     /// One entry per promoted repo, in push order.
     pub repos: Vec<DeliveryRepo>,
     /// The descendants that block this root's delivery — active, failed,
@@ -78,6 +84,19 @@ pub struct DeliveryPreview {
     /// as drift; apply refuses `Missing`.
     #[serde(default)]
     pub memory_review: MemoryReviewGate,
+    /// What the root feature's most recent run says about delivering. The id,
+    /// gate and reasons are fingerprinted (the reasons carry the status, the
+    /// plan link, the report's consistency and the repo coverage, and never a
+    /// timestamp, a path, a summary or provider data), so a new run, a changed
+    /// status or a changed head reads as drift.
+    #[serde(default)]
+    pub run: DeliveryRun,
+    /// The cross-repo contracts (`ivar.contracts.json`) this feature's diff
+    /// triggers, in ascending id order. Empty when the hall declares none or
+    /// none is triggered. Fingerprinted, so a changed contract file, decision,
+    /// script or participant revision reads as drift.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contracts: Vec<super::super::contract::DeliveryContract>,
     /// Composite gate for apply: `<preview_hash>.<options_hash>`. The preview
     /// hash covers this summary; the options hash covers the flags typed
     /// (`--name`, `--body`, `--draft`, `--repo`, `--only`, `--land`), so apply
@@ -92,6 +111,43 @@ pub enum MemoryReviewGate {
     Reviewed,
     #[default]
     Missing,
+}
+
+/// How the root feature's current run bears on delivering it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunGate {
+    /// The feature has never had a run: the earlier flow, said explicitly.
+    #[default]
+    Absent,
+    /// A run is in flight, blocked, paused or diverged. Blocks every mode.
+    Active,
+    /// The run failed, or reported success its own report contradicts.
+    Failed,
+    /// The run is not current proof: another plan, head or participant, or it
+    /// was interrupted or imported from a legacy board. A warning, never
+    /// validation.
+    Stale,
+    /// The run succeeded, coherently, for this plan and these heads.
+    Coherent,
+    /// The run cannot be read, is from a future version or names another
+    /// feature. Refused, never read as absence.
+    Unreadable,
+}
+
+/// The run evidence delivery was previewed against.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeliveryRun {
+    /// The most recent run's id, or `null` when there is none.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// How that run bears on delivery.
+    #[serde(default)]
+    pub gate: RunGate,
+    /// Why, one stable sentence each.
+    #[serde(default)]
+    pub reasons: Vec<String>,
 }
 
 /// One descendant that blocks a root's delivery.
@@ -120,6 +176,19 @@ pub struct DeliveryRepo {
     pub repo: RepoName,
     /// The feature branch this repo's worktree is on.
     pub local_branch: BranchName,
+    /// The full commit SHA `refs/heads/<local_branch>` points at, or `null`
+    /// when the branch does not exist. Fingerprinted: an amend that keeps the
+    /// commit count still changes it.
+    #[serde(default)]
+    pub source_sha: Option<String>,
+    /// Fingerprint of the repo's configured checks, in order (the empty list
+    /// included). Fingerprinted, so editing the checks in `ivar.json` reads as
+    /// drift. A preview stored before this field existed deserialises to an
+    /// empty string, which no real fingerprint equals (even an empty check
+    /// list hashes to a non-empty value), so an old preview always reads as
+    /// drift and is re-previewed rather than applied.
+    #[serde(default)]
+    pub checks_fingerprint: String,
     /// The remote the branch is pushed to — the repo's `url` from the
     /// manifest.
     pub remote: String,

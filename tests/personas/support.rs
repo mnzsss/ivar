@@ -41,6 +41,28 @@ pub(crate) fn home(root: &Utf8Path) -> Utf8PathBuf {
     root.parent().unwrap().join("home")
 }
 
+/// Where `hall_with_repos` puts the origin of `repo`, beside the hall.
+pub(crate) fn origin_path(root: &Utf8Path, repo: &str) -> Utf8PathBuf {
+    root.parent().unwrap().join("origins").join(repo)
+}
+
+/// Whether the origin of `repo` has a branch named `branch`, asked of git
+/// with no user or system config and no discovery above the tempdir.
+pub(crate) fn origin_has_branch(root: &Utf8Path, repo: &str, branch: &str) -> bool {
+    let home = home(root);
+    let output = std::process::Command::new("git")
+        .args(["branch", "--list", branch])
+        .current_dir(origin_path(root, repo))
+        .envs(crate::common::temp_ceilings())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git branch --list failed");
+    !output.stdout.is_empty()
+}
+
 /// Run `ivar <args> --json` in `root` and return the JSON, asserting `ok`.
 ///
 /// The exit code is not asserted: a command that succeeds with warnings
@@ -74,7 +96,7 @@ pub(crate) fn hall_with_repos(root: &Utf8Path, names: &[&str]) -> Vec<Utf8PathBu
     run_ok(root, &["init"]);
     let origins: Vec<Utf8PathBuf> = names
         .iter()
-        .map(|name| seeded_repo(&root.parent().unwrap().join("origins").join(name), "main"))
+        .map(|name| seeded_repo(&origin_path(root, name), "main"))
         .collect();
     let repos: Vec<(&str, &Utf8Path, &str)> = names
         .iter()

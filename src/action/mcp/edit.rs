@@ -10,6 +10,7 @@ use crate::domain::mcp::McpServerDef;
 use crate::error::{Outcome, Report, WriteHuman};
 use crate::store::manifest::Manifest;
 use crate::store::mcp_clients;
+use crate::store::mcp_health;
 use crate::store::mcp_secrets::{Change, McpSecrets};
 use crate::store::mcp_tokens;
 
@@ -150,6 +151,7 @@ pub fn edit(ctx: &Ctx, input: &EditInput) -> Outcome<McpEdited> {
     let updated = manifest.with_mcp_servers(servers)?;
     // Before the manifest write: a failed deletion leaves the edit undone, so
     // running it again deletes the token.
+    mcp_health::forget_server(&layout, &input.name)?;
     let client_removed = if same_origin {
         false
     } else {

@@ -6,15 +6,20 @@ pub mod metadata;
 pub mod outcome;
 
 pub(crate) mod attribution;
+mod contracts;
 mod events;
+mod evidence;
 mod memory_gate;
 mod plan_skip;
 mod preview;
 mod push;
-mod repos;
+pub(crate) mod repos;
+pub(crate) mod run_gate;
 
 pub use input::{DeliverInput, PullRequestMetadata, RepoMetadataOverride};
-pub use outcome::{DeliverOutcome, LandResult, PullRequestRef, PushResult, RepoCheckResult};
+pub use outcome::{
+    ContractResult, DeliverOutcome, LandResult, PullRequestRef, PushResult, RepoCheckResult,
+};
 
 use crate::action::Ctx;
 use crate::action::discover_hall;
@@ -23,11 +28,12 @@ use crate::action::feature::relations;
 use crate::action::feature::relations::read_feature;
 use crate::action::feature::verification;
 use crate::action::memory::delivery::Emitter;
+use crate::action::plan::identity::PlanIdentity;
 use crate::action::read_manifest;
 use crate::domain::delivery_event::DeliveryScope;
 use crate::domain::feature::{
     DeliveryAction, DeliveryMode, DeliveryPreview, DeliveryTreeBlocker, Feature,
-    FeatureIntegrationState, Gate, GateState, MemoryReviewGate,
+    FeatureIntegrationState, Gate, GateState, MemoryReviewGate, RunGate,
 };
 use crate::domain::name::FeatureName;
 use crate::error::{Failure, FixAction, Outcome, Report, Warning};
@@ -109,30 +115,66 @@ fn preflight_and_resolve(
     )?;
     repos.sort_by(|a, b| a.repo.cmp(&b.repo));
     order_by_dependencies(&mut repos);
-    let fingerprint = preview::composite_fingerprint(
-        &fingerprint_for(
-            &feature_name,
-            mode,
-            plan_gate,
-            memory_review,
-            &tree_blockers,
-            &repos,
-        )?,
-        input,
-    );
+    // An unreadable plan.md or tasks packet is a hard error on purpose: the
+    // identity is fingerprinted, and a preview that silently skipped it could
+    // be applied against a different plan. A missing plan.md is `None`.
+    let plan_identity = PlanIdentity::read(&layout.plan_dir(&feature_name).join("plan.md"))?
+        .map(|identity| identity.fingerprint);
 
-    let preview = DeliveryPreview {
+    let contracts = contracts::for_preview(git, layout, manifest, &feature, &selection, &repos)?;
+
+    let run = run_gate::evaluate_run(layout, &feature_name, plan_identity.as_deref(), &repos);
+
+    let mut preview = DeliveryPreview {
         feature: feature_name.clone(),
         mode,
         plan_gate,
+        plan_identity,
         repos,
         tree_blockers,
         memory_review,
-        fingerprint,
+        run,
+        contracts,
+        // Placeholder only: `fingerprint_for` hashes the preview with this
+        // field blanked, so it is filled in on the next line, before the
+        // preview is used anywhere.
+        fingerprint: String::new(),
     };
+    preview.fingerprint = preview::composite_fingerprint(&fingerprint_for(&preview)?, input);
     attribution::check(layout, &preview)?;
 
     let mut warnings = memory_warnings;
+    for reason in &preview.run.reasons {
+        match preview.run.gate {
+            RunGate::Stale => warnings.push(
+                Warning::new(
+                    "deliver.run_not_current",
+                    feature_name.to_string(),
+                    reason.clone(),
+                )
+                .advisory(),
+            ),
+            RunGate::Failed if run_gate::draft_diagnostic(&preview.repos) => warnings.push(
+                Warning::new(
+                    "deliver.run_diagnostic_draft",
+                    feature_name.to_string(),
+                    format!("{reason}; delivering only as a new draft pull request"),
+                )
+                .advisory(),
+            ),
+            _ => {}
+        }
+    }
+    warn_untitled(&preview, &feature_name, &mut warnings);
+
+    Ok((feature_name, feature, preview, warnings))
+}
+
+fn warn_untitled(
+    preview: &DeliveryPreview,
+    feature_name: &FeatureName,
+    warnings: &mut Vec<Warning>,
+) {
     for repo in &preview.repos {
         if repo.action == DeliveryAction::NewPr && repo.pr_title.is_none() {
             warnings.push(Warning::new(
@@ -145,12 +187,9 @@ fn preflight_and_resolve(
             .advisory());
         }
     }
-
-    Ok((feature_name, feature, preview, warnings))
 }
 
 fn run_land_checks(
-    git: &impl git::Git,
     manifest: &Manifest,
     layout: &Layout,
     feature: &Feature,
@@ -168,10 +207,13 @@ fn run_land_checks(
             passed,
             results: run.results,
         };
-        let head = git.head_commit(&worktree).unwrap_or_default();
         events::emit_checks(
             emitter,
-            DeliveryScope::for_repo(feature, repo.repo.as_str(), &head),
+            DeliveryScope::for_repo(
+                feature,
+                repo.repo.as_str(),
+                repo.source_sha.as_deref().unwrap_or_default(),
+            ),
             &result_for_repo,
         );
         checks.push(result_for_repo);
@@ -223,23 +265,11 @@ fn run(
     let plan_artifacts = plan_skip::any_artifact(layout, &feature_name);
 
     if input.preview {
-        let apply_command = apply_command(&input, &preview.fingerprint);
-        return Ok(Report::with_warnings(
-            DeliverOutcome {
-                root: layout.root().to_path_buf(),
-                blockers: blockers(
-                    &preview,
-                    Waivers {
-                        plan_artifacts,
-                        ..Waivers::default()
-                    },
-                ),
-                preview,
-                apply_command: Some(apply_command),
-                pushes: Vec::new(),
-                land: Vec::new(),
-                checks: Vec::new(),
-            },
+        return Ok(preview_report(
+            layout,
+            &input,
+            preview,
+            plan_artifacts,
             memory_warnings,
         ));
     }
@@ -268,9 +298,12 @@ fn run(
             events::emit_plan_skipped(emitter, &feature, reason);
         }
         let mut warnings = memory_warnings;
-        let checks = run_land_checks(&git, &manifest, layout, &feature, &preview, emitter)?;
+        evidence::revalidate(&git, layout, &manifest, &preview)?;
+        contracts::refuse_vanished_declaration(layout)?;
+        let checks = run_land_checks(&manifest, layout, &feature, &preview, emitter)?;
+        let contract_results = run_approved_contracts(&git, layout, &manifest, &feature, &preview)?;
         let land_results = land::execute(&git, layout, &plans, &mut warnings)?;
-        events::emit_land_outcome(emitter, &git, layout, &feature, &land_results);
+        events::emit_land_outcome(emitter, &feature, &preview.repos, &land_results);
         if let Some(reason) = &skipped {
             memory_gate::record_skip(layout, &feature_name, reason);
         }
@@ -283,6 +316,7 @@ fn run(
                 pushes: Vec::new(),
                 land: land_results,
                 checks,
+                contract_results,
             },
             warnings,
         ));
@@ -293,6 +327,12 @@ fn run(
     if plan_waived && let Some(reason) = &input.no_plan {
         events::emit_plan_skipped(emitter, &feature, reason);
     }
+    evidence::revalidate(&git, layout, &manifest, &preview)?;
+    run_gate::recheck_no_open_pull_request(layout, &feature_name, &preview.run, &preview.repos)?;
+    // The push's repo checks are interleaved with its writes, so the contract
+    // scripts run first: nothing is sent unless they all verify.
+    contracts::refuse_vanished_declaration(layout)?;
+    let contract_results = run_approved_contracts(&git, layout, &manifest, &feature, &preview)?;
     let result = push::execute_with(
         &git,
         layout,
@@ -304,6 +344,7 @@ fn run(
     )
     .map(|mut report| {
         report.warnings.splice(0..0, memory_warnings);
+        report.value.contract_results = contract_results;
         report
     });
     if result.is_ok()
@@ -312,6 +353,51 @@ fn run(
         memory_gate::record_skip(layout, &feature_name, reason);
     }
     result
+}
+
+fn preview_report(
+    layout: &Layout,
+    input: &DeliverInput,
+    preview: DeliveryPreview,
+    plan_artifacts: bool,
+    warnings: Vec<Warning>,
+) -> Report<DeliverOutcome> {
+    let apply_command = apply_command(input, &preview.fingerprint);
+    Report::with_warnings(
+        DeliverOutcome {
+            root: layout.root().to_path_buf(),
+            blockers: blockers(
+                &preview,
+                Waivers {
+                    plan_artifacts,
+                    ..Waivers::default()
+                },
+            ),
+            preview,
+            apply_command: Some(apply_command),
+            pushes: Vec::new(),
+            land: Vec::new(),
+            checks: Vec::new(),
+            contract_results: Vec::new(),
+        },
+        warnings,
+    )
+}
+
+/// Run the triggered contracts' approved scripts, then re-read every
+/// participant and the local evidence before the first write.
+fn run_approved_contracts(
+    git: &git::System,
+    layout: &Layout,
+    manifest: &Manifest,
+    feature: &Feature,
+    preview: &DeliveryPreview,
+) -> Result<Vec<ContractResult>, Failure> {
+    let roots = contracts::participant_roots(layout, manifest, feature, &preview.contracts);
+    let results = contracts::run_contracts(layout, &preview.contracts, &roots)?;
+    contracts::reverify(git, layout, manifest, feature, preview)?;
+    evidence::revalidate(git, layout, manifest, preview)?;
+    Ok(results)
 }
 
 fn refuse_descendants(

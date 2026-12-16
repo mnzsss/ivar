@@ -75,6 +75,12 @@ pub struct FeatureStatusArgs {
     /// and blockers.
     #[arg(long)]
     pub recursive: bool,
+    /// Gather what blocks the feature — approvals, run, integration, open
+    /// comments, memory review, pull request and CI — with who must act, the
+    /// next action and how old the evidence is. Reads GitHub for an open
+    /// recorded pull request; writes nothing.
+    #[arg(long)]
+    pub attention: bool,
 }
 
 /// Arguments for `ivar feature integrate`.
@@ -268,10 +274,15 @@ impl From<FeatureDemoteArgs> for demote::DemoteInput {
 
 impl From<FeatureStatusArgs> for status::StatusInput {
     fn from(args: FeatureStatusArgs) -> Self {
-        let FeatureStatusArgs { feature, recursive } = args;
+        let FeatureStatusArgs {
+            feature,
+            recursive,
+            attention,
+        } = args;
         Self {
             feature: feature.unwrap_or_default(),
             recursive,
+            attention,
         }
     }
 }

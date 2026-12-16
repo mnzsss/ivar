@@ -179,6 +179,10 @@ pub struct McpAuthArgs {
     /// Log in even when a valid token is already stored.
     #[arg(long)]
     pub force: bool,
+    /// A display alias for the account used in this login: 1-32 characters of
+    /// `[A-Za-z0-9_-]`. Needs `--force` and an HTTP server.
+    #[arg(long)]
+    pub account_label: Option<String>,
 }
 
 impl From<McpAuthArgs> for mcp_auth::AuthInput {
@@ -188,12 +192,14 @@ impl From<McpAuthArgs> for mcp_auth::AuthInput {
             provider,
             all_providers,
             force,
+            account_label,
         } = args;
         Self {
             server,
             provider,
             all_providers,
             force,
+            account_label,
         }
     }
 }
@@ -216,6 +222,9 @@ pub struct McpStatusArgs {
     /// Kept for compatibility; changes nothing. No provider holds a token of its own for a hall server, so there is no provider CLI to ask.
     #[arg(long)]
     pub live: bool,
+    /// Explain each row: where the server is declared, the profile and account that apply, the transport, and the last outcome seen for the server (a success is never inferred from a saved credential). Reads local files only; makes no call.
+    #[arg(long)]
+    pub explain: bool,
 }
 
 impl From<McpStatusArgs> for mcp_status::StatusInput {
@@ -224,11 +233,13 @@ impl From<McpStatusArgs> for mcp_status::StatusInput {
             server,
             provider,
             live,
+            explain,
         } = args;
         Self {
             server,
             provider,
             live,
+            explain,
         }
     }
 }

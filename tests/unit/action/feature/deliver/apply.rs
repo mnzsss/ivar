@@ -150,9 +150,12 @@ fn the_human_apply_surface_reports_each_push() {
             feature: FeatureName::new("checkout").unwrap(),
             mode: DeliveryMode::Push,
             plan_gate: GateState::Approved,
+            plan_identity: None,
             repos: vec![delivery_repo("api", vec![])],
             tree_blockers: Vec::new(),
             memory_review: MemoryReviewGate::Reviewed,
+            run: Default::default(),
+            contracts: Vec::new(),
             fingerprint: "abc123".to_owned(),
         },
         blockers: Vec::new(),
@@ -179,6 +182,7 @@ fn the_human_apply_surface_reports_each_push() {
         ],
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();

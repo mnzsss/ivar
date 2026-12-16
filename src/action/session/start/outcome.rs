@@ -32,7 +32,8 @@ pub struct StartOutcome {
     /// Command to launch provider under enforcement (set when detached).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_command: Option<String>,
-    /// Whether `session start` opened the view dir in a host application (T3 Code).
+    /// Whether T3 Code confirmed the session's thread. False when the open
+    /// was not attempted or failed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub opened_in_host: bool,
     /// What a detached discovery session cannot do for memory (set when
@@ -55,6 +56,15 @@ impl WriteHuman for StartOutcome {
                 w,
                 "{subject} opened in T3 Code. View dir: {}",
                 self.view_dir
+            );
+        }
+        // A non-detached T3 start always attempts the open, so reaching here
+        // means it failed; nothing else is printed for such a session.
+        if self.provider == Provider::T3 && !self.detached {
+            return writeln!(
+                w,
+                "{subject} created, but not opened in T3 Code. View dir: {}\nOpen it with `ivar session connect {}`.",
+                self.view_dir, self.session_id
             );
         }
         if self.detached {

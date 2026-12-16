@@ -67,6 +67,8 @@ fn a_proxied_server_is_measured_with_the_hall_token_and_skipped_without_one() {
             access_token: "t0k".to_owned(),
             refresh_token: None,
             expires_at: None,
+            account_label: None,
+            login_id: None,
         },
     )
     .unwrap();

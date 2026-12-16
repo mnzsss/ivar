@@ -64,6 +64,11 @@ pub fn run(ctx: &Ctx, input: &ForgetInput) -> Outcome<ForgetReport> {
             ));
         }
     }
+    // The proxy's tool-call summaries are telemetry too. Silent in the report,
+    // which keeps its shape.
+    if telemetry {
+        crate::store::mcp_health::forget_all(&layout)?;
+    }
     // Captures and proposals before the cache: the cache's removal drops
     // `.ivar/context/` once it is empty.
     if everything {

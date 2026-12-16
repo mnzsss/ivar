@@ -49,5 +49,11 @@ mod deliver;
 #[path = "personas/contract.rs"]
 mod contract;
 
+#[path = "personas/contract_pilots.rs"]
+mod contract_pilots;
+
 #[path = "personas/repo_instructions.rs"]
 mod repo_instructions;
+
+#[path = "personas/t3_open.rs"]
+mod t3_open;

@@ -78,6 +78,7 @@ pub(super) fn dispatch_feature(
                         status::StatusInput {
                             feature,
                             recursive: args.recursive,
+                            attention: args.attention,
                         },
                     ),
                     json,

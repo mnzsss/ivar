@@ -4,7 +4,7 @@
 use std::io::BufReader;
 use std::sync::mpsc;
 
-use super::{TokenSource, serve, stdin};
+use super::{HealthSink, TokenSource, serve_with_health, stdin};
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::error::{Failure, FixAction};
 use crate::infra::clock;
@@ -12,6 +12,7 @@ use crate::infra::mcp_upstream::HttpUpstream;
 use crate::infra::oauth::{self, Tokens};
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
+use crate::store::mcp_health::{self, HealthOutcome, HealthSample};
 use crate::store::mcp_tokens::{self, McpToken};
 
 struct HallTokens<'a> {
@@ -38,6 +39,41 @@ impl TokenSource for HallTokens<'_> {
 
     fn login_required(&self) -> bool {
         self.login
+    }
+}
+
+/// Where the outcome of a `tools/call` is kept: this hall's summary of the server.
+struct HallHealth<'a> {
+    layout: &'a Layout,
+    server: &'a str,
+    url: &'a str,
+    digest: String,
+    /// Whether `ivar.json` declares a login: then a generation is required.
+    login: bool,
+}
+
+impl HealthSink for HallHealth<'_> {
+    fn generation(&self) -> Option<Option<String>> {
+        let generation = mcp_tokens::login_generation(self.layout, self.server, self.url)?;
+        // A login with no identifier, or none at all, is no identity to trust.
+        if self.login && generation.is_none() {
+            return None;
+        }
+        Some(generation)
+    }
+
+    fn record(&self, generation: Option<String>, outcome: HealthOutcome) {
+        // A summary that cannot be kept never reaches the protocol.
+        let _ = mcp_health::record(
+            self.layout,
+            self.server,
+            HealthSample {
+                definition_digest: self.digest.clone(),
+                login_id: generation,
+                outcome,
+                at: u64::try_from(clock::now_epoch_secs()).unwrap_or_default(),
+            },
+        );
     }
 }
 
@@ -77,6 +113,8 @@ pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<u8, Failure> {
         return Ok(u8::try_from(code).unwrap_or(1));
     };
     let login = declared.declares_login();
+    let digest = mcp_health::definition_digest(&declared);
+    let telemetry = manifest.context_telemetry();
     let server = server.to_owned();
     let (events, received) = mpsc::channel();
     let input = BufReader::new(stdin::watch(std::io::stdin(), events.clone()));
@@ -89,7 +127,15 @@ pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<u8, Failure> {
             login,
         };
         let upstream = HttpUpstream::new(&url);
-        let served = serve(input, std::io::stdout(), &upstream, &tokens, &server);
+        let health = HallHealth {
+            layout: &layout,
+            server: &server,
+            url: &url,
+            digest,
+            login,
+        };
+        let sink: Option<&(dyn HealthSink + Sync)> = telemetry.then_some(&health);
+        let served = serve_with_health(input, std::io::stdout(), &upstream, &tokens, &server, sink);
         let _ = events.send(stdin::Event::Served(served));
     });
     stdin::wait(&received, stdin::GRACE).map(|()| 0)

@@ -212,11 +212,19 @@ pub struct ReportArgs {
     /// List every imported session on one line each, with a total.
     #[arg(long, conflicts_with = "session")]
     pub list: bool,
+
+    /// Report the tokens and cost of every session a feature used.
+    #[arg(long, value_name = "feature", conflicts_with_all = ["session", "list"])]
+    pub feature: Option<String>,
 }
 
 impl From<ReportArgs> for crate::action::context::report::ReportInput {
     fn from(args: ReportArgs) -> Self {
-        let ReportArgs { session, list } = args;
+        let ReportArgs {
+            session,
+            list,
+            feature: _,
+        } = args;
         Self { session, list }
     }
 }

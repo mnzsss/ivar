@@ -177,6 +177,35 @@ pub fn totals(conn: &Connection, reference: Option<&str>) -> rusqlite::Result<Ve
     read_totals(&mut stmt, params![reference, OMNIROUTER])
 }
 
+/// The sessions one harness session id names, a gateway never among them.
+///
+/// # Errors
+///
+/// When `SQLite` fails.
+pub fn totals_for_native(
+    conn: &Connection,
+    native_session_id: &str,
+) -> rusqlite::Result<Vec<Totals>> {
+    let mut stmt = conn.prepare(
+        "SELECT * FROM context_session_totals
+         WHERE harness <> ?2 AND native_session_id = ?1 ORDER BY harness",
+    )?;
+    read_totals(&mut stmt, params![native_session_id, OMNIROUTER])
+}
+
+/// Whether a parent session's import holds requests of the subagent `agent_id`.
+///
+/// # Errors
+///
+/// When `SQLite` fails.
+pub fn subagent_counted(conn: &Connection, agent_id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM context_requests WHERE agent_id = ?1)",
+        [agent_id],
+        |row| row.get(0),
+    )
+}
+
 /// Every session one source imported, by native id.
 ///
 /// # Errors
@@ -262,6 +291,23 @@ pub fn requests(
             context_window: row.get(9)?,
         })
     })?;
+    rows.collect()
+}
+
+/// `(agent_id, at)` of every request of one native session that names an agent.
+///
+/// # Errors
+///
+/// When `SQLite` fails.
+pub fn agent_request_dates(
+    conn: &Connection,
+    native_session_id: &str,
+) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT agent_id, at FROM context_requests
+         WHERE native_session_id = ?1 AND agent_id <> '' AND at <> '' ORDER BY at",
+    )?;
+    let rows = stmt.query_map([native_session_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
     rows.collect()
 }
 

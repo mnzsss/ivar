@@ -1,6 +1,7 @@
 use serde::Serialize;
 use std::io;
 
+use super::explain::{Diagnostic, Explainer, LastResult, ResultStatus};
 use super::{resolve_provider, resolve_server, server_credential_state};
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::mcp::{AuthRequirement, CredentialState, McpServerDef};
@@ -12,6 +13,8 @@ pub struct StatusInput {
     pub server: Option<String>,
     pub provider: Option<String>,
     pub live: bool,
+    /// Add a `diagnostic` to every row.
+    pub explain: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -28,6 +31,8 @@ pub struct StatusRow {
     pub provider: Provider,
     pub state: CredentialState,
     pub source: StateSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<Box<Diagnostic>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -50,7 +55,52 @@ impl WriteHuman for StatusOutcome {
                 row.state.as_str(),
             ]);
         }
-        crate::infra::table::write(w, &table)
+        crate::infra::table::write(w, &table)?;
+        for row in &self.rows {
+            if let Some(diagnostic) = &row.diagnostic {
+                write_diagnostic(w, row, diagnostic)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn write_diagnostic(w: &mut impl io::Write, row: &StatusRow, d: &Diagnostic) -> io::Result<()> {
+    let label = d.account.label.as_deref().unwrap_or("-");
+    let profile = d.profile.name.as_deref().unwrap_or("-");
+    writeln!(w, "\n{} ({})", row.server, row.provider.id())?;
+    writeln!(w, "  origin:       {}", d.origin.kind.location())?;
+    writeln!(
+        w,
+        "  profile:      {profile} (chosen by {})",
+        d.profile.chosen_by.as_str()
+    )?;
+    writeln!(w, "  account:      {label} ({})", d.account.source.as_str())?;
+    writeln!(w, "  transport:    {}", d.transport)?;
+    writeln!(
+        w,
+        "  observed for: the {}, any provider",
+        d.observation_scope.as_str()
+    )?;
+    writeln!(w, "  last result:  {}", result_text(&d.last_result))?;
+    let success = d
+        .last_success
+        .at
+        .map_or_else(|| "unknown".to_owned(), |at| format!("{at} (unix s)"));
+    writeln!(w, "  last success: {success}")
+}
+
+fn result_text(result: &LastResult) -> String {
+    let status = match result.status {
+        ResultStatus::Success => "success",
+        ResultStatus::Failure => "failure",
+        ResultStatus::Unknown => "unknown",
+        ResultStatus::Disabled => "disabled",
+    };
+    match (result.at, result.reason) {
+        (Some(at), _) => format!("{status} at {at} (unix s)"),
+        (None, Some(reason)) => format!("{status} ({reason})"),
+        (None, None) => status.to_owned(),
     }
 }
 
@@ -76,6 +126,7 @@ pub(crate) fn local_rows(
                 provider,
                 state,
                 source: StateSource::Local,
+                diagnostic: None,
             });
         }
     }
@@ -128,12 +179,20 @@ pub fn status(ctx: &Ctx, input: &StatusInput) -> Outcome<StatusOutcome> {
     } else {
         manifest.providers().config_owners().collect()
     };
-    let rows = local_rows(
+    let mut rows = local_rows(
         manifest.name().as_str(),
         &servers,
         &providers,
         &|server, _, _| server_credential_state(&layout, server),
     );
+    if input.explain {
+        let explainer = Explainer::new(ctx, &layout, &manifest);
+        for row in &mut rows {
+            if let Some(server) = servers.iter().find(|s| s.name == row.server) {
+                row.diagnostic = Some(Box::new(explainer.explain(server, row.provider)));
+            }
+        }
+    }
 
     Ok(status_report(rows))
 }
