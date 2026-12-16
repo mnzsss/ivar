@@ -33,40 +33,39 @@ use crate::store::layout::Layout;
 /// `plan_identity` is the plan's current fingerprint and `repos` the selected
 /// repos with their branch tips. A read failure is a gate, not an error:
 /// `Unreadable` is refused by the same blocker list as every other gate.
-#[allow(clippy::unnecessary_wraps)] // the contract signature is fallible
 pub(crate) fn evaluate_run(
     layout: &Layout,
     root: &FeatureName,
     plan_identity: Option<&str>,
     repos: &[DeliveryRepo],
-) -> Result<DeliveryRun, Failure> {
+) -> DeliveryRun {
     let receipts = match history(layout, root) {
         Ok(receipts) => receipts,
         Err(failure) => {
-            return Ok(DeliveryRun {
+            return DeliveryRun {
                 id: None,
                 gate: RunGate::Unreadable,
                 reasons: vec![format!(
                     "the run history of `{root}` cannot be read ({})",
                     failure.code
                 )],
-            });
+            };
         }
     };
     let Some(receipt) = receipts.first() else {
-        return Ok(DeliveryRun {
+        return DeliveryRun {
             id: None,
             gate: RunGate::Absent,
             reasons: vec![format!("`{root}` has no run")],
-        });
+        };
     };
     let id = receipt.id.to_string();
     let (gate, reasons) = classify(receipt, root, plan_identity, repos);
-    Ok(DeliveryRun {
+    DeliveryRun {
         id: Some(id),
         gate,
         reasons,
-    })
+    }
 }
 
 fn classify(
@@ -213,7 +212,9 @@ pub(crate) fn recheck_no_open_pull_request(
     if run.gate != RunGate::Failed {
         return Ok(());
     }
-    for repo in repos {
+    // Only a new PR can deliver after a failed run, so only those repos can
+    // have gained an open PR that matters; skip the network call for the rest.
+    for repo in repos.iter().filter(|r| r.action == DeliveryAction::NewPr) {
         let bare = layout.repo_bare(&repo.repo);
         let observed = branch_pull_requests(&bare, repo.local_branch.as_str())?;
         if observed.open.is_some() {

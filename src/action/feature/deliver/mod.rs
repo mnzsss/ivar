@@ -118,7 +118,7 @@ fn preflight_and_resolve(
     let plan_identity = PlanIdentity::read(&layout.plan_dir(&feature_name).join("plan.md"))?
         .map(|identity| identity.fingerprint);
 
-    let run = run_gate::evaluate_run(layout, &feature_name, plan_identity.as_deref(), &repos)?;
+    let run = run_gate::evaluate_run(layout, &feature_name, plan_identity.as_deref(), &repos);
 
     let mut preview = DeliveryPreview {
         feature: feature_name.clone(),
