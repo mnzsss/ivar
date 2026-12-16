@@ -20,6 +20,7 @@
 //!     memory.lock                      hall memory writer lock (the graph lock before the split)
 //!     hall-sync.lock                   held while the hall's commits are made and pushed
 //!     hall-sync.log                    output of the detached sync a SessionEnd hook starts
+//!     locks/repos/<repo>.lock          held while a repo's default worktree is refreshed
 //!     repos/<repo>/.bare/              the bare clone
 //!     repos/<repo>/<branch>/           a worktree off that bare
 //!     features/<feature>/              promotion records and local working documents:

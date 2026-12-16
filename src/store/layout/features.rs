@@ -43,6 +43,17 @@ impl Layout {
         self.feedback_dir().join(format!("{id}.md"))
     }
 
+    /// `<hall>/.ivar/locks/repos/<repo>.lock` — held while the default
+    /// worktree of `repo` is fetched and fast-forwarded. Outside
+    /// [`Self::repo_dir`] on purpose: that directory is writable in a
+    /// sandboxed session, and the lock must not be.
+    #[must_use]
+    pub fn repo_refresh_lock(&self, repo: &RepoName) -> Utf8PathBuf {
+        self.ivar_dir()
+            .join("locks/repos")
+            .join(format!("{}.lock", repo.as_str()))
+    }
+
     /// `<hall>/.ivar/repos/<repo>/.bare/` — the bare clone every checkout of
     /// `repo` is a worktree off.
     #[must_use]

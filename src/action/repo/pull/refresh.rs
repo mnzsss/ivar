@@ -18,6 +18,12 @@ use super::diagnosis::{diagnose_divergence, remote_ref, safe_to_reset};
 /// cannot create files in a write-bit-cleared directory, and a checkout that
 /// fails mid-merge would leave the branch advanced but the files missing.
 ///
+/// Refreshes of the same repo are serialised across processes by an
+/// exclusive lock ([`Layout::repo_refresh_lock`]) held from the guard lift to
+/// the end of setup, so two runs never race on git's ref lock or on the
+/// fast-forward. The wait has no timeout: a fetch stuck on the network holds
+/// the others for as long as it would have held its own run.
+///
 /// `pub(crate)` because [`refresh_all`] — the Smart Fetch sweep — is a loop
 /// around this same operation; the plan's "use the existing pull logic" is
 /// literally this function.
@@ -28,6 +34,29 @@ pub(crate) fn refresh_default(
     diagnose: bool,
     resolve: bool,
 ) -> (PullStatus, Option<Entry>) {
+    let lock_path = layout.repo_refresh_lock(repo.name());
+    if let Some(parent) = lock_path.parent()
+        && let Err(error) = std::fs::create_dir_all(parent.as_std_path())
+    {
+        return (
+            PullStatus::Failed {
+                reason: format!("cannot create the refresh lock directory: {error}"),
+            },
+            None,
+        );
+    }
+    // Declared first so it drops last, after the guard and the setup.
+    let _lock = match fs::lock_exclusive(&lock_path) {
+        Ok(lock) => lock,
+        Err(error) => {
+            return (
+                PullStatus::Failed {
+                    reason: format!("cannot take the refresh lock: {error}"),
+                },
+                None,
+            );
+        }
+    };
     let worktree = layout.repo_worktree(repo.name(), repo.default_branch());
 
     let _guard = match lift_and_fetch(git, &worktree, repo.default_branch(), || {

@@ -558,6 +558,16 @@ fn the_hall_databases_and_their_locks_live_directly_under_the_dotdir() {
 }
 
 #[test]
+fn the_repo_refresh_lock_lives_outside_the_repo_dir() {
+    let layout = Layout::at(Utf8PathBuf::from("/hall"));
+    let repo = RepoName::new("api").unwrap();
+    assert_eq!(
+        layout.repo_refresh_lock(&repo),
+        Utf8PathBuf::from("/hall/.ivar/locks/repos/api.lock")
+    );
+}
+
+#[test]
 fn page_directories_follow_the_kind() {
     let layout = Layout::at(Utf8PathBuf::from("/hall"));
     assert_eq!(
