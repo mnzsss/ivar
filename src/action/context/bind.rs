@@ -46,6 +46,38 @@ pub(crate) fn valid_task(task: &str) -> bool {
     })
 }
 
+/// The task a dispatch prompt names: its first word is `agent:<feature>/<task>`.
+pub(crate) fn marker_task(prompt: &str) -> Option<&str> {
+    let task = prompt.split_whitespace().next()?.strip_prefix("agent:")?;
+    valid_task(task).then_some(task)
+}
+
+/// Whether `id` can be an agent id: it is a file name in the harness logs.
+fn valid_agent_id(id: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    !id.is_empty() && id.chars().all(plain)
+}
+
+/// Bind the subagent a `PostToolUse` hook saw dispatched: the task comes from
+/// the marker that opens the prompt and the id from `agentId` in the tool
+/// response. Binding again keeps the attempt, so a manual `ivar context bind`
+/// of the same id adds nothing. A payload without marker or id is ignored.
+pub(crate) fn bind_dispatch(
+    layout: &crate::store::layout::Layout,
+    tool_input: &serde_json::Value,
+    tool_response: Option<&str>,
+) -> Option<()> {
+    let task = marker_task(tool_input.get("prompt")?.as_str()?)?;
+    let response: serde_json::Value = serde_json::from_str(tool_response?).ok()?;
+    let agent_id = response
+        .get("agentId")?
+        .as_str()
+        .filter(|id| valid_agent_id(id))?;
+    let mut db = MemoryDb::open(layout.memory_db().as_std_path()).ok()?;
+    task_attempts::bind(db.conn_mut(), task, agent_id, &rfc3339_now()).ok()?;
+    Some(())
+}
+
 pub fn run(ctx: &Ctx, input: &BindInput) -> Outcome<BindReport> {
     let task = input.task.strip_prefix("agent:").unwrap_or(&input.task);
     if !valid_task(task) {
@@ -55,8 +87,7 @@ pub fn run(ctx: &Ctx, input: &BindInput) -> Outcome<BindReport> {
         ));
     }
     // An id is a file name in the harness logs: anything else is no agent.
-    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    if input.agent_id.is_empty() || !input.agent_id.chars().all(plain) {
+    if !valid_agent_id(&input.agent_id) {
         return Err(Failure::blocked(
             "context.invalid_agent_id",
             "an agent id is letters, digits, `-` and `_`",

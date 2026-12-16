@@ -13,10 +13,13 @@ measurements appear as `unknown`.
 
 `ivar context report --list` prints one line per imported session (harness,
 session ids, import time, requests, observed input, cached, output and cost)
-and a total. A total is unknown when any session with requests is missing
-that value. Missing values from sessions with zero requests count as zero.
-Any cost reported by a zero-request session is included in the total.
-`--list` takes no session id.
+and a total. The request, input, cached and output totals are unknown when any
+session with requests is missing that value. The cost total is the exception:
+`cost_usd` sums the sessions that have a cost, and `cost_unpriced_sessions`
+counts the sessions with requests that have none (a model outside the price
+table, such as Codex `gpt-*` models). The total is partial whenever that count
+is above zero, and the human output says so. Missing values from sessions with
+zero requests count as zero. `--list` takes no session id.
 
 The attributed input is an estimate from the snapshot `ivar` took when the
 session started (`attributed_basis: "start_snapshot"` in `--json`). A session
@@ -31,6 +34,30 @@ no ivar session. The report matches each capture's `request-id` response header
 with the `requestId` of the session's imported requests and lists only those.
 A capture whose upstream sent no `request-id` matches no session, and its
 profile comparison is unavailable.
+
+## Outcomes next to the context
+
+Each session reports `outcomes`: counts, read from the events ivar already
+recorded for that session, of every `delivery.*` event by name (`refused`,
+`landed`, `merged`...), `guard.denied` and `session.prompted` (`prompts`). Every
+prompt counts: ivar does not tell a correction from any other prompt.
+`--feature` reports the same counts under the feature. Observations carry no
+agent id, so outcomes are per session and per feature, not per attempt; retries
+per task are in `consumption`. Only event names are counted, never their content.
+
+## The first request by class
+
+The start snapshot explains only what ivar loaded. When a request capture or the
+transcript measures more, `first_request` splits the main agent's first request:
+`native_tool_schema` and `mcp_tool_schema` (from a capture whose reported input
+equals the first request's), and `hook_output` (from the capture, else from the
+`hook_*` attachments the Claude Code transcript shows before the first request).
+Each is an estimated range with its `source`. `harness_system` is the remainder:
+the harness's system prompt and anything the other classes do not measure. The
+section is absent when nothing measured a class. The captured requests carry the
+same split, plus `system`, in `classes`. This split is independent of
+`attributed`, which still comes from the start snapshot, so the two can overlap
+on tool schemas. Latency is not measured: `latency` stays `deferred`.
 
 ## Consumption per agent
 

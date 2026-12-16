@@ -94,7 +94,7 @@ again.
 ## Task attempts (schema 13)
 
 Schema 13 adds which harness subagents ran a task, so [`ivar context report`](../reference/commands/context.md#ivar-context-report)
-can attribute usage per task. [`ivar context bind`](../reference/commands/context.md#ivar-context-bind) appends one
+can attribute usage per task. The memory capture hook writes the row itself when a subagent prompt opens with `agent:<feature>/<task>`; a manual bind of the same id keeps that attempt. [`ivar context bind`](../reference/commands/context.md#ivar-context-bind) appends one
 row per dispatch: ids only, never content. They are kept until `ivar context forget`, like named snapshots.
 
 | Table | One row per |

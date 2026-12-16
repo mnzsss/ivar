@@ -169,3 +169,112 @@ fn the_feature_flag_excludes_a_session_and_list_and_needs_a_real_feature() {
         .assert()
         .failure();
 }
+
+fn observe_event(root: &Utf8Path, event: &str, session: &str, native: &str, feature: &str) {
+    let conn = rusqlite::Connection::open(root.join(".ivar/memory.db").as_std_path()).unwrap();
+    conn.execute(
+        "INSERT INTO observations
+           (event_id, source_event, occurred_at, session_id, native_session_id, provider,
+            ivar_version, feature, importance, body)
+         VALUES (?1, ?2, '2026-12-01T00:00:00Z', ?3, ?4, 'claude-code', '0', ?5, 1, 'SECRET-BODY')",
+        rusqlite::params![
+            format!("{event}-{session}-{native}-{}", rand_id()),
+            event,
+            session,
+            native,
+            feature
+        ],
+    )
+    .unwrap();
+}
+
+fn rand_id() -> u128 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    u128::from(NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+#[test]
+fn a_session_report_carries_its_outcome_counts_without_content() {
+    let (_guard, root, logs) = hall();
+    report(&root, &logs);
+    observe(&root, SESSION, "native-1", "checkout");
+    observe_event(&root, "session.prompted", SESSION, "native-1", "checkout");
+    observe_event(&root, "guard.denied", SESSION, "", "checkout");
+    observe_event(&root, "delivery.refused", SESSION, "", "checkout");
+    observe_event(&root, "delivery.refused", SESSION, "", "checkout");
+    observe_event(&root, "delivery.merged", SESSION, "", "checkout");
+    observe_event(&root, "session.prompted", "", "other-native", "other");
+
+    let assert = command(&root, &logs, &["--json", "context", "report", "native-1"])
+        .assert()
+        .code(0);
+    let value: Value = serde_json::from_slice(&assert.get_output().stdout).unwrap();
+
+    assert_eq!(value["schema"], "ivar.context.report/2");
+    let outcomes = &value["sessions"][0]["outcomes"];
+    assert_eq!(outcomes["prompts"], 2);
+    assert_eq!(outcomes["guard_denied"], 1);
+    assert_eq!(outcomes["delivery"]["delivery.refused"], 2);
+    assert_eq!(outcomes["delivery"]["delivery.merged"], 1);
+    assert!(!value.to_string().contains("SECRET"));
+
+    let feature = report(&root, &logs);
+    assert_eq!(feature["outcomes"]["guard_denied"], 1);
+    assert_eq!(feature["outcomes"]["delivery"]["delivery.refused"], 2);
+}
+
+#[test]
+fn the_list_total_sums_priced_sessions_and_counts_the_unpriced_ones() {
+    let (_guard, root, logs) = hall();
+    let unpriced = r#"{"type":"assistant","requestId":"r9","message":{"model":"gpt-unpriced","content":[],"usage":{"input_tokens":50,"output_tokens":5}}}"#;
+    write(
+        &logs.join("claude/projects/p/native-2.jsonl"),
+        &format!("{unpriced}\n"),
+    );
+    report(&root, &logs);
+    observe(&root, SESSION, "native-1", "checkout");
+    observe(&root, "", "native-2", "checkout");
+    for native in ["native-1", "native-2"] {
+        command(&root, &logs, &["context", "report", native])
+            .assert()
+            .code(0);
+    }
+
+    let assert = command(&root, &logs, &["--json", "context", "report", "--list"])
+        .assert()
+        .code(0);
+    let value: Value = serde_json::from_slice(&assert.get_output().stdout).unwrap();
+    let total = &value["list"]["total"];
+
+    assert_eq!(total["requests"], 2);
+    assert!(total["cost_usd"].as_f64().unwrap() > 0.0, "{total}");
+    assert_eq!(total["cost_unpriced_sessions"], 1);
+}
+
+#[test]
+fn the_first_request_is_split_with_hook_output_and_the_rest_is_harness_system() {
+    let (_guard, root, logs) = hall();
+    let hook = r#"{"type":"attachment","attachment":{"type":"hook_success","hookName":"SessionStart:startup","content":"HOOK-SECRET Remember the release checklist before you edit anything in this repository, and read the changelog first."}}"#;
+    let line = r#"{"type":"assistant","requestId":"r1","message":{"model":"claude-sonnet-5-5","content":[],"usage":{"input_tokens":120,"output_tokens":9}}}"#;
+    write(
+        &logs.join("claude/projects/p/native-1.jsonl"),
+        &format!("{hook}\n{line}\n"),
+    );
+    report(&root, &logs);
+    observe(&root, SESSION, "native-1", "checkout");
+
+    let assert = command(&root, &logs, &["--json", "context", "report", "native-1"])
+        .assert()
+        .code(0);
+    let value: Value = serde_json::from_slice(&assert.get_output().stdout).unwrap();
+    let split = &value["sessions"][0]["first_request"];
+
+    assert_eq!(split["observed"], 120);
+    assert_eq!(split["classes"][0]["class"], "hook_output");
+    assert_eq!(split["classes"][0]["source"], "transcript");
+    let hook_max = split["classes"][0]["tokens"]["max"].as_u64().unwrap();
+    assert!(hook_max > 0 && hook_max < 120, "{split}");
+    assert_eq!(split["harness_system"]["min"], 120 - hook_max);
+    assert!(!value.to_string().contains("HOOK-SECRET"));
+}

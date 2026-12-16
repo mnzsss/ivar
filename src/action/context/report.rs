@@ -21,7 +21,9 @@ use crate::store::memory::telemetry::{self, Totals};
 
 use super::capabilities::{self, ContextCapabilities};
 use super::consumption::{self, Consumption};
+use super::first_request;
 use super::gateway::{self, GatewayReport};
+use super::outcomes::Outcomes;
 use super::request_capture::{self, CapturedSession};
 use super::usage::{ImportBatch, Imported, Roots};
 
@@ -29,7 +31,7 @@ pub mod feature;
 pub mod list;
 
 /// The schema name of `--json`.
-pub const SCHEMA: &str = "ivar.context.report/1";
+pub const SCHEMA: &str = "ivar.context.report/2";
 
 #[derive(Debug, Clone, Default)]
 pub struct ReportInput {
@@ -114,8 +116,16 @@ pub struct Session {
     pub coverage: &'static str,
     pub parser_version: &'static str,
     pub per_request: Vec<RequestRow>,
+    /// The first request of the main agent by class (tool schemas, hook
+    /// output, the harness system prompt as the remainder); absent when no
+    /// capture or transcript measured a class.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_request: Option<first_request::FirstRequest>,
     /// Usage split by agent, task and retry.
     pub consumption: Consumption,
+    /// Delivery events, denied tool calls and prompts of the session, to read
+    /// beside what its context cost.
+    pub outcomes: Outcomes,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -278,7 +288,10 @@ pub(super) fn run_with(ctx: &Ctx, input: &ReportInput, roots: &Roots) -> Outcome
             format!("there is no usage to report: {why}"),
         ));
     }
-    let sessions = sessions_of(db.conn(), found, missing).map_err(|e| failed(&e))?;
+    let mut sessions = sessions_of(db.conn(), found, missing).map_err(|e| failed(&e))?;
+    for s in &mut sessions {
+        s.first_request = first_request::of(s, &captured, roots);
+    }
     Ok(Report::new(ContextReport {
         schema: SCHEMA,
         telemetry: if enabled { "on" } else { "off" },
@@ -384,6 +397,7 @@ fn session(
             Harness::Codex => Provider::Codex,
         }
     };
+    let outcomes = Outcomes::of_session(conn, &t.session_id, &t.native_session_id)?;
     Ok(Session {
         capabilities: ContextCapabilities::new(provider, Some(harness)),
         harness: t.harness,
@@ -411,7 +425,9 @@ fn session(
         coverage: declared.coverage,
         parser_version: declared.harness_version,
         per_request: request_rows(requests, loaded),
+        first_request: None,
         consumption,
+        outcomes,
     })
 }
 
@@ -461,6 +477,9 @@ impl WriteHuman for ContextReport {
                     )?,
                 }
             }
+            if let Some(split) = &s.first_request {
+                first_request::write_human(split, w)?;
+            }
             match s.cost_usd {
                 Some(cost) => writeln!(w, "  cost: ${cost:.4} ({})", s.cost_source)?,
                 None => writeln!(w, "  cost: unknown")?,
@@ -474,6 +493,7 @@ impl WriteHuman for ContextReport {
             }
             writeln!(w, "  coverage: {}", s.coverage)?;
             s.consumption.write_human(w)?;
+            s.outcomes.write_human(w)?;
         }
         if let Some(gateway) = &self.gateway {
             gateway.write_human(w)?;

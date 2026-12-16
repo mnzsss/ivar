@@ -62,7 +62,7 @@ impl Within {
 }
 
 /// An estimate, or `unknown`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Estimate(pub Option<Range>);
 
 impl Serialize for Estimate {
@@ -96,6 +96,21 @@ impl Schemas {
     }
 }
 
+/// Estimated input tokens of one captured request by class. Each is `unknown`
+/// when the model has no tokenizer family or the body lacks the field. Only
+/// counts are kept: the text they were measured on is dropped.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ClassTokens {
+    /// The `system` (or `instructions`) field.
+    pub system: Estimate,
+    /// Tool schemas of the harness's own tools.
+    pub native_tool_schema: Estimate,
+    /// Tool schemas of MCP servers (`mcp__<server>__<tool>`).
+    pub mcp_tool_schema: Estimate,
+    /// Output of hooks, which the harness injects as system reminders.
+    pub hook_output: Estimate,
+}
+
 /// One captured request next to what its response reported.
 #[derive(Debug, Clone, Serialize)]
 pub struct CapturedRequest {
@@ -109,6 +124,8 @@ pub struct CapturedRequest {
     /// ivar's approximate estimate for the same body, or `unknown`.
     pub estimated: Estimate,
     pub within_estimate: Within,
+    /// The estimate split by class.
+    pub classes: ClassTokens,
     /// Tools sent with a full schema.
     pub tools_with_schema: u64,
     pub tools: u64,
@@ -154,6 +171,7 @@ pub(crate) struct Sample {
     pub tools: u64,
     pub tools_with_schema: u64,
     pub tool_search: bool,
+    pub classes: ClassTokens,
 }
 
 /// Every parsed request capture of `id`, oldest first. Unreadable captures are
@@ -266,6 +284,10 @@ fn parse(stem: &str, envelope: &Value, response: Option<&[u8]>) -> Sample {
         .and_then(Value::as_array)
         .map(|a| a.iter().collect())
         .unwrap_or_default();
+    let classes = match (&model, family, body) {
+        (Some(model), Some(_), Some(body)) => class_tokens(model, body),
+        _ => ClassTokens::default(),
+    };
     Sample {
         capture: stem.to_owned(),
         provider,
@@ -280,7 +302,94 @@ fn parse(stem: &str, envelope: &Value, response: Option<&[u8]>) -> Sample {
         tools: tools.len() as u64,
         tools_with_schema: tools.iter().filter(|t| has_full_schema(t)).count() as u64,
         tool_search: tools.iter().any(|t| is_tool_search(t)),
+        classes,
     }
+}
+
+/// Estimate each class of `body`.
+fn class_tokens(model: &str, body: &Map<String, Value>) -> ClassTokens {
+    let tokens = |text: &str| {
+        let t = tokenize::estimate(model, text);
+        Estimate(Some(Range {
+            min: t.min,
+            max: t.max,
+        }))
+    };
+    let of = |values: &[&Value]| {
+        if values.is_empty() {
+            return Estimate(None);
+        }
+        let text = values
+            .iter()
+            .map(|v| canonical(v).to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        tokens(&text)
+    };
+    let system: Vec<&Value> = ["system", "instructions"]
+        .iter()
+        .filter_map(|key| body.get(*key))
+        .collect();
+    let (mcp, native): (Vec<&Value>, Vec<&Value>) = body
+        .get("tools")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .partition(|t| {
+            t.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.starts_with("mcp__"))
+        });
+    let mut hooks = Vec::new();
+    for key in ["messages", "input"] {
+        if let Some(items) = body.get(key).and_then(Value::as_array) {
+            items.iter().for_each(|m| collect_hook_text(m, &mut hooks));
+        }
+    }
+    let hooks: Vec<Value> = hooks.into_iter().map(Value::String).collect();
+    let hooks: Vec<&Value> = hooks.iter().collect();
+    ClassTokens {
+        system: of(&system),
+        native_tool_schema: of(&native),
+        mcp_tool_schema: of(&mcp),
+        hook_output: of(&hooks),
+    }
+}
+
+/// The text blocks of `message` that carry hook output: a system reminder
+/// whose first line names a hook, as Claude Code writes them.
+fn collect_hook_text(message: &Value, out: &mut Vec<String>) {
+    let content = message.get("content").unwrap_or(message);
+    let blocks: Vec<&Value> = match content {
+        Value::Array(items) => items.iter().collect(),
+        other => vec![other],
+    };
+    for block in blocks {
+        let text = block
+            .as_str()
+            .or_else(|| block.get("text").and_then(Value::as_str));
+        if let Some(text) = text.filter(|t| is_hook_reminder(t)) {
+            out.push(text.to_owned());
+        }
+    }
+}
+
+/// Whether `text` is a `<system-reminder>` of a hook, such as
+/// `SessionStart:startup hook success` or `UserPromptSubmit hook additional context`.
+pub(crate) fn is_hook_reminder(text: &str) -> bool {
+    let Some(rest) = text.trim_start().strip_prefix("<system-reminder>") else {
+        return false;
+    };
+    let first = rest.trim_start().lines().next().unwrap_or_default();
+    [
+        "hook success",
+        "hook additional context",
+        "hook blocking error",
+        "hook stopped",
+    ]
+    .iter()
+    .any(|marker| first.contains(marker))
 }
 
 /// `value` with every object's keys sorted, so the text sampled does not
@@ -427,6 +536,7 @@ fn request(sample: &Sample) -> CapturedRequest {
         reported: Count(sample.reported),
         estimated: Estimate(estimated),
         within_estimate,
+        classes: sample.classes,
         tools_with_schema: sample.tools_with_schema,
         tools: sample.tools,
         tool_search: sample.tool_search,
@@ -701,6 +811,17 @@ impl WriteHuman for CapturedSession {
                 r.capture,
                 r.reported,
                 r.within_estimate.as_str()
+            )?;
+            let class = |e: Estimate| {
+                e.0.map_or_else(|| "unknown".to_owned(), |e| format!("{}-{}", e.min, e.max))
+            };
+            writeln!(
+                w,
+                "    classes: system {}, native tool schemas {}, MCP tool schemas {}, hook output {}",
+                class(r.classes.system),
+                class(r.classes.native_tool_schema),
+                class(r.classes.mcp_tool_schema),
+                class(r.classes.hook_output)
             )?;
             writeln!(
                 w,

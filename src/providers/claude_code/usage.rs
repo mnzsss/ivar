@@ -56,6 +56,52 @@ pub fn parse(lines: impl Iterator<Item = io::Result<String>>) -> Parsed {
     out
 }
 
+/// The text of the hook output a transcript shows before the main agent's first
+/// request: the `hook_*` attachments the harness injected for that request.
+/// The caller measures it and drops it; nothing here is stored.
+pub fn hook_output_before_first_request(lines: impl Iterator<Item = io::Result<String>>) -> String {
+    let mut out = String::new();
+    for row in lines
+        .map_while(Result::ok)
+        .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
+    {
+        match row.get("type").and_then(Value::as_str) {
+            Some("assistant")
+                if row.pointer("/message/usage").is_some() && text(&row, "agentId").is_none() =>
+            {
+                break;
+            }
+            Some("attachment") => {
+                let Some(attachment) = row.get("attachment") else {
+                    continue;
+                };
+                let hook = attachment
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| kind.starts_with("hook_"));
+                if !hook {
+                    continue;
+                }
+                match attachment.get("content") {
+                    Some(Value::String(content)) => push_line(&mut out, content),
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .for_each(|content| push_line(&mut out, content)),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn push_line(out: &mut String, text: &str) {
+    out.push_str(text);
+    out.push('\n');
+}
+
 fn text(row: &Value, key: &str) -> Option<String> {
     row.get(key).and_then(Value::as_str).map(str::to_owned)
 }
