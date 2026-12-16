@@ -32,3 +32,20 @@ fn the_tier_tie_break_weight_is_bounded_and_ordered() {
         assert!((0.8..=1.2).contains(&tier_tie_break_weight(tier)));
     }
 }
+
+#[test]
+fn follow_ups_in_the_query_are_detected_from_normalised_terms() {
+    let terms = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    for word in ["follow-ups", "follow-up", "followups", "follow"] {
+        assert!(query_names_follow_ups(&terms(&["worktree", word])));
+    }
+    assert!(!query_names_follow_ups(&terms(&["worktree", "teardown"])));
+    assert!(!query_names_follow_ups(&[]));
+}
+
+#[test]
+fn the_follow_ups_prior_is_a_moderate_demotion() {
+    let prior = std::hint::black_box(FOLLOW_UPS_PRIOR);
+    assert!(prior > 0.0 && prior < 1.0);
+    assert_eq!(FOLLOW_UPS_TAG, "follow-ups");
+}

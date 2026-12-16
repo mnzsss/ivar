@@ -5,6 +5,20 @@ use super::memory_page::Tier;
 pub const RRF_K: f64 = 60.0;
 pub const NEIGHBOUR_SEEDS: usize = 10;
 pub const PINNED_BONUS: f64 = 1.1;
+pub const FOLLOW_UPS_TAG: &str = "follow-ups";
+/// Demotes review follow-up pages unless the query or a tag filter asks for them.
+pub const FOLLOW_UPS_PRIOR: f64 = 0.82;
+
+/// Whether normalised query terms name follow-ups.
+#[must_use]
+pub fn query_names_follow_ups(terms: &[String]) -> bool {
+    terms.iter().any(|term| {
+        matches!(
+            term.as_str(),
+            "follow-ups" | "follow-up" | "followups" | "follow"
+        )
+    })
+}
 
 /// Weight used only to break ties between equal fused scores; it is not a score factor.
 #[must_use]
