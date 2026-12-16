@@ -385,10 +385,7 @@ fn build_repo_entry(
     if matches!(
         repo.action,
         DeliveryAction::NewPr | DeliveryAction::UpdatePr
-    ) && git
-        .list_branches(&bare)?
-        .iter()
-        .any(|branch| branch == feature.branch.as_str())
+    ) && repo.source_sha.is_some()
         && let Some(failure) = base_failure(git, manifest, &bare, &feature.name, &repo)
     {
         repo.blockers.push(match failure.fix_actions.first() {
@@ -408,7 +405,10 @@ fn draft_action(
     existing: Option<&crate::action::feature::pull_requests::PullRequest>,
 ) -> Option<DraftAction> {
     let draft = intent?;
-    if mode == DeliveryMode::Land || !opens_pull_requests(declared) || !draft {
+    if !draft {
+        return None;
+    }
+    if mode == DeliveryMode::Land || !opens_pull_requests(declared) {
         return None;
     }
     match existing {
@@ -425,15 +425,17 @@ fn source_sha(
     bare: &Utf8Path,
     feature: &Feature,
 ) -> Result<Option<String>, Failure> {
-    if !git
-        .list_branches(bare)?
-        .iter()
-        .any(|branch| branch == feature.branch.as_str())
-    {
-        return Ok(None);
-    }
+    // One `rev-parse` of the full ref: no listing of every branch, and no
+    // window between "exists" and "resolve". Only git's refusal (the ref is not
+    // there) means "never materialised"; an unopenable repo stays an error.
+    // `revparse_single` resolves a full `refs/heads/...` name exactly as it
+    // does a short one.
     let revision = format!("refs/heads/{}", feature.branch);
-    Ok(Some(git.revision_commit(bare, &revision)?))
+    match git.revision_commit(bare, &revision) {
+        Ok(sha) => Ok(Some(sha)),
+        Err(git::Error::Refused { .. }) => Ok(None),
+        Err(other) => Err(other.into()),
+    }
 }
 
 /// Predict the delivery action's input: only GitHub remotes get a PR. A repo

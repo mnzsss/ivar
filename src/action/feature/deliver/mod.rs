@@ -110,6 +110,9 @@ fn preflight_and_resolve(
     )?;
     repos.sort_by(|a, b| a.repo.cmp(&b.repo));
     order_by_dependencies(&mut repos);
+    // An unreadable plan.md or tasks packet is a hard error on purpose: the
+    // identity is fingerprinted, and a preview that silently skipped it could
+    // be applied against a different plan. A missing plan.md is `None`.
     let plan_identity = PlanIdentity::read(&layout.plan_dir(&feature_name).join("plan.md"))?
         .map(|identity| identity.fingerprint);
 
@@ -121,6 +124,9 @@ fn preflight_and_resolve(
         repos,
         tree_blockers,
         memory_review,
+        // Placeholder only: `fingerprint_for` hashes the preview with this
+        // field blanked, so it is filled in on the next line, before the
+        // preview is used anywhere.
         fingerprint: String::new(),
     };
     preview.fingerprint = preview::composite_fingerprint(&fingerprint_for(&preview)?, input);

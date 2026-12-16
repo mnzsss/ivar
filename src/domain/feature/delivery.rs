@@ -133,7 +133,10 @@ pub struct DeliveryRepo {
     pub source_sha: Option<String>,
     /// Fingerprint of the repo's configured checks, in order (the empty list
     /// included). Fingerprinted, so editing the checks in `ivar.json` reads as
-    /// drift.
+    /// drift. A preview stored before this field existed deserialises to an
+    /// empty string, which no real fingerprint equals (even an empty check
+    /// list hashes to a non-empty value), so an old preview always reads as
+    /// drift and is re-previewed rather than applied.
     #[serde(default)]
     pub checks_fingerprint: String,
     /// The remote the branch is pushed to — the repo's `url` from the
