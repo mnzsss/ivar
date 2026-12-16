@@ -244,3 +244,42 @@ fn failing_setup_script_is_reported_and_exits_non_zero_while_branch_is_refreshed
         crate::action::sync::Change::Failed
     );
 }
+
+/// Two refreshes of the same hall at once take the per-repo lock in turn, so
+/// neither loses git's ref lock and both leave the worktree at the origin tip.
+#[test]
+fn two_simultaneous_refreshes_both_end_refreshed_at_the_origin_tip() {
+    let (_guard, root) = hall_with(&[("api", "main"), ("web", "main")]);
+    let ctx = Ctx::new(root.clone());
+    crate::action::sync::sync(&ctx, &Default::default()).unwrap();
+    origin_gains_commit(&root);
+    let layout = Layout::at(root.clone());
+    let manifest = read_manifest(&layout).unwrap();
+
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    super::refresh::refresh_all(
+                        &git::System,
+                        &layout,
+                        &manifest,
+                        &crate::infra::progress::Silent,
+                    )
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+
+    for run in &results {
+        for (name, status) in run {
+            assert_eq!(status, &PullStatus::Refreshed, "{name}");
+        }
+    }
+    for name in ["api", "web"] {
+        let tip = git_out(&origin_path(&root, name), &["rev-parse", "main"]);
+        let worktree = root.join(format!(".ivar/repos/{name}/main"));
+        assert_eq!(git_out(&worktree, &["rev-parse", "HEAD"]), tip, "{name}");
+    }
+}
