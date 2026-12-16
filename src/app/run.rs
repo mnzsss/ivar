@@ -314,12 +314,24 @@ pub fn run(cli: Cli) -> ExitCode {
                 &mut stdout,
                 &mut stderr,
             ),
-            crate::cli::context::ContextCommand::Report(args) => respond(
-                crate::action::context::report::run(&ctx, &args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
+            crate::cli::context::ContextCommand::Report(args) => {
+                // A feature report is its own source: it reads linked logs and
+                // never meets the single-session provider restriction.
+                match args.feature.as_deref() {
+                    Some(feature) => respond(
+                        crate::action::context::report::feature::run(&ctx, feature),
+                        json,
+                        &mut stdout,
+                        &mut stderr,
+                    ),
+                    None => respond(
+                        crate::action::context::report::run(&ctx, &args.into()),
+                        json,
+                        &mut stdout,
+                        &mut stderr,
+                    ),
+                }
+            }
             crate::cli::context::ContextCommand::Calibrate(_) => respond(
                 crate::action::context::calibrate::run(&ctx),
                 json,

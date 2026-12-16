@@ -103,6 +103,7 @@ Report the tokens a session's requests used, as its harness logged them. Imports
 | flag | value | default | description |
 | --- | --- | --- | --- |
 | `--list` |  |  | List every imported session on one line each, with a total |
+| `--feature` | `<feature>` |  | Report the tokens and cost of every session a feature used |
 
 
 ## `ivar context calibrate`
