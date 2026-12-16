@@ -12,8 +12,8 @@ mod memory_gate;
 mod plan_skip;
 mod preview;
 mod push;
-mod repos;
-mod run_gate;
+pub(crate) mod repos;
+pub(crate) mod run_gate;
 
 pub use input::{DeliverInput, PullRequestMetadata, RepoMetadataOverride};
 pub use outcome::{DeliverOutcome, LandResult, PullRequestRef, PushResult, RepoCheckResult};

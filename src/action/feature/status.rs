@@ -7,6 +7,7 @@ use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use super::super::{discover_hall, read_manifest};
+use super::attention::{Attention, attention};
 use super::base;
 use super::pull_requests::{MERGED, pull_request_state};
 use super::relations::TreeEntry;
@@ -83,6 +84,10 @@ pub struct StatusOutcome {
     /// descendant with its derived state, repos, and blockers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tree: Option<Vec<TreeEntry>>,
+    /// What blocks the feature, who acts and the next action, when
+    /// `--attention` was passed. Omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attention: Option<Attention>,
 }
 impl WriteHuman for StatusOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
@@ -165,6 +170,9 @@ impl WriteHuman for StatusOutcome {
                     entry.sessions.len(),
                 )?;
             }
+        }
+        if let Some(attention) = &self.attention {
+            attention.write_human(w)?;
         }
         Ok(())
     }
@@ -334,10 +342,13 @@ pub fn status(ctx: &Ctx, input: StatusInput) -> Outcome<StatusOutcome> {
         None
     };
 
-    let plan_approved = ApprovalState::read(&layout, &name)?
-        .and_then(|s| s.state(Gate::Plan))
-        .map(|state| state == GateState::Approved)
-        .unwrap_or(false);
+    let attention = if input.attention {
+        Some(attention(&git, &layout, &manifest, &name)?)
+    } else {
+        None
+    };
+
+    let plan_approved = plan_approved(&layout, &name)?;
 
     Ok(Report::with_warnings(
         StatusOutcome {
@@ -349,9 +360,16 @@ pub fn status(ctx: &Ctx, input: StatusInput) -> Outcome<StatusOutcome> {
             plan_approved,
             repos,
             tree,
+            attention,
         },
         warnings,
     ))
+}
+
+fn plan_approved(layout: &Layout, name: &FeatureName) -> Result<bool, crate::error::Failure> {
+    Ok(ApprovalState::read(layout, name)?
+        .and_then(|s| s.state(Gate::Plan))
+        .is_some_and(|state| state == GateState::Approved))
 }
 
 /// What `ivar feature status` needs.
@@ -361,6 +379,8 @@ pub struct StatusInput {
     pub feature: String,
     /// Render the feature's whole subtree too.
     pub recursive: bool,
+    /// Gather what blocks the feature, who must act and the next action.
+    pub attention: bool,
 }
 
 #[cfg(test)]

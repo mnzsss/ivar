@@ -13,6 +13,7 @@
 //! The worktree creation on promote is the heart of the slice — see
 //! [`promote`] for the branch-from-default-branch rule.
 
+pub mod attention;
 pub(crate) mod base;
 pub mod cleanup;
 pub mod close;

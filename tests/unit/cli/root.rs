@@ -308,6 +308,7 @@ fn feature_status_args_convert_into_status_input() {
     let args = FeatureStatusArgs {
         feature: Some("parent".to_owned()),
         recursive: true,
+        attention: false,
     };
 
     let input: crate::action::feature::status::StatusInput = args.into();

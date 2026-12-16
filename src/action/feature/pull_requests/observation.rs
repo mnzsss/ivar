@@ -152,6 +152,12 @@ pub(crate) fn pull_request_state(git_dir: &Utf8Path, url: &str) -> Result<String
     view_pull_request(git_dir, url).map(|pr| pr.state)
 }
 
+/// The pull request at `url` as the forge reports it right now — one read,
+/// never a mutation.
+pub(crate) fn observe_pull_request(git_dir: &Utf8Path, url: &str) -> Result<PullRequest, Failure> {
+    view_pull_request(git_dir, url)
+}
+
 /// One `gh pr view` — the observation primitive.
 fn view_pull_request(git_dir: &Utf8Path, url: &str) -> Result<PullRequest, Failure> {
     let output = capture(
