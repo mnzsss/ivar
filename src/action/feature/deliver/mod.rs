@@ -7,6 +7,7 @@ pub mod outcome;
 
 pub(crate) mod attribution;
 mod events;
+mod evidence;
 mod memory_gate;
 mod plan_skip;
 mod preview;
@@ -150,7 +151,6 @@ fn preflight_and_resolve(
 }
 
 fn run_land_checks(
-    git: &impl git::Git,
     manifest: &Manifest,
     layout: &Layout,
     feature: &Feature,
@@ -168,10 +168,13 @@ fn run_land_checks(
             passed,
             results: run.results,
         };
-        let head = git.head_commit(&worktree).unwrap_or_default();
         events::emit_checks(
             emitter,
-            DeliveryScope::for_repo(feature, repo.repo.as_str(), &head),
+            DeliveryScope::for_repo(
+                feature,
+                repo.repo.as_str(),
+                repo.source_sha.as_deref().unwrap_or_default(),
+            ),
             &result_for_repo,
         );
         checks.push(result_for_repo);
@@ -268,9 +271,11 @@ fn run(
             events::emit_plan_skipped(emitter, &feature, reason);
         }
         let mut warnings = memory_warnings;
-        let checks = run_land_checks(&git, &manifest, layout, &feature, &preview, emitter)?;
+        evidence::revalidate(&git, layout, &manifest, &preview)?;
+        let checks = run_land_checks(&manifest, layout, &feature, &preview, emitter)?;
+        evidence::revalidate(&git, layout, &manifest, &preview)?;
         let land_results = land::execute(&git, layout, &plans, &mut warnings)?;
-        events::emit_land_outcome(emitter, &git, layout, &feature, &land_results);
+        events::emit_land_outcome(emitter, &feature, &preview.repos, &land_results);
         if let Some(reason) = &skipped {
             memory_gate::record_skip(layout, &feature_name, reason);
         }
@@ -293,6 +298,7 @@ fn run(
     if plan_waived && let Some(reason) = &input.no_plan {
         events::emit_plan_skipped(emitter, &feature, reason);
     }
+    evidence::revalidate(&git, layout, &manifest, &preview)?;
     let result = push::execute_with(
         &git,
         layout,

@@ -16,6 +16,7 @@ use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
 use super::events;
+use super::evidence;
 use super::outcome::{DeliverOutcome, PullRequestRef, PushResult, RepoCheckResult};
 use super::repos::{base_failure, push_repo};
 
@@ -44,27 +45,28 @@ pub(super) fn execute_with(
     mut preview: DeliveryPreview,
     emitter: Option<&Emitter<'_>>,
 ) -> Result<Report<DeliverOutcome>, Failure> {
-    let mut pushes = Vec::new();
+    let mut pushes: Vec<PushResult> = Vec::new();
     let mut checks = Vec::new();
     let mut warnings = Vec::new();
 
     // -- Phase 1: run each root repo's ordered checks, then push best-effort --
-    // A repo whose checks fail is not pushed — its work did not verify — while
-    // the rest of the batch continues. The results are machine-visible on the outcome.
-    for repo in &preview.repos {
-        let (push, check_result, repo_warnings) =
-            check_and_push_one(git, layout, manifest, feature, repo)?;
-        if let Some(emitter) = emitter {
-            events::emit_repo_pushed(emitter, git, layout, feature, repo, &check_result, &push);
-        }
-        pushes.push(push);
-        checks.push(check_result);
-        warnings.extend(repo_warnings);
-    }
+    let interrupted = check_and_push_all(
+        git,
+        layout,
+        manifest,
+        feature,
+        &preview,
+        emitter,
+        &mut Batch {
+            pushes: &mut pushes,
+            checks: &mut checks,
+            warnings: &mut warnings,
+        },
+    )?;
 
     // -- Phase 2: create PRs for repos that need them -------------------------
     let mut pr_results: Vec<(RepoName, Result<PullRequest, Failure>)> = Vec::new();
-    for repo in &preview.repos {
+    for repo in preview.repos.iter().filter(|_| !interrupted) {
         if let Some(entry) = create_pr_for_repo(
             git,
             manifest,
@@ -92,7 +94,7 @@ pub(super) fn execute_with(
                         emitter,
                         preview.repos.iter().find(|repo| repo.repo == repo_name),
                     ) {
-                        events::emit_pr_opened(emitter, git, layout, feature, delivery, &pr_ref);
+                        events::emit_pr_opened(emitter, feature, delivery, &pr_ref);
                     }
                     push.pr = Some(pr_ref);
                 }
@@ -143,6 +145,78 @@ pub(super) fn execute_with(
         },
         warnings,
     ))
+}
+
+/// What phase 1 accumulates.
+struct Batch<'a> {
+    pushes: &'a mut Vec<PushResult>,
+    checks: &'a mut Vec<RepoCheckResult>,
+    warnings: &'a mut Vec<Warning>,
+}
+
+/// Phase 1. A repo whose checks fail is not pushed — its work did not verify —
+/// while the rest of the batch continues. Returns `true` when drifted evidence
+/// stopped the batch after a write.
+fn check_and_push_all(
+    git: &impl Git,
+    layout: &Layout,
+    manifest: &Manifest,
+    feature: &Feature,
+    preview: &DeliveryPreview,
+    emitter: Option<&Emitter<'_>>,
+    batch: &mut Batch<'_>,
+) -> Result<bool, Failure> {
+    let feature_name = &feature.name;
+    for repo in &preview.repos {
+        let check_result = run_repo_checks(layout, manifest, feature, repo)?;
+        // Checks take time: re-read the evidence before this repo's write.
+        // Before any write it refuses; after one it stops the rest and keeps
+        // what was already pushed.
+        if check_result.passed
+            && let Err(failure) = evidence::revalidate(git, layout, manifest, preview)
+        {
+            if !batch.pushes.iter().any(|push| push.ok) {
+                return Err(failure);
+            }
+            batch.warnings.push(Warning::new(
+                "deliver.evidence_changed",
+                repo.repo.as_str(),
+                format!(
+                    "{}; `{}` and the repos after it were not pushed, and no pull request was opened or edited. Run `ivar feature deliver {feature_name} --preview` again and apply the new fingerprint",
+                    failure.actual.as_deref().unwrap_or(&failure.what),
+                    repo.repo,
+                ),
+            ));
+            batch.checks.push(check_result);
+            return Ok(true);
+        }
+        let mut repo_warnings = Vec::new();
+        let push = if check_result.passed {
+            let (push, push_warnings) = push_one(git, layout, feature, repo);
+            repo_warnings.extend(push_warnings);
+            push
+        } else {
+            repo_warnings.push(Warning::new(
+                "deliver.checks_failed",
+                repo.repo.as_str(),
+                "root checks failed; this repo was not pushed",
+            ));
+            PushResult {
+                repo: repo.repo.clone(),
+                ok: false,
+                detail: Some("root checks failed".to_owned()),
+                pr: None,
+                fix: None,
+            }
+        };
+        if let Some(emitter) = emitter {
+            events::emit_repo_pushed(emitter, feature, repo, &check_result, &push);
+        }
+        batch.pushes.push(push);
+        batch.checks.push(check_result);
+        batch.warnings.extend(repo_warnings);
+    }
+    Ok(false)
 }
 
 /// Stored on each promotion so `feature status` can later ask the forge
@@ -196,7 +270,9 @@ fn push_or_replace(
     git.push_with_lease(
         bare,
         &repo.remote,
-        repo.local_branch.as_str(),
+        repo.source_sha
+            .as_deref()
+            .unwrap_or_else(|| repo.local_branch.as_str()),
         &format!("refs/heads/{}", repo.local_branch),
         tip,
     )?;
@@ -220,45 +296,33 @@ fn remember_delivered_sha(
     })
 }
 
-fn check_and_push_one(
-    git: &impl Git,
+fn run_repo_checks(
     layout: &Layout,
     manifest: &Manifest,
     feature: &Feature,
     repo: &crate::domain::feature::DeliveryRepo,
-) -> Result<(PushResult, RepoCheckResult, Vec<Warning>), Failure> {
-    let mut warnings = Vec::new();
+) -> Result<RepoCheckResult, Failure> {
     let worktree = layout.repo_worktree(&repo.repo, &feature.branch);
     let repo_checks = verification::checks_for(manifest, &repo.repo);
     let run = verification::run(&repo_checks, &worktree)?;
     let passed = run.results.iter().all(|result| result.success);
-    let check_result = RepoCheckResult {
+    Ok(RepoCheckResult {
         repo: repo.repo.clone(),
         passed,
         results: run.results,
-    };
-    if !passed {
-        warnings.push(Warning::new(
-            "deliver.checks_failed",
-            repo.repo.as_str(),
-            "root checks failed; this repo was not pushed",
-        ));
-        let push = PushResult {
-            repo: repo.repo.clone(),
-            ok: false,
-            detail: Some("root checks failed".to_owned()),
-            pr: None,
-            fix: None,
-        };
-        return Ok((push, check_result, warnings));
-    }
+    })
+}
 
+fn push_one(
+    git: &impl Git,
+    layout: &Layout,
+    feature: &Feature,
+    repo: &crate::domain::feature::DeliveryRepo,
+) -> (PushResult, Vec<Warning>) {
+    let mut warnings = Vec::new();
     let bare = layout.repo_bare(&repo.repo);
-    // The tip about to be pushed, read before the push so what is recorded
-    // is what was sent, whatever a human does to the branch meanwhile.
-    let pushing = git
-        .revision_commit(&bare, &format!("refs/heads/{}", repo.local_branch))
-        .ok();
+    // The approved revision is what the push sends, so it is what is recorded.
+    let pushing = repo.source_sha.clone();
     let push = match push_or_replace(git, &bare, repo) {
         Ok(pushed) => {
             match &pushing {
@@ -316,7 +380,7 @@ fn check_and_push_one(
             }
         }
     };
-    Ok((push, check_result, warnings))
+    (push, warnings)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -353,6 +417,38 @@ fn create_pr_for_repo(
                 None => format!("no pull request: {}", failure.what),
             });
             push.fix = failure.fix_actions.first().cloned();
+        }
+        return None;
+    }
+
+    // The PR must describe what this batch pushed. A remote branch that no
+    // longer sits at the approved revision (or cannot be read) belongs to
+    // someone else's push: leave the PR alone and report it as pending.
+    let remote_tip = git.remote_branch_tip(&bare, &repo.remote, repo.local_branch.as_str());
+    if !matches!((&remote_tip, repo.source_sha.as_deref()), (Ok(Some(tip)), Some(sha)) if tip == sha)
+    {
+        let seen = match &remote_tip {
+            Ok(Some(tip)) => format!("holds {tip}"),
+            Ok(None) => "is gone".to_owned(),
+            Err(error) => format!("could not be read: {error}"),
+        };
+        let what = format!(
+            "the remote branch `{}` {seen}, not the pushed {}; no pull request was created or edited",
+            repo.local_branch,
+            repo.source_sha.as_deref().unwrap_or("-"),
+        );
+        warnings.push(Warning::new(
+            "deliver.pr_remote_moved",
+            repo.repo.as_str(),
+            format!(
+                "{what}. Run `ivar feature deliver {feature_name} --preview` again to review it"
+            ),
+        ));
+        if let Some(push) = pushes.iter_mut().find(|push| push.repo == repo.repo) {
+            push.detail = Some(match push.detail.take() {
+                Some(earlier) => format!("{what}; {earlier}"),
+                None => what,
+            });
         }
         return None;
     }

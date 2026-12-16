@@ -121,6 +121,29 @@ fn plan_repo_land(
     }
 
     let tip = git.revision_commit(&bare, feature.branch.as_str())?;
+    // What lands is the revision the preview approved; a branch that moved
+    // since is new evidence, refused before the default branch changes.
+    if repo.source_sha.as_deref() != Some(tip.as_str()) {
+        return Err(Failure::blocked(
+            "deliver.evidence_changed",
+            format!(
+                "feature branch `{}` in repo `{}` moved since the approved preview",
+                feature.branch, repo.repo
+            ),
+        )
+        .expected(format!(
+            "the previewed revision {}",
+            repo.source_sha.as_deref().unwrap_or("-")
+        ))
+        .actual(format!("the branch is now at {tip}"))
+        .fix(FixAction::safe(
+            "deliver.re_preview",
+            format!(
+                "Run `ivar feature deliver {} --land --preview` again and apply the new fingerprint.",
+                feature.name
+            ),
+        )));
+    }
     let original_head = git.head_commit(&default_worktree)?;
 
     Ok(LandPlan {
