@@ -50,6 +50,9 @@ mod docs_reference;
 #[path = "static_checks/execute_skill_text.rs"]
 mod execute_skill_text;
 
+#[path = "static_checks/mcp_proxied.rs"]
+mod mcp_proxied;
+
 #[path = "static_checks/memory_mcp_docs.rs"]
 mod memory_mcp_docs;
 

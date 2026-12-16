@@ -444,3 +444,20 @@ where
     .unwrap();
     handle.join().unwrap();
 }
+
+#[test]
+fn an_invalid_client_refusal_is_recognised_and_nothing_else_is() {
+    let refused = Failure::failed(
+        "oauth.exchange_code_refused",
+        "token endpoint returned 401 Unauthorized: invalid_client",
+    );
+    let other = Failure::failed(
+        "oauth.exchange_code_refused",
+        "token endpoint returned 400 Bad Request: invalid_grant",
+    );
+    assert!(is_invalid_client(&refused));
+    assert!(!is_invalid_client(&other));
+}
+
+#[path = "oauth/invalid_client.rs"]
+mod invalid_client;

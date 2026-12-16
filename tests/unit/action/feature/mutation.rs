@@ -19,10 +19,13 @@ use crate::domain::feature::{
 use crate::domain::name::{BranchName, FeatureName, RepoName};
 use crate::store::layout::Layout;
 use crate::test_support::hall_root;
+use tempfile::TempDir;
 
-fn layout() -> Layout {
-    let (_guard, root) = hall_root();
-    Layout::at(&root)
+/// The guard is returned: dropped here, the dir would be deleted and then
+/// recreated by the test's writes, leaving it behind in the temp dir.
+fn layout() -> (TempDir, Layout) {
+    let (guard, root) = hall_root();
+    (guard, Layout::at(&root))
 }
 
 fn feature_with(parent: Option<&str>, name: &str) -> Feature {
@@ -62,7 +65,7 @@ fn passing_receipt() -> IntegrationReceipt {
 
 #[test]
 fn an_integrated_close_record_blocks_every_mutation_guard() {
-    let layout = layout();
+    let (_guard, layout) = layout();
     let mut child = feature_with(Some("parent"), "child");
     let api = RepoName::new("api").unwrap();
     child.promote(api.clone());
@@ -92,7 +95,7 @@ fn an_integrated_close_record_blocks_every_mutation_guard() {
 
 #[test]
 fn any_receipt_freezes_structure_but_failed_evidence_does_not_lock_the_promotion() {
-    let layout = layout();
+    let (_guard, layout) = layout();
     let mut child = feature_with(Some("parent"), "child");
     let api = RepoName::new("api").unwrap();
     let web = RepoName::new("web").unwrap();
@@ -117,7 +120,7 @@ fn any_receipt_freezes_structure_but_failed_evidence_does_not_lock_the_promotion
 
 #[test]
 fn a_successful_receipt_stays_locked_when_it_goes_stale() {
-    let layout = layout();
+    let (_guard, layout) = layout();
     let mut child = feature_with(Some("parent"), "child");
     let api = RepoName::new("api").unwrap();
     child.promote(api.clone());
@@ -135,7 +138,7 @@ fn a_successful_receipt_stays_locked_when_it_goes_stale() {
 
 #[test]
 fn plan_only_mutations_are_allowed_during_partial_integration() {
-    let layout = layout();
+    let (_guard, layout) = layout();
     let mut child = feature_with(Some("parent"), "child");
     let api = RepoName::new("api").unwrap();
     child.promote(api.clone());
@@ -156,7 +159,7 @@ fn plan_only_mutations_are_allowed_during_partial_integration() {
 
 #[test]
 fn unrestricted_sessions_are_refused_once_a_successful_receipt_exists() {
-    let layout = layout();
+    let (_guard, layout) = layout();
     let mut child = feature_with(Some("parent"), "child");
     let api = RepoName::new("api").unwrap();
     child.promote(api.clone());
@@ -172,7 +175,7 @@ fn unrestricted_sessions_are_refused_once_a_successful_receipt_exists() {
 
 #[test]
 fn unrestricted_sessions_pass_for_fresh_and_failed_evidence_only_children() {
-    let layout = layout();
+    let (_guard, layout) = layout();
     let fresh = feature_with(Some("parent"), "fresh");
     fresh.write(&layout).unwrap();
     let fresh = Feature::read(&layout, &FeatureName::new("fresh").unwrap())

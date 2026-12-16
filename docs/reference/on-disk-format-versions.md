@@ -114,7 +114,9 @@ place of the URL, and the hall holds the tokens.
 }
 ```
 
-`client_id` is not a secret. `client_secret_env` is the *name* of an
+Since confidential clients moved to `.ivar/secrets/mcp-clients/`, `ivar` no longer writes
+`client_secret_env`; a block that names one is moved off `ivar.json` by the next `ivar sync`
+or `ivar mcp auth` on a machine holding the secret. `client_id` is not a secret. `client_secret_env` is the *name* of an
 environment variable — never a value — the same reference convention `env`
 already follows elsewhere in an `mcp` entry. It is optional: a public OAuth
 client that was issued no secret omits `client_secret_env` entirely. The
@@ -123,28 +125,27 @@ never used it; migrating is still explicit (`ivar migrate`) because the file
 is committed.
 
 The `name` stored here (`figma`, above) is canonical and unqualified. Providers
-never see it directly: every provider boundary — the key in `.mcp.json` and
-`opencode.json`, the argument to `claude mcp login` / `opencode mcp auth`, the
-key OpenCode writes into `mcp-auth.json`, and the OAuth secret variable name —
-receives `<hall>-<server>` instead, derived from the hall this manifest belongs
-to (`acme-figma`, in a hall named `acme`). The argument of `ivar mcp proxy`, and
-the token file's name, take the canonical name instead. This is a breaking change from
-previous behaviour, where the stored name was used verbatim at every provider
-boundary. A hall whose entry is already hall-qualified (`figma-acme`, say)
-must rename it to the canonical form by hand and re-run `ivar sync`, and
-re-export any `client_secret_env` secret under the new variable name — `ivar`
-will not rewrite a committed, hand-edited file by guessing at intent.
+never see it directly: the key of each provider's MCP config (`.mcp.json`,
+`opencode.json`, Codex's and omp's) is `<hall>-<server>`, derived from the hall
+this manifest belongs to (`acme-figma`, in a hall named `acme`). No provider logs
+in by itself: `ivar mcp auth`, the argument of `ivar mcp proxy`, the token file
+and the client file in `.ivar/secrets/mcp-clients/` all take the canonical name.
+This is a breaking change from previous behaviour, where the stored name was
+used verbatim at every provider boundary. A hall whose entry is already
+hall-qualified (`figma-acme`, say) must rename it to the canonical form by hand
+and re-run `ivar sync` — `ivar` will not rewrite a committed, hand-edited file
+by guessing at intent.
 
 ### `ivar.json` `mcp[].auth` key
 
 `auth` is an optional field on an `http` `mcp` entry. Its only value is `"oauth"`: the
-server is known to require OAuth. `ivar mcp auth` writes it after a login that left a
-credential in the provider's store, so `ivar mcp status` and `ivar doctor` report the
-server as `authenticated`, `expired` or `missing` instead of `not-required`.
+server is known to require OAuth. `ivar` writes it when the server's client is kept on this
+machine only (a client issued with a secret, in `.ivar/secrets/mcp-clients/`), so the proxy,
+`ivar mcp status` and `ivar doctor` treat the server as needing a login and report it as
+`authenticated`, `expired` or `missing` instead of `not-required`.
 
-It is separate from `oauth`. `oauth` is the client `ivar` logs in with (`client_id`); `auth`
-carries no client and no secret, and exists for servers `ivar` cannot start a login for, whose
-login is each provider's own, and so never get an `oauth` block. A server that carries
+It is separate from `oauth`. `oauth` is a public client `ivar` logs in with (`client_id`),
+shared through `ivar.json`; `auth` carries no client and no secret. A server that carries
 `oauth` is already treated as requiring auth.
 
 ```json

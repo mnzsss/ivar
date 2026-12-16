@@ -19,6 +19,8 @@ struct HallTokens<'a> {
     server: &'a str,
     /// The `url` `ivar.json` declares: a token issued for another one is not sent.
     url: &'a str,
+    /// Whether `ivar.json` declares a login (`oauth` or `auth`) for the server.
+    login: bool,
 }
 
 impl TokenSource for HallTokens<'_> {
@@ -32,6 +34,10 @@ impl TokenSource for HallTokens<'_> {
             now_s,
             &refresh,
         )
+    }
+
+    fn login_required(&self) -> bool {
+        self.login
     }
 }
 
@@ -53,16 +59,24 @@ pub(crate) fn refresh(token: &McpToken) -> Result<Tokens, Failure> {
 }
 
 /// Serve `server` on this process's stdin and stdout until stdin closes, then
-/// give the replies in flight [`stdin::GRACE`] to arrive.
-pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<(), Failure> {
+/// give the replies in flight [`stdin::GRACE`] to arrive; returns the exit
+/// code. A stdio server replaces this process on Linux, so its code is its own;
+/// elsewhere it is spawned and waited on, and its code returned.
+pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<u8, Failure> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
-    let url = manifest
+    let declared = manifest
         .mcp_servers()
         .iter()
-        .find(|declared| declared.name == server && declared.is_proxied())
-        .and_then(|declared| declared.url.clone())
-        .ok_or_else(|| not_proxied(&manifest, server))?;
+        .find(|declared| declared.name == server)
+        .cloned()
+        .ok_or_else(|| unknown_server(&manifest, server))?;
+    let Some(url) = declared.url.clone() else {
+        // ponytail: a signal-killed child (non-Linux only) reports 1.
+        let code = super::stdio::serve_stdio(&layout, &declared)?.unwrap_or(1);
+        return Ok(u8::try_from(code).unwrap_or(1));
+    };
+    let login = declared.declares_login();
     let server = server.to_owned();
     let (events, received) = mpsc::channel();
     let input = BufReader::new(stdin::watch(std::io::stdin(), events.clone()));
@@ -72,38 +86,33 @@ pub(crate) fn proxy(ctx: &Ctx, server: &str) -> Result<(), Failure> {
             layout: &layout,
             server: &server,
             url: &url,
+            login,
         };
         let upstream = HttpUpstream::new(&url);
         let served = serve(input, std::io::stdout(), &upstream, &tokens, &server);
         let _ = events.send(stdin::Event::Served(served));
     });
-    stdin::wait(&received, stdin::GRACE)
+    stdin::wait(&received, stdin::GRACE).map(|()| 0)
 }
 
-fn not_proxied(manifest: &Manifest, server: &str) -> Failure {
-    let proxied: Vec<&str> = manifest
+fn unknown_server(manifest: &Manifest, server: &str) -> Failure {
+    let declared: Vec<&str> = manifest
         .mcp_servers()
         .iter()
-        .filter(|declared| declared.is_proxied())
         .map(|declared| declared.name.as_str())
         .collect();
-    let known = if proxied.is_empty() {
+    let known = if declared.is_empty() {
         "(none)".to_owned()
     } else {
-        proxied.join(", ")
+        declared.join(", ")
     };
     Failure::blocked(
-        "mcp_proxy.not_proxied",
-        format!("`{server}` is not a proxied MCP server"),
+        "mcp_proxy.unknown_server",
+        format!("`{server}` is not declared in ivar.json"),
     )
-    .expected(format!("one of the proxied servers: {known}"))
-    .actual(format!(
-        "`{server}` is not declared with a `url` and an `oauth` block"
-    ))
-    .fix(FixAction::safe(
-        "mcp.auth",
-        "Run `ivar mcp auth <server>` on a declared HTTP server; the login records its `oauth` block.",
-    ))
+    .expected(format!("one of the declared servers: {known}"))
+    .actual(format!("no server named `{server}`"))
+    .fix(FixAction::safe("mcp.add", "Run `ivar mcp add <server>`."))
 }
 
 #[cfg(test)]

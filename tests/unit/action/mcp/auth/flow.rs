@@ -93,23 +93,6 @@ fn provider_run_command_shows_internal_flow_label() {
 }
 
 #[test]
-fn provider_run_command_shows_provider_command_label() {
-    // Given: a ProviderRun from provider-owned flow
-    let run = ProviderRun {
-        provider: Provider::OpenCode,
-        preregistration: Preregistration::NotNeeded,
-        auth_method: AuthMethod::ProviderCommand,
-        command: "opencode mcp auth figma-test".to_owned(),
-        authenticated: true,
-        error: None,
-    };
-
-    // Then: we can format it
-    let output = format!("{run:?}");
-    assert!(output.contains("ProviderCommand"));
-    assert!(output.contains("opencode mcp auth figma-test"));
-}
-#[test]
 fn every_advertised_scope_reaches_the_authorize_url() {
     let endpoints = OAuthEndpoints {
         authorization_endpoint: "https://mcp.linear.app/authorize".to_owned(),
@@ -291,7 +274,7 @@ fn omp_config_is_rerendered_from_the_manifest_on_disk() {
     )
     .unwrap();
     assert_eq!(
-        rendered.pointer("/mcpServers/acme-linear/auth/credentialId"),
-        Some(&serde_json::json!("mcp_oauth_ivar:acme-linear"))
+        rendered.pointer("/mcpServers/acme-linear/args"),
+        Some(&serde_json::json!(["mcp", "proxy", "linear"]))
     );
 }

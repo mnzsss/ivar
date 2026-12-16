@@ -29,144 +29,13 @@ use crate::test_support::{hall_root, utf8_temp_dir};
 
 #[path = "single/failures.rs"]
 mod failures;
+#[path = "single/fakes.rs"]
+mod fakes;
+#[path = "single_login.rs"]
+mod single_login;
+use fakes::{Fake, HallOps, fake};
 
 const THREE: [&str; 3] = ["claude-code", "opencode", "omp"];
-
-/// What the fake authorization server offers, and what was asked of it.
-struct Fake {
-    cimd: bool,
-    refresh_token: Option<&'static str>,
-    discovery_fails: bool,
-    callback_fails: bool,
-    discoveries: Cell<usize>,
-    browsers: Cell<usize>,
-    auth_url: RefCell<String>,
-    redirect_uri: RefCell<String>,
-    callback_port: Cell<u16>,
-}
-
-fn fake(cimd: bool, refresh_token: Option<&'static str>) -> Fake {
-    Fake {
-        cimd,
-        refresh_token,
-        discovery_fails: false,
-        callback_fails: false,
-        discoveries: Cell::new(0),
-        browsers: Cell::new(0),
-        auth_url: RefCell::new(String::new()),
-        redirect_uri: RefCell::new(String::new()),
-        callback_port: Cell::new(0),
-    }
-}
-
-/// The real pre-registration and the real hall store; only the network and the
-/// browser are faked.
-struct HallOps<'a> {
-    layout: &'a Layout,
-    manifest: &'a Manifest,
-    provider: Provider,
-    fake: &'a Fake,
-}
-
-impl FlowOps for HallOps<'_> {
-    fn provider(&self) -> Provider {
-        self.provider
-    }
-    fn preregister(
-        &self,
-        server: &McpServerDef,
-        name: &str,
-        endpoints: &OAuthEndpoints,
-    ) -> Result<Preregistered, FlowFailure> {
-        preregister_if_needed(
-            self.layout,
-            self.manifest,
-            self.provider,
-            server,
-            name,
-            Some(endpoints),
-        )
-    }
-    fn discover(&self, url: &str) -> Result<DiscoveryOutcome, Failure> {
-        self.fake.discoveries.set(self.fake.discoveries.get() + 1);
-        if self.fake.discovery_fails {
-            return Err(Failure::failed(
-                "mcp_oauth.discover_unexpected_status",
-                "MCP server returned 503 instead of 401",
-            ));
-        }
-        Ok(DiscoveryOutcome::Endpoints(OAuthEndpoints {
-            authorization_endpoint: format!("{url}/authorize"),
-            token_endpoint: format!("{url}/token"),
-            resource: Some(url.to_owned()),
-            scopes_supported: None,
-            challenge_scope: None,
-            resource_scopes: None,
-            registration_endpoint: None,
-            client_id_metadata_document_supported: self.fake.cimd,
-        }))
-    }
-    fn discover_unchallenged(&self, _: &str) -> Result<OAuthEndpoints, Failure> {
-        unreachable!("the fake always challenges")
-    }
-    fn bind(&self, state: &str, redirect_uri: &str, port: u16) -> Result<CallbackServer, Failure> {
-        self.fake.callback_port.set(port);
-        flow::bind_callback(state, redirect_uri, 0, Duration::from_secs(2))
-    }
-    fn output_url(&self, url: &str) {
-        self.fake.browsers.set(self.fake.browsers.get() + 1);
-        url.clone_into(&mut self.fake.auth_url.borrow_mut());
-    }
-    fn wait_code(&self, listener: CallbackServer) -> Result<AuthorizationCode, Failure> {
-        if self.fake.callback_fails {
-            return Err(Failure::failed("callback.timeout", "no callback arrived"));
-        }
-        let url = self.fake.auth_url.borrow();
-        let state = url
-            .split('&')
-            .find_map(|param| param.strip_prefix("state="))
-            .unwrap();
-        let mut addr = listener.addr();
-        if url.contains("redirect_uri=http%3A%2F%2Flocalhost%3A")
-            && TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok()
-        {
-            addr.set_ip(Ipv6Addr::LOCALHOST.into());
-        }
-        let mut browser = TcpStream::connect(addr).unwrap();
-        write!(
-            browser,
-            "GET /callback?code=code&state={state} HTTP/1.1\r\nHost: {}\r\n\r\n",
-            addr
-        )
-        .unwrap();
-        listener.wait()
-    }
-    fn exchange(
-        &self,
-        _: &str,
-        _: &str,
-        redirect_uri: &str,
-        _: &str,
-        _: &str,
-        _: Option<&str>,
-        _: AuthMode,
-        _: Option<&str>,
-    ) -> Result<Tokens, Failure> {
-        redirect_uri.clone_into(&mut self.fake.redirect_uri.borrow_mut());
-        Ok(Tokens {
-            access_token: "at".to_owned(),
-            refresh_token: self.fake.refresh_token.map(str::to_owned),
-            expires_at: None,
-            scope: None,
-        })
-    }
-    fn write(&self, server: &str, token: &mcp_tokens::McpToken) -> Result<(), Failure> {
-        mcp_tokens::write(self.layout, server, token)
-    }
-    fn verify(&self, server: &str) -> Result<bool, Failure> {
-        Ok(mcp_tokens::read(self.layout, server)?.is_some())
-    }
-}
 
 fn linear() -> McpServerDef {
     McpServerDef::new("linear", "http").url("https://mcp.linear.app/mcp")
@@ -210,20 +79,20 @@ fn auth_in(
     root: &Utf8PathBuf,
     input: &AuthInput,
     fake: &Fake,
-    probe: impl Fn(&Layout, &[Provider], &str, &McpServerDef) -> BTreeMap<Provider, CredentialState>,
+    probe: impl Fn(&Layout, &[Provider], &McpServerDef) -> BTreeMap<Provider, CredentialState>,
 ) -> Outcome<AuthOutcome> {
     auth_with(
         &Ctx::new(root.clone()),
         input,
         probe,
-        |layout, manifest, server, name, provider| {
+        |layout, manifest, server, provider| {
             let ops = HallOps {
                 layout,
                 manifest,
                 provider,
                 fake,
             };
-            flow::run_internal_flow_pipeline(&ops, server, name)
+            flow::run_internal_flow_pipeline(&ops, server)
         },
     )
 }
@@ -231,7 +100,6 @@ fn auth_in(
 fn all_authenticated(
     _: &Layout,
     providers: &[Provider],
-    _: &str,
     _: &McpServerDef,
 ) -> BTreeMap<Provider, CredentialState> {
     providers
@@ -243,7 +111,6 @@ fn all_authenticated(
 fn none_probed(
     _: &Layout,
     _: &[Provider],
-    _: &str,
     _: &McpServerDef,
 ) -> BTreeMap<Provider, CredentialState> {
     BTreeMap::new()
@@ -571,86 +438,6 @@ fn a_server_that_is_not_slack_keeps_ivars_default_callback() {
     );
 }
 
-// -- the fallback ----------------------------------------------------------
-
-#[test]
-fn a_server_offering_no_client_keeps_the_login_per_provider() {
-    let (_guard, root) = hall(&["claude-code", "opencode"], &clientless());
-    let layout = Layout::at(root.clone());
-    let server = fake(false, Some("rt"));
-
-    let report = auth_in(
-        &root,
-        &input("chat", Some("opencode"), false, false),
-        &server,
-        all_authenticated,
-    )
-    .unwrap();
-
-    assert_eq!(providers_of(&report), [Provider::OpenCode]);
-    assert_eq!(
-        report.value.runs[0].auth_method,
-        AuthMethod::AlreadyAuthenticated
-    );
-    assert_eq!(codes(&report), ["mcp.login_per_provider"]);
-    assert!(report.warnings[0].what.contains("flow.no_client_id"));
-    assert!(report.is_clean());
-    assert_eq!(server.browsers.get(), 0);
-    assert_eq!(oauth_client(&root), None);
-    assert!(mcp_tokens::read(&layout, "chat").unwrap().is_none());
-}
-
-#[test]
-fn a_discovery_failure_falls_back_for_a_server_with_no_oauth_block() {
-    let (_guard, root) = hall(&["claude-code"], &clientless());
-    let server = Fake {
-        discovery_fails: true,
-        ..fake(true, Some("rt"))
-    };
-
-    let report = auth_in(
-        &root,
-        &input("chat", None, false, false),
-        &server,
-        all_authenticated,
-    )
-    .unwrap();
-
-    assert_eq!(
-        report.value.runs[0].auth_method,
-        AuthMethod::AlreadyAuthenticated
-    );
-    assert_eq!(codes(&report), ["mcp.login_per_provider"]);
-    assert!(
-        report.warnings[0]
-            .what
-            .contains("mcp_oauth.discover_unexpected_status")
-    );
-    assert!(report.is_clean());
-    assert_eq!(server.browsers.get(), 0);
-    assert_eq!(oauth_client(&root), None);
-}
-
-#[test]
-fn a_discovery_failure_is_a_failure_for_a_server_with_an_oauth_block() {
-    let proxied = linear().oauth(McpOauth::public("cid"));
-    let (_guard, root) = hall(&["claude-code"], &proxied);
-    let server = Fake {
-        discovery_fails: true,
-        ..fake(true, Some("rt"))
-    };
-
-    let failure = auth_in(
-        &root,
-        &input("linear", None, false, false),
-        &server,
-        prior_states,
-    )
-    .unwrap_err();
-
-    assert_eq!(failure.code, "mcp_oauth.discover_unexpected_status");
-}
-
 #[cfg(unix)]
 #[test]
 fn a_local_failure_before_the_browser_is_a_failure_not_a_fallback() {
@@ -673,46 +460,4 @@ fn a_local_failure_before_the_browser_is_a_failure_not_a_fallback() {
     assert!(result.is_err());
     assert_eq!(server.browsers.get(), 0);
     assert_eq!(oauth_client(&root), None);
-}
-
-#[test]
-fn under_omp_a_server_offering_no_client_is_refused_as_before() {
-    let (_guard, root) = hall(&["omp"], &clientless());
-    let server = fake(false, Some("rt"));
-
-    let failure = auth_in(
-        &root,
-        &input("chat", None, false, false),
-        &server,
-        none_probed,
-    )
-    .unwrap_err();
-
-    assert_eq!(failure.code, "flow.no_client_id");
-    assert_eq!(server.discoveries.get(), 1);
-    assert_eq!(oauth_client(&root), None);
-}
-
-#[test]
-fn all_providers_reports_the_omp_refusal_as_a_failed_leg() {
-    let (_guard, root) = hall(&["omp"], &clientless());
-    let server = fake(false, Some("rt"));
-
-    let report = auth_in(
-        &root,
-        &input("chat", None, true, false),
-        &server,
-        none_probed,
-    )
-    .unwrap();
-
-    let run = &report.value.runs[0];
-    assert!(!run.authenticated);
-    assert_eq!(run.auth_method, AuthMethod::InternalOAuthFlow);
-    assert!(run.error.as_deref().unwrap().contains("oauth.client_id"));
-    assert_eq!(
-        codes(&report),
-        ["mcp.provider_auth_failed", "mcp.login_per_provider"]
-    );
-    assert!(!report.is_clean());
 }

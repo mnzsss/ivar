@@ -342,29 +342,19 @@ pub fn diagnose_mcp_auth(
             continue;
         }
         let materialised = format!("{hall}-{}", server.name);
-        let proxied = server.is_proxied();
-
-        for provider in manifest.providers().config_owners() {
-            let state = state_of(server, provider, &materialised);
-            // A proxied server has one hall token for every provider, and
-            // expired there means no refresh token.
-            if state == CredentialState::Missing || (proxied && state == CredentialState::Expired) {
-                let (scope, flag) = if proxied {
-                    ("in the hall".to_owned(), String::new())
-                } else {
-                    let id = provider.id();
-                    (format!("for {id}"), format!(" --provider {id}"))
-                };
-                findings.push(Finding::new(
-                    "mcp.auth_missing",
-                    server.name.clone(),
-                    format!("`{}` is not authenticated {scope}", server.name),
-                    format!("Run `ivar mcp auth {}{flag}`.", server.name),
-                ));
-            }
-            if proxied {
-                break;
-            }
+        // Every server is proxied: one hall token serves every provider, and
+        // expired there means no refresh token.
+        let Some(provider) = manifest.providers().config_owners().next() else {
+            continue;
+        };
+        let state = state_of(server, provider, &materialised);
+        if matches!(state, CredentialState::Missing | CredentialState::Expired) {
+            findings.push(Finding::new(
+                "mcp.auth_missing",
+                server.name.clone(),
+                format!("`{}` is not authenticated in the hall", server.name),
+                format!("Run `ivar mcp auth {}`.", server.name),
+            ));
         }
     }
 

@@ -26,7 +26,8 @@ One dotdir, one manifest, one name everywhere.
                           remote.json (the snapshot and branch tips this machine
                           last pushed or pulled; never committed)
     sessions/<uuid>/      discovery session view dirs
-    secrets/              your secret files, agents.env, mcp.env, mcp-tokens/ (gitignored)
+    secrets/              your secret files, agents.env, mcp.env, mcp-clients/,
+                          mcp-tokens/ (gitignored)
     setups/<repo>.sh      per-repo setup scripts
     setups/<repo>.session.sh  per-repo session hooks
     skills/               hall-scoped skills (committed)

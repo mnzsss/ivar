@@ -44,7 +44,7 @@ fn refusal_when_metadata_answers(status: &'static str, body: &'static str) -> Fa
     let ops = asking_the_server();
     let server = McpServerDef::new("docs", "http").url(&url);
 
-    let failed = flow::run_internal_flow_pipeline(&ops, &server, "acme-docs")
+    let failed = flow::run_internal_flow_pipeline(&ops, &server)
         .expect_err("metadata that could not be read says nothing about a login");
 
     assert!(failed.falls_back);

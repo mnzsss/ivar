@@ -76,14 +76,13 @@ fn provider_config_has(layout: &Layout, provider: Provider, key: &str) -> bool {
     is_ivar && first.as_deref() == Some("graph") && second.as_deref() == Some("mcp")
 }
 
-/// A proxied server whose token file cannot be used: not owner-only,
+/// A server whose token file cannot be used: not owner-only,
 /// unreadable or unparsable. The failure of `read` names the path and quotes
 /// none of the content, and a new login replaces the file.
 pub(crate) fn mcp_token_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Finding> {
     manifest
         .mcp_servers()
         .iter()
-        .filter(|server| server.is_proxied())
         .filter_map(|server| {
             let failure = mcp_tokens::read(layout, &server.name).err()?;
             Some(Finding::new(

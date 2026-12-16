@@ -201,6 +201,13 @@ impl Command {
         if self.process_group {
             std::os::unix::process::CommandExt::process_group(&mut command, 0);
         }
+        // A child a unit test spawns stays inside the test's temp dir: neither
+        // git nor a nested `ivar` may reach a hall the run happens to sit in.
+        // A cleared env stays cleared: its caller chose every variable.
+        #[cfg(test)]
+        if !self.clear_env {
+            command.envs(crate::test_support::temp_ceilings());
+        }
         for (key, value) in redirect.iter().flat_map(|r| &r.env).chain(&self.env) {
             command.env(key, value);
         }

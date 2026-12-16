@@ -31,7 +31,7 @@ fn token(refresh: Option<&str>, expires_at: Option<f64>) -> McpToken {
 fn states(layout: &Layout, server: &McpServerDef) -> Vec<CredentialState> {
     Provider::ALL
         .iter()
-        .map(|&p| server_credential_state(layout, server, p, "acme-linear"))
+        .map(|_| server_credential_state(layout, server))
         .collect()
 }
 
@@ -77,17 +77,13 @@ fn an_unreadable_token_file_is_unknown_not_missing() {
 }
 
 #[test]
-fn a_server_without_an_oauth_block_reads_the_providers_own_store() {
+fn a_server_without_an_oauth_block_reads_the_hall_token() {
     let (_dir, root) = utf8_temp_dir();
     let layout = Layout::at(root);
     mcp_tokens::write(&layout, "linear", &token(Some("rt"), None)).unwrap();
-    let name = "acme-nonexistent-server";
 
-    let state = server_credential_state(&layout, &linear(), Provider::OpenCode, name);
+    // Every server is proxied, so the hall token is the login for each provider.
+    let state = server_credential_state(&layout, &linear());
 
-    assert_eq!(
-        state,
-        providers::credential_state(Provider::OpenCode, name, "https://mcp.linear.app/mcp")
-    );
-    assert_ne!(state, CredentialState::Authenticated);
+    assert_eq!(state, CredentialState::Authenticated);
 }

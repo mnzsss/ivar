@@ -32,7 +32,7 @@ script that reads `IVAR_FEATURE` unguarded should fail loudly on the default
 worktree rather than quietly bootstrap the wrong thing.
 
 `IVAR_SECRETS_DIR` points at a directory `ivar` creates. The only files it writes
-there are credentials: `mcp.env` and `mcp-tokens/` for MCP servers, and `agents.env`
+there are credentials: `mcp.env`, `mcp-clients/` and `mcp-tokens/` for MCP servers, and `agents.env`
 for agent notifications; MCP server definitions in `ivar.json` hold none. It lives
 under `.ivar/`, so the hall's `.gitignore` (`.ivar/*` plus
 its three negations: skills, setups and scripts) covers it without a line of its own; that is the reason
@@ -66,3 +66,14 @@ exactly the runs that matter.
 
 Both are committed, both are per-repo, and both run under `bash` with the
 worktree as cwd. Only the hook sees the session.
+
+## Variables `ivar` reads
+
+`IVAR_DISCOVERY_CEILING` names a directory `ivar` never walks above, the way
+`GIT_CEILING_DIRECTORIES` bounds git: neither hall discovery (`ivar.json`) nor
+the context scan's instruction files above the hall look past it. Unset, both
+walk up to the filesystem root. The test suite sets it, with
+`GIT_CEILING_DIRECTORIES`, to the temp dir, so a test hall never resolves or
+commits to a hall the run sits in. As git does, a ceiling that does not exist,
+or that is not an ancestor of where the walk starts, is ignored: a hall outside
+the ceiling is still found, and only the walk from below it stops there.

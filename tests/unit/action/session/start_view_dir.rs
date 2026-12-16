@@ -158,60 +158,6 @@ fn materialise_view_dir_omits_work_for_a_discovery_session() {
 }
 
 #[test]
-fn opencode_session_command_injects_referenced_mcp_secrets_only() {
-    let (_guard, root) = crate::test_support::seeded_hall();
-    let layout = Layout::at(root.clone());
-    let manifest = Manifest::read(&layout).unwrap().unwrap();
-
-    let oauth = |var: &str| crate::domain::mcp::McpOauth::new("client-id", var);
-    // A stdio server keeps its `oauth` block in OpenCode's config, which names
-    // the variable. A proxied one reaches OpenCode as `ivar mcp proxy`.
-    let local = crate::domain::mcp::McpServerDef::new("figma", "local")
-        .command("figma-mcp")
-        .oauth(oauth("IVAR_MCP_ACME_FIGMA_SECRET"));
-    let proxied = crate::domain::mcp::McpServerDef::new("linear", "http")
-        .url("https://mcp.linear.invalid/mcp")
-        .oauth(oauth("IVAR_MCP_ACME_LINEAR_SECRET"));
-    let updated = manifest.with_mcp_servers(vec![local, proxied]).unwrap();
-    Manifest::write(&layout, &updated).unwrap();
-
-    for (var, value) in [
-        ("IVAR_MCP_ACME_FIGMA_SECRET", "secret-figma-val"),
-        ("IVAR_MCP_ACME_LINEAR_SECRET", "a-proxied-server-needs-none"),
-        ("UNREFERENCED_SECRET_VAR", "should-not-be-injected"),
-    ] {
-        crate::store::mcp_secrets::McpSecrets::set_and_write(&layout, var, value).unwrap();
-    }
-
-    let command = crate::infra::proc::Command::new("opencode");
-    let injected = crate::action::mcp::inject_session_mcp_secrets(
-        command,
-        &layout,
-        &updated,
-        Provider::OpenCode,
-    );
-
-    let envs = injected.envs();
-    assert_eq!(
-        envs,
-        &[(
-            "IVAR_MCP_ACME_FIGMA_SECRET".to_owned(),
-            "secret-figma-val".to_owned()
-        )]
-    );
-
-    // Claude Code must not inject secrets
-    let claude_command = crate::infra::proc::Command::new("claude");
-    let claude_injected = crate::action::mcp::inject_session_mcp_secrets(
-        claude_command,
-        &layout,
-        &updated,
-        Provider::ClaudeCode,
-    );
-    assert!(claude_injected.envs().is_empty());
-}
-
-#[test]
 fn omp_session_view_dir_materialises_commands_and_hooks() {
     let (_guard, root) = hall_with_promoted_feature();
     let layout = Layout::at(root.clone());

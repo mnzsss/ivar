@@ -1,6 +1,6 @@
 //! `ivar mcp` — declare, authenticate and inspect hall MCP servers.
 //!
-//! [`auth`]'s module doc explains the single login, the login per provider, and why a registration is never reported as an authentication.
+//! [`auth`]'s module doc explains the single login and why a registration is never reported as an authentication.
 
 pub mod add;
 pub mod auth;
@@ -14,16 +14,15 @@ pub mod remove;
 pub mod status;
 
 use crate::domain::mcp::{
-    CredentialState, MCP_PRESETS, McpServerDef, McpValidationError, mcp_preset,
+    CredentialState, MCP_PRESETS, McpAuth, McpServerDef, McpValidationError, mcp_preset,
 };
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
 use crate::harness::config;
 use crate::infra::clock;
-use crate::infra::proc::Command;
-use crate::providers;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
+use crate::store::mcp_clients::{self, McpClient};
 use crate::store::mcp_secrets::McpSecrets;
 use crate::store::mcp_tokens;
 
@@ -144,22 +143,9 @@ pub(crate) fn client_secret_env(server: &McpServerDef) -> Option<&String> {
     server.oauth.as_ref()?.client_secret_env.as_ref()
 }
 
-/// The credential state of `server` under `provider`. A proxied server's token
-/// is the hall's, so every provider reads the same value; any other server's is
-/// in the provider's own store.
-pub(crate) fn server_credential_state(
-    layout: &Layout,
-    server: &McpServerDef,
-    provider: Provider,
-    materialised_name: &str,
-) -> CredentialState {
-    if !server.is_proxied() {
-        return providers::credential_state(
-            provider,
-            materialised_name,
-            server.url.as_deref().unwrap_or_default(),
-        );
-    }
+/// The credential state of `server`: its hall token, the same for every
+/// provider, since every provider reaches it through `ivar mcp proxy`.
+pub(crate) fn server_credential_state(layout: &Layout, server: &McpServerDef) -> CredentialState {
     let now = clock::now_epoch_secs() as f64;
     match mcp_tokens::read(layout, &server.name) {
         Ok(token) => mcp_tokens::state(
@@ -182,6 +168,98 @@ pub(crate) fn orphan_secret(
         .filter(|var| !remaining.iter().any(|s| client_secret_env(s) == Some(*var)))
         .filter(|var| secrets.contains_key(var))
         .cloned()
+}
+
+/// Drop `server`'s `oauth` block from `ivar.json`, record that it needs OAuth
+/// (`auth: oauth`, so the proxy still asks for a token), and write every
+/// provider's config again.
+pub(crate) fn drop_confidential_block(
+    layout: &Layout,
+    manifest: &Manifest,
+    server: &str,
+) -> Result<Manifest, Failure> {
+    let servers = manifest
+        .mcp_servers()
+        .iter()
+        .map(|existing| {
+            let mut existing = existing.clone();
+            if existing.name == server {
+                existing.oauth = None;
+                existing.auth = Some(McpAuth::Oauth);
+            }
+            existing
+        })
+        .collect();
+    let updated = manifest.with_mcp_servers(servers)?;
+    Manifest::write(layout, &updated)?;
+    materialise_all(layout, &updated)?;
+    Ok(updated)
+}
+
+/// Move one confidential client from `ivar.json` to this machine: write
+/// `mcp-clients/<server>.json` unless this machine already has its own client
+/// (that one wins and stays as it is), drop the block, and delete the
+/// `mcp.env` line once no other server names it.
+pub(crate) fn migrate_one(
+    layout: &Layout,
+    manifest: &Manifest,
+    server: &str,
+    var: &str,
+    client: &McpClient,
+) -> Result<Manifest, Failure> {
+    if mcp_clients::read_for(layout, server, &client.server_url)?.is_none() {
+        mcp_clients::write(layout, server, client)?;
+    }
+    let updated = drop_confidential_block(layout, manifest, server)?;
+    let shared = updated
+        .mcp_servers()
+        .iter()
+        .any(|s| client_secret_env(s).is_some_and(|v| v == var));
+    if !shared {
+        McpSecrets::read(layout)?.remove_and_write(layout, var)?;
+    }
+    Ok(updated)
+}
+
+/// Move every confidential client whose secret is on this machine (in the
+/// environment or `.ivar/secrets/mcp.env`) out of `ivar.json`; returns the
+/// updated manifest and the names of the servers moved. A client whose secret
+/// is elsewhere stays: `ivar mcp auth` registers this machine's own.
+///
+/// # Errors
+///
+/// Returns [`Failure`] if a store or the manifest cannot be read or written;
+/// servers moved before the failure stay moved.
+pub(crate) fn migrate_confidential_clients(
+    layout: &Layout,
+    manifest: &Manifest,
+) -> Result<(Manifest, Vec<String>), Failure> {
+    let secrets = McpSecrets::read(layout)?;
+    let mut manifest = manifest.clone();
+    let mut migrated = Vec::new();
+    for server in manifest.mcp_servers().to_vec() {
+        let Some(oauth) = &server.oauth else {
+            continue;
+        };
+        let Some(var) = &oauth.client_secret_env else {
+            continue;
+        };
+        let Some(secret) = std::env::var(var)
+            .ok()
+            .or_else(|| secrets.get(var).map(str::to_owned))
+        else {
+            continue;
+        };
+        let client = McpClient {
+            server_url: server.url.clone().unwrap_or_default(),
+            client_id: oauth.client_id.clone(),
+            client_secret: Some(secret),
+            auth_mode: crate::infra::oauth::AuthMode::ClientSecretPost,
+        };
+        manifest = migrate_one(layout, &manifest, &server.name, var, &client)?;
+        migrated.push(server.name);
+    }
+    Ok((manifest, migrated))
 }
 
 fn unknown_preset(name: &str) -> Failure {
@@ -222,42 +300,6 @@ pub(crate) fn resolve_provider(
         Some(value) => value.parse::<Provider>().map_err(Failure::from),
         None => Ok(manifest.providers().default_provider()),
     }
-}
-
-/// Inject referenced MCP OAuth client secrets into an OpenCode session command.
-///
-/// Returns the command unchanged for other providers (e.g. Claude Code).
-/// For OpenCode, takes the `manifest.mcp` servers carrying OAuth registrations
-/// that are not proxied, resolves each variable name first from the caller
-/// environment and then from `.ivar/secrets/mcp.env`, and injects any found
-/// values into the child command's environment. A proxied server needs none:
-/// OpenCode runs `ivar mcp proxy`, which reads the hall's token file.
-pub fn inject_session_mcp_secrets(
-    mut command: Command,
-    layout: &Layout,
-    manifest: &Manifest,
-    provider: Provider,
-) -> Command {
-    if provider != Provider::OpenCode {
-        return command;
-    }
-
-    let secrets = McpSecrets::read(layout).ok();
-
-    let referenced = manifest
-        .mcp_servers()
-        .iter()
-        .filter(|server| !server.is_proxied())
-        .filter_map(client_secret_env);
-    for var in referenced {
-        if let Ok(val) = std::env::var(var) {
-            command = command.env(var.clone(), val);
-        } else if let Some(stored_val) = secrets.as_ref().and_then(|s| s.get(var)) {
-            command = command.env(var.clone(), stored_val.to_owned());
-        }
-    }
-
-    command
 }
 
 #[cfg(test)]

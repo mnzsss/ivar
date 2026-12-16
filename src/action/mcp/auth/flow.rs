@@ -13,7 +13,9 @@
 //! 4. **Listener** — bind the client's loopback callback before printing the URL.
 //! 5. **Print URL** — authorization URL for manual browser opening.
 //! 6. **Wait for callback** — validate state, receive code.
-//! 7. **Code exchange** — [`oauth::exchange_code`].
+//! 7. **Code exchange** — [`oauth::exchange_code`]. A confidential client the
+//!    server answers `invalid_client` for is replaced once by a client
+//!    registered for this machine, and steps 3–7 run again.
 //! 8. **Persist** — [`mcp_tokens::write`], the hall's token file of the
 //!    server, replacing any existing one.
 //! 9. **Verify** — read it back.
@@ -46,6 +48,15 @@ use crate::infra::http_callback::{
 use crate::infra::mcp_oauth::{self, DiscoveryOutcome, OAuthEndpoints};
 use crate::infra::oauth::{self, AuthMode, Tokens};
 use crate::infra::slack;
+
+/// A failed registration's `actual`, followed by the refusal that led to it.
+fn after_refused_client(actual: Option<String>, refusal: &str) -> String {
+    let refused = format!("the token endpoint refused this machine's client: {refusal}");
+    match actual {
+        Some(actual) => format!("{actual}, after {refused}"),
+        None => refused,
+    }
+}
 
 /// How long to wait for the OAuth callback before giving up.
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(120);
@@ -86,7 +97,12 @@ pub(super) trait FlowOps {
     fn preregister(
         &self,
         server: &McpServerDef,
-        name: &str,
+        endpoints: &OAuthEndpoints,
+    ) -> Result<Preregistered, FlowFailure>;
+    /// A new client for this machine, after the server refused the one it had.
+    fn register_local(
+        &self,
+        server: &McpServerDef,
         endpoints: &OAuthEndpoints,
     ) -> Result<Preregistered, FlowFailure>;
     fn discover(&self, url: &str) -> Result<DiscoveryOutcome, Failure>;
@@ -123,7 +139,6 @@ impl FlowOps for RealFlowOps {
     fn preregister(
         &self,
         server: &McpServerDef,
-        name: &str,
         endpoints: &OAuthEndpoints,
     ) -> Result<Preregistered, FlowFailure> {
         preregister_if_needed(
@@ -131,9 +146,15 @@ impl FlowOps for RealFlowOps {
             &self.manifest,
             self.provider,
             server,
-            name,
             Some(endpoints),
         )
+    }
+    fn register_local(
+        &self,
+        server: &McpServerDef,
+        endpoints: &OAuthEndpoints,
+    ) -> Result<Preregistered, FlowFailure> {
+        super::preregister::register_local(&self.layout, server, Some(endpoints))
     }
     fn discover(&self, url: &str) -> Result<DiscoveryOutcome, Failure> {
         mcp_oauth::discover_oauth_endpoints(url)
@@ -189,8 +210,9 @@ impl FlowOps for RealFlowOps {
 }
 
 /// Why the flow failed. `falls_back` marks what the server refused to give
-/// (discovery, a client registration, any client at all), where a login per
-/// provider may still work. A local failure, or anything else, does not.
+/// (discovery, a client registration, any client at all): no provider's own
+/// login runs instead, so it is reported as `mcp.no_client`. A local failure,
+/// or anything else, is reported as itself.
 #[derive(Debug)]
 pub(super) struct FlowFailure {
     pub(super) failure: Failure,
@@ -219,7 +241,6 @@ pub(super) fn run_internal_flow_inner(
     layout: &Layout,
     manifest: &Manifest,
     server: &McpServerDef,
-    materialised_name: &str,
     provider: crate::domain::provider::Provider,
 ) -> Result<ProviderRun, FlowFailure> {
     let ops = RealFlowOps {
@@ -227,7 +248,7 @@ pub(super) fn run_internal_flow_inner(
         manifest: manifest.clone(),
         provider,
     };
-    run_internal_flow_pipeline(&ops, server, materialised_name)
+    run_internal_flow_pipeline(&ops, server)
 }
 
 pub(super) fn render_url(url: &str, tty: bool) -> String {
@@ -278,7 +299,6 @@ pub(super) fn scope_parameter(endpoints: &OAuthEndpoints) -> Option<String> {
 pub(super) fn run_internal_flow_pipeline(
     ops: &dyn FlowOps,
     server: &McpServerDef,
-    materialised_name: &str,
 ) -> Result<ProviderRun, FlowFailure> {
     let server_url = server.url.as_deref().ok_or_else(|| {
         Failure::blocked(
@@ -295,8 +315,8 @@ pub(super) fn run_internal_flow_pipeline(
         DiscoveryOutcome::NoAuthRequired => match ops.discover_unchallenged(server_url) {
             Ok(endpoints) => endpoints,
             // The proxy demands a stored token for a server with an `oauth`
-            // block, so there is a login to complete.
-            Err(cause) if server.is_proxied() => {
+            // block or `auth: oauth`, so there is a login to complete.
+            Err(cause) if server.declares_login() => {
                 return Err(no_login_found(&server.name, &cause).into());
             }
             // Only an absent document says so: a 200 that is something else
@@ -316,10 +336,75 @@ pub(super) fn run_internal_flow_pipeline(
     };
 
     // Step 2: Pre-register
-    let preregistered = ops.preregister(server, materialised_name, &endpoints)?;
+    let mut preregistered = ops.preregister(server, &endpoints)?;
 
+    // Steps 3-7
+    let Login {
+        tokens,
+        client_id,
+        client_secret,
+    } = match login_once(ops, server, &endpoints, &preregistered) {
+        Err(refused)
+            if preregistered.auth_mode != AuthMode::None
+                && oauth::is_invalid_client(&refused.failure) =>
+        {
+            // The server no longer knows this client: get one for this
+            // machine and log in once more (`R-RETRY-INVALID-CLIENT`).
+            preregistered = ops
+                .register_local(server, &endpoints)
+                .map_err(|mut failed| {
+                    let actual = failed.failure.actual.take();
+                    failed.failure.actual =
+                        Some(after_refused_client(actual, &refused.failure.what));
+                    failed
+                })?;
+            login_once(ops, server, &endpoints, &preregistered)?
+        }
+        other => other?,
+    };
+
+    // Step 8: Persist, under the manifest name: the hall's store is not shared
+    // with other halls, so it needs no materialised name.
+    let token = McpToken {
+        server_url: server_url.to_owned(),
+        token_endpoint: endpoints.token_endpoint,
+        resource: endpoints.resource,
+        client_id,
+        client_secret,
+        auth_mode: preregistered.auth_mode,
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token,
+        expires_at: tokens.expires_at,
+    };
+    store_token(ops, &server.name, &token)?;
+
+    Ok(ProviderRun {
+        provider: ops.provider(),
+        preregistration: preregistered.report,
+        auth_method: AuthMethod::InternalOAuthFlow,
+        command: INTERNAL_FLOW_LABEL.to_owned(),
+        authenticated: true,
+        error: None,
+    })
+}
+
+/// What one login round (steps 3-7) produced, for step 8.
+struct Login {
+    tokens: Tokens,
+    client_id: String,
+    client_secret: Option<String>,
+}
+
+/// Steps 3-7 with the client step 2 resolved: PKCE, listener, URL, callback
+/// and code exchange.
+fn login_once(
+    ops: &dyn FlowOps,
+    server: &McpServerDef,
+    endpoints: &OAuthEndpoints,
+    preregistered: &Preregistered,
+) -> Result<Login, FlowFailure> {
     // Extract client_id and secret
-    let client_id = preregistered.client_id.ok_or_else(|| {
+    let client_id = preregistered.client_id.clone().ok_or_else(|| {
         FlowFailure::refusal(
             Failure::blocked(
                 "flow.no_client_id",
@@ -339,7 +424,7 @@ pub(super) fn run_internal_flow_pipeline(
     let client_secret = if preregistered.auth_mode == AuthMode::None {
         None
     } else {
-        Some(preregistered.secret.map(|(_, s)| s).ok_or_else(|| {
+        Some(preregistered.secret.clone().ok_or_else(|| {
             Failure::blocked(
                 "flow.no_client_secret",
                 "internal OAuth flow requires a client secret from pre-registration",
@@ -354,7 +439,7 @@ pub(super) fn run_internal_flow_pipeline(
     let listener = ops.bind(&state.0, redirect_uri, callback_port)?;
 
     // Step 5: Print URL
-    let scope = scope_parameter(&endpoints);
+    let scope = scope_parameter(endpoints);
     let auth_url = oauth::authorize_url(
         &endpoints.authorization_endpoint,
         &client_id,
@@ -380,29 +465,10 @@ pub(super) fn run_internal_flow_pipeline(
         preregistered.auth_mode,
         endpoints.resource.as_deref(),
     )?;
-
-    // Step 8: Persist, under the manifest name: the hall's store is not shared
-    // with other halls, so it needs no materialised name.
-    let token = McpToken {
-        server_url: server_url.to_owned(),
-        token_endpoint: endpoints.token_endpoint,
-        resource: endpoints.resource,
+    Ok(Login {
+        tokens,
         client_id,
         client_secret,
-        auth_mode: preregistered.auth_mode,
-        access_token: tokens.access_token,
-        refresh_token: tokens.refresh_token,
-        expires_at: tokens.expires_at,
-    };
-    store_token(ops, &server.name, &token)?;
-
-    Ok(ProviderRun {
-        provider: ops.provider(),
-        preregistration: preregistered.report,
-        auth_method: AuthMethod::InternalOAuthFlow,
-        command: INTERNAL_FLOW_LABEL.to_owned(),
-        authenticated: true,
-        error: None,
     })
 }
 

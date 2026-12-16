@@ -1,7 +1,7 @@
 //! `ivar mcp auth <server-name>` — authenticate one of the hall's declared MCP
 //! servers.
 //!
-//! # One login for a `url` server
+//! # One login per hall
 //!
 //! Find `server-name` in `ivar.json`'s `mcp` array; an unknown server is a
 //! [`Failure`] that lists every declared name (`R-ERRORS`). A server with a
@@ -11,47 +11,26 @@
 //! file. `--provider` and `--all-providers` change nothing there; a failed
 //! login is reported per listed provider under `--all-providers`.
 //!
-//! # The login per provider
-//!
-//! A server with no `oauth` block that refuses discovery, the client
-//! registration or any client, and any server with no `url`, keeps a login per
-//! provider: `--provider`, the hall's default, or — with `--all-providers` —
-//! every entry in `providers.available`. The harness's own login command runs
-//! through [`proc::inherit`]. `inherit` is not optional: the command prints a
-//! URL and waits on a browser the user is watching. ivar registers no client
-//! on this path. OMP has no login command, so it is refused with the flow's own
-//! failure.
+//! No provider's own login command ever runs: every provider reaches the
+//! server through `ivar mcp proxy`. A server that refuses discovery, the
+//! client registration or any client is the failure `mcp.no_client`. A stdio
+//! server needs no login: the proxy only starts its command.
 //!
 //! # A registration is not an authentication (`R-HONEST`)
 //!
 //! [`ProviderRun`] reports pre-registration and login as two separate facts, and
 //! [`WriteHuman`] never lets the first read like the second.
 //!
-//! Reaching `authenticated: true` used to mean only "the harness's exit
-//! status was 0", and live execution found that is not enough on OpenCode:
-//! `opencode mcp auth` exits `0` unconditionally — measured against a server
-//! name that does not exist, and measured while it printed `Authentication
-//! failed` to the terminal — while `claude mcp login` does exit non-zero on
-//! failure (also measured). [`verify_authenticated`] is the fix: after a
-//! zero exit, it checks the thing itself — [`providers::verify_authenticated`] for
-//! OpenCode, a no-op for Claude Code, where the exit status already checked
-//! by [`attempt`] is reliable. `authenticated: true` now means that check
-//! passed, not merely that the child returned.
-//!
 //! # Skip what already holds a valid token
 //!
 //! Before any login, [`prior_states`] reads the credential state through
-//! [`server_credential_state`]: the hall's token store for a proxied server,
-//! the provider's own store otherwise. Only [`CredentialState::Authenticated`]
+//! [`server_credential_state`]: the hall's token store. Only [`CredentialState::Authenticated`]
 //! skips: the run is recorded as [`AuthMethod::AlreadyAuthenticated`] with
 //! `authenticated: true` and no command, so it is a success. `expired`,
 //! `missing` and `unknown` log in, and `--force` logs in without checking.
 //!
-//! Codex has no local source for its own store, so that state comes from one
-//! `codex mcp list --json` ([`providers::live_states`]) per `auth` run, and a
-//! probe failure counts as `unknown`. `claude mcp list` is not used: it
-//! connects to every server and takes seconds. On macOS Claude Code's token is
-//! in the Keychain, so its state stays `unknown` and it logs in.
+//! Every provider reaches the server through `ivar mcp proxy`, so no
+//! provider's own credential store is read: the hall's token is the only one.
 //!
 //! # Rejected: caching whether a server needs pre-registration
 //!
@@ -75,19 +54,20 @@
 //!
 //! A registration may return a `client_secret`, and Figma's token endpoint
 //! requires it despite echoing `token_endpoint_auth_method: "none"`
-//! (measured 2026-08-26). It is stored in local, gitignored
-//! `.ivar/secrets/mcp.env` (`0600`) under the name [`secret_env_var`] builds,
-//! and in the hall's token file of the server. It never reaches `ivar.json`
-//! (which stores only `oauth.client_secret_env`, the variable's *name*) and
-//! never [`AuthOutcome`] or any type reachable from it, since that struct is
-//! `Serialize` and a `--json` run would print it verbatim.
+//! (measured 2026-08-26). A client issued with a secret is this machine's: it
+//! is stored in `.ivar/secrets/mcp-clients/<server>.json` (`0600`) and in the
+//! hall's token file of the server, never in `ivar.json`. An older hall's
+//! `oauth` block names its secret's variable in `.ivar/secrets/mcp.env`;
+//! the first `ivar mcp auth` or `ivar sync` that finds
+//! the secret moves the client to `mcp-clients/` and drops the block. The
+//! secret never reaches [`AuthOutcome`] or any type reachable from it, since
+//! that struct is `Serialize` and a `--json` run would print it verbatim.
 
 use crate::action::Ctx;
 use crate::domain::mcp::{CredentialState, McpServerDef};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, Outcome};
 use crate::harness::config;
-use crate::providers;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
@@ -98,12 +78,9 @@ use super::{resolve_provider, resolve_server, server_credential_state};
 
 use flow::FlowFailure;
 
-mod dispatch;
 mod flow;
 mod outcome;
-mod per_provider;
 mod preregister;
-mod requirement;
 mod single;
 
 pub use outcome::{AuthMethod, AuthOutcome, Preregistration, ProviderRun};
@@ -158,8 +135,8 @@ fn rematerialise_mcp(
     Ok(())
 }
 
-/// Authenticate `input.server`: once for every provider when ivar can log in
-/// to it, per provider otherwise.
+/// Authenticate `input.server`: one login through ivar's own OAuth flow for
+/// every provider the hall lists; a stdio server needs none.
 ///
 /// See the module doc comment for both paths and what each failure means.
 pub fn auth(ctx: &Ctx, input: &AuthInput) -> Outcome<AuthOutcome> {
@@ -167,34 +144,16 @@ pub fn auth(ctx: &Ctx, input: &AuthInput) -> Outcome<AuthOutcome> {
 }
 
 /// The credential state of each of `providers` for a server, read before any
-/// login. Codex's own store has no local source, so it gets a live probe, run
-/// once however many providers are asked about; a failed probe or a missing
-/// entry is `unknown`.
+/// login: the hall's token, the same for every provider.
 fn prior_states(
     layout: &Layout,
     providers: &[Provider],
-    materialised_name: &str,
     server: &McpServerDef,
 ) -> BTreeMap<Provider, CredentialState> {
-    // A proxied server's token is the hall's: Codex has nothing to say about it.
-    let codex_live = (!server.is_proxied() && providers.contains(&Provider::Codex))
-        .then(|| providers::live_states(Provider::Codex, layout.root()));
     providers
         .iter()
         .map(|&provider| {
-            let state = if provider == Provider::Codex && !server.is_proxied() {
-                match &codex_live {
-                    Some(Some(Ok(map))) => map
-                        .get(materialised_name)
-                        .copied()
-                        .unwrap_or(CredentialState::Unknown),
-                    _ => CredentialState::Unknown,
-                }
-            } else {
-                // OMP is read through its per-hall credential id, the same one
-                // `.omp/mcp.json` declares, so a skip matches the rendered config.
-                server_credential_state(layout, server, provider, materialised_name)
-            };
+            let state = server_credential_state(layout, server);
             (provider, state)
         })
         .collect()
@@ -203,16 +162,15 @@ fn prior_states(
 /// The states that decide skipping: none under `--force`, which skips nothing.
 fn skip_states(
     input: &AuthInput,
-    probe: impl Fn(&Layout, &[Provider], &str, &McpServerDef) -> BTreeMap<Provider, CredentialState>,
+    probe: impl Fn(&Layout, &[Provider], &McpServerDef) -> BTreeMap<Provider, CredentialState>,
     layout: &Layout,
     providers: &[Provider],
-    materialised_name: &str,
     server: &McpServerDef,
 ) -> BTreeMap<Provider, CredentialState> {
     if input.force {
         BTreeMap::new()
     } else {
-        probe(layout, providers, materialised_name, server)
+        probe(layout, providers, server)
     }
 }
 
@@ -227,14 +185,8 @@ fn can_skip(states: &BTreeMap<Provider, CredentialState>, provider: Provider) ->
 fn auth_with(
     ctx: &Ctx,
     input: &AuthInput,
-    probe: impl Fn(&Layout, &[Provider], &str, &McpServerDef) -> BTreeMap<Provider, CredentialState>,
-    login: impl Fn(
-        &Layout,
-        &Manifest,
-        &McpServerDef,
-        &str,
-        Provider,
-    ) -> Result<ProviderRun, FlowFailure>,
+    probe: impl Fn(&Layout, &[Provider], &McpServerDef) -> BTreeMap<Provider, CredentialState>,
+    login: impl Fn(&Layout, &Manifest, &McpServerDef, Provider) -> Result<ProviderRun, FlowFailure>,
 ) -> Outcome<AuthOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
@@ -242,38 +194,13 @@ fn auth_with(
     let server = resolve_server(&manifest, &input.server)?;
     // Resolved before anything runs, so a misspelt `--provider` is refused even
     // where the flag changes nothing.
-    let provider = resolve_provider(&manifest, input.provider.as_deref())?;
+    resolve_provider(&manifest, input.provider.as_deref())?;
 
-    let mut refusal = None;
-    if server.url.is_some() {
-        let materialised_name = server.materialised_name(manifest.name());
-        match single::log_in(
-            &layout,
-            &manifest,
-            server,
-            &materialised_name,
-            input,
-            &probe,
-            login,
-        )? {
-            single::LogIn::Done(report) => return Ok(report),
-            single::LogIn::Refused(failure) => refusal = Some(failure),
-        }
+    if server.url.is_none() {
+        // A stdio server has no login: the proxy only starts its command.
+        return Ok(single::no_login_needed(&manifest, server));
     }
-
-    let mut report = per_provider::log_in(
-        &layout,
-        &manifest,
-        server,
-        input,
-        provider,
-        probe,
-        refusal.as_ref(),
-    )?;
-    if let Some(failure) = &refusal {
-        report.warn(single::kept_per_provider(&server.name, failure.code));
-    }
-    Ok(report)
+    single::log_in(&layout, &manifest, server, input, &probe, login)
 }
 
 #[cfg(test)]

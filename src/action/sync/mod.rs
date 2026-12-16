@@ -20,9 +20,12 @@
 //! # What it does, in order
 //!
 //! 1. The hall skeleton — `.ivar/`, `.ivar/repos/`, and the `.gitignore` lines.
-//! 2. Each repo in `ivar.json`: bare clone, default-branch worktree, the
+//! 2. Each confidential OAuth client `ivar.json` still carries whose secret
+//!    is on this machine: it moves to `.ivar/secrets/mcp-clients/` and its
+//!    `oauth` block leaves `ivar.json` (a failure only warns).
+//! 3. Each repo in `ivar.json`: bare clone, default-branch worktree, the
 //!    retirement of a former default branch's checkout, setup script.
-//! 3. Each provider: the managed block in its instruction file, its MCP
+//! 4. Each provider: the managed block in its instruction file, its MCP
 //!    config, and its official workflow commands — all materialised for a
 //!    provider the hall lists and stripped for one it does not.
 //!
@@ -353,6 +356,30 @@ pub fn sync(ctx: &Ctx, input: &SyncInput) -> Outcome<SyncOutcome> {
         ".gitignore",
         gitignore::ensure(&layout)?.into(),
     ));
+
+    // After the skeleton and `.gitignore`, so no secret is written before the
+    // lines that keep it out of git; before materialising. A failure only
+    // warns (`R-MIGRATE`).
+    let manifest = match crate::action::mcp::migrate_confidential_clients(&layout, &manifest) {
+        Ok((migrated, names)) => {
+            for name in names {
+                entries.push(Entry::new(
+                    "hall",
+                    format!("ivar.json OAuth client of `{name}` → this machine"),
+                    Change::Updated,
+                ));
+            }
+            migrated
+        }
+        Err(failure) => {
+            warnings.push(Warning::new(
+                "sync.mcp_client_migration",
+                "ivar.json",
+                failure.what,
+            ));
+            read_manifest(&layout)?
+        }
+    };
 
     for repo in manifest.repos() {
         sync_repo(

@@ -2,14 +2,13 @@
 //! providers the hall lists. The token goes to the hall's store and every
 //! listed provider's MCP config is rendered again.
 //!
-//! For a server with no `oauth` block, a server that refuses discovery, the
-//! registration or any client is [`LogIn::Refused`], and the caller logs in
-//! per provider. Every other failure is the command's: a [`Failure`], or with
+//! A server that refuses discovery, the registration or any client is the
+//! failure `mcp.no_client`: there is no login per provider to fall back to.
+//! Every other failure keeps its own code: a [`Failure`], or with
 //! `--all-providers` one failed [`ProviderRun`] per listed provider.
 
 use std::collections::BTreeMap;
 
-use crate::action::read_manifest;
 use crate::domain::mcp::{CredentialState, McpServerDef};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, Report, Warning};
@@ -17,7 +16,6 @@ use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::mcp_tokens;
 
-use super::dispatch::skipped_run;
 use super::flow::FlowFailure;
 use super::outcome::all_providers_report;
 use super::{
@@ -25,54 +23,35 @@ use super::{
     rematerialise_mcp, skip_states,
 };
 
-/// What the single login came to.
-pub(super) enum LogIn {
-    /// It ran, or nothing had to.
-    Done(Report<AuthOutcome>),
-    /// ivar cannot start a login for this server: the flow's failure, for the
-    /// login per provider to report.
-    Refused(Failure),
-}
-
 /// Log in to `server` once for every provider the hall lists, or report them
 /// all as already authenticated when the hall holds a usable token.
 pub(super) fn log_in(
     layout: &Layout,
     manifest: &Manifest,
     server: &McpServerDef,
-    materialised_name: &str,
     input: &AuthInput,
-    probe: impl Fn(&Layout, &[Provider], &str, &McpServerDef) -> BTreeMap<Provider, CredentialState>,
-    login: impl Fn(
-        &Layout,
-        &Manifest,
-        &McpServerDef,
-        &str,
-        Provider,
-    ) -> Result<ProviderRun, FlowFailure>,
-) -> Result<LogIn, Failure> {
+    probe: impl Fn(&Layout, &[Provider], &McpServerDef) -> BTreeMap<Provider, CredentialState>,
+    login: impl Fn(&Layout, &Manifest, &McpServerDef, Provider) -> Result<ProviderRun, FlowFailure>,
+) -> Result<Report<AuthOutcome>, Failure> {
     let owners: Vec<Provider> = manifest.providers().config_owners().collect();
     let listed = provider_order(&owners);
-    // Only a proxied server can be skipped: before that, a token in one
-    // provider's store reaches no other provider.
-    let stored = server.is_proxied() && {
-        let states = skip_states(input, probe, layout, &listed, materialised_name, server);
+    let stored = {
+        let states = skip_states(input, probe, layout, &listed, server);
         listed.iter().all(|&provider| can_skip(&states, provider))
     };
     let default = manifest.providers().default_provider().config_owner();
     let flowed = if stored {
         None
     } else {
-        match login(layout, manifest, server, materialised_name, default) {
+        match login(layout, manifest, server, default) {
             Ok(run) => Some(run),
             Err(FlowFailure {
                 failure,
                 falls_back,
             }) => {
-                // A server with the block, saved by this run or before it, is
-                // proxied: there is no other login to fall back to.
-                if falls_back && !is_proxied_now(layout, &server.name)? {
-                    return Ok(LogIn::Refused(failure));
+                // One login for every provider: nothing to fall back to.
+                if falls_back {
+                    return Err(no_client(&server.name, &failure));
                 }
                 if !input.all_providers {
                     return Err(failure);
@@ -128,7 +107,7 @@ pub(super) fn log_in(
             .advisory(),
         );
     }
-    Ok(LogIn::Done(report))
+    Ok(report)
 }
 
 /// The single login's failure, as a failed run.
@@ -143,24 +122,47 @@ fn failed_run(provider: Provider, error: String) -> ProviderRun {
     }
 }
 
-/// Whether `ivar.json` as it is now gives the server an `oauth` block: the
-/// failed flow's pre-registration may have just written it.
-fn is_proxied_now(layout: &Layout, name: &str) -> Result<bool, Failure> {
-    Ok(read_manifest(layout)?
-        .mcp_servers()
-        .iter()
-        .any(|server| server.name == name && server.is_proxied()))
+/// ivar could not start a login for `server`: `cause` is the flow's refusal.
+fn no_client(server: &str, cause: &Failure) -> Failure {
+    Failure::failed(
+        "mcp.no_client",
+        format!(
+            "ivar could not log in to `{server}`: {}: {}",
+            cause.code, cause.what
+        ),
+    )
+    .expected("OAuth discovery and a client (local, CIMD or a registration)")
+    .actual(cause.code.to_owned())
 }
 
-/// The notice of a run that fell back to the login per provider; `reason` is
-/// the code of the flow's failure.
-pub(super) fn kept_per_provider(server: &str, reason: &str) -> Warning {
-    Warning::new(
-        "mcp.login_per_provider",
-        server,
-        format!("`{server}` keeps a login per provider: ivar could not log in to it (`{reason}`)"),
-    )
-    .advisory()
+/// The report for a stdio server: no login, every listed provider served.
+pub(super) fn no_login_needed(manifest: &Manifest, server: &McpServerDef) -> Report<AuthOutcome> {
+    let owners: Vec<Provider> = manifest.providers().config_owners().collect();
+    let runs = provider_order(&owners)
+        .into_iter()
+        .map(|provider| ProviderRun {
+            provider,
+            preregistration: Preregistration::NoAuthRequired,
+            command: String::new(),
+            auth_method: AuthMethod::AlreadyAuthenticated,
+            authenticated: true,
+            error: None,
+        })
+        .collect();
+    all_providers_report(&server.name, runs)
+}
+
+/// A provider whose credential was already valid: no login ran, so there is
+/// no command, and the leg counts as a success.
+pub(super) fn skipped_run(provider: Provider) -> ProviderRun {
+    ProviderRun {
+        provider,
+        preregistration: Preregistration::NotNeeded,
+        command: String::new(),
+        auth_method: AuthMethod::AlreadyAuthenticated,
+        authenticated: true,
+        error: None,
+    }
 }
 
 #[cfg(test)]

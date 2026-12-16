@@ -236,8 +236,8 @@ fn add_stdio_declares_a_local_server_and_materialises_it() {
         Some(&["-y".to_owned(), "@mcp/fs".to_owned()][..])
     );
     let claude = std::fs::read_to_string(layout.mcp_config(&Provider::ClaudeCode)).unwrap();
-    assert!(claude.contains("\"npx\""), "{claude}");
-    assert!(claude.contains("@mcp/fs"), "{claude}");
+    assert!(claude.contains("\"proxy\""), "{claude}");
+    assert!(!claude.contains("@mcp/fs"), "{claude}");
 }
 
 #[test]

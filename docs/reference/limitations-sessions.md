@@ -160,14 +160,21 @@ tool call (see [Concepts](../concepts.md)). What it can and cannot see:
 - **Session resume:** Claude Code supports resuming prior sessions (`--resume`).
   Codex resumes with `codex resume --last`. OpenCode and OMP do not support session
   resume; `ivar session start --resume` will reject attempts to resume with these providers.
-- **MCP login scope:** for a server `ivar` can log in to, `ivar mcp auth` keeps
-  one login per hall, in `.ivar/secrets/mcp-tokens/`. Another hall or another
-  machine logs in again. `--provider` and `--all-providers` are accepted and change
+- **MCP login scope:** `ivar mcp auth` keeps one login per server per hall, in
+  `.ivar/secrets/mcp-tokens/`, and a client issued with a secret per machine,
+  in `.ivar/secrets/mcp-clients/`. Another hall or another machine logs in
+  again, and registers its own client where the server issues one. `--provider` and `--all-providers` are accepted and change
   nothing about that login. `--force` logs in again over a valid stored token.
   A token goes only to the URL it was issued for: after a server's `url` changes
-  in `ivar.json`, run `ivar mcp auth <server>` again.
-- **MCP proxy:** for a server with an `oauth` block in `ivar.json`, every
-  provider runs `ivar mcp proxy <server>`, with `ivar` found on `PATH`.
+  in `ivar.json`, run `ivar mcp auth <server>` again. This machine's client
+  records the URL it was registered for too, and is not reused for another
+  one: `ivar mcp auth` registers a new client.
+- **MCP proxy:** for every server in `ivar.json`, HTTP or stdio, every provider
+  runs `ivar mcp proxy <server>`, with `ivar` found on `PATH`. A stdio server's
+  command runs from the hall root. On Linux the proxy becomes that command, so
+  signals sent to the proxy reach the server. Elsewhere (macOS) the proxy
+  spawns the command and waits for it: the server ends when its stdin closes,
+  and a signal sent to the proxy does not reach it.
   - Messages a server sends inside a response stream are forwarded.
   - Messages it would send outside one, on the standalone event stream, are not forwarded.
   - The proxy never opens a browser. With no usable token it answers each
@@ -190,19 +197,13 @@ tool call (see [Concepts](../concepts.md)). What it can and cannot see:
     no refresh token. If the refresh still works but the server rejects the new
     token, the state stays `authenticated` and the proxy asks for
     `ivar mcp auth <server> --force`.
-  - Slack is logged in with its partner client for Claude Code, so it is proxied
-    like any other server.
-- **MCP servers `ivar` cannot start a login for** keep their HTTP entry and a
-  login per provider. This is a server with no `oauth` block that offers `ivar`
-  no client, whose OAuth metadata cannot be reached or read, or whose client
-  registration is refused, and `ivar mcp auth` says so and why. OMP has no login
-  command, so `ivar mcp auth` refuses there; the same happens under OpenCode for
-  Figma. A server that already carries an `oauth` block never falls back, and a
-  failure after the browser opened is a failure:
-  - **Claude Code:** `ivar mcp status` reads `~/.claude/.credentials.json` directly. On macOS without `CLAUDE_CONFIG_DIR`, when the file does not exist, it reads the `Claude Code-credentials` Keychain item via `security`. When the Keychain cannot be read (denied, absent, unparseable), or `CLAUDE_CONFIG_DIR` is set and the file is missing, local state is reported as `unknown`, and the warning suggests `--live` instead of re-authenticating. Use `ivar mcp status --live` to inspect runtime connectivity via `claude mcp list`.
-  - **Harness live inspection (`--live`):** `--live` parses plain-text output from `claude mcp list` and `opencode mcp list`. If the underlying harness changes its human-readable status formatting, unrecognized lines fail closed to `unknown` rather than guessing. Note that `--live` invokes `claude mcp list`, which connects to every declared server and can take several seconds.
-  - **Codex:** Codex keeps its OAuth tokens in its own store (the OS keyring or `$CODEX_HOME/.credentials.json`), in a layout ivar does not write, so the local state is always `unknown` and `ivar mcp status` takes the state from `codex mcp list --json` (`auth_status`). `ivar mcp auth` runs `codex mcp login`, and only in a hall Codex trusts.
-  - **OMP:** OMP provides no live status command; `ivar mcp status` (with or without `--live`) determines credentials by running `omp token` and marks the source as `local`.
-  - **Doctor diagnostic:** `ivar doctor` diagnoses missing MCP credentials using offline local store checks only (it never runs `claude mcp list`, `opencode mcp list` or `codex mcp list`); for OMP, that local check runs `omp token`. For Codex the local state is `unknown`, so doctor reports no missing MCP credential; it reports the hall's trust state instead (`codex.hall_untrusted`, `codex.guard_untrusted`).
-  - **Multi-provider authorization (`--all-providers`):** for a server `ivar` cannot start a login for, `ivar mcp auth --all-providers` runs authentication for each available provider independently, skipping a provider whose credential is already valid unless `--force` is given; it never copies or shares tokens between providers (one grant each). After completing all legs, ivar performs a post-run dropped-grant check (`mcp.grant_dropped`) when two or more providers ran, warning if a previously granted leg lost its authorization due to subsequent provider logins.
-  - **Credential replacement:** `ivar mcp auth` skips a provider whose credential is already valid, unless `--force` is given.
+  - Slack is logged in with its partner client for Claude Code.
+- **MCP servers `ivar` cannot start a login for:** a server that offers `ivar`
+  no client, or whose OAuth metadata cannot be reached or read, fails with
+  `mcp.no_client`, and `ivar mcp auth` says why. No provider's own login command
+  runs: every provider reaches the server through the proxy. A failure after the
+  browser opened is a failure.
+  - **Credential replacement:** `ivar mcp auth` skips the login while the hall's
+    token is valid, unless `--force` is given.
+  - **`--live`:** `ivar mcp status --live` is accepted and changes nothing: no
+    provider holds a token of its own for a hall server.

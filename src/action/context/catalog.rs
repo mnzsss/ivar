@@ -160,12 +160,13 @@ fn gap(mut source: ContextSource, evidence: Evidence, reason: &str) -> Catalog {
     }
 }
 
-/// The hall token of a proxied server; `Err` carries the reason it is unusable.
+/// The hall token of an HTTP server, or `None` for one that declares no login;
+/// `Err` carries the reason it is unusable.
 fn hall_bearer(layout: &Layout, server: &McpServerDef) -> Result<Option<String>, String> {
-    if !server.is_proxied() {
+    let Some(url) = server.url.as_deref() else {
         return Ok(None);
-    }
-    let url = server.url.as_deref().unwrap_or_default();
+    };
+    let login = server.declares_login();
     let now_s = crate::infra::clock::now_epoch_secs() as f64;
     match crate::store::mcp_tokens::usable_access_token(
         layout,
@@ -176,6 +177,7 @@ fn hall_bearer(layout: &Layout, server: &McpServerDef) -> Result<Option<String>,
         &crate::action::mcp::proxy::refresh,
     ) {
         Ok(Some(token)) => Ok(Some(token)),
+        Ok(None) if !login => Ok(None),
         Ok(None) => Err(format!(
             "no hall token; run `ivar mcp auth {}`",
             server.name

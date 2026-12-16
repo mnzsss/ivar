@@ -60,24 +60,16 @@ fn keys(item: &toml_edit::Item) -> Vec<&str> {
 }
 
 #[test]
-fn claude_code_and_t3_run_only_the_proxied_server_through_the_proxy() {
+fn claude_code_and_t3_run_every_server_through_the_proxy() {
+    let proxy = |name: &str| serde_json::json!({ "type": "stdio", "command": "ivar", "args": ["mcp", "proxy", name] });
     for provider in [Provider::ClaudeCode, Provider::T3] {
         assert_eq!(
             json_doc(provider, &one_of_each())["mcpServers"],
             serde_json::json!({
-                "acme-linear": {
-                    "type": "stdio",
-                    "command": "ivar",
-                    "args": ["mcp", "proxy", "linear"],
-                },
-                "acme-sentry": { "type": "http", "url": "https://mcp.sentry.dev/mcp" },
-                "acme-open": { "type": "http", "url": "https://mcp.example.com/mcp" },
-                "acme-files": {
-                    "type": "stdio",
-                    "command": "npx",
-                    "args": ["@mcp/fs"],
-                    "env": { "TOKEN": "{env:TOKEN}" },
-                },
+                "acme-linear": proxy("linear"),
+                "acme-sentry": proxy("sentry"),
+                "acme-open": proxy("open"),
+                "acme-files": proxy("files"),
             }),
             "{provider}"
         );
@@ -85,77 +77,46 @@ fn claude_code_and_t3_run_only_the_proxied_server_through_the_proxy() {
 }
 
 #[test]
-fn opencode_runs_only_the_proxied_server_through_the_proxy() {
+fn opencode_runs_every_server_through_the_proxy() {
+    let proxy = |name: &str| serde_json::json!({ "type": "local", "command": ["ivar", "mcp", "proxy", name] });
     assert_eq!(
         json_doc(Provider::OpenCode, &one_of_each())["mcp"],
         serde_json::json!({
-            "acme-linear": { "type": "local", "command": ["ivar", "mcp", "proxy", "linear"] },
-            "acme-sentry": { "type": "remote", "url": "https://mcp.sentry.dev/mcp" },
-            "acme-open": { "type": "remote", "url": "https://mcp.example.com/mcp" },
-            "acme-files": {
-                "type": "local",
-                "command": ["npx", "@mcp/fs"],
-                "environment": { "TOKEN": "{env:TOKEN}" },
-            },
+            "acme-linear": proxy("linear"),
+            "acme-sentry": proxy("sentry"),
+            "acme-open": proxy("open"),
+            "acme-files": proxy("files"),
         })
     );
 }
 
 #[test]
-fn omp_gives_the_proxied_server_no_auth_block() {
+fn omp_runs_every_server_through_the_proxy() {
+    let proxy = |name: &str| serde_json::json!({ "type": "stdio", "command": "ivar", "args": ["mcp", "proxy", name] });
     assert_eq!(
         json_doc(Provider::Omp, &one_of_each())["mcpServers"],
         serde_json::json!({
-            "acme-linear": {
-                "type": "stdio",
-                "command": "ivar",
-                "args": ["mcp", "proxy", "linear"],
-            },
-            "acme-sentry": {
-                "type": "http",
-                "url": "https://mcp.sentry.dev/mcp",
-                "auth": { "type": "oauth", "credentialId": "mcp_oauth_ivar:acme-sentry" },
-            },
-            "acme-open": {
-                "type": "http",
-                "url": "https://mcp.example.com/mcp",
-                "auth": { "type": "oauth", "credentialId": "mcp_oauth_ivar:acme-open" },
-            },
-            "acme-files": {
-                "type": "stdio",
-                "command": "npx",
-                "args": ["@mcp/fs"],
-                "env": { "TOKEN": "{env:TOKEN}" },
-            },
+            "acme-linear": proxy("linear"),
+            "acme-sentry": proxy("sentry"),
+            "acme-open": proxy("open"),
+            "acme-files": proxy("files"),
         })
     );
 }
 
 #[test]
-fn codex_runs_only_the_proxied_server_through_the_proxy() {
+fn codex_runs_every_server_through_the_proxy() {
     let doc: toml_edit::DocumentMut = materialised(Provider::Codex, &one_of_each())
         .parse()
         .unwrap();
     let servers = &doc["mcp_servers"];
 
-    let linear = &servers["acme-linear"];
-    assert_eq!(keys(linear), ["args", "command"]);
-    assert_eq!(linear["command"].as_str(), Some("ivar"));
-    assert_eq!(strings(&linear["args"]), ["mcp", "proxy", "linear"]);
-
-    for (name, url) in [
-        ("acme-sentry", "https://mcp.sentry.dev/mcp"),
-        ("acme-open", "https://mcp.example.com/mcp"),
-    ] {
-        assert_eq!(keys(&servers[name]), ["url"], "{name}");
-        assert_eq!(servers[name]["url"].as_str(), Some(url), "{name}");
+    for name in ["linear", "sentry", "open", "files"] {
+        let entry = &servers[format!("acme-{name}").as_str()];
+        assert_eq!(keys(entry), ["args", "command"], "{name}");
+        assert_eq!(entry["command"].as_str(), Some("ivar"), "{name}");
+        assert_eq!(strings(&entry["args"]), ["mcp", "proxy", name], "{name}");
     }
-
-    let files = &servers["acme-files"];
-    assert_eq!(keys(files), ["args", "command", "env"]);
-    assert_eq!(files["command"].as_str(), Some("npx"));
-    assert_eq!(strings(&files["args"]), ["@mcp/fs"]);
-    assert_eq!(files["env"]["TOKEN"].as_str(), Some("{env:TOKEN}"));
 }
 
 #[test]

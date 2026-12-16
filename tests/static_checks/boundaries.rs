@@ -14,7 +14,6 @@ use crate::architecture::{display_path, rust_files};
 /// calls through a function in `src/providers/mod.rs` instead.
 const CONCRETE_PROVIDER_DEBT: &[(&str, usize)] = &[
     ("src/action/hall/doctor/harness.rs", 7),
-    ("src/action/mcp/auth/dispatch.rs", 2),
     ("src/action/session/connect.rs", 1),
     ("src/action/session/launch.rs", 2),
     ("src/action/session/start.rs", 2),

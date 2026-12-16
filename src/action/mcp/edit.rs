@@ -9,6 +9,7 @@ use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::mcp::McpServerDef;
 use crate::error::{Outcome, Report, WriteHuman};
 use crate::store::manifest::Manifest;
+use crate::store::mcp_clients;
 use crate::store::mcp_secrets::{Change, McpSecrets};
 use crate::store::mcp_tokens;
 
@@ -40,6 +41,8 @@ pub struct McpEdited {
     /// The env var name whose stored value was deleted — never the value.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secret_removed: Option<String>,
+    /// Whether this machine's OAuth client for the server was deleted.
+    pub client_removed: bool,
     pub providers: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
@@ -51,6 +54,7 @@ impl McpEdited {
         changed: bool,
         oauth_dropped: bool,
         secret_removed: Option<String>,
+        client_removed: bool,
         providers: Vec<String>,
     ) -> Self {
         Self {
@@ -61,6 +65,7 @@ impl McpEdited {
             changed,
             oauth_dropped,
             secret_removed,
+            client_removed,
             providers,
             next: oauth_dropped.then(|| format!("ivar mcp auth {}", def.name)),
         }
@@ -87,6 +92,9 @@ impl WriteHuman for McpEdited {
         if let Some(var) = &self.secret_removed {
             writeln!(w, "Deleted its client secret `{var}`.")?;
         }
+        if self.client_removed {
+            writeln!(w, "Deleted this machine's OAuth client.")?;
+        }
         if let Some(next) = &self.next {
             writeln!(w, "Next: {next}")?;
         }
@@ -112,11 +120,12 @@ pub fn edit(ctx: &Ctx, input: &EditInput) -> Outcome<McpEdited> {
             false,
             false,
             None,
+            false,
             super::owner_ids(&manifest),
         )));
     }
     let same_origin = existing.type_ == new_def.type_ && existing.url == new_def.url;
-    let oauth_dropped = existing.oauth.is_some() && !same_origin;
+    let oauth_dropped = existing.declares_login() && !same_origin;
     if same_origin {
         new_def.oauth.clone_from(&existing.oauth);
         new_def.auth = existing.auth;
@@ -141,9 +150,12 @@ pub fn edit(ctx: &Ctx, input: &EditInput) -> Outcome<McpEdited> {
     let updated = manifest.with_mcp_servers(servers)?;
     // Before the manifest write: a failed deletion leaves the edit undone, so
     // running it again deletes the token.
-    if !same_origin {
+    let client_removed = if same_origin {
+        false
+    } else {
         mcp_tokens::remove(&layout, &input.name)?;
-    }
+        mcp_clients::remove(&layout, &input.name)?
+    };
     Manifest::write(&layout, &updated)?;
     let providers = super::materialise_all(&layout, &updated)?;
     let secret_removed = match orphan {
@@ -155,6 +167,7 @@ pub fn edit(ctx: &Ctx, input: &EditInput) -> Outcome<McpEdited> {
         true,
         oauth_dropped,
         secret_removed,
+        client_removed,
         providers,
     )))
 }

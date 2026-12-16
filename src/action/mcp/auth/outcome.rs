@@ -14,9 +14,9 @@ use crate::error::{Report, Warning, WriteHuman};
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Preregistration {
-    /// The server needs no authentication at all: it served `initialize`
-    /// without a challenge and publishes no OAuth metadata, so there is
-    /// nothing to register and nothing to authenticate.
+    /// The server needs no authentication at all: a stdio server, or an HTTP
+    /// one that served `initialize` without a challenge and publishes no OAuth
+    /// metadata, so there is nothing to register and nothing to authenticate.
     NoAuthRequired,
     /// Step 2 never applied: the provider owns the login, the server has no
     /// `url`, or it advertises neither a client metadata document nor a
@@ -25,13 +25,13 @@ pub enum Preregistration {
     /// A usable client registration was already on the manifest; nothing was
     /// registered or touched (`R-IDEMPOTENT`).
     Skipped,
-    /// A new client was registered (Figma's registrar or the server's
-    /// `registration_endpoint`), written into `ivar.json` and materialised
-    /// into the provider config.
+    /// A new public client was registered (Figma's registrar or the
+    /// server's `registration_endpoint`), written into `ivar.json` and
+    /// materialised into the provider config. A client issued with a secret
+    /// is [`Self::RegisteredLocally`] instead.
     Registered {
-        /// The `client_id` the server issued. Not a secret by itself, but never
-        /// reported alongside the client secret either — which is saved
-        /// locally to `.ivar/secrets/mcp.env` and passed to the child process environment.
+        /// The `client_id` the server issued: public, and shared through
+        /// `ivar.json`.
         client_id: String,
     },
     /// The authorization server accepts Client ID Metadata Documents: ivar
@@ -41,6 +41,18 @@ pub enum Preregistration {
     /// Ivar uses a known partner client and records it in `ivar.json` as a
     /// public client.
     PartnerClient { client_id: String },
+    /// The manifest's confidential client has no secret on this machine, so
+    /// ivar registered a client for this machine and kept it in
+    /// `.ivar/secrets/mcp-clients/`; `ivar.json` is untouched. Its
+    /// `client_id` is this machine's and never reaches the output.
+    RegisteredLocally,
+    /// This machine's client from `.ivar/secrets/mcp-clients/` was used; it
+    /// wins over the manifest's `client_id`.
+    ReusedLocal,
+    /// The manifest's confidential client had its secret on this machine, so
+    /// it moved to `.ivar/secrets/mcp-clients/` and left `ivar.json`; nothing
+    /// was registered.
+    Migrated,
 }
 
 /// One provider's leg of an `ivar mcp auth` run — one entry per provider
@@ -55,12 +67,8 @@ pub struct ProviderRun {
     pub preregistration: Preregistration,
     /// How authentication was performed.
     pub auth_method: AuthMethod,
-    /// The harness's own command that ran for this provider — the whole of
-    /// its login, rendered exactly as
-    /// [`proc::Command::display`](crate::infra::proc::Command::display) would
-    /// show it in an error. Empty when pre-registration failed and the login never ran.
-    /// For [`AuthMethod::InternalOAuthFlow`], contains a descriptive label
-    /// instead of a command line.
+    /// What ran for this provider: a label for ivar's own OAuth flow (no
+    /// provider's login command ever runs), empty when no login ran.
     pub command: String,
     /// Whether this provider's harness reported success (exit 0). `false`
     /// means this leg failed — at pre-registration or at login — and
@@ -75,9 +83,6 @@ pub struct ProviderRun {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthMethod {
-    /// The harness's own login command (`claude mcp login` / `opencode mcp auth`)
-    /// was spawned via `proc::inherit`.
-    ProviderCommand,
     /// Ivar performed the OAuth authorization-code flow itself, printing
     /// the authorization URL and running a temporary loopback listener.
     InternalOAuthFlow,
@@ -169,22 +174,28 @@ impl ProviderRun {
                 "[{provider}] `{server}` offers no client registration — ivar logs in with \
                  its partner client (`{client_id}`); nothing was registered."
             )?,
+            Preregistration::RegisteredLocally => writeln!(
+                w,
+                "[{provider}] registered a client for this machine for `{server}`. A \
+                 registration is not an authentication."
+            )?,
+            Preregistration::ReusedLocal => writeln!(
+                w,
+                "[{provider}] reused this machine's client for `{server}`."
+            )?,
+            Preregistration::Migrated => writeln!(
+                w,
+                "[{provider}] moved the OAuth client of `{server}` from ivar.json to this \
+                 machine; nothing was registered."
+            )?,
             // No login ran, so nothing below applies.
             Preregistration::NoAuthRequired => {
-                return writeln!(
-                    w,
-                    "[{provider}] `{server}` needs no login — it publishes no OAuth metadata."
-                );
+                return writeln!(w, "[{provider}] `{server}` needs no login.");
             }
         }
 
         if self.authenticated {
             match self.auth_method {
-                AuthMethod::ProviderCommand => writeln!(
-                    w,
-                    "[{provider}] authenticated `{server}` — `{}` exited 0.",
-                    self.command
-                ),
                 AuthMethod::InternalOAuthFlow => writeln!(
                     w,
                     "[{provider}] authenticated `{server}` via Ivar's OAuth flow.",
@@ -232,32 +243,6 @@ pub(super) fn all_providers_report(server: &str, runs: Vec<ProviderRun>) -> Repo
         },
         warnings,
     )
-}
-
-pub(super) fn dropped_grants(
-    server: &str,
-    runs: &[ProviderRun],
-    after: &std::collections::BTreeMap<Provider, crate::domain::mcp::CredentialState>,
-) -> Vec<Warning> {
-    let mut warnings = Vec::new();
-    for run in runs {
-        if run.authenticated
-            && run.auth_method != AuthMethod::AlreadyAuthenticated
-            && let Some(&state) = after.get(&run.provider)
-            && state == crate::domain::mcp::CredentialState::Missing
-        {
-            let provider_id = run.provider.id();
-            warnings.push(Warning::new(
-                "mcp.grant_dropped",
-                provider_id,
-                format!(
-                    "`{server}` lost its {provider_id} grant after later authorizations; \
-                     run `ivar mcp auth {server} --provider {provider_id}`"
-                ),
-            ));
-        }
-    }
-    warnings
 }
 
 #[cfg(test)]

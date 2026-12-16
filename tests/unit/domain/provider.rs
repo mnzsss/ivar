@@ -6,6 +6,7 @@
 )]
 
 use super::*;
+use crate::error::Failure;
 
 // -- accessors, per variant: literals, not computed ---------------------
 

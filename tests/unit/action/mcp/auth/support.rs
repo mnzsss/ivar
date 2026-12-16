@@ -18,8 +18,8 @@ pub(super) fn ok_run(provider: Provider) -> ProviderRun {
     ProviderRun {
         provider,
         preregistration: Preregistration::NotNeeded,
-        command: format!("{} mcp auth acme-figma", provider.id()),
-        auth_method: AuthMethod::ProviderCommand,
+        command: "ivar oauth".to_owned(),
+        auth_method: AuthMethod::InternalOAuthFlow,
         authenticated: true,
         error: None,
     }
@@ -29,8 +29,8 @@ pub(super) fn failed_run(provider: Provider, error: &str) -> ProviderRun {
     ProviderRun {
         provider,
         preregistration: Preregistration::NotNeeded,
-        command: format!("{} mcp auth acme-figma", provider.id()),
-        auth_method: AuthMethod::ProviderCommand,
+        command: "ivar oauth".to_owned(),
+        auth_method: AuthMethod::InternalOAuthFlow,
         authenticated: false,
         error: Some(error.to_owned()),
     }

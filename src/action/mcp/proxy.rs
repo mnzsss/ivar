@@ -16,6 +16,7 @@ use crate::infra::mcp_upstream::{McpUpstream, UpstreamResponse};
 mod hall;
 mod send;
 mod stdin;
+mod stdio;
 
 pub(crate) use hall::{proxy, refresh};
 
@@ -27,6 +28,12 @@ pub trait TokenSource {
     ///
     /// Returns [`Failure`] when the stored token cannot be read or renewed.
     fn token(&self, rejected: Option<&str>) -> Result<Option<String>, Failure>;
+
+    /// Whether a request without a token is the login error. A server that
+    /// declares no login is relayed with no `Authorization` header instead.
+    fn login_required(&self) -> bool {
+        true
+    }
 }
 
 struct Proxy<'a, W> {

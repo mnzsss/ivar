@@ -144,8 +144,10 @@ session still opens.
 **Secrets dir** — `.ivar/secrets/`, handed to setup scripts and session hooks as
 `IVAR_SECRETS_DIR`. Gitignored by the same `.ivar/*` rule that covers the rest of local
 state. General per-repo secrets in this directory are hand-maintained; Ivar manages
-the hall's MCP OAuth credentials: client secrets in `.ivar/secrets/mcp.env` and one
-token file per server in `.ivar/secrets/mcp-tokens/` (owner-only on Unix).
+the hall's MCP OAuth credentials: this machine's OAuth client per server in
+`.ivar/secrets/mcp-clients/`, one token file per server in
+`.ivar/secrets/mcp-tokens/` (both owner-only on Unix), and the secrets an older
+hall's `ivar.json` names in `.ivar/secrets/mcp.env`.
 
 ## Planning, delivering and context
 
@@ -177,8 +179,7 @@ and references secrets through env vars rather than holding them. The name
 stored in `ivar.json` is canonical and unqualified — `figma`, say — and
 reusable across halls; at each provider boundary `ivar` derives a materialised
 name, `<hall>-<server>`, so `acme-figma` is what actually reaches `.mcp.json`,
-`opencode.json`, `claude mcp login`, `codex mcp login`, and the OAuth secret
-variable name. The materialised name is never stored back into `ivar.json`.
+`opencode.json`, `.omp/mcp.json` and `.codex/config.toml`. The materialised name is never stored back into `ivar.json`.
 
 **Skill** — a reusable instruction bundle (a folder with a `SKILL.md`) shared
 across the hall from `.ivar/skills/` and materialised into each harness's native

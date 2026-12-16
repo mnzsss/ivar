@@ -316,7 +316,7 @@ pub fn detach_to_log(command: &Command, log: &camino::Utf8Path) -> Result<(), Er
 ///
 /// On Linux a successful call never returns, so `Err` is the only way back:
 /// `exec` returns an `io::Error` exactly when the program never ran. On
-/// platforms without `exec` the command is spawned, waited on, and its exit
+/// other platforms the command is spawned, waited on, and its exit
 /// code returned — the code the calling process would have carried anyway.
 ///
 /// A failed call leaves `SIGPIPE` at its default disposition (std resets it

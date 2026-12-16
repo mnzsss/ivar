@@ -1,8 +1,4 @@
-use crate::domain::mcp::{McpServerDef, McpTransport};
-/// The loopback callback ivar's own OAuth exchange listens on. Shared, not
-/// native: it belongs to the callback listener, so it is consumed from there
-/// rather than restated.
-use crate::infra::http_callback::OAUTH_REDIRECT_URI;
+use crate::domain::mcp::McpServerDef;
 
 /// The key OpenCode hangs its MCP servers off, inside `opencode.json`.
 ///
@@ -11,54 +7,20 @@ use crate::infra::http_callback::OAUTH_REDIRECT_URI;
 /// adapters) and records `mcp` + `$schema` for OpenCode verbatim.
 pub(crate) const ROOT_KEY: &str = "mcp";
 
-/// OpenCode's spelling: canonical `local` becomes `local` with `command` as
-/// one array, canonical `http` becomes `remote` with a `url`.
-pub(crate) fn server_doc(
-    _name: &str,
-    server: &McpServerDef,
-    transport: McpTransport,
-) -> serde_json::Value {
+/// OpenCode's spelling of the stdio entry every server gets (the
+/// `ivar mcp proxy` one): `type: local` with `command` as one array.
+pub(crate) fn server_doc(server: &McpServerDef) -> serde_json::Value {
     let mut object = serde_json::Map::new();
-    let type_str = match transport {
-        McpTransport::Http => "remote",
-        McpTransport::Local => "local",
-    };
-    object.insert("type".to_owned(), serde_json::json!(type_str));
-    if transport == McpTransport::Local {
-        let mut command: Vec<&str> = Vec::new();
-        if let Some(binary) = &server.command {
-            command.push(binary);
-        }
-        if let Some(args) = &server.args {
-            command.extend(args.iter().map(String::as_str));
-        }
-        if !command.is_empty() {
-            object.insert("command".to_owned(), serde_json::json!(command));
-        }
-    } else if let Some(url) = &server.url {
-        object.insert("url".to_owned(), serde_json::json!(url));
+    object.insert("type".to_owned(), serde_json::json!("local"));
+    let mut command: Vec<&str> = Vec::new();
+    if let Some(binary) = &server.command {
+        command.push(binary);
     }
-    if let Some(env) = &server.env {
-        object.insert("environment".to_owned(), serde_json::json!(env));
+    if let Some(args) = &server.args {
+        command.extend(args.iter().map(String::as_str));
     }
-    // Only a `local` server with a hand-written `oauth` block reaches this
-    // from a renderer: a url server with one is proxied and arrives as the
-    // proxy's stdio entry, with no block. `clientSecret` is always the
-    // `{env:NAME}` reference the manifest names, never a value.
-    if let Some(oauth) = &server.oauth {
-        let mut block = serde_json::Map::new();
-        block.insert("clientId".to_owned(), serde_json::json!(oauth.client_id));
-        if let Some(secret_env) = &oauth.client_secret_env {
-            block.insert(
-                "clientSecret".to_owned(),
-                serde_json::json!(format!("{{env:{secret_env}}}")),
-            );
-        }
-        block.insert(
-            "redirectUri".to_owned(),
-            serde_json::json!(OAUTH_REDIRECT_URI),
-        );
-        object.insert("oauth".to_owned(), serde_json::Value::Object(block));
+    if !command.is_empty() {
+        object.insert("command".to_owned(), serde_json::json!(command));
     }
     serde_json::Value::Object(object)
 }

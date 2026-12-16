@@ -5,14 +5,12 @@
     clippy::indexing_slicing
 )]
 
-use super::outcome::dropped_grants;
 use super::support::declare_server;
 use super::*;
 use crate::action::mcp::{resolve_provider, resolve_server};
 use crate::domain::mcp::CredentialState;
 use crate::domain::mcp::McpServerDef;
 use crate::error::Status;
-use crate::error::WriteHuman;
 use crate::store::layout::Layout;
 use crate::store::manifest::{Manifest, Providers};
 use crate::test_support::seeded_hall;
@@ -239,9 +237,8 @@ fn only_an_authenticated_provider_is_skipped() {
 
 #[test]
 fn force_discards_the_probe_so_nothing_is_skipped() {
-    let probe = |_: &Layout, _: &[Provider], _: &str, _: &McpServerDef| {
-        states(CredentialState::Authenticated)
-    };
+    let probe =
+        |_: &Layout, _: &[Provider], _: &McpServerDef| states(CredentialState::Authenticated);
     let layout = Layout::at(camino::Utf8PathBuf::from("/nonexistent"));
     let server = McpServerDef::new("linear", "local").command("linear-mcp");
     let forced = skip_states(
@@ -249,7 +246,6 @@ fn force_discards_the_probe_so_nothing_is_skipped() {
         probe,
         &layout,
         &[Provider::ClaudeCode],
-        "n",
         &server,
     );
     assert!(!can_skip(&forced, Provider::ClaudeCode));
@@ -258,7 +254,6 @@ fn force_discards_the_probe_so_nothing_is_skipped() {
         probe,
         &layout,
         &[Provider::ClaudeCode],
-        "n",
         &server,
     );
     assert!(can_skip(&unforced, Provider::ClaudeCode));
@@ -267,94 +262,4 @@ fn force_discards_the_probe_so_nothing_is_skipped() {
 #[test]
 fn a_provider_with_no_probed_state_is_not_skipped() {
     assert!(!can_skip(&BTreeMap::new(), Provider::ClaudeCode));
-}
-
-fn skip_all(
-    _: &Layout,
-    providers: &[Provider],
-    _: &str,
-    _: &McpServerDef,
-) -> BTreeMap<Provider, CredentialState> {
-    providers
-        .iter()
-        .map(|&p| (p, CredentialState::Authenticated))
-        .collect()
-}
-
-fn no_login(
-    _: &Layout,
-    _: &Manifest,
-    _: &McpServerDef,
-    _: &str,
-    _: Provider,
-) -> Result<ProviderRun, flow::FlowFailure> {
-    panic!("a local server never takes the internal flow")
-}
-
-#[test]
-fn skipped_providers_leave_the_report_clean_in_both_modes() {
-    let (_guard, root) = seeded_hall();
-    declare_server(
-        &root,
-        McpServerDef::new("linear", "local").command("linear-mcp"),
-    );
-    let ctx = Ctx::new(root.clone());
-
-    for all in [true, false] {
-        let report = auth_with(&ctx, &input(all, false), skip_all, no_login).unwrap();
-        assert!(report.is_clean());
-        assert!(!report.value.runs.is_empty());
-        for run in &report.value.runs {
-            assert!(run.authenticated);
-            assert_eq!(run.auth_method, AuthMethod::AlreadyAuthenticated);
-            assert!(run.command.is_empty());
-        }
-        let mut human = Vec::new();
-        report.value.write_human(&mut human).unwrap();
-        assert!(
-            String::from_utf8(human)
-                .unwrap()
-                .contains("already authenticated")
-        );
-    }
-}
-
-#[test]
-fn a_skipped_run_is_never_reported_as_a_dropped_grant() {
-    let runs = vec![super::dispatch::skipped_run(Provider::ClaudeCode)];
-    let after = BTreeMap::from([(Provider::ClaudeCode, CredentialState::Missing)]);
-    assert!(dropped_grants("linear", &runs, &after).is_empty());
-}
-
-#[test]
-fn only_authenticated_providers_are_skipped_in_a_mixed_probe() {
-    let (_guard, root) = seeded_hall();
-    declare_server(
-        &root,
-        McpServerDef::new("linear", "local").command("linear-mcp"),
-    );
-    let ctx = Ctx::new(root.clone());
-    let mixed = |_: &Layout, providers: &[Provider], _: &str, _: &McpServerDef| {
-        providers
-            .iter()
-            .enumerate()
-            .map(|(i, &p)| {
-                let state = match i % 3 {
-                    0 => CredentialState::Authenticated,
-                    1 => CredentialState::Expired,
-                    _ => CredentialState::Unknown,
-                };
-                (p, state)
-            })
-            .collect::<BTreeMap<_, _>>()
-    };
-
-    let report = auth_with(&ctx, &input(true, false), mixed, no_login).unwrap();
-    let runs = &report.value.runs;
-    assert!(!runs.is_empty());
-    for (i, run) in runs.iter().enumerate() {
-        let skipped = run.auth_method == AuthMethod::AlreadyAuthenticated;
-        assert_eq!(skipped, i % 3 == 0, "{:?}", run.provider);
-        assert_eq!(skipped, run.command.is_empty() && run.error.is_none());
-    }
 }

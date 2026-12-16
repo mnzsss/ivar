@@ -353,26 +353,26 @@ impl McpServerDef {
         format!("{hall}-{}", self.name)
     }
 
+    /// Whether `ivar.json` declares a login for this server: an `oauth` block
+    /// or `auth: oauth`.
+    #[must_use]
+    pub fn declares_login(&self) -> bool {
+        self.oauth.is_some() || self.auth == Some(McpAuth::Oauth)
+    }
+
     /// Derive whether this server definition requires authentication.
     #[must_use]
     pub fn auth_requirement(&self) -> AuthRequirement {
         if self.type_ == "local" {
             AuthRequirement::NotApplicable
-        } else if self.oauth.is_some() || self.auth == Some(McpAuth::Oauth) {
+        } else if self.declares_login() {
             AuthRequirement::Required
         } else {
             AuthRequirement::NotRequired
         }
     }
 
-    /// Whether ivar holds this server's tokens and every provider reaches it
-    /// through `ivar mcp proxy`: a url server with an `oauth` block.
-    #[must_use]
-    pub fn is_proxied(&self) -> bool {
-        self.transport() == Ok(McpTransport::Http) && self.oauth.is_some()
-    }
-
-    /// The stdio definition every provider gets for a proxied server. The
+    /// The stdio definition every provider gets for a server. The
     /// name stays, so the materialised `<hall>-<name>` does too.
     #[must_use]
     pub fn proxy_entry(&self) -> McpServerDef {
@@ -430,7 +430,9 @@ pub struct McpOauth {
 }
 
 impl McpOauth {
-    /// Build an `McpOauth` value.
+    /// A confidential client whose secret is named by `client_secret_env`: the
+    /// shape an older hall's `ivar.json` carries, which ivar no longer writes.
+    #[cfg(test)]
     #[must_use]
     pub fn new(client_id: impl Into<String>, client_secret_env: impl Into<String>) -> Self {
         Self {

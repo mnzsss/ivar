@@ -1,4 +1,4 @@
-//! One Streamable HTTP POST to a proxied MCP server: the network call behind
+//! One Streamable HTTP POST to an MCP server: the network call behind
 //! `ivar mcp proxy`, which the user asked for by declaring the server and
 //! logging in to it.
 

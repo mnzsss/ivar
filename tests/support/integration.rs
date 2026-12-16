@@ -43,15 +43,17 @@ pub(crate) fn ivar() -> Command {
     command
         .env("IVAR_NO_UPDATE_CHECK", "1")
         .env("HOME", test_home())
+        .envs(temp_ceilings())
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("IVAR_FEATURE");
     command
 }
 
-fn test_home() -> &'static std::path::Path {
+pub(crate) fn test_home() -> &'static std::path::Path {
     static HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
     HOME.get_or_init(|| {
         let home = tempfile::tempdir().expect("temp home");
+        register_temp_dir(home.path());
         std::fs::write(
             home.path().join(".gitconfig"),
             "[user]\n\tname = ivar tests\n\temail = tests@ivar.invalid\n[commit]\n\tgpgsign = false\n",
