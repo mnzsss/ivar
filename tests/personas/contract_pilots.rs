@@ -1,13 +1,16 @@
 //! Two reproducible pilots of cross-repo contract verification, built only
 //! from local stand-ins: Git origins in a tempdir, shell stubs for binaries,
-//! no network and no other repository.
+//! no network and no other repository. The scripts need `bash` and a
+//! SHA-256 tool on the host: `sha256sum`, or `shasum -a 256` as on macOS.
 //!
 //! Pilot 1 compares one documentation file against a `released` and a
 //! `candidate` binary. Pilot 2 breaks a client by changing an API.
 
 use camino::Utf8Path;
 
-use super::support::{commit_slice, hall_with_repos, home, isolated_ivar, run_ok};
+use super::support::{
+    commit_slice, hall_with_repos, home, isolated_ivar, origin_has_branch, run_ok,
+};
 use crate::common::{git, hall_root};
 
 const HEADER: &str = "#!/usr/bin/env bash\n# description: Check a contract pilot.\n# usage: pilot.sh <producer> <consumer> <producer-sha> <consumer-sha>\n";
@@ -21,7 +24,7 @@ passed() {
     [ "$(bash "$bin" $args 2>/dev/null)" = "$want" ] || return 1
   done < "$consumer/docs/commands.txt"
 }
-sum() { sha256sum "$1" | cut -d' ' -f1; }
+sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 verdict() { if passed "$1"; then echo true; else echo false; fi; }
 released="$producer/bin/released"; candidate="$producer/bin/candidate"
 printf '{"version":1,"artifacts":[{"role":"released","sha256":"%s","passed":%s},{"role":"candidate","sha256":"%s","passed":%s}]}\n' \
@@ -120,17 +123,6 @@ fn deliver(root: &Utf8Path, fingerprint: &str) -> std::process::Output {
         .unwrap()
 }
 
-fn origin_has_branch(root: &Utf8Path, repo: &str) -> bool {
-    let origin = root.parent().unwrap().join("origins").join(repo);
-    !std::process::Command::new("git")
-        .args(["branch", "--list", "ship"])
-        .current_dir(&origin)
-        .output()
-        .unwrap()
-        .stdout
-        .is_empty()
-}
-
 fn refusal(output: &std::process::Output) -> serde_json::Value {
     assert!(!output.status.success(), "delivery should be refused");
     let text = String::from_utf8_lossy(&output.stdout);
@@ -201,7 +193,7 @@ fn pilot_binary_an_incompatible_candidate_refuses_delivery() {
         json["details"]["failed_roles"],
         serde_json::json!(["candidate"])
     );
-    assert!(!origin_has_branch(&root, "api") && !origin_has_branch(&root, "web"));
+    assert!(!origin_has_branch(&root, "api", "ship") && !origin_has_branch(&root, "web", "ship"));
 }
 
 #[test]
@@ -215,7 +207,7 @@ fn pilot_binary_a_publication_that_must_wait_names_the_released_role() {
         json["details"]["failed_roles"],
         serde_json::json!(["released"])
     );
-    assert!(!origin_has_branch(&root, "api") && !origin_has_branch(&root, "web"));
+    assert!(!origin_has_branch(&root, "api", "ship") && !origin_has_branch(&root, "web", "ship"));
 }
 
 #[test]
@@ -244,7 +236,7 @@ fn pilot_binary_a_joint_success_delivers_with_evidence_for_both_roles() {
             .iter()
             .all(|a| a["passed"] == true && a["sha256"].as_str().unwrap().len() == 64)
     );
-    assert!(origin_has_branch(&root, "api") && origin_has_branch(&root, "web"));
+    assert!(origin_has_branch(&root, "api", "ship") && origin_has_branch(&root, "web", "ship"));
 }
 
 fn api_pilot() -> (camino::Utf8PathBuf, tempfile::TempDir) {
@@ -266,7 +258,7 @@ fn pilot_api_a_change_that_breaks_the_client_is_refused() {
     let json = refusal(&deliver(&root, &fp));
 
     assert_eq!(json["details"]["contract"], "pilot");
-    assert!(!origin_has_branch(&root, "api") && !origin_has_branch(&root, "web"));
+    assert!(!origin_has_branch(&root, "api", "ship") && !origin_has_branch(&root, "web", "ship"));
 }
 
 #[test]
@@ -291,5 +283,5 @@ fn pilot_api_a_change_outside_the_contract_paths_triggers_nothing() {
         "{}",
         String::from_utf8_lossy(&output.stdout)
     );
-    assert!(origin_has_branch(&root, "api") && origin_has_branch(&root, "web"));
+    assert!(origin_has_branch(&root, "api", "ship") && origin_has_branch(&root, "web", "ship"));
 }

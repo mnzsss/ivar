@@ -37,5 +37,6 @@ fn the_guide_shows_the_evidence_format_with_both_roles() {
 #[test]
 fn the_guide_says_valid_syntax_is_not_real_behavior() {
     assert!(GUIDE.contains("\n## Valid syntax is not real behavior\n"));
-    assert!(GUIDE.contains("syntax, not\nof behavior"));
+    let flat = GUIDE.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("syntax, not of behavior"));
 }
