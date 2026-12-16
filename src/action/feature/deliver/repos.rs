@@ -574,10 +574,16 @@ pub(crate) fn push_repo(
         )));
     }
 
+    // The approved revision, not the branch name: a commit made after the
+    // preview is never sent.
+    let from = repo
+        .source_sha
+        .as_deref()
+        .unwrap_or_else(|| repo.local_branch.as_str());
     git.push(
         bare,
         &repo.remote,
-        repo.local_branch.as_str(),
+        from,
         &format!("refs/heads/{}", repo.local_branch),
     )?;
     Ok(())

@@ -1,9 +1,8 @@
 use crate::action::memory::delivery::Emitter;
 use crate::domain::delivery_event::{DeliveryEvent, DeliveryScope};
 use crate::domain::feature::{DeliveryAction, DeliveryRepo, DraftAction, Feature};
-use crate::domain::name::{FeatureName, RepoName};
+use crate::domain::name::FeatureName;
 use crate::error::Failure;
-use crate::git::Git;
 use crate::store::layout::Layout;
 
 use super::outcome::{LandResult, PullRequestRef, PushResult, RepoCheckResult};
@@ -16,16 +15,14 @@ fn pr_action(repo: &DeliveryRepo) -> &'static str {
     }
 }
 
-fn repo_scope(
-    git: &impl Git,
-    layout: &Layout,
-    feature: &Feature,
-    repo: &RepoName,
-) -> DeliveryScope {
-    let head = git
-        .head_commit(&layout.repo_worktree(repo, &feature.branch))
-        .unwrap_or_default();
-    DeliveryScope::for_repo(feature, repo.as_str(), &head)
+/// The scope of a repo's events: the revision the preview approved, which is
+/// the one verified and sent, not whatever the worktree holds by now.
+fn repo_scope(feature: &Feature, repo: &DeliveryRepo) -> DeliveryScope {
+    DeliveryScope::for_repo(
+        feature,
+        repo.repo.as_str(),
+        repo.source_sha.as_deref().unwrap_or_default(),
+    )
 }
 
 pub(super) fn emit_refused(
@@ -78,14 +75,12 @@ pub(super) fn emit_checks(emitter: &Emitter<'_>, scope: DeliveryScope, check: &R
 
 pub(super) fn emit_repo_pushed(
     emitter: &Emitter<'_>,
-    git: &impl Git,
-    layout: &Layout,
     feature: &Feature,
     repo: &DeliveryRepo,
     check: &RepoCheckResult,
     push: &PushResult,
 ) {
-    let scope = repo_scope(git, layout, feature, &repo.repo);
+    let scope = repo_scope(feature, repo);
     emit_checks(emitter, scope.clone(), check);
     emitter.emit(
         scope,
@@ -99,14 +94,12 @@ pub(super) fn emit_repo_pushed(
 
 pub(super) fn emit_pr_opened(
     emitter: &Emitter<'_>,
-    git: &impl Git,
-    layout: &Layout,
     feature: &Feature,
     repo: &DeliveryRepo,
     pr: &PullRequestRef,
 ) {
     emitter.emit(
-        repo_scope(git, layout, feature, &repo.repo),
+        repo_scope(feature, repo),
         DeliveryEvent::Pr {
             action: pr_action(repo).into(),
             number: pr.number,
@@ -118,14 +111,19 @@ pub(super) fn emit_pr_opened(
 
 pub(super) fn emit_land_outcome(
     emitter: &Emitter<'_>,
-    git: &impl Git,
-    layout: &Layout,
     feature: &Feature,
+    repos: &[DeliveryRepo],
     land: &[LandResult],
 ) {
     for result in land {
+        let repo = repos.iter().find(|repo| repo.repo == result.repo);
+        debug_assert!(repo.is_some(), "land result for a repo outside the preview");
+        let scope = repo.map_or_else(
+            || DeliveryScope::for_repo(feature, result.repo.as_str(), ""),
+            |repo| repo_scope(feature, repo),
+        );
         emitter.emit(
-            repo_scope(git, layout, feature, &result.repo),
+            scope,
             DeliveryEvent::Landed {
                 merged: result.merged,
                 pushed: result.pushed,
