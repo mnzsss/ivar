@@ -214,11 +214,19 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
         installed.push(install_skill(&target_root, &ext, c, &repos)?);
     }
 
-    Ok(Report::new(AddOutcome {
-        root: layout.root().to_path_buf(),
-        skills: installed,
-        skipped,
-    }))
+    let warnings = if installed.is_empty() {
+        Vec::new()
+    } else {
+        super::refresh_after_change(&layout).1
+    };
+    Ok(Report::with_warnings(
+        AddOutcome {
+            root: layout.root().to_path_buf(),
+            skills: installed,
+            skipped,
+        },
+        warnings,
+    ))
 }
 
 /// Refuse a `--repos` name that is not a repo of the hall's manifest.

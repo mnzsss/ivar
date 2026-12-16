@@ -339,3 +339,29 @@ fn doctor_reports_a_root_copy_an_earlier_ivar_left_and_sync_clears_it() {
     skill_sync::sync(&ctx).unwrap();
     assert_eq!(doctor(&ctx).unwrap().value.count, 0);
 }
+
+#[test]
+fn doctor_reports_a_hand_made_root_link_but_not_foreign_ones() {
+    let (_guard, root) = seeded_hall();
+    write_skill(&root, "x");
+    fs::ensure_dir(&root.join(".claude/skills")).unwrap();
+    std::os::unix::fs::symlink(root.join(".ivar/skills/x"), root.join(".claude/skills/x")).unwrap();
+    let elsewhere = root.join("elsewhere");
+    fs::ensure_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, root.join(".claude/skills/y")).unwrap();
+
+    let outcome = doctor(&Ctx::new(root)).unwrap();
+
+    let codes: Vec<_> = outcome.value.problems.iter().map(|p| p.code).collect();
+    assert_eq!(
+        codes,
+        vec!["skill.root_link_unmanaged"],
+        "{:?}",
+        outcome.value.problems
+    );
+    assert!(
+        outcome.value.problems[0]
+            .subject
+            .ends_with(".claude/skills/x")
+    );
+}

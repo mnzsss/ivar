@@ -13,7 +13,6 @@ use crate::action::session::repo_skills;
 use crate::domain::finding::Finding;
 use crate::domain::skill_sync::MaterialStatus;
 use crate::error::{Outcome, Report, WriteHuman};
-#[cfg(test)]
 use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
@@ -81,6 +80,7 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
     let home = crate::providers::user_home().ok();
     problems.extend(repo_skill_problems(&layout, home.as_deref()));
     problems.extend(root_link_problems(&layout, &state));
+    problems.extend(unmanaged_root_link_problems(&layout, &state));
     let count = problems.len() as u64;
 
     Ok(Report::new(DoctorOutcome {
@@ -188,6 +188,66 @@ fn root_link_problems(layout: &Layout, state: &crate::domain::skill_sync::State)
                 )
                 .with_command("ivar skill sync"),
             );
+        }
+    }
+    problems.sort_by(|a, b| a.subject.cmp(&b.subject));
+    problems
+}
+
+/// A symlink in a hall-root skill dir that points into `.ivar/skills` or
+/// `.ivar/skills-local` and that ivar did not record. A harness reads the root's
+/// skill dirs whatever the session's profile says, so such a link exposes the
+/// skill to every profile. Diagnostic only: the link is the user's.
+fn unmanaged_root_link_problems(
+    layout: &Layout,
+    state: &crate::domain::skill_sync::State,
+) -> Vec<Finding> {
+    // Recorded links are compared by their canonical parent dir plus name, so
+    // a hall root reached through a symlinked path still matches.
+    let anchor = |path: &Utf8Path| -> Option<Utf8PathBuf> {
+        Some(
+            fs::canonicalize(path.parent()?)
+                .ok()?
+                .join(path.file_name()?),
+        )
+    };
+    let recorded: std::collections::BTreeSet<Utf8PathBuf> = state
+        .installations
+        .values()
+        .flat_map(|entry| entry.providers.values())
+        .filter_map(|provider| anchor(&layout.root().join(&provider.target_path)))
+        .collect();
+    let roots: Vec<Utf8PathBuf> = [layout.hall_skills(), layout.hall_skills_local()]
+        .iter()
+        .filter_map(|dir| fs::canonicalize(dir).ok())
+        .collect();
+    let mut problems = Vec::new();
+    for dir in repo_skills::reserved_dirs(layout.root(), None) {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            if anchor(&entry).is_some_and(|entry| recorded.contains(&entry)) {
+                continue;
+            }
+            if !matches!(fs::read_symlink(&entry), Ok(fs::SymlinkTarget::Target(_))) {
+                continue;
+            }
+            let Ok(resolved) = fs::canonicalize(&entry) else {
+                continue;
+            };
+            if !roots.iter().any(|root| resolved.starts_with(root)) {
+                continue;
+            }
+            let name = entry.file_name().unwrap_or_default();
+            problems.push(Finding::new(
+                "skill.root_link_unmanaged",
+                entry.to_string(),
+                format!(
+                    "`{entry}` links `{name}` at the hall root and ivar did not record it; a harness reads the root's skill dirs whatever the session's profile says, so this exposes the skill to every profile"
+                ),
+                "Remove the link; the skill reaches a session through its view dir.",
+            ));
         }
     }
     problems.sort_by(|a, b| a.subject.cmp(&b.subject));

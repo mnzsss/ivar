@@ -4,7 +4,7 @@ use super::*;
 use crate::domain::skill_sync::TargetId;
 use crate::infra::fs;
 use crate::store::layout::Layout;
-use crate::test_support::{legacy_root_link, seeded_hall};
+use crate::test_support::{legacy_root_link, link_exists, open_session, seeded_hall};
 
 const TARGETS: [&str; 3] = [
     ".claude/skills/audit",
@@ -139,4 +139,19 @@ fn disable_of_a_skill_that_is_gone_is_still_refused() {
         disable(&ctx, &input("audit")).unwrap_err().code,
         "skill.not_found"
     );
+}
+
+#[test]
+fn disable_unlinks_and_enable_relinks_in_an_open_session() {
+    let (_guard, root) = seeded_hall();
+    write_skill(root.join(".ivar/skills"), "skill-a");
+    let ctx = Ctx::new(root.clone());
+    let (_view, skills) = open_session(&root, None);
+    assert!(link_exists(&skills.join("skill-a")));
+
+    disable(&ctx, &input("skill-a")).unwrap();
+    assert!(!link_exists(&skills.join("skill-a")));
+
+    enable(&ctx, &input("skill-a")).unwrap();
+    assert!(link_exists(&skills.join("skill-a")));
 }

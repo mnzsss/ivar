@@ -47,11 +47,25 @@ pub struct CreateOutcome {
     pub id: RepoName,
     /// The path of the created `SKILL.md`.
     pub skill_file: Utf8PathBuf,
+    /// Number of live sessions whose view dir was refreshed with the skill.
+    pub sessions_refreshed: u64,
 }
 
 impl WriteHuman for CreateOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        writeln!(w, "Created skill `{}` at {}", self.id, self.skill_file)
+        writeln!(w, "Created skill `{}` at {}", self.id, self.skill_file)?;
+        writeln!(
+            w,
+            "Available in {} open session{} (a running agent may need its thread reopened) and in \
+             new sessions, subject to each session's profile. Not available outside a session, \
+             at the hall root.",
+            self.sessions_refreshed,
+            if self.sessions_refreshed == 1 {
+                ""
+            } else {
+                "s"
+            }
+        )
     }
 }
 
@@ -96,11 +110,16 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
         ),
     )?;
 
-    Ok(Report::new(CreateOutcome {
-        root: layout.root().to_path_buf(),
-        id,
-        skill_file,
-    }))
+    let (sessions_refreshed, warnings) = super::refresh_after_change(&layout);
+    Ok(Report::with_warnings(
+        CreateOutcome {
+            root: layout.root().to_path_buf(),
+            id,
+            skill_file,
+            sessions_refreshed,
+        },
+        warnings,
+    ))
 }
 
 #[cfg(test)]

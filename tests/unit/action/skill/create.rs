@@ -3,7 +3,7 @@
 use super::*;
 use crate::error::Status;
 use crate::infra::frontmatter;
-use crate::test_support::seeded_hall;
+use crate::test_support::{link_exists, open_session, seeded_hall};
 
 #[test]
 fn create_writes_sk_md_with_name_and_description_frontmatter() {
@@ -80,13 +80,77 @@ fn the_human_surface_names_the_skill_file() {
         root: Utf8PathBuf::from("/hall"),
         id: RepoName::new("refactor").unwrap(),
         skill_file: Utf8PathBuf::from("/hall/.ivar/skills/refactor/SKILL.md"),
+        sessions_refreshed: 0,
     };
 
     let mut out = Vec::new();
     outcome.write_human(&mut out).unwrap();
 
-    assert_eq!(
-        String::from_utf8(out).unwrap(),
-        "Created skill `refactor` at /hall/.ivar/skills/refactor/SKILL.md\n"
+    assert!(
+        String::from_utf8(out)
+            .unwrap()
+            .starts_with("Created skill `refactor` at /hall/.ivar/skills/refactor/SKILL.md\n")
     );
+}
+
+#[test]
+fn create_links_the_skill_into_an_open_session() {
+    let (_guard, root) = seeded_hall();
+    let (_view, skills) = open_session(&root, None);
+    assert!(!link_exists(&skills.join("skill-a")));
+
+    let report = create(
+        &Ctx::new(root.clone()),
+        CreateInput {
+            id: "skill-a".to_owned(),
+            description: "d".to_owned(),
+            hall: true,
+        },
+    )
+    .unwrap();
+
+    assert!(link_exists(&skills.join("skill-a")));
+    assert_eq!(report.value.sessions_refreshed, 1);
+    assert!(!link_exists(&root.join(".claude/skills/skill-a")));
+}
+
+#[test]
+fn a_session_whose_profile_excludes_the_skill_stays_without_it() {
+    let (_guard, root) = seeded_hall();
+    let path = root.join("ivar.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest.as_object_mut().unwrap().insert(
+        "context".to_owned(),
+        serde_json::json!({"profiles": {"lean": {"skills": {"allow": ["other"]}}}}),
+    );
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let (_view, skills) = open_session(&root, Some("lean"));
+
+    create(
+        &Ctx::new(root),
+        CreateInput {
+            id: "skill-a".to_owned(),
+            description: "d".to_owned(),
+            hall: true,
+        },
+    )
+    .unwrap();
+
+    assert!(!link_exists(&skills.join("skill-a")));
+}
+
+#[test]
+fn the_human_surface_says_where_the_skill_is_available() {
+    let outcome = CreateOutcome {
+        root: Utf8PathBuf::from("/hall"),
+        id: RepoName::new("refactor").unwrap(),
+        skill_file: Utf8PathBuf::from("/hall/.ivar/skills/refactor/SKILL.md"),
+        sessions_refreshed: 2,
+    };
+    let mut out = Vec::new();
+    outcome.write_human(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("2 open sessions"), "{text}");
+    assert!(text.contains("Not available outside a session"), "{text}");
 }

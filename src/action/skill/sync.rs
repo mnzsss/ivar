@@ -67,6 +67,7 @@ pub fn sync(ctx: &Ctx) -> Outcome<SyncOutcome> {
     if steps > 0 {
         warnings.extend(sync_changes(&layout, &written));
     }
+    warnings.extend(super::refresh_live_sessions(&layout, &manifest).1);
     let outcome = SyncOutcome {
         root: layout.root().to_path_buf(),
         steps,

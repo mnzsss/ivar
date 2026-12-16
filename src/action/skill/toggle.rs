@@ -93,7 +93,9 @@ fn set_enabled(ctx: &Ctx, input: &ToggleInput, enabled: bool) -> Outcome<ToggleO
     let mut warnings = Vec::new();
     let skill_targets = if changed {
         skill::write_disabled(layout.root(), &disabled)?;
-        super::sync::reconcile(&layout, &manifest, &mut warnings)?
+        let targets = super::sync::reconcile(&layout, &manifest, &mut warnings)?;
+        warnings.extend(super::refresh_live_sessions(&layout, &manifest).1);
+        targets
     } else {
         0
     };

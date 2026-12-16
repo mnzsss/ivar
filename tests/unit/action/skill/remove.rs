@@ -4,7 +4,7 @@ use super::*;
 use crate::action::skill::sync;
 use crate::domain::skill_sync::TargetId;
 use crate::store::layout::Layout;
-use crate::test_support::{legacy_root_link, seeded_hall};
+use crate::test_support::{legacy_root_link, link_exists, open_session, seeded_hall};
 
 fn write_skill(root: &camino::Utf8Path, id: &str) {
     let dir = Layout::at(root.to_path_buf()).hall_skills().join(id);
@@ -169,4 +169,28 @@ fn remove_leaves_unrecorded_user_directory_alone() {
     assert!(fs::exists(&user_dir).unwrap());
     assert!(fs::exists(&user_dir.join("user.txt")).unwrap());
     assert!(!fs::exists(&root.join(".ivar/skills/unsynced")).unwrap());
+}
+
+#[test]
+fn remove_unlinks_the_skill_from_an_open_session() {
+    let (_guard, root) = seeded_hall();
+    write_skill(&root, "skill-a");
+    let (_view, skills) = open_session(&root, None);
+    crate::action::skill::refresh_live_sessions(
+        &crate::store::layout::Layout::at(root.clone()),
+        &crate::store::manifest::Manifest::read(&crate::store::layout::Layout::at(root.clone()))
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(link_exists(&skills.join("skill-a")));
+
+    remove(
+        &Ctx::new(root),
+        &RemoveInput {
+            skill: "skill-a".to_owned(),
+        },
+    )
+    .unwrap();
+
+    assert!(!link_exists(&skills.join("skill-a")));
 }

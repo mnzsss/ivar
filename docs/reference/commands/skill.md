@@ -13,7 +13,7 @@ List the skills in the hall's shared skills directory
 
 ## `ivar skill create`
 
-Scaffold a new skill: a folder with a SKILL.md
+Scaffold a new skill: a folder with a SKILL.md. Every open session gets it in its view dir, subject to its profile; it is not available outside a session, at the hall root
 
 | argument | required | description |
 | --- | --- | --- |
@@ -99,5 +99,5 @@ Show skill installation state — which are external, authored, or stale
 
 ## `ivar skill doctor`
 
-Health diagnostics for skills: find broken links, missing refs, and suggest fix_actions
+Health diagnostics for skills: find broken links, missing refs, and suggest fix_actions. A hand-made hall-root link into `.ivar/skills` is reported as `skill.root_link_unmanaged`: it exposes the skill to every profile
 

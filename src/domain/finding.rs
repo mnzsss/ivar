@@ -290,6 +290,9 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("graph.repo_stale", Severity::Warning),
     ("graph.repo_incomplete", Severity::Warning),
     ("graph.watch_catchup_pending", Severity::Warning),
+    // A hand-made hall-root link into the skill dirs: diagnostic only, the
+    // link is the user's.
+    ("skill.root_link_unmanaged", Severity::Warning),
     // User edits ivar will not overwrite.
     ("provider.skill_modified", Severity::Warning),
     ("provider.command_modified", Severity::Warning),

@@ -11,7 +11,7 @@ use crate::domain::skill::SkillRoot;
 use crate::domain::skill_sync::{InstallationEntry, ProviderEntry, State, TargetId};
 use crate::store::layout::Layout;
 use crate::store::manifest::{Manifest, Providers};
-use crate::test_support::{legacy_root_link, seeded_hall};
+use crate::test_support::{legacy_root_link, link_exists, open_session, seeded_hall};
 
 fn write_skill(root: &camino::Utf8Path, id: &str, description: &str) {
     let dir = Layout::at(root.to_path_buf()).hall_skills().join(id);
@@ -543,4 +543,22 @@ fn record_root_copy(root: &camino::Utf8Path, id: &str, path: &camino::Utf8Path) 
         },
     );
     skill::write(root, SkillRoot::Hall, &State { installations }).unwrap();
+}
+
+#[test]
+fn sync_refreshes_open_sessions() {
+    let (_guard, root) = seeded_hall();
+    let (_view, skills) = open_session(&root, None);
+    let dir = root.join(".ivar/skills/skill-a");
+    fs::ensure_dir(&dir).unwrap();
+    fs::write_text(
+        &dir.join("SKILL.md"),
+        "---\nname: skill-a\ndescription: d\n---\n",
+    )
+    .unwrap();
+    assert!(!link_exists(&skills.join("skill-a")));
+
+    sync(&Ctx::new(root)).unwrap();
+
+    assert!(link_exists(&skills.join("skill-a")));
 }

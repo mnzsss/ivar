@@ -27,7 +27,9 @@ use std::io::Write;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
-use crate::error::{Failure, FixAction};
+use crate::domain::feature::Feature;
+use crate::domain::session::SessionState;
+use crate::error::{Failure, FixAction, Warning};
 use crate::infra::fs;
 use crate::store::layout::Layout;
 
@@ -114,4 +116,103 @@ pub(super) fn extract_tarball_into(
     }
 
     Ok(())
+}
+
+/// Re-materialise the view dir of every live session, so a skill that was
+/// created, added, removed, enabled or disabled shows up (or goes away) there
+/// without restarting the session.
+///
+/// This is the idempotent step `session connect` runs, against each session's
+/// own provider and recorded profile, so a profile that excludes a skill keeps
+/// excluding it. A session that cannot be refreshed becomes a
+/// `skill.session_not_refreshed` warning and never fails the command. Returns
+/// the number of sessions refreshed with the warnings.
+pub(crate) fn refresh_live_sessions(layout: &Layout, manifest: &Manifest) -> (u64, Vec<Warning>) {
+    use crate::action::session::{lookup, view};
+
+    let mut warnings = Vec::new();
+    let sessions = match lookup::list_all(layout) {
+        Ok(sessions) => sessions,
+        Err(failure) => {
+            warnings.push(Warning::new(
+                "skill.session_not_refreshed",
+                layout.root().to_string(),
+                format!("could not list live sessions ({})", failure.what),
+            ));
+            return (0, warnings);
+        }
+    };
+    let mut refreshed = 0u64;
+    for session in sessions {
+        let id = session.id.to_string();
+        if !session.view_dir.exists() {
+            continue;
+        }
+        let provider = session
+            .state
+            .as_ref()
+            .map(SessionState::provider)
+            .unwrap_or_else(|| manifest.providers().default_provider());
+        let feature = match &session.feature {
+            Some(name) => match Feature::read(layout, name) {
+                Ok(Some(feature)) => Some(feature),
+                Ok(None) => {
+                    warnings.push(not_refreshed(&id, "its feature record is missing"));
+                    continue;
+                }
+                Err(failure) => {
+                    warnings.push(not_refreshed(
+                        &id,
+                        &format!("its feature record is unreadable: {}", failure.what),
+                    ));
+                    continue;
+                }
+            },
+            None => None,
+        };
+        match view::materialise(
+            layout,
+            manifest,
+            feature.as_ref(),
+            provider,
+            &session.view_dir,
+        ) {
+            Ok(report) => {
+                refreshed += 1;
+                warnings.extend(report.warnings);
+            }
+            Err(failure) => warnings.push(not_refreshed(&id, &failure.what)),
+        }
+    }
+    (refreshed, warnings)
+}
+
+/// Read the manifest and refresh every live session. A manifest that cannot be
+/// read becomes a `skill.session_not_refreshed` warning, not an error: the
+/// skill change itself already succeeded.
+pub(crate) fn refresh_after_change(layout: &Layout) -> (u64, Vec<Warning>) {
+    match super::read_manifest(layout) {
+        Ok(manifest) => refresh_live_sessions(layout, &manifest),
+        Err(failure) => (
+            0,
+            vec![Warning::new(
+                "skill.session_not_refreshed",
+                layout.root().to_string(),
+                format!(
+                    "could not read the manifest to refresh live sessions ({})",
+                    failure.what
+                ),
+            )],
+        ),
+    }
+}
+
+fn not_refreshed(id: &str, why: &str) -> Warning {
+    Warning::new(
+        "skill.session_not_refreshed",
+        id.to_owned(),
+        format!(
+            "could not refresh this session's skills ({why}); reconnect it with `ivar session connect {id}`"
+        ),
+    )
 }
