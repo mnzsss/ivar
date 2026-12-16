@@ -174,10 +174,11 @@ fn rework(
     let mut spans = Vec::new();
     let mut attributed = true;
     for retry in retries {
+        // A date that does not parse leaves the retry unattributed.
         let dates: Option<Vec<i64>> = retry
             .dates
             .as_ref()
-            .map(|d| d.iter().filter_map(|t| secs(t)).collect());
+            .and_then(|d| d.iter().map(|t| secs(t)).collect());
         let Some(mut inside) = dates.map(|d| {
             d.into_iter()
                 .filter(|t| observed.iter().any(|(a, b)| a <= t && t <= b))
@@ -197,7 +198,8 @@ fn rework(
         gap(REWORK_UNATTRIBUTED);
         return None;
     }
-    Some(subtract(&union(spans), waiting))
+    // Only observed time counts: a gap between two runs is not rework.
+    Some(subtract(&intersect(&union(spans), observed), waiting))
 }
 
 fn total(spans: &[Span]) -> u64 {
