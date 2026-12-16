@@ -100,7 +100,9 @@ fn the_token_file_is_owner_only() {
 fn debug_shows_no_token_and_no_secret() {
     let stored = token("secret-access", Some("secret-refresh"), None);
 
-    assert_eq!(format!("{stored:?}"), "McpToken(<redacted>)");
+    let shown = format!("{stored:?}");
+    assert!(!shown.contains("secret-access"));
+    assert!(!shown.contains("secret-refresh"));
 }
 
 #[cfg(unix)]
@@ -530,7 +532,8 @@ fn a_refresh_keeps_the_label_and_login_id() {
     let layout = Layout::at(root);
     let mut stored = token("old", Some("r"), Some(NOW - 10.0));
     stored.account_label = Some("work".to_owned());
-    stored.login_id = Some("abc".to_owned());
+    let login_id = LoginId::generate();
+    stored.login_id = Some(login_id.clone());
     write(&layout, "linear", &stored).unwrap();
     usable_access_token(&layout, "linear", URL, None, NOW, &|_| {
         Ok(response(Some("r2")))
@@ -539,10 +542,22 @@ fn a_refresh_keeps_the_label_and_login_id() {
     let after = read(&layout, "linear").unwrap().unwrap();
     assert_eq!(after.access_token, "new");
     assert_eq!(after.account_label.as_deref(), Some("work"));
-    assert_eq!(after.login_id.as_deref(), Some("abc"));
+    assert_eq!(after.login_id, Some(login_id));
 }
 
 #[test]
 fn login_ids_are_new_every_time() {
-    assert_ne!(new_login_id(), new_login_id());
+    assert_ne!(LoginId::generate(), LoginId::generate());
+}
+
+#[test]
+fn debug_hides_secrets_and_shows_the_label_and_login_id() {
+    let mut stored = token("at-secret", Some("rt-secret"), None);
+    stored.account_label = Some("work".to_owned());
+    stored.login_id = Some(LoginId::generate());
+    let shown = format!("{stored:?}");
+    assert!(shown.contains("work"));
+    assert!(shown.contains("login_id"));
+    assert!(!shown.contains("at-secret"));
+    assert!(!shown.contains("rt-secret"));
 }

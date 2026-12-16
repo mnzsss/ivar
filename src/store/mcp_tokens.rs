@@ -38,7 +38,7 @@ pub struct McpToken {
     /// A random identifier of this login, new for every login and kept by a
     /// refresh.
     #[serde(default)]
-    pub login_id: Option<String>,
+    pub login_id: Option<LoginId>,
 }
 
 /// The longest account label, in characters.
@@ -73,15 +73,33 @@ pub fn validate_account_label(label: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// A new random login identifier.
-#[must_use]
-pub fn new_login_id() -> String {
-    uuid::Uuid::new_v4().simple().to_string()
+/// The random identifier of one login: new for every login, kept by a refresh.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct LoginId(String);
+
+impl LoginId {
+    /// A new random login identifier.
+    #[must_use]
+    pub fn generate() -> Self {
+        Self(uuid::Uuid::new_v4().simple().to_string())
+    }
+
+    /// The identifier as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
+/// Redacted: only the non-secret `account_label` and `login_id` are shown, so a
+/// new field has to be added here on purpose.
 impl std::fmt::Debug for McpToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("McpToken(<redacted>)")
+        f.debug_struct("McpToken")
+            .field("account_label", &self.account_label)
+            .field("login_id", &self.login_id)
+            .finish_non_exhaustive()
     }
 }
 

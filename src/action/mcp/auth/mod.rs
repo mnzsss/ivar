@@ -209,7 +209,8 @@ fn auth_with(
     resolve_provider(&manifest, input.provider.as_deref())?;
 
     if let Some(label) = input.account_label.as_deref() {
-        validate_account_label(label)?;
+        // Structural preconditions first, so the format check only speaks about
+        // a label that could be used.
         if !input.force {
             return Err(Failure::blocked(
                 "mcp.account_label_needs_force",
@@ -227,6 +228,7 @@ fn auth_with(
             )
             .expected("a server declared with a `url`"));
         }
+        validate_account_label(label)?;
     }
     if server.url.is_none() {
         // A stdio server has no login: the proxy only starts its command.

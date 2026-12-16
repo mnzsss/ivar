@@ -278,3 +278,16 @@ fn omp_config_is_rerendered_from_the_manifest_on_disk() {
         Some(&serde_json::json!(["mcp", "proxy", "linear"]))
     );
 }
+
+#[test]
+fn the_real_ops_carry_the_account_label_of_the_login() {
+    use crate::store::layout::Layout;
+    use crate::store::manifest::Manifest;
+    let (_guard, root) = crate::test_support::seeded_hall();
+    let layout = Layout::at(root);
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let labelled = flow::RealFlowOps::new(&layout, &manifest, Provider::OpenCode, Some("work"));
+    assert_eq!(flow::FlowOps::account_label(&labelled), Some("work"));
+    let plain = flow::RealFlowOps::new(&layout, &manifest, Provider::OpenCode, None);
+    assert_eq!(flow::FlowOps::account_label(&plain), None);
+}

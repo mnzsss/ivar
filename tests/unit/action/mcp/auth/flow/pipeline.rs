@@ -110,7 +110,7 @@ fn successful_flow_builds_the_hall_token_under_the_manifest_name() {
     let _ = flow::run_internal_flow_pipeline(&ops, &server);
     let (name, mut token) = ops.written.borrow().clone().unwrap();
     assert_eq!(name, "figma");
-    assert_eq!(token.login_id.take().map(|id| id.len()), Some(32));
+    assert_eq!(token.login_id.take().map(|id| id.as_str().len()), Some(32));
     assert_eq!(
         token,
         McpToken {

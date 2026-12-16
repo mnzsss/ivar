@@ -51,5 +51,15 @@ fn a_malformed_label_is_a_usage_error() {
         .current_dir(&root)
         .args(["mcp", "auth", "figma", "--force", "--account-label", "a b"])
         .assert()
-        .code(2);
+        .code(2)
+        .stderr(predicates::str::contains("account label"));
+
+    // A label for a stdio server is refused for that, before its format.
+    let (_guard, root) = hall_with(&["local", "--command", "true"]);
+    ivar()
+        .current_dir(&root)
+        .args(["mcp", "auth", "local", "--force", "--account-label", "a b"])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("stdio"));
 }
