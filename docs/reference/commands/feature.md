@@ -71,6 +71,7 @@ Show one feature in detail: every promoted repo and its state, and — with `--r
 | flag | value | default | description |
 | --- | --- | --- | --- |
 | `--recursive` |  |  | Render the feature's whole subtree — itself and every descendant, in deterministic pre-order — with each feature's derived state, repos, and blockers |
+| `--attention` |  |  | Gather what blocks the feature — approvals, run, integration, open comments, memory review, pull request and CI — with who must act, the next action and how old the evidence is. Reads GitHub for an open recorded pull request; writes nothing |
 
 
 ## `ivar feature integrate`

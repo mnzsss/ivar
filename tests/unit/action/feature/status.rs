@@ -73,6 +73,7 @@ fn status_shows_a_fresh_feature_with_no_promotions() {
         StatusInput {
             feature: "checkout".to_owned(),
             recursive: false,
+            attention: false,
         },
     )
     .unwrap();
@@ -101,6 +102,7 @@ fn status_reports_a_promoted_repo_as_ready_with_its_worktree_present() {
         StatusInput {
             feature: "checkout".to_owned(),
             recursive: false,
+            attention: false,
         },
     )
     .unwrap();
@@ -124,6 +126,7 @@ fn status_is_rejected_for_a_missing_feature() {
         StatusInput {
             feature: "ghost".to_owned(),
             recursive: false,
+            attention: false,
         },
     )
     .unwrap_err();
@@ -155,6 +158,7 @@ fn the_human_surface_lists_repos_and_their_states() {
             retry: None,
         }],
         tree: None,
+        attention: None,
     };
     let mut out = Vec::new();
     outcome.write_human(&mut out).unwrap();
@@ -190,6 +194,7 @@ fn the_human_surface_marks_a_diverged_base() {
             retry: None,
         }],
         tree: None,
+        attention: None,
     };
     let mut out = Vec::new();
     outcome.write_human(&mut out).unwrap();
@@ -278,6 +283,7 @@ fn status_shows_the_features_declared_base() {
         StatusInput {
             feature: "checkout".to_owned(),
             recursive: false,
+            attention: false,
         },
     )
     .unwrap();
@@ -309,6 +315,7 @@ fn status_marks_divergence_when_the_recorded_base_disagrees_with_the_declaration
         StatusInput {
             feature: "checkout".to_owned(),
             recursive: false,
+            attention: false,
         },
     )
     .unwrap();
@@ -373,6 +380,7 @@ fn feature_status_json_surfaces_subfeature_plan_approval_and_pr_url() {
         StatusInput {
             feature: child.to_string(),
             recursive: false,
+            attention: false,
         },
     )
     .expect("status should succeed");
@@ -418,6 +426,7 @@ fn feature_status_json_omits_none_parent_and_none_pr_url() {
             retry: None,
         }],
         tree: None,
+        attention: None,
     };
 
     let json_val = serde_json::to_value(&outcome).unwrap();
@@ -492,6 +501,7 @@ fn feature_status_falls_back_to_integration_receipt_pr_url() {
         StatusInput {
             feature: child.to_string(),
             recursive: false,
+            attention: false,
         },
     )
     .expect("status should succeed");
@@ -539,6 +549,7 @@ fn status_subtree_human_output_renders_tree_glyphs() {
         plan_approved: true,
         repos: vec![],
         tree: Some(tree_entries),
+        attention: None,
     };
 
     let mut output = Vec::new();
@@ -588,6 +599,7 @@ fn api_outside_plan(ctx: &Ctx) -> bool {
         StatusInput {
             feature: "checkout".to_owned(),
             recursive: false,
+            attention: false,
         },
     )
     .unwrap();
@@ -622,4 +634,31 @@ fn status_does_not_flag_a_left_out_repo_that_carries_work() {
     std::fs::write(root.join(".ivar/repos/api/checkout/wip.txt"), "wip\n").unwrap();
 
     assert!(!api_outside_plan(&ctx));
+}
+
+#[test]
+fn attention_names_the_pending_gate_first_and_is_absent_without_the_flag() {
+    let (_guard, root) = hall_with_feature();
+    let ctx = Ctx::new(root);
+    let input = |attention| StatusInput {
+        feature: "checkout".to_owned(),
+        recursive: false,
+        attention,
+    };
+
+    let plain = status(&ctx, input(false)).unwrap();
+    assert!(plain.value.attention.is_none());
+    let json = serde_json::to_value(&plain).unwrap();
+    assert!(json.get("attention").is_none() && json["value"].get("attention").is_none());
+
+    let report = status(&ctx, input(true)).unwrap();
+    let attention = report.value.attention.unwrap();
+    let primary = attention.primary.unwrap();
+    assert_eq!(primary.code, "attention.gate_pending");
+    assert_eq!(
+        primary.state,
+        crate::action::feature::attention::AttentionState::NeedsHuman
+    );
+    assert!(attention.items.iter().all(|i| i.code != "attention.clear"));
+    assert_eq!(attention.items[0], primary);
 }
