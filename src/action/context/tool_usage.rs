@@ -27,8 +27,47 @@ fn index_alias<'a>(aliases: &mut UsageAliases<'a>, alias: String, id: &'a str) {
         .or_insert(Some(id));
 }
 
+/// The tool patterns a skill's `uses` front matter declares. Only exact
+/// `mcp__<server>__<tool>` names and `mcp__<server>__*` count: a broader
+/// pattern, or a generic tool such as `Bash`, would mark the skill used by
+/// calls that have nothing to do with it.
+pub(crate) fn declared_tools(catalog: &str) -> Vec<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Uses {
+        One(String),
+        Many(Vec<String>),
+    }
+    #[derive(serde::Deserialize, Default)]
+    struct Front {
+        uses: Option<Uses>,
+    }
+    let front: Front = crate::infra::frontmatter::parse(catalog).unwrap_or_default();
+    let declared = match front.uses {
+        Some(Uses::One(one)) => vec![one],
+        Some(Uses::Many(many)) => many,
+        None => Vec::new(),
+    };
+    declared
+        .into_iter()
+        .filter(|pattern| {
+            let exact = pattern.strip_suffix('*').unwrap_or(pattern);
+            let Some((server, tool)) = exact
+                .strip_prefix("mcp__")
+                .and_then(|rest| rest.split_once("__"))
+            else {
+                return false;
+            };
+            let glob = exact.len() != pattern.len();
+            !server.is_empty() && !exact.contains('*') && (!tool.is_empty() || glob)
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub(crate) struct UsageIndex<'a> {
+    /// `(pattern, id)` for each tool a skill declares it uses.
+    declared: Vec<(String, String)>,
     /// Source ids that count as one loaded unit, by the id that uses attribute to.
     pub candidates: BTreeMap<String, Vec<String>>,
     servers: BTreeMap<String, String>,
@@ -68,11 +107,17 @@ impl<'a> UsageIndex<'a> {
                 .filter(|id| scan.skill_locations.contains_key(*id))
                 .unwrap_or(&source.id)
                 .as_str();
-            index
-                .candidates
-                .entry(id.to_owned())
-                .or_default()
-                .push(source.id.to_string());
+            // A hook injects the skill: it is used by construction.
+            if !scan.hook_injected.contains(&source.id) {
+                index
+                    .candidates
+                    .entry(id.to_owned())
+                    .or_default()
+                    .push(source.id.to_string());
+            }
+            for pattern in &location.uses {
+                index.declared.push((pattern.clone(), id.to_owned()));
+            }
             let skill = location.qualified_name.as_deref().unwrap_or(name);
             index_alias(&mut index.skills, skill.to_owned(), id);
             index_alias(&mut index.paths, source.origin.clone(), id);
@@ -119,6 +164,14 @@ impl<'a> UsageIndex<'a> {
                     .next()
                     .filter(|server| !server.is_empty())
                     .map(str::to_owned);
+            }
+        }
+        for (pattern, id) in &self.declared {
+            let hit = pattern
+                .strip_suffix('*')
+                .map_or(tool == *pattern, |prefix| tool.starts_with(prefix));
+            if hit {
+                attribution.ids.insert(id.clone());
             }
         }
         if tool == "Skill"

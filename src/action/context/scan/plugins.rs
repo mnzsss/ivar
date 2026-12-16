@@ -59,6 +59,7 @@ impl Walker {
         );
         pending.reverse();
         let mut visited = HashSet::new();
+        let mut found = Vec::new();
         while let Some((path, is_skill)) = pending.pop() {
             let Ok(real) = fs::canonicalize(&path) else {
                 if is_skill && !matches!(fs::exists(&path), Ok(false)) {
@@ -78,6 +79,7 @@ impl Walker {
                 if let Some(text) = self.read_skill(&real, &shown) {
                     if let Some(skill) = path.parent().and_then(Utf8Path::file_name) {
                         let id = SourceId::new(SourceClass::External, &shown);
+                        found.push((id.clone(), path.parent().unwrap_or(&path).to_owned()));
                         self.scan
                             .plugin_skills
                             .insert(id, format!("{name}:{skill}"));
@@ -105,6 +107,12 @@ impl Walker {
                 Some((path.join(name), name == "SKILL.md"))
             }));
         }
+        let commands = self.plugin_hook_commands(plugin, &root, manifest.as_ref());
+        let expand = |text: &str| {
+            text.replace("${CLAUDE_PLUGIN_ROOT}", plugin.as_str())
+                .replace("$CLAUDE_PLUGIN_ROOT", plugin.as_str())
+        };
+        self.hook_skills(&commands, &expand, plugin, &found);
     }
 
     fn declared_skills(

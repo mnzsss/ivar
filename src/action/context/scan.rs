@@ -21,6 +21,7 @@ use crate::domain::provider::Provider;
 use crate::infra::fs;
 use crate::store::layout::Layout;
 
+mod hooks;
 mod instructions;
 mod plugins;
 
@@ -84,6 +85,9 @@ pub(super) struct Scan {
     pub exclusions: Vec<Exclusion>,
     pub broken_imports: Vec<BrokenImport>,
     pub plugin_skills: HashMap<SourceId, String>,
+    /// Skills a `SessionStart` hook names: the harness injects them, so no
+    /// tool call needs to show their use.
+    pub hook_injected: HashSet<SourceId>,
 }
 
 impl Scan {
@@ -413,6 +417,7 @@ impl Walker {
         for (plugin, name) in self.plugin_roots(hall, home) {
             self.plugin_skills(&plugin, home, &name);
         }
+        self.settings_hooks(hall, home);
     }
 
     fn skills(

@@ -59,15 +59,22 @@ pub(crate) fn scan_for_doctor(
                     .as_ref()
                     .filter(|path| path.file_name() == Some("SKILL.md"))?;
                 let id = &item.source.id;
+                let catalog = item
+                    .parts
+                    .iter()
+                    .find(|(part, _)| *part == crate::domain::context::Part::Catalog)
+                    .map_or("", |(_, text)| text.as_str());
                 Some((
                     id.clone(),
                     SkillLocation {
                         path: path.clone(),
                         qualified_name: gathered.scan.plugin_skills.get(id).cloned(),
+                        uses: super::tool_usage::declared_tools(catalog),
                     },
                 ))
             })
             .collect(),
+        hook_injected: gathered.scan.hook_injected.clone(),
         imperative,
         outside_roots: why(scan::Why::OutsideRoots),
         broken_imports: gathered

@@ -520,6 +520,8 @@ pub(crate) fn inventory(
 pub(crate) struct DoctorScan {
     pub entries: Vec<Entry>,
     pub skill_locations: HashMap<SourceId, SkillLocation>,
+    /// Skills a `SessionStart` hook names, used by construction.
+    pub hook_injected: HashSet<SourceId>,
     /// Lines that read as commands, per source, for sources of any class.
     pub imperative: std::collections::BTreeMap<SourceId, u64>,
     /// Links that resolve outside every allowed root, as shown in an export.
@@ -532,6 +534,8 @@ pub(crate) struct DoctorScan {
 pub(crate) struct SkillLocation {
     pub path: Utf8PathBuf,
     pub qualified_name: Option<String>,
+    /// `mcp__` tool patterns the skill's `uses` front matter declares.
+    pub uses: Vec<String>,
 }
 
 // Walk and measure the hall as `inspect` does, for `ivar doctor`.

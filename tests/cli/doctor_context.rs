@@ -867,3 +867,102 @@ fn a_read_of_one_known_copy_marks_both_copies_used() {
         "{doctor}"
     );
 }
+
+fn skill_with(name: &str, extra: &str) -> String {
+    format!("---\nname: {name}\ndescription: a skill\n{extra}---\nDo the thing.\n")
+}
+
+#[test]
+fn a_skill_a_plugin_session_start_hook_names_is_not_unused() {
+    let fixture = Fixture::new("claude-code");
+    let [first, _] = enable_review_plugins(&fixture);
+    let root = first.parent().unwrap().parent().unwrap().parent().unwrap();
+    fixture.write(
+        &root.join("skills/sibling/SKILL.md"),
+        &skill_with("sibling", ""),
+    );
+    fixture.write(
+        &root.join("hooks/hooks.json"),
+        &json!({"hooks": {"SessionStart": [{"hooks": [{
+            "type": "command",
+            "command": "cat ${CLAUDE_PLUGIN_ROOT}/skills/review/SKILL.md",
+        }]}]}})
+        .to_string(),
+    );
+    observe(&fixture, 0, 10, r#"{"tool":"Read"}"#);
+
+    let (_, doctor) = fixture.doctor(&[]);
+    let subjects = unused_subjects(&doctor);
+    assert!(
+        !subjects
+            .iter()
+            .any(|s| s.contains("/first/1.0/skills/review/")),
+        "{doctor}"
+    );
+    assert!(
+        subjects
+            .iter()
+            .any(|s| s.contains("/first/1.0/skills/sibling/")),
+        "{doctor}"
+    );
+    assert!(subjects.iter().any(|s| s.contains("/second/")), "{doctor}");
+}
+
+#[test]
+fn a_skill_a_settings_hook_names_is_not_unused() {
+    let fixture = Fixture::new("claude-code");
+    fixture.write(
+        &fixture.home.join(".claude/skills/hooked/SKILL.md"),
+        &skill_with("hooked", ""),
+    );
+    fixture.write(
+        &fixture.home.join(".claude/skills/idle/SKILL.md"),
+        &skill_with("idle", ""),
+    );
+    fixture.write(
+        &fixture.home.join(".claude/settings.json"),
+        &json!({"hooks": {"SessionStart": [{"hooks": [{
+            "type": "command",
+            "command": "cat ~/.claude/skills/hooked/SKILL.md",
+        }]}]}})
+        .to_string(),
+    );
+    observe(&fixture, 0, 10, r#"{"tool":"Read"}"#);
+
+    let (_, doctor) = fixture.doctor(&[]);
+    let subjects = unused_subjects(&doctor);
+    assert!(!subjects.iter().any(|s| s.contains("/hooked/")), "{doctor}");
+    assert!(subjects.iter().any(|s| s.contains("/idle/")), "{doctor}");
+}
+
+#[test]
+fn a_declared_mcp_tool_marks_a_skill_used_but_a_declared_bash_does_not() {
+    let fixture = Fixture::new("claude-code");
+    for (name, uses) in [
+        ("srv-skill", "uses: [\"mcp__srv__*\"]\n"),
+        ("bash-skill", "uses: [Bash, \"mcp__*\"]\n"),
+    ] {
+        fixture.write(
+            &fixture.home.join(format!(".claude/skills/{name}/SKILL.md")),
+            &skill_with(name, uses),
+        );
+    }
+    observe(&fixture, 0, 5, r#"{"tool":"mcp__srv__search","input":{}}"#);
+    observe(
+        &fixture,
+        5,
+        5,
+        r#"{"tool":"Bash","input":{"command":"ls"}}"#,
+    );
+
+    let (_, doctor) = fixture.doctor(&[]);
+    let subjects = unused_subjects(&doctor);
+    assert!(
+        !subjects.iter().any(|s| s.contains("/srv-skill/")),
+        "{doctor}"
+    );
+    assert!(
+        subjects.iter().any(|s| s.contains("/bash-skill/")),
+        "{doctor}"
+    );
+}
