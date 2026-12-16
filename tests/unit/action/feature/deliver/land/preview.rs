@@ -172,6 +172,7 @@ fn land_preview_names_the_target_and_the_mode() {
         pushes: Vec::new(),
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();

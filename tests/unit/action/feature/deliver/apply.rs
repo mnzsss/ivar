@@ -182,6 +182,7 @@ fn the_human_apply_surface_reports_each_push() {
         ],
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();

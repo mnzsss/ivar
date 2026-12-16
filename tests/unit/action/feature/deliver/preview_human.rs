@@ -22,6 +22,7 @@ fn the_human_preview_surface_lists_each_repo_and_the_fingerprint() {
         pushes: Vec::new(),
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();
@@ -61,6 +62,7 @@ fn human_preview_renders_new_pr_draft() {
         pushes: Vec::new(),
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();
@@ -101,6 +103,7 @@ fn human_preview_renders_convert_pr_to_draft() {
         pushes: Vec::new(),
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();
@@ -145,6 +148,7 @@ fn human_preview_without_draft_omits_draft_text() {
         pushes: Vec::new(),
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();
@@ -181,6 +185,7 @@ fn the_human_preview_prints_the_apply_command_and_what_the_fingerprint_covers() 
         pushes: Vec::new(),
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();
@@ -218,6 +223,7 @@ fn the_human_preview_paints_only_its_labels() {
         pushes: Vec::new(),
         land: Vec::new(),
         checks: Vec::new(),
+        contract_results: Vec::new(),
     };
 
     let mut out = Vec::new();
