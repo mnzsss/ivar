@@ -28,9 +28,11 @@ pub(crate) use scan::{SOURCE_DIRS, reserved_dirs, reserved_names, scan_repo};
 /// hall skills the session's profile lets through; repo skills keep their
 /// per-feature scoping and are not filtered.
 ///
-/// The hall root exposes no hall skill (a harness reads the hall root's skill
-/// dirs whatever the profile), so this is the only place a hall skill reaches
-/// a session, and it is written before the harness launches.
+/// The hall root exposes no hall skill unless `skills.expose_at_root` is on (a
+/// harness reads the hall root's skill dirs whatever the profile), so by
+/// default this is the only place a hall skill reaches a session, and it is
+/// written before the harness launches. With the option on a session still
+/// gets its filtered skills here; the root links are unfiltered.
 pub(crate) fn materialise(
     layout: &Layout,
     manifest: &Manifest,

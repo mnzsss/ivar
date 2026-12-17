@@ -72,7 +72,7 @@ fn schema_has_id_and_title() {
     let s = schema();
     assert_eq!(
         s.get("$id").and_then(Value::as_str),
-        Some("https://ivar.run/schema/6.json"),
+        Some("https://ivar.run/schema/7.json"),
         "$id must match the canonical URL for the version this document pins"
     );
     assert_eq!(
@@ -91,7 +91,7 @@ fn schema_has_id_and_title() {
     assert_eq!(
         s.pointer("/properties/version/const")
             .and_then(Value::as_u64),
-        Some(6),
+        Some(7),
         "the URL's version segment and the pinned version must be the same version"
     );
 }

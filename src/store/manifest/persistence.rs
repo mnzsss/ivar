@@ -133,11 +133,35 @@ fn v6_only_content(root: &serde_json::Value) -> Vec<String> {
     found
 }
 
+/// Migrate a manifest from v6 → v7.
+///
+/// v7 adds `skills.expose_at_root`, optional and skipped when absent, so a v6
+/// manifest already reads as v7 with nothing exposed and this step touches no
+/// data. `Manifest` denies unknown fields, which is why the key needs a new
+/// version: a v6 binary refuses a file that uses it. [`Manifest::rollback`]
+/// restores the v6 file byte for byte while `skills` is not used.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "signature is fixed by MigrateFn (store/versioned/mod.rs), shared across every migration step"
+)]
+fn v6_to_v7(value: serde_json::Value) -> Result<serde_json::Value, String> {
+    Ok(value)
+}
+
+/// What a v7 manifest uses that v6 has no place for, as `ivar.json` paths.
+fn v7_only_content(root: &serde_json::Value) -> Vec<String> {
+    if root.get("skills").is_some() {
+        vec!["skills".to_owned()]
+    } else {
+        Vec::new()
+    }
+}
+
 /// The rollbacks this build knows: from a version, the version before it and
 /// what the file may not use for that step. A migration that ships without a
 /// row here is not reversible, and [`Manifest::rollback`] refuses it.
 type LostFn = fn(&serde_json::Value) -> Vec<String>;
-const ROLLBACKS: [(u32, u32, LostFn); 1] = [(6, 5, v6_only_content)];
+const ROLLBACKS: [(u32, u32, LostFn); 2] = [(7, 6, v7_only_content), (6, 5, v6_only_content)];
 
 /// What migrating `ivar.json` would do. Produced by [`Manifest::plan`], which
 /// never touches the file.
@@ -290,18 +314,17 @@ impl Manifest {
         Ok(Some(manifest))
     }
 
-    /// Take `ivar.json` back from v6 to v5, the reverse of [`Self::migrate`]'s
+    /// Take `ivar.json` back from v7 to v6, the reverse of [`Self::migrate`]'s
     /// last step.
     ///
-    /// Refuses while the file uses anything v5 cannot hold
-    /// (`context.profiles`, `context.default_profile`, `mcp[].tools`): dropping
-    /// it would change what sessions see, and a rollback must not. Remove those
-    /// first, or stay on v6. `Ok(None)` if there is no `ivar.json`.
+    /// Refuses while the file uses anything v6 cannot hold (`skills`): dropping
+    /// it would change what sessions see, and a rollback must not. Remove it
+    /// first, or stay on v7. `Ok(None)` if there is no `ivar.json`.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::RollbackNotApplicable`] when the file is not at v6,
-    /// [`Error::RollbackWouldLose`] naming what v5 cannot hold, or another
+    /// Returns [`Error::RollbackNotApplicable`] when the file is not at v7,
+    /// [`Error::RollbackWouldLose`] naming what v6 cannot hold, or another
     /// [`Error`] if the file cannot be read or written.
     pub fn rollback(layout: &Layout) -> Result<Option<u32>, Error> {
         let Some(mut raw) = Self::check_rollback_raw(layout)? else {
@@ -374,6 +397,7 @@ impl Manifest {
                 Migration::new(3, 4, v3_to_v4),
                 Migration::new(4, 5, v4_to_v5),
                 Migration::new(5, 6, v5_to_v6),
+                Migration::new(6, 7, v6_to_v7),
             ],
             CURRENT_VERSION,
             Policy::Committed,

@@ -90,7 +90,11 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<RemoveOutcome> {
     let mut targets_removed = 0u64;
     for (target_id, relative) in doomed {
         let target_path = layout.root().join(relative);
-        if fs::exists(&target_path).unwrap_or(false) {
+        // Only what ivar made: a recorded path the user has since replaced
+        // stays (its record is purged below).
+        if fs::exists(&target_path).unwrap_or(false)
+            && super::sync::is_ours(&target_path, &skill.dir, skill.render_mode())
+        {
             let step = crate::domain::skill_sync::Step {
                 skill: skill.id.clone(),
                 target_id,

@@ -49,6 +49,9 @@ pub struct CreateOutcome {
     pub skill_file: Utf8PathBuf,
     /// Number of live sessions whose view dir was refreshed with the skill.
     pub sessions_refreshed: u64,
+    /// Whether `skills.expose_at_root` links the skill at the hall root, so a
+    /// thread opened there without a session sees it.
+    pub at_root: bool,
 }
 
 impl WriteHuman for CreateOutcome {
@@ -57,13 +60,17 @@ impl WriteHuman for CreateOutcome {
         writeln!(
             w,
             "Available in {} open session{} (a running agent may need its thread reopened) and in \
-             new sessions, subject to each session's profile. Not available outside a session, \
-             at the hall root.",
+             new sessions, subject to each session's profile. {}",
             self.sessions_refreshed,
             if self.sessions_refreshed == 1 {
                 ""
             } else {
                 "s"
+            },
+            if self.at_root {
+                "Also available at the hall root, whatever the profile."
+            } else {
+                "Not available outside a session, at the hall root."
             }
         )
     }
@@ -110,13 +117,24 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
         ),
     )?;
 
-    let (sessions_refreshed, warnings) = super::refresh_after_change(&layout);
+    // An unreadable manifest is reported by the refresh, which reads it again.
+    let (sessions_refreshed, warnings, at_root) = match super::super::read_manifest(&layout) {
+        Ok(manifest) => {
+            let (refreshed, warnings) = super::refresh_with_manifest(&layout, &manifest);
+            (refreshed, warnings, manifest.expose_skills_at_root())
+        }
+        Err(_) => {
+            let (refreshed, warnings) = super::refresh_after_change(&layout);
+            (refreshed, warnings, false)
+        }
+    };
     Ok(Report::with_warnings(
         CreateOutcome {
             root: layout.root().to_path_buf(),
             id,
             skill_file,
             sessions_refreshed,
+            at_root,
         },
         warnings,
     ))

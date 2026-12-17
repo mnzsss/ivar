@@ -365,3 +365,76 @@ fn doctor_reports_a_hand_made_root_link_but_not_foreign_ones() {
             .ends_with(".claude/skills/x")
     );
 }
+
+fn expose_at_root(root: &camino::Utf8Path) {
+    let layout = Layout::at(root.to_path_buf());
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&fs::read_text(&layout.manifest()).unwrap().unwrap()).unwrap();
+    raw["skills"] = serde_json::json!({ "expose_at_root": true });
+    fs::write_text(
+        &layout.manifest(),
+        &serde_json::to_string_pretty(&raw).unwrap(),
+    )
+    .unwrap();
+}
+
+fn codes(root: &camino::Utf8Path) -> Vec<String> {
+    doctor(&Ctx::new(root.to_path_buf()))
+        .unwrap()
+        .value
+        .problems
+        .into_iter()
+        .map(|p| p.code.to_owned())
+        .collect()
+}
+
+#[test]
+fn doctor_does_not_report_managed_root_links_while_the_option_is_on() {
+    let (_guard, root) = seeded_hall();
+    expose_at_root(&root);
+    write_skill(&root, "audit");
+    skill_sync::sync(&Ctx::new(root.clone())).unwrap();
+    // A hand-made relative link that sync would adopt.
+    write_skill(&root, "lint");
+    std::os::unix::fs::symlink(
+        "../../.ivar/skills/lint",
+        root.join(".claude/skills/lint").as_std_path(),
+    )
+    .unwrap();
+
+    assert!(codes(&root).is_empty(), "{:?}", codes(&root));
+}
+
+#[test]
+fn doctor_reports_a_missing_root_link_with_the_sync_fix() {
+    let (_guard, root) = seeded_hall();
+    expose_at_root(&root);
+    write_skill(&root, "audit");
+    skill_sync::sync(&Ctx::new(root.clone())).unwrap();
+    fs::remove_path(&root.join(".claude/skills/audit")).unwrap();
+
+    let report = doctor(&Ctx::new(root.clone())).unwrap();
+
+    let missing: Vec<_> = report
+        .value
+        .problems
+        .iter()
+        .filter(|p| p.code == "skill.root_link_missing")
+        .collect();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].fix.command.as_deref(), Some("ivar skill sync"));
+    assert!(!codes(&root).iter().any(|c| c == "skill.root_link_stale"));
+}
+
+#[test]
+fn doctor_still_reports_the_link_of_a_disabled_skill_as_stale() {
+    let (_guard, root) = seeded_hall();
+    expose_at_root(&root);
+    write_skill(&root, "audit");
+    skill_sync::sync(&Ctx::new(root.clone())).unwrap();
+    let mut disabled = skill::read_disabled(&root).unwrap();
+    disabled.disabled.insert("audit".to_owned());
+    skill::write_disabled(&root, &disabled).unwrap();
+
+    assert_eq!(codes(&root), vec!["skill.root_link_stale"]);
+}

@@ -45,7 +45,7 @@ fn a_v4_manifest_with_skills_reads_in_memory_without_rewriting_the_file() {
 
     let manifest = Manifest::read(&layout).unwrap().unwrap();
 
-    assert_eq!(manifest.version(), 6);
+    assert_eq!(manifest.version(), 7);
     assert_eq!(
         fs::read_text(&layout.manifest()).unwrap().unwrap(),
         v4_manifest_with_skills_bytes()
@@ -59,15 +59,15 @@ fn migrating_a_v4_manifest_drops_the_skills_key() {
     fs::write_text(&layout.manifest(), v4_manifest_with_skills_bytes()).unwrap();
 
     let migrated = Manifest::migrate(&layout).unwrap().unwrap();
-    assert_eq!(migrated.version(), 6);
+    assert_eq!(migrated.version(), 7);
 
     let on_disk: serde_json::Value =
         serde_json::from_str(&fs::read_text(&layout.manifest()).unwrap().unwrap()).unwrap();
-    assert_eq!(on_disk.get("version"), Some(&serde_json::json!(6)));
+    assert_eq!(on_disk.get("version"), Some(&serde_json::json!(7)));
     assert_eq!(on_disk.get("skills"), None);
     assert_eq!(
         on_disk.get("$schema"),
-        Some(&serde_json::json!("https://ivar.run/schema/6.json"))
+        Some(&serde_json::json!("https://ivar.run/schema/7.json"))
     );
 }
 
@@ -80,8 +80,9 @@ fn a_v5_manifest_carrying_skills_is_rejected_as_an_unknown_key() {
         .replace("schema/4.json", "schema/5.json");
     fs::write_text(&layout.manifest(), &v5).unwrap();
 
+    // `skills` is a v7 key again, but the removed `targets` shape stays refused.
     let error = Manifest::read(&layout).unwrap_err();
-    assert!(error.to_string().contains("skills"), "{error}");
+    assert!(error.to_string().contains("targets"), "{error}");
 }
 
 #[test]
@@ -91,7 +92,7 @@ fn migration_plan_reports_available_from_v4_to_v5() {
     fs::write_text(&layout.manifest(), v4_manifest_with_skills_bytes()).unwrap();
 
     let plan = Manifest::plan(&layout).unwrap().unwrap();
-    assert_eq!(plan, MigrationPlan::Available { from: 4, to: 6 });
+    assert_eq!(plan, MigrationPlan::Available { from: 4, to: 7 });
 }
 
 // -- round-trip: write, read back, exact bytes on disk -------------------
@@ -105,9 +106,9 @@ fn write_then_read_round_trips_and_writes_canonical_bytes() {
     Manifest::write(&layout, &manifest).unwrap();
 
     let expected = json::to_canonical_string(&serde_json::json!({
-        "version": 6,
+        "version": 7,
         "name": "acme",
-        "$schema": "https://ivar.run/schema/6.json",
+        "$schema": "https://ivar.run/schema/7.json",
         "integration": { "strategy": "squash", "via": "local" },
         "providers": { "available": ["claude-code", "opencode"], "default": "claude-code" },
         "repos": [
@@ -131,7 +132,7 @@ fn write_stamps_the_version_it_wrote_over_a_legacy_schema_url() {
     let layout = Layout::at(root);
     let legacy = json::to_canonical_string(&serde_json::json!({
         "$schema": "https://ivar.run/ivar.schema.json",
-        "version": 6,
+        "version": 7,
         "name": "acme",
         "integration": { "strategy": "squash", "via": "local" },
         "providers": { "available": ["claude-code"], "default": "claude-code" },
@@ -147,7 +148,7 @@ fn write_stamps_the_version_it_wrote_over_a_legacy_schema_url() {
     let value: serde_json::Value = serde_json::from_str(&on_disk).unwrap();
     assert_eq!(
         value["$schema"].as_str(),
-        Some("https://ivar.run/schema/6.json"),
+        Some("https://ivar.run/schema/7.json"),
         "a write must stamp the URL for the version it wrote, not carry the file's"
     );
 }
@@ -201,7 +202,7 @@ fn a_capture_key_in_ivar_json_fails_validation() {
         fs::write_text(
             &layout.manifest(),
             &format!(
-                r#"{{"version":6,"name":"acme","providers":{{"available":["claude-code"],"default":"claude-code"}},"repos":[],{extra}}}"#
+                r#"{{"version":7,"name":"acme","providers":{{"available":["claude-code"],"default":"claude-code"}},"repos":[],{extra}}}"#
             ),
         )
         .unwrap();
@@ -264,7 +265,7 @@ fn version_newer_than_current_is_refused_and_the_file_is_untouched() {
     match &error {
         Error::Store(versioned::Error::TooNew { found, highest, .. }) => {
             assert_eq!(*found, 99);
-            assert_eq!(*highest, 6);
+            assert_eq!(*highest, 7);
         }
         other => panic!("expected TooNew, got {other:?}"),
     }
@@ -351,7 +352,7 @@ fn a_v1_manifest_reads_in_memory_as_current_without_rewriting_the_file() {
 
     let manifest = Manifest::read(&layout).unwrap().unwrap();
 
-    assert_eq!(manifest.version(), 6);
+    assert_eq!(manifest.version(), 7);
     assert_eq!(
         manifest.integration(),
         crate::domain::feature::IntegrationPolicy::default()
@@ -379,7 +380,7 @@ fn a_v2_manifest_reads_in_memory_as_current_without_rewriting_the_file() {
 
     let manifest = Manifest::read(&layout).unwrap().unwrap();
 
-    assert_eq!(manifest.version(), 6);
+    assert_eq!(manifest.version(), 7);
     assert_eq!(manifest.repos().len(), 1);
     assert!(manifest.mcp_servers().is_empty());
 
@@ -398,11 +399,11 @@ fn migration_plan_available_for_v1_and_v2_and_unreachable_for_v0() {
 
     fs::write_text(&layout.manifest(), v1_manifest_bytes()).unwrap();
     let plan = Manifest::plan(&layout).unwrap().unwrap();
-    assert_eq!(plan, MigrationPlan::Available { from: 1, to: 6 });
+    assert_eq!(plan, MigrationPlan::Available { from: 1, to: 7 });
 
     fs::write_text(&layout.manifest(), v2_manifest_bytes()).unwrap();
     let plan = Manifest::plan(&layout).unwrap().unwrap();
-    assert_eq!(plan, MigrationPlan::Available { from: 2, to: 6 });
+    assert_eq!(plan, MigrationPlan::Available { from: 2, to: 7 });
 
     fs::write_text(
         &layout.manifest(),
@@ -410,7 +411,7 @@ fn migration_plan_available_for_v1_and_v2_and_unreachable_for_v0() {
     )
     .unwrap();
     let plan = Manifest::plan(&layout).unwrap().unwrap();
-    assert_eq!(plan, MigrationPlan::Unreachable { from: 0, to: 6 });
+    assert_eq!(plan, MigrationPlan::Unreachable { from: 0, to: 7 });
 }
 
 /// A canonical v5 file as 0.24 writes it: a hall with an MCP server and a
@@ -428,21 +429,27 @@ fn v5_hall() -> serde_json::Value {
     })
 }
 
+/// The v5 hall as a v6 file: the same content under the v6 version and schema.
+fn v6_hall() -> serde_json::Value {
+    let mut hall = v5_hall();
+    hall["version"] = serde_json::json!(6);
+    hall["$schema"] = serde_json::json!("https://ivar.run/schema/6.json");
+    hall
+}
+
 #[test]
-fn a_v5_hall_migrates_to_v6_unchanged_and_rolls_back_byte_for_byte() {
+fn a_v6_hall_migrates_to_v7_unchanged_and_rolls_back_byte_for_byte() {
     let (_dir, root) = utf8_temp_dir();
     let layout = Layout::at(root);
-    let original = json::to_canonical_string(&v5_hall()).unwrap();
+    let original = json::to_canonical_string(&v6_hall()).unwrap();
     fs::write_text(&layout.manifest(), &original).unwrap();
 
-    // Before migrating, the v5 file already reads as a hall with no profiles.
+    // Before migrating, the v6 file already reads as a hall exposing nothing.
     let before = Manifest::read(&layout).unwrap().unwrap();
-    assert!(before.context_profiles().profiles.is_empty());
-    assert_eq!(before.context_profiles().default, None);
-    assert_eq!(before.mcp_servers()[0].tools, None);
+    assert!(!before.expose_skills_at_root());
     assert_eq!(
         Manifest::plan(&layout).unwrap(),
-        Some(MigrationPlan::Available { from: 5, to: 6 })
+        Some(MigrationPlan::Available { from: 6, to: 7 })
     );
     assert_eq!(
         fs::read_text(&layout.manifest()).unwrap().unwrap(),
@@ -453,47 +460,63 @@ fn a_v5_hall_migrates_to_v6_unchanged_and_rolls_back_byte_for_byte() {
     let migrated: serde_json::Value =
         serde_json::from_str(&fs::read_text(&layout.manifest()).unwrap().unwrap()).unwrap();
     // Only the version and its schema reference move.
-    let mut expected = v5_hall();
-    expected["version"] = serde_json::json!(6);
-    expected["$schema"] = serde_json::json!("https://ivar.run/schema/6.json");
+    let mut expected = v6_hall();
+    expected["version"] = serde_json::json!(7);
+    expected["$schema"] = serde_json::json!("https://ivar.run/schema/7.json");
     assert_eq!(migrated, expected);
 
-    assert_eq!(Manifest::rollback(&layout).unwrap(), Some(5));
+    assert_eq!(Manifest::rollback(&layout).unwrap(), Some(6));
     assert_eq!(
         fs::read_text(&layout.manifest()).unwrap().unwrap(),
         original,
-        "a rollback must give the v5 file back byte for byte"
+        "a rollback must give the v6 file back byte for byte"
     );
     // ...and it can migrate again.
     assert_eq!(
         Manifest::plan(&layout).unwrap(),
-        Some(MigrationPlan::Available { from: 5, to: 6 })
+        Some(MigrationPlan::Available { from: 6, to: 7 })
     );
 }
 
 #[test]
-fn a_rollback_refuses_while_the_file_uses_a_v6_setting_and_changes_nothing() {
+fn a_v5_hall_migrates_through_v6_to_v7() {
     let (_dir, root) = utf8_temp_dir();
     let layout = Layout::at(root);
-    let mut hall = v5_hall();
-    hall["version"] = serde_json::json!(6);
-    hall["context"]["profiles"] = serde_json::json!({ "lean": {} });
-    hall["context"]["default_profile"] = serde_json::json!("lean");
-    hall["mcp"][0]["tools"] = serde_json::json!({ "deny": ["x"] });
+    let original = json::to_canonical_string(&v5_hall()).unwrap();
+    fs::write_text(&layout.manifest(), &original).unwrap();
+    assert_eq!(
+        Manifest::plan(&layout).unwrap(),
+        Some(MigrationPlan::Available { from: 5, to: 7 })
+    );
+    Manifest::migrate(&layout).unwrap().unwrap();
+    let migrated: serde_json::Value =
+        serde_json::from_str(&fs::read_text(&layout.manifest()).unwrap().unwrap()).unwrap();
+    let mut expected = v5_hall();
+    expected["version"] = serde_json::json!(7);
+    expected["$schema"] = serde_json::json!("https://ivar.run/schema/7.json");
+    assert_eq!(migrated, expected);
+}
+
+#[test]
+fn a_rollback_refuses_while_the_file_uses_a_v7_setting_and_changes_nothing() {
+    let (_dir, root) = utf8_temp_dir();
+    let layout = Layout::at(root);
+    let mut hall = v6_hall();
+    hall["version"] = serde_json::json!(7);
+    hall["skills"] = serde_json::json!({ "expose_at_root": true });
     let original = json::to_canonical_string(&hall).unwrap();
     fs::write_text(&layout.manifest(), &original).unwrap();
 
+    assert!(
+        Manifest::read(&layout)
+            .unwrap()
+            .unwrap()
+            .expose_skills_at_root()
+    );
     let Err(Error::RollbackWouldLose { lost, .. }) = Manifest::rollback(&layout) else {
         panic!("expected the rollback to be refused");
     };
-    assert_eq!(
-        lost,
-        [
-            "context.profiles",
-            "context.default_profile",
-            "mcp[github].tools"
-        ]
-    );
+    assert_eq!(lost, ["skills"]);
     assert_eq!(
         fs::read_text(&layout.manifest()).unwrap().unwrap(),
         original
@@ -535,14 +558,14 @@ fn a_plain_write_refuses_a_v1_file_and_explicit_migrate_writes_canonical_current
     // The explicit migrate advances the committed file to canonical v5,
     // stepping through v2, v3, and v4 on the way.
     let migrated = Manifest::migrate(&layout).unwrap().unwrap();
-    assert_eq!(migrated.version(), 6);
+    assert_eq!(migrated.version(), 7);
     assert_eq!(migrated.repos().len(), 2);
 
     let on_disk = fs::read_text(&layout.manifest()).unwrap().unwrap();
     let expected = json::to_canonical_string(&serde_json::json!({
-        "version": 6,
+        "version": 7,
         "name": "acme",
-        "$schema": "https://ivar.run/schema/6.json",
+        "$schema": "https://ivar.run/schema/7.json",
         "integration": { "strategy": "squash", "via": "local" },
         "providers": { "available": ["claude-code", "opencode"], "default": "claude-code" },
         "repos": [
@@ -571,14 +594,14 @@ fn a_plain_write_refuses_a_v2_file_and_explicit_migrate_writes_canonical_current
     // advance the stamped version, and this hall's own repo (with no `mcp`
     // array at all) proves that round-trips exactly as it did before.
     let migrated = Manifest::migrate(&layout).unwrap().unwrap();
-    assert_eq!(migrated.version(), 6);
+    assert_eq!(migrated.version(), 7);
     assert!(migrated.mcp_servers().is_empty());
 
     let on_disk = fs::read_text(&layout.manifest()).unwrap().unwrap();
     let expected = json::to_canonical_string(&serde_json::json!({
-        "version": 6,
+        "version": 7,
         "name": "acme",
-        "$schema": "https://ivar.run/schema/6.json",
+        "$schema": "https://ivar.run/schema/7.json",
         "integration": { "strategy": "squash", "via": "local" },
         "providers": { "available": ["claude-code", "opencode"], "default": "claude-code" },
         "repos": [
@@ -639,7 +662,7 @@ fn a_v3_manifest_with_oauth_migrates_to_v5_with_fields_intact_and_no_fabricated_
     ));
 
     let migrated = Manifest::migrate(&layout).unwrap().unwrap();
-    assert_eq!(migrated.version(), 6);
+    assert_eq!(migrated.version(), 7);
     let servers = migrated.mcp_servers();
     assert_eq!(servers.len(), 1);
     let server = &servers[0];
@@ -655,9 +678,9 @@ fn a_v3_manifest_with_oauth_migrates_to_v5_with_fields_intact_and_no_fabricated_
 
     let on_disk = fs::read_text(&layout.manifest()).unwrap().unwrap();
     let expected = json::to_canonical_string(&serde_json::json!({
-        "version": 6,
+        "version": 7,
         "name": "acme",
-        "$schema": "https://ivar.run/schema/6.json",
+        "$schema": "https://ivar.run/schema/7.json",
         "integration": { "strategy": "squash", "via": "local" },
         "providers": { "available": ["claude-code", "opencode"], "default": "claude-code" },
         "repos": [
@@ -686,7 +709,7 @@ fn migration_plan_reports_available_from_v3_to_v5() {
 
     fs::write_text(&layout.manifest(), v3_manifest_bytes()).unwrap();
     let plan = Manifest::plan(&layout).unwrap().unwrap();
-    assert_eq!(plan, MigrationPlan::Available { from: 3, to: 6 });
+    assert_eq!(plan, MigrationPlan::Available { from: 3, to: 7 });
 }
 
 #[test]

@@ -201,6 +201,15 @@ nothing once current, and is reversible: remove the policy block and `ivar sync`
 symlinks. A root file you wrote yourself (no `ivar:generated` line) is never replaced. The hall's
 guard wiring is untouched.
 
+### `ivar.json` v6 → v7: skills at the hall root, opt-in
+
+v7 adds `skills.expose_at_root`. A hall that does not set it behaves as on v6, and `ivar migrate` only
+moves the version. Set it to `true` and an agent opened at the hall root without a session gets the
+enabled hall skills through links in `.claude/skills` and `.agents/skills` (see
+[Exposing skills at the hall root](skills.md#exposing-skills-at-the-hall-root)). The links are local to
+each clone and never committed, and a profile's `skills` filter does not hide them. A binary that only
+knows v6 refuses a v7 file; `ivar migrate --rollback` writes v6 back and refuses while `skills` is in use.
+
 ### Hall skills reach a session, not the hall root
 
 A harness reads the skill dirs of the hall root, and a session runs below it, so a profile could not
@@ -212,7 +221,8 @@ ivar did not create stays, and a second run changes nothing. The shipped `ivar-*
 root.
 
 - The first session after a clone has its skills with no sync.
-- An agent opened at the hall root, outside a session, gets no hall skills. Skill commands
+- An agent opened at the hall root, outside a session, gets no hall skills unless
+  `skills.expose_at_root` is on (v7). Skill commands
   (`create`, `add`, `remove`, `enable`, `disable`, `sync`) refresh the open sessions' view dirs;
   `ivar skill doctor` reports a hand-made root link as `skill.root_link_unmanaged`.
 - `ivar skill status` lists no root target, and `ivar skill doctor` reports a link left at the root as

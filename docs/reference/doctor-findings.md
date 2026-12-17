@@ -26,6 +26,8 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
     `graph.repo_stale`, `graph.repo_incomplete`, `graph.watch_catchup_pending`.
   * Agents: `agent.unsupported_platform` (agent files on a system that cannot run them) and
     `agent.docker_rootful`.
+  * `skill.root_link_unmanaged` (a hand-made hall-root skill link) and `skill.root_link_missing` (with
+    `skills.expose_at_root` on, an enabled skill whose root link is gone; fixed by `ivar skill sync`).
   * User edits ivar will not overwrite: `provider.skill_modified`, `provider.command_modified`.
   * Pending work: `hall.sync_unpushed`, `hall.sync_in_progress`, `memory.page_uncommitted`,
     `memory.retention_overdue`.
