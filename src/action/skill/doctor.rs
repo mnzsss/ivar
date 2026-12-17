@@ -148,12 +148,12 @@ fn repo_skill_problems(layout: &Layout, home: Option<&Utf8Path>) -> Vec<Finding>
         .warnings
         .into_iter()
         .map(|w| {
-            Finding::new(
-                w.code,
-                w.subject,
-                w.what,
-                "Rename the repo skill or the hall/user skill so each name is unique.",
-            )
+            let fix = if w.code == "skill.repo_prefixed" {
+                "Both skills work. Renaming one is optional, only to drop the prefix."
+            } else {
+                "Rename the repo skill or the hall/user skill so each name is unique."
+            };
+            Finding::new(w.code, w.subject, w.what, fix)
         })
         .collect()
 }
