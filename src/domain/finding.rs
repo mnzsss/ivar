@@ -290,6 +290,9 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("graph.repo_stale", Severity::Warning),
     ("graph.repo_incomplete", Severity::Warning),
     ("graph.watch_catchup_pending", Severity::Warning),
+    // A repo skill that shares a name with a hall/user skill is already
+    // resolved: it is available as `<repo>--<name>`, so nothing is broken.
+    ("skill.repo_prefixed", Severity::Info),
     // A hand-made hall-root link into the skill dirs: diagnostic only, the
     // link is the user's.
     ("skill.root_link_unmanaged", Severity::Warning),

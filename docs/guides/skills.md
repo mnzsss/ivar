@@ -281,7 +281,9 @@ skills and removes the entries ivar created that no longer apply.
 - Only sessions see repo skills, and a profile does not filter them: they keep
   their per-feature scoping.
 - `ivar skill doctor` lists repo skills that sessions rename
-  (`skill.repo_prefixed`) or drop (`skill.repo_skipped`).
+  (`skill.repo_prefixed`) or drop (`skill.repo_skipped`). The prefix is
+  informational (`info`): both skills work, and renaming one is optional.
+  `skill.repo_skipped` is the error: the repo skill has no usable name.
 - ivar records what it put there in `skills/.ivar-repo-skills.json` and removes
   only those entries when a repo stops shipping a skill.
 

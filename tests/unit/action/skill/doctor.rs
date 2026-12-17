@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::action::skill::sync as skill_sync;
+use crate::domain::finding::Severity;
 use crate::domain::provider::Provider;
 use crate::domain::skill_sync::TargetId;
 use crate::store::layout::Layout;
@@ -201,10 +202,35 @@ fn repo_skill_problems_reports_a_repo_skill_shadowed_by_a_hall_skill() {
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(problems[0].code, "skill.repo_prefixed");
     assert_eq!(problems[0].subject, "api/.claude/skills/commit");
+    assert_eq!(problems[0].severity, Severity::Info);
+    assert!(
+        problems[0].fix.action.contains("optional"),
+        "{}",
+        problems[0].fix.action
+    );
     assert!(
         problems[0].message.contains("api--commit"),
         "{}",
         problems[0].message
+    );
+}
+
+#[test]
+fn repo_skill_problems_reports_an_unreachable_repo_skill_as_an_error() {
+    let (_guard, root) = hall_with_repo_skill("commit");
+    write_skill(&root, "commit");
+    write_skill(&root, "api--commit");
+    let layout = Layout::at(root.clone());
+
+    let problems = repo_skill_problems(&layout, None);
+
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].code, "skill.repo_skipped");
+    assert_eq!(problems[0].severity, Severity::Error);
+    assert!(
+        problems[0].fix.action.contains("Rename"),
+        "{}",
+        problems[0].fix.action
     );
 }
 

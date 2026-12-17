@@ -43,7 +43,7 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
   capture proxy and the proxy is not running, so every Claude Code request in the hall fails.
   `ivar context capture off` removes the value.
 * `info`: `memory.db_not_checked`, `context.scope_overlap`, `context.measurement_gap`,
-  `context.pricing_stale`, `context.gateway_missing`, `context.unused`.
+  `context.pricing_stale`, `context.gateway_missing`, `context.unused`, `skill.repo_prefixed`.
 
 `memory.fts_corrupt` and `memory.db_corrupt` are both `error`s. The first means every `quick_check`
 row of `memory.db` names a damaged FTS5 index of the schema, and `ivar memory repair` rebuilds it
@@ -55,7 +55,8 @@ every observation.
 truncates it). `context.reference_broken` and `context.symlink_outside` are `error`s, and so are
 `context.budget_invalid` and `context.suppression_invalid`, which report a bad `ivar.json` entry.
 
-`ivar skill doctor` problems and `ivar plan lint` findings are `error`. `ivar memory lint` issues
+`ivar skill doctor` problems and `ivar plan lint` findings are `error`, except `skill.repo_prefixed`
+(`info`: the repo skill is already available as `<repo>--<name>`). `ivar memory lint` issues
 keep the severity they had: `error` for page rules, `warning` for a broken anchor or a failed
 reindex.
 

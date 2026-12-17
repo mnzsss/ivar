@@ -10,7 +10,7 @@
 
 use camino::Utf8PathBuf;
 
-use crate::common::{hall_root, ivar};
+use crate::common::{hall_root, ivar, seeded_repo};
 
 /// A synced hall: nothing for the doctor to report.
 fn clean_hall() -> (tempfile::TempDir, Utf8PathBuf) {
@@ -132,4 +132,48 @@ fn the_human_output_prefixes_each_finding_with_its_severity() {
         ),
         "{text}"
     );
+}
+
+/// A clean hall whose repo `api` ships a `commit` skill that a hall skill of
+/// the same name shadows: the repo skill is renamed, an `info`.
+fn hall_with_a_prefixed_repo_skill() -> (tempfile::TempDir, Utf8PathBuf) {
+    let (guard, root) = hall_root();
+    ivar().current_dir(&root).arg("init").assert().success();
+    let origin = seeded_repo(&root.parent().unwrap().join("origins").join("api"), "main");
+    ivar()
+        .current_dir(&root)
+        .args(["repo", "add", "api", origin.as_str()])
+        .assert()
+        .success();
+    let repo_skill = root.join(".ivar/repos/api/main/.claude/skills/commit");
+    std::fs::create_dir_all(&repo_skill).unwrap();
+    std::fs::write(repo_skill.join("SKILL.md"), "---\nname: commit\n---\n").unwrap();
+    let hall_skill = root.join(".ivar/skills/commit");
+    std::fs::create_dir_all(&hall_skill).unwrap();
+    std::fs::write(
+        hall_skill.join("SKILL.md"),
+        "---\nname: commit\ndescription: commit skill\n---\n\nBody.\n",
+    )
+    .unwrap();
+    ivar().current_dir(&root).arg("sync").assert().success();
+    (guard, root)
+}
+
+#[test]
+fn a_prefixed_repo_skill_is_info_and_exits_zero_even_with_strict() {
+    let (_guard, root) = hall_with_a_prefixed_repo_skill();
+
+    let value = doctor_json(&root, &[], 0);
+
+    assert_eq!(value["summary"]["error"], 0, "{value}");
+    assert!(value["summary"]["info"].as_u64().unwrap() >= 1, "{value}");
+    let finding = value["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["code"] == "skill.repo_prefixed")
+        .expect("skill.repo_prefixed finding");
+    assert_eq!(finding["severity"], "info");
+    assert!(finding["message"].as_str().unwrap().contains("api--commit"));
+    doctor_json(&root, &["--strict"], 0);
 }
