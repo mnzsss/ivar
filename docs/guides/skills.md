@@ -32,7 +32,8 @@ session, whatever profile the session has, so a root link would make a profile's
 exclusion filter nothing. The links are written when the session starts, before
 the harness launches, so the first session after a clone has its skills with no
 `ivar skill sync`. Outside a session, an agent opened at the hall root gets no
-hall skills (the shipped `ivar-*` skills stay). Hiding a skill is visibility,
+hall skills (the shipped `ivar-*` skills stay), unless the hall opts in to
+[exposing them at the root](#exposing-skills-at-the-hall-root). Hiding a skill is visibility,
 not permission: the guard stays the enforcement point. User-level and plugin
 skills are not ivar's: they are never filtered.
 
@@ -59,6 +60,36 @@ whatever a session's profile says, so such a link exposes the skill to every pro
 `ivar skill doctor` reports it as `skill.root_link_unmanaged`. Remove the link: the
 skill reaches a session through its view dir.
 
+## Exposing skills at the hall root
+
+By default the hall root carries no hall skill, so a thread opened there without
+`ivar session start` sees none. A hall that prefers that to profile filtering
+can opt in, in `ivar.json` (version 7):
+
+```json
+{ "skills": { "expose_at_root": true } }
+```
+
+Every enabled hall-wide skill from `.ivar/skills/` and `.ivar/skills-local/`
+then has a link in the root skill dir of each configured provider that has one:
+`.claude/skills/<id>` (Claude Code and T3) and `.agents/skills/<id>` (Codex).
+OpenCode and Omp keep today's rules. A skill scoped with `repos:` is not linked:
+the scope does not exist at the root. `ivar sync`, `ivar skill sync`, `create`,
+`add`, `remove`, `enable` and `disable` keep the links current; turning the
+option off and running `ivar skill sync` removes the ones ivar recorded.
+
+- ivar never overwrites a path it did not create. A link that already points at
+  the skill, even a relative one made by hand, is adopted: it is recorded, not
+  rewritten. Anything else stays and is reported as `skill.sync.root_conflict`.
+- The links are absolute and personal to a clone, so they are listed in the
+  hall's `.git/info/exclude` and never committed. Each machine makes its own with
+  `ivar sync`, because the option is committed.
+- A harness reads the root whatever a session's profile says, so a profile's
+  `skills` filter does not hide what is exposed there. ivar warns with
+  `context.skill_filter_bypassed_at_root` when both are set.
+- `ivar skill doctor` does not report the links it manages. A missing one is
+  `skill.root_link_missing`, fixed by `ivar skill sync`.
+
 ## Open sessions
 
 `ivar skill create`, `add`, `remove`, `enable`, `disable` and `sync` refresh the view
@@ -66,7 +97,8 @@ dir of every open session, respecting each session's profile, with no restart. A
 session that cannot be refreshed is a `skill.session_not_refreshed` warning (reconnect
 it with `ivar session connect <id>`); the command still succeeds. A harness that is
 already running may not reload its skill dirs, so reopen the thread to see the change.
-Outside a session, at the hall root, a skill does not appear.
+Outside a session, at the hall root, a skill does not appear unless
+`skills.expose_at_root` is on.
 
 ## Authoring one
 

@@ -89,7 +89,7 @@ Turn a skill off without deleting it: sessions no longer carry it, and any hall-
 
 ## `ivar skill sync`
 
-Remove the hall-root skill links an earlier ivar created: hall skills reach a session through its own view dir, never the hall root. Anything ivar did not create stays. When something changed, `.ivar/skills/state.json` and the plan's destinations are committed as `chore(skills): Sync hall skills`, then every other pending hall change as `chore(hall): Sync pending hall changes`, and the branch is pushed; `.ivar/skills-local/` is never committed. `auto_commit: false` in `ivar.json` turns all of that off and `auto_push: false` only the push. A hall sync that cannot finish is a warning and never changes the exit code
+Reconcile the hall-root skill links. By default the root holds none: hall skills reach a session through its own view dir, so the links an earlier ivar created are removed. With `skills.expose_at_root: true` in `ivar.json`, every enabled hall skill is linked in the root skill dir of each configured provider that has one (`.claude/skills`, `.agents/skills`), so a thread opened at the root without a session sees it. ivar never overwrites a path it did not create: a link that already points at the skill is adopted, anything else is reported as `skill.sync.root_conflict`. The links are excluded in `.git/info/exclude` and never committed. When something changed, `.ivar/skills/state.json` is committed as `chore(skills): Sync hall skills`, then every other pending hall change as `chore(hall): Sync pending hall changes`, and the branch is pushed; `.ivar/skills-local/` is never committed. `auto_commit: false` in `ivar.json` turns all of that off and `auto_push: false` only the push. A hall sync that cannot finish is a warning and never changes the exit code
 
 
 ## `ivar skill status`
@@ -99,5 +99,5 @@ Show skill installation state — which are external, authored, or stale
 
 ## `ivar skill doctor`
 
-Health diagnostics for skills: find broken links, missing refs, and suggest fix_actions. A hand-made hall-root link into `.ivar/skills` is reported as `skill.root_link_unmanaged`: it exposes the skill to every profile
+Health diagnostics for skills: find broken links, missing refs, and suggest fix_actions. A hand-made hall-root link into `.ivar/skills` is reported as `skill.root_link_unmanaged`: it exposes the skill to every profile. With `skills.expose_at_root` on, the links ivar manages are not reported, and a missing one is `skill.root_link_missing`
 

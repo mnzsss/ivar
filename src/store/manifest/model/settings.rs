@@ -131,6 +131,20 @@ impl AgentSettings {
     }
 }
 
+/// How `ivar` delivers the hall's skills.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SkillSettings {
+    /// Whether every enabled hall skill is linked into the hall root's provider skill dirs (`.claude/skills`, `.agents/skills`), so a thread opened there without a session sees it. Off unless set to `true`. A profile's `skills` filter does not hide what is exposed there.
+    #[serde(default, skip_serializing_if = "is_disabled")]
+    pub(super) expose_at_root: bool,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_disabled(value: &bool) -> bool {
+    !*value
+}
+
 /// The default of every on-unless-disabled switch in `ivar.json`.
 pub(super) const fn enabled() -> bool {
     true

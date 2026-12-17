@@ -119,7 +119,7 @@ fn a_codex_session_has_its_config_its_guard_and_its_launch() {
         )
         .replace(
             r#""version":1"#,
-            r#""integration":{"strategy":"squash","via":"local"},"version":6"#,
+            r#""integration":{"strategy":"squash","via":"local"},"version":7"#,
         );
     std::fs::write(root.join("ivar.json"), manifest).unwrap();
     run_ok(&root, &["sync"]);
@@ -257,7 +257,7 @@ fn codex_hall(root: &Utf8Path) {
         )
         .replace(
             r#""version":1"#,
-            r#""integration":{"strategy":"squash","via":"local"},"version":6"#,
+            r#""integration":{"strategy":"squash","via":"local"},"version":7"#,
         );
     std::fs::write(root.join("ivar.json"), manifest).unwrap();
     run_ok(root, &["sync"]);

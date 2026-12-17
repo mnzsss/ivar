@@ -1,12 +1,21 @@
-//! `ivar skill sync` — remove the hall-root skill links an earlier ivar made.
+//! `ivar skill sync` — keep the hall-root skill links ivar made in step with
+//! the hall.
 //!
 //! Hall skills are delivered in a session's view dir
-//! (`action::session::repo_skills`), filtered by its profile, and never at the
-//! hall root, which every session under it reads whatever its profile says.
-//! So this plans against no declared skill: every link recorded in a state
-//! file is an orphan, removed through the renderer
+//! (`action::session::repo_skills`), filtered by its profile. A harness reads
+//! the root's skill dirs whatever the profile says, so by default the root
+//! holds no hall skill: planning against no declared skill turns every link
+//! ivar recorded there into an orphan, removed through the renderer
 //! (`store::render::remove`) only while it is still what ivar made, and its
 //! record dropped (`store::skill::write`). A path ivar did not record stays.
+//!
+//! With `skills.expose_at_root` on, every enabled, hall-wide skill gets a link
+//! in the root skill dir of each configured provider that has one (Claude,
+//! Codex), so a thread opened at the root without a session sees it. ivar
+//! never overwrites a path it did not create: a link that already points at the
+//! skill is adopted (recorded, not rewritten), anything else is a
+//! `skill.sync.root_conflict` warning. Each link is excluded locally in
+//! `.git/info/exclude`: it is absolute, so it is personal to this clone.
 //!
 //! Best-effort per target: a step that fails becomes a [`Warning`] and does
 //! NOT abort the remaining steps. Idempotent — running twice produces no
@@ -14,14 +23,15 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
 use crate::action::Ctx;
 use crate::action::hall::{OperationCommit, SyncRequest, Trigger, sync_hall};
-use crate::domain::skill::SkillRoot;
+use crate::domain::skill::{RenderMode, Skill, SkillRoot};
 use crate::domain::skill_sync::{
-    Action, InstallationEntry, PlanOptions, ProviderEntry, State, Step, Target, TargetId,
+    Action, InstallationEntry, MaterialStatus, PlanOptions, ProviderEntry, State, Step, Target,
+    TargetId,
 };
 use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::git;
@@ -54,8 +64,9 @@ impl WriteHuman for SyncOutcome {
     }
 }
 
-/// Remove the hall-root skill links ivar recorded for hall skills (and those
-/// of providers the hall no longer lists), leaving anything it did not create.
+/// Reconcile the hall-root skill links: create what `skills.expose_at_root`
+/// asks for, remove the links ivar recorded that it no longer does, leaving
+/// anything ivar did not create.
 ///
 /// Offline-only — no remote fetch. Returns a [`Report`] containing the number
 /// of steps executed and any per-step warnings.
@@ -63,6 +74,7 @@ pub fn sync(ctx: &Ctx) -> Outcome<SyncOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
     let mut warnings = Vec::new();
+    warnings.extend(super::profile_filter_warnings(&manifest));
     let (steps, written) = reconcile_with_paths(&layout, &manifest, &mut warnings)?;
     if steps > 0 {
         warnings.extend(sync_changes(&layout, &written));
@@ -106,9 +118,9 @@ pub(crate) fn reconcile(
     reconcile_with_paths(layout, manifest, warnings).map(|(steps, _)| steps)
 }
 
-/// [`reconcile`], plus what it may have written: the hall's `state.json` and
-/// the destination of every `Create`, `Update` and `Remove` step. The
-/// personal root's state file (`.ivar/skills-local/`) is never in it.
+/// [`reconcile`], plus what it may have written that is committed: the hall's
+/// `state.json`. The personal root's state file (`.ivar/skills-local/`) is never
+/// in it, nor is any link.
 fn reconcile_with_paths(
     layout: &Layout,
     manifest: &Manifest,
@@ -120,24 +132,32 @@ fn reconcile_with_paths(
     let disabled = skill::read_disabled(layout.root())?;
     let skills = enumerate::enabled(skills, &disabled);
     warnings.extend(enumerate::unknown_repo_warnings(&skills, manifest));
-    // No hall skill has a target at the hall root: a harness reads the root's
-    // skill dirs whatever the session's profile, so a session links the hall
-    // skills its profile allows into its own view dir instead. Planning
-    // against no declared skill turns every link ivar recorded at the root
-    // into an orphan, which is how a hall that still has them is migrated.
-    let skills: Vec<crate::domain::skill::Skill> = Vec::new();
-
     let hall_state = read_state(layout, SkillRoot::Hall);
     let local_state = read_state(layout, SkillRoot::Local);
     let mut state = merge_states(&hall_state, &local_state);
 
     let available = super::available_targets(manifest);
-    let targets: Vec<Target> = Vec::new();
+    // Off (or absent): no skill is declared, so every recorded link is an
+    // orphan. On: the enabled hall-wide skills are declared at the root
+    // targets, and only those.
+    let expose = manifest.expose_skills_at_root();
+    let root_targets = if expose {
+        exposed_targets(&available)
+    } else {
+        Vec::new()
+    };
+    let skills = if expose {
+        exposed_skills(skills)
+    } else {
+        Vec::new()
+    };
+    let (targets, adopted) =
+        build_root_targets(layout, &skills, &root_targets, &mut state, warnings);
     let mut steps = crate::domain::skill_sync::plan_with_options(
         &skills,
         &targets,
         &state,
-        &available,
+        &root_targets,
         &PlanOptions::default(),
     );
     // Recorded paths may be hall-relative (`.claude/skills/x`); a remove
@@ -150,7 +170,7 @@ fn reconcile_with_paths(
 
     // Only a link ivar created is removed: a recorded path that is no longer
     // the symlink ivar made is the user's now. Its record goes, the path stays.
-    let forgotten = forget_replaced_links(&mut steps, &mut state);
+    let forgotten = forget_replaced_links(&mut steps, &mut state) | adopted;
 
     let executed_successfully = execute_steps(&steps, warnings);
     if !steps.is_empty() || forgotten {
@@ -175,14 +195,247 @@ fn reconcile_with_paths(
         .zip(&executed_successfully)
         .filter(|(step, ok)| **ok && step.action != Action::Unchanged)
         .count() as u64;
-    let mut written = vec![skill::state_path(layout.root(), SkillRoot::Hall)];
-    written.extend(
-        steps
-            .iter()
-            .filter(|step| step.action != Action::Unchanged)
-            .map(|step| step.target.clone()),
-    );
-    Ok((changed, written))
+    sync_exclude(layout, warnings);
+    // The links are not in it: each is absolute and personal to this clone,
+    // and `sync_exclude` keeps git from picking them up.
+    Ok((
+        changed,
+        vec![skill::state_path(layout.root(), SkillRoot::Hall)],
+    ))
+}
+
+// -- root links ---------------------------------------------------------------
+
+/// The providers whose root skill dir `skills.expose_at_root` fills: the
+/// available ones that read skills at the hall root. OpenCode and Omp follow
+/// the rules without the option.
+pub(crate) fn exposed_targets(available: &[TargetId]) -> Vec<TargetId> {
+    available
+        .iter()
+        .copied()
+        .filter(|target| matches!(target, TargetId::Claude | TargetId::Codex))
+        .collect()
+}
+
+/// The enabled skills `skills.expose_at_root` links: the hall-wide ones. A
+/// skill scoped to repos by `repos:` has no scope at the root, so it stays in
+/// the view dirs of the sessions that carry those repos.
+pub(crate) fn exposed_skills(skills: Vec<Skill>) -> Vec<Skill> {
+    skills
+        .into_iter()
+        .filter(|skill| !skill.is_repo_scoped())
+        .collect()
+}
+
+/// What is at a root link's path, as far as ivar may touch it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RootLink {
+    /// Nothing is there.
+    Missing,
+    /// It is the link (or copy) ivar made, or one equivalent to it.
+    Linked,
+    /// A symlink ivar did not record that already reaches the skill.
+    Adoptable,
+    /// A recorded link whose destination is gone.
+    Broken,
+    /// Something ivar did not create, or no longer owns.
+    Conflict,
+}
+
+/// Classify the path of `skill`'s link at one root target. `registered` is
+/// whether ivar recorded a link there.
+pub(crate) fn classify_root_link(path: &Utf8Path, skill: &Skill, registered: bool) -> RootLink {
+    let Ok(found) = fs::read_symlink(path) else {
+        return RootLink::Conflict;
+    };
+    match found {
+        fs::SymlinkTarget::Absent => RootLink::Missing,
+        fs::SymlinkTarget::NotASymlink => {
+            if registered && skill.render_mode() == RenderMode::Copy {
+                RootLink::Linked
+            } else {
+                RootLink::Conflict
+            }
+        }
+        fs::SymlinkTarget::Target(_) if skill.render_mode() == RenderMode::Copy => {
+            RootLink::Conflict
+        }
+        fs::SymlinkTarget::Target(_) => {
+            if same_dir(path, &skill.dir) {
+                if registered {
+                    RootLink::Linked
+                } else {
+                    RootLink::Adoptable
+                }
+            } else if registered && !fs::exists(path).unwrap_or(true) {
+                RootLink::Broken
+            } else {
+                RootLink::Conflict
+            }
+        }
+    }
+}
+
+/// Whether `a` and `b` resolve to the same directory, whatever the spelling of
+/// the link (relative, absolute, through a symlinked parent).
+fn same_dir(a: &Utf8Path, b: &Utf8Path) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Whether what is at `path` is still what ivar made for `source`: absent,
+/// a dangling link, a link that reaches `source` (however it is spelled), or
+/// for a copy a real directory.
+pub(crate) fn is_ours(path: &Utf8Path, source: &Utf8Path, mode: RenderMode) -> bool {
+    matches!(
+        render::verify_status(path, source, mode),
+        MaterialStatus::Ok | MaterialStatus::Missing | MaterialStatus::BrokenSymlink
+    ) || (mode == RenderMode::Symlink
+        && matches!(fs::read_symlink(path), Ok(fs::SymlinkTarget::Target(_)))
+        && same_dir(path, source))
+}
+
+/// The planner targets of every exposed skill at every root target, with the
+/// paths ivar must not touch left out (`skill.sync.root_conflict`). A link
+/// that already reaches the skill and that ivar did not record is adopted:
+/// only its record is written, into `state`. Whether any was.
+fn build_root_targets(
+    layout: &Layout,
+    skills: &[Skill],
+    exposed: &[TargetId],
+    state: &mut State,
+    warnings: &mut Vec<Warning>,
+) -> (Vec<Target>, bool) {
+    let mut targets = Vec::new();
+    let mut adopted = false;
+    for skill in skills {
+        for &target_id in exposed {
+            let relative = skill::target_path(target_id, skill.id.as_str());
+            let path = layout.root().join(&relative);
+            let registered = state
+                .installations
+                .get(skill.id.as_str())
+                .is_some_and(|entry| entry.providers.contains_key(&target_id));
+            let status = match classify_root_link(&path, skill, registered) {
+                RootLink::Missing => MaterialStatus::Missing,
+                RootLink::Linked => MaterialStatus::Ok,
+                RootLink::Broken => MaterialStatus::BrokenSymlink,
+                RootLink::Adoptable => {
+                    let step = Step {
+                        skill: skill.id.clone(),
+                        target_id,
+                        target: path,
+                        source: skill.dir.clone(),
+                        action: Action::Create,
+                        mode: skill.render_mode(),
+                        reason: Some("adopt existing target".to_owned()),
+                    };
+                    update_state_entry(state, &step, &compute_source_hash(&skill.dir));
+                    adopted = true;
+                    continue;
+                }
+                RootLink::Conflict => {
+                    warnings.push(Warning::new(
+                        "skill.sync.root_conflict",
+                        format!("{}@{}", skill.id, target_id.as_str()),
+                        format!(
+                            "`{path}` exists and ivar did not create it, so `{}` is not linked there; move it away and run `ivar skill sync`",
+                            skill.id
+                        ),
+                    ));
+                    continue;
+                }
+            };
+            targets.push(Target {
+                id: target_id,
+                skill: skill.id.clone(),
+                path,
+                source_path: skill.dir.clone(),
+                source_hash: compute_source_hash(&skill.dir),
+                status,
+            });
+        }
+    }
+    (targets, adopted)
+}
+
+fn compute_source_hash(dir: &Utf8Path) -> String {
+    let mtime = fs::stat(dir)
+        .ok()
+        .flatten()
+        .and_then(|meta| meta.modified().ok())
+        .map_or(0, |time| {
+            time.duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        });
+    format!("mtime:{mtime}")
+}
+
+const EXCLUDE_BEGIN: &str =
+    "# >>> ivar: skill links at the hall root (managed, local to this clone)";
+const EXCLUDE_END: &str = "# <<< ivar";
+
+/// Keep `.git/info/exclude` listing exactly the root links ivar has recorded.
+///
+/// The file is local and never committed, which is the point: a link is
+/// absolute, so committing it would break every other clone, and a personal
+/// skill's link must not publish its name. `.gitignore` would also hide
+/// skills a user committed under the same dirs. Only the block between the
+/// markers is rewritten. Nothing is written when it already says so.
+fn sync_exclude(layout: &Layout, warnings: &mut Vec<Warning>) {
+    let git_dir = layout.root().join(".git");
+    if !fs::is_real_dir(&git_dir).unwrap_or(false) {
+        return;
+    }
+    let mut paths: Vec<String> = [SkillRoot::Hall, SkillRoot::Local]
+        .into_iter()
+        .flat_map(|root| read_state(layout, root).installations.into_values())
+        .flat_map(|entry| entry.providers.into_values())
+        .map(|provider| format!("/{}", provider.target_path))
+        .collect();
+    paths.sort();
+    paths.dedup();
+
+    let file = git_dir.join("info").join("exclude");
+    let current = fs::read_text(&file).ok().flatten().unwrap_or_default();
+    let mut kept = Vec::new();
+    let mut inside = false;
+    for line in current.lines() {
+        if line == EXCLUDE_BEGIN {
+            inside = true;
+        } else if inside && line == EXCLUDE_END {
+            inside = false;
+        } else if !inside {
+            kept.push(line);
+        }
+    }
+    let mut text = kept.join("\n");
+    if !paths.is_empty() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(EXCLUDE_BEGIN);
+        for path in &paths {
+            text.push('\n');
+            text.push_str(path);
+        }
+        text.push('\n');
+        text.push_str(EXCLUDE_END);
+    }
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    if text == current {
+        return;
+    }
+    let written = fs::ensure_dir(&git_dir.join("info")).and_then(|()| fs::write_text(&file, &text));
+    if let Err(e) = written {
+        warnings.push(Warning::new(
+            "skill.sync.exclude_failed",
+            file.to_string(),
+            e.to_string(),
+        ));
+    }
 }
 
 // -- helpers ------------------------------------------------------------------
@@ -193,17 +446,13 @@ fn reconcile_with_paths(
 /// is still removed, which only clears its record. Whether any record was
 /// dropped.
 fn forget_replaced_links(steps: &mut Vec<Step>, state: &mut State) -> bool {
-    use crate::domain::skill_sync::MaterialStatus;
     let mut forgotten = false;
     steps.retain(|step| {
         if step.action != Action::Remove {
             return true;
         }
         // For an undeclared skill the step's source is the recorded one.
-        let ours = matches!(
-            render::verify_status(&step.target, &step.source, step.mode),
-            MaterialStatus::Ok | MaterialStatus::Missing | MaterialStatus::BrokenSymlink
-        );
+        let ours = is_ours(&step.target, &step.source, step.mode);
         if !ours {
             remove_provider_entry(state, step);
             forgotten = true;

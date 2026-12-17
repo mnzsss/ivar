@@ -59,6 +59,29 @@ pub(crate) fn available_targets(manifest: &Manifest) -> Vec<TargetId> {
         .collect()
 }
 
+/// The `context.skill_filter_bypassed_at_root` warning: with
+/// `skills.expose_at_root` on, a profile's `skills` filter narrows a session's
+/// view dir but not the hall root, which a harness reads whatever the profile
+/// says. Empty when the option is off or no profile filters skills.
+pub(crate) fn profile_filter_warnings(manifest: &Manifest) -> Vec<Warning> {
+    if !manifest.expose_skills_at_root() {
+        return Vec::new();
+    }
+    manifest
+        .context_profiles()
+        .profiles
+        .iter()
+        .filter(|(_, profile)| profile.skills.is_some())
+        .map(|(name, _)| {
+            Warning::new(
+                "context.skill_filter_bypassed_at_root",
+                format!("profile {name}"),
+                "`skills.expose_at_root` is on: the profile's `skills` filter does not hide the skills linked at the hall root, which a thread opened there reads whatever the profile says",
+            )
+        })
+        .collect()
+}
+
 /// Find the single top-level directory in `temp_dir` if present; otherwise `temp_dir`.
 pub(super) fn find_repo_root(temp_dir: &Utf8Path) -> Utf8PathBuf {
     if let Ok(entries) = fs::read_dir(temp_dir) {
@@ -192,7 +215,24 @@ pub(crate) fn refresh_live_sessions(layout: &Layout, manifest: &Manifest) -> (u6
 /// skill change itself already succeeded.
 pub(crate) fn refresh_after_change(layout: &Layout) -> (u64, Vec<Warning>) {
     match super::read_manifest(layout) {
-        Ok(manifest) => refresh_live_sessions(layout, &manifest),
+        Ok(manifest) => {
+            // Keep the hall-root links (`skills.expose_at_root`) in step with
+            // the change before the sessions are refreshed.
+            let mut warnings = Vec::new();
+            if let Err(failure) = sync::reconcile(layout, &manifest, &mut warnings) {
+                warnings.push(Warning::new(
+                    "skill.sync.step_failed",
+                    layout.root().to_string(),
+                    format!(
+                        "could not update the hall-root skill links ({})",
+                        failure.what
+                    ),
+                ));
+            }
+            let (refreshed, more) = refresh_live_sessions(layout, &manifest);
+            warnings.extend(more);
+            (refreshed, warnings)
+        }
         Err(failure) => (
             0,
             vec![Warning::new(

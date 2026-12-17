@@ -562,3 +562,296 @@ fn sync_refreshes_open_sessions() {
 
     assert!(link_exists(&skills.join("skill-a")));
 }
+
+// -- skills.expose_at_root ----------------------------------------------------
+
+fn expose_at_root(root: &camino::Utf8Path, on: bool) {
+    let layout = Layout::at(root.to_path_buf());
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&fs::read_text(&layout.manifest()).unwrap().unwrap()).unwrap();
+    if on {
+        raw["skills"] = serde_json::json!({ "expose_at_root": true });
+    } else {
+        raw.as_object_mut().unwrap().remove("skills");
+    }
+    fs::write_text(
+        &layout.manifest(),
+        &serde_json::to_string_pretty(&raw).unwrap(),
+    )
+    .unwrap();
+}
+
+fn git(root: &camino::Utf8Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@t")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@t")
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn symlink_target(path: &camino::Utf8Path) -> Option<camino::Utf8PathBuf> {
+    match fs::read_symlink(path).unwrap() {
+        fs::SymlinkTarget::Target(t) => Some(t),
+        _ => None,
+    }
+}
+
+#[test]
+fn exposed_skills_are_linked_for_claude_and_codex_and_a_second_sync_is_a_no_op() {
+    let (_guard, root) = seeded_hall();
+    set_providers(&root, vec![Provider::ClaudeCode, Provider::Codex]);
+    expose_at_root(&root, true);
+    write_skill(&root, "audit", "Review a codebase");
+    let local = root.join(".ivar/skills-local/mine");
+    fs::ensure_dir(&local).unwrap();
+    fs::write_text(
+        &local.join("SKILL.md"),
+        "---\nname: mine\ndescription: d\n---\n",
+    )
+    .unwrap();
+    write_scoped_skill(&root, "scoped", "[api]");
+
+    let first = sync(&Ctx::new(root.clone())).unwrap();
+
+    assert_eq!(first.value.steps, 4);
+    for dir in [".claude/skills", ".agents/skills"] {
+        assert_eq!(
+            symlink_target(&root.join(dir).join("audit")),
+            Some(root.join(".ivar/skills/audit"))
+        );
+        assert_eq!(
+            symlink_target(&root.join(dir).join("mine")),
+            Some(root.join(".ivar/skills-local/mine"))
+        );
+        assert!(!fs::exists(&root.join(dir).join("scoped")).unwrap());
+    }
+    // A personal skill is recorded only in the personal state.
+    let hall_state = skill::read(&root, SkillRoot::Hall).unwrap().unwrap();
+    assert!(hall_state.installations.contains_key("audit"));
+    assert!(!hall_state.installations.contains_key("mine"));
+    let local_state = skill::read(&root, SkillRoot::Local).unwrap().unwrap();
+    assert!(local_state.installations.contains_key("mine"));
+
+    let second = sync(&Ctx::new(root.clone())).unwrap();
+    assert_eq!(second.value.steps, 0);
+    assert!(
+        second
+            .warnings
+            .iter()
+            .all(|w| w.code == "skill.unknown_repo"),
+        "{:?}",
+        second.warnings
+    );
+}
+
+#[test]
+fn turning_the_option_off_removes_only_the_links_ivar_recorded() {
+    let (_guard, root) = seeded_hall();
+    expose_at_root(&root, true);
+    write_skill(&root, "audit", "Review a codebase");
+    sync(&Ctx::new(root.clone())).unwrap();
+    let mine = root.join(".claude/skills/mine");
+    fs::ensure_dir(&mine).unwrap();
+    fs::write_text(&mine.join("SKILL.md"), "mine\n").unwrap();
+    assert!(fs::exists(&root.join(".claude/skills/audit")).unwrap());
+
+    expose_at_root(&root, false);
+    let off = sync(&Ctx::new(root.clone())).unwrap();
+
+    assert_eq!(off.value.steps, 1);
+    assert!(!fs::exists(&root.join(".claude/skills/audit")).unwrap());
+    assert!(fs::exists(&mine.join("SKILL.md")).unwrap());
+    assert!(skill::read(&root, SkillRoot::Hall).unwrap().is_none());
+    assert_eq!(sync(&Ctx::new(root)).unwrap().value.steps, 0);
+}
+
+#[test]
+fn a_relative_link_to_the_right_skill_is_adopted_not_rewritten() {
+    let (_guard, root) = seeded_hall();
+    expose_at_root(&root, true);
+    write_skill(&root, "audit", "Review a codebase");
+    let link = root.join(".claude/skills/audit");
+    fs::ensure_dir(&root.join(".claude/skills")).unwrap();
+    std::os::unix::fs::symlink("../../.ivar/skills/audit", link.as_std_path()).unwrap();
+
+    let report = sync(&Ctx::new(root.clone())).unwrap();
+
+    assert_eq!(report.value.steps, 0);
+    assert!(report.is_clean(), "{:?}", report.warnings);
+    assert_eq!(
+        symlink_target(&link),
+        Some(camino::Utf8PathBuf::from("../../.ivar/skills/audit"))
+    );
+    let state = skill::read(&root, SkillRoot::Hall).unwrap().unwrap();
+    assert!(
+        state.installations["audit"]
+            .providers
+            .contains_key(&TargetId::Claude)
+    );
+    // The adopted link is then removed with the option, like one ivar made.
+    expose_at_root(&root, false);
+    assert_eq!(sync(&Ctx::new(root.clone())).unwrap().value.steps, 1);
+    assert!(!fs::exists(&link).unwrap());
+}
+
+#[test]
+fn a_path_ivar_did_not_create_is_a_conflict_and_is_left_alone() {
+    let (_guard, root) = seeded_hall();
+    set_providers(&root, vec![Provider::ClaudeCode, Provider::Codex]);
+    expose_at_root(&root, true);
+    write_skill(&root, "audit", "Review a codebase");
+    write_skill(&root, "lint", "Check style");
+    // A file, and a symlink to somewhere else.
+    fs::ensure_dir(&root.join(".claude/skills/audit")).unwrap();
+    fs::write_text(&root.join(".claude/skills/audit/SKILL.md"), "user's\n").unwrap();
+    let elsewhere = root.join("elsewhere");
+    fs::ensure_dir(&elsewhere).unwrap();
+    fs::ensure_dir(&root.join(".agents/skills")).unwrap();
+    std::os::unix::fs::symlink(
+        elsewhere.as_std_path(),
+        root.join(".agents/skills/lint").as_std_path(),
+    )
+    .unwrap();
+
+    let report = sync(&Ctx::new(root.clone())).unwrap();
+
+    let conflicts: Vec<_> = report
+        .warnings
+        .iter()
+        .filter(|w| w.code == "skill.sync.root_conflict")
+        .collect();
+    assert_eq!(conflicts.len(), 2, "{:?}", report.warnings);
+    assert_eq!(
+        fs::read_text(&root.join(".claude/skills/audit/SKILL.md"))
+            .unwrap()
+            .unwrap(),
+        "user's\n"
+    );
+    assert_eq!(
+        symlink_target(&root.join(".agents/skills/lint")),
+        Some(elsewhere)
+    );
+    // The other links were still made.
+    assert!(symlink_target(&root.join(".claude/skills/lint")).is_some());
+    assert!(symlink_target(&root.join(".agents/skills/audit")).is_some());
+}
+
+#[test]
+fn disable_removes_the_link_and_enable_recreates_it() {
+    let (_guard, root) = seeded_hall();
+    expose_at_root(&root, true);
+    write_skill(&root, "audit", "Review a codebase");
+    sync(&Ctx::new(root.clone())).unwrap();
+    let link = root.join(".claude/skills/audit");
+    assert!(symlink_target(&link).is_some());
+    let input = crate::action::skill::toggle::ToggleInput {
+        skill: "audit".to_owned(),
+    };
+
+    crate::action::skill::toggle::disable(&Ctx::new(root.clone()), &input).unwrap();
+    assert!(!fs::exists(&link).unwrap());
+    crate::action::skill::toggle::enable(&Ctx::new(root.clone()), &input).unwrap();
+    assert!(symlink_target(&link).is_some());
+}
+
+#[test]
+fn links_are_excluded_locally_and_never_committed() {
+    let (_guard, root) = seeded_hall();
+    git(&root, &["init", "-q"]);
+    expose_at_root(&root, true);
+    write_skill(&root, "audit", "Review a codebase");
+    let local = root.join(".ivar/skills-local/mine");
+    fs::ensure_dir(&local).unwrap();
+    fs::write_text(
+        &local.join("SKILL.md"),
+        "---\nname: mine\ndescription: d\n---\n",
+    )
+    .unwrap();
+
+    sync(&Ctx::new(root.clone())).unwrap();
+
+    let exclude = fs::read_text(&root.join(".git/info/exclude"))
+        .unwrap()
+        .unwrap();
+    assert!(exclude.contains("/.claude/skills/audit"), "{exclude}");
+    assert!(exclude.contains("/.claude/skills/mine"), "{exclude}");
+    git(&root, &["add", "-A"]);
+    let tracked = git(&root, &["ls-files"]);
+    assert!(!tracked.contains(".claude/skills"), "{tracked}");
+    assert!(tracked.contains(".ivar/skills/audit/SKILL.md"), "{tracked}");
+
+    expose_at_root(&root, false);
+    sync(&Ctx::new(root.clone())).unwrap();
+    let exclude = fs::read_text(&root.join(".git/info/exclude"))
+        .unwrap()
+        .unwrap();
+    assert!(!exclude.contains(".claude/skills"), "{exclude}");
+}
+
+#[test]
+fn a_profile_that_filters_skills_warns_when_the_root_is_exposed() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&fs::read_text(&layout.manifest()).unwrap().unwrap()).unwrap();
+    raw["context"] =
+        serde_json::json!({ "profiles": { "lean": { "skills": { "allow": ["a"] } } } });
+    fs::write_text(
+        &layout.manifest(),
+        &serde_json::to_string_pretty(&raw).unwrap(),
+    )
+    .unwrap();
+
+    let off = sync(&Ctx::new(root.clone())).unwrap();
+    assert!(
+        off.warnings
+            .iter()
+            .all(|w| w.code != "context.skill_filter_bypassed_at_root")
+    );
+
+    expose_at_root(&root, true);
+    let on = sync(&Ctx::new(root)).unwrap();
+    assert!(
+        on.warnings
+            .iter()
+            .any(|w| w.code == "context.skill_filter_bypassed_at_root"),
+        "{:?}",
+        on.warnings
+    );
+}
+
+#[test]
+fn create_links_the_skill_at_the_root_and_remove_takes_the_links_away() {
+    let (_guard, root) = seeded_hall();
+    set_providers(&root, vec![Provider::ClaudeCode, Provider::Codex]);
+    expose_at_root(&root, true);
+    let ctx = Ctx::new(root.clone());
+
+    let created = crate::action::skill::create::create(
+        &ctx,
+        crate::action::skill::create::CreateInput {
+            id: "skill-a".to_owned(),
+            description: "d".to_owned(),
+            hall: true,
+        },
+    )
+    .unwrap();
+    assert!(created.value.at_root);
+    assert!(symlink_target(&root.join(".claude/skills/skill-a")).is_some());
+    assert!(symlink_target(&root.join(".agents/skills/skill-a")).is_some());
+
+    crate::action::skill::remove::remove(
+        &ctx,
+        &crate::action::skill::remove::RemoveInput {
+            skill: "skill-a".to_owned(),
+        },
+    )
+    .unwrap();
+    assert!(!fs::exists(&root.join(".claude/skills/skill-a")).unwrap());
+    assert!(!fs::exists(&root.join(".agents/skills/skill-a")).unwrap());
+}

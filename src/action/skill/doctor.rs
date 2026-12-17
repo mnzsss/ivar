@@ -79,8 +79,10 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
     problems.extend(unknown_repo_problems(unknown_repos));
     let home = crate::providers::user_home().ok();
     problems.extend(repo_skill_problems(&layout, home.as_deref()));
-    problems.extend(root_link_problems(&layout, &state));
-    problems.extend(unmanaged_root_link_problems(&layout, &state));
+    let exposed = exposed_links(&layout, &manifest, skills);
+    problems.extend(root_link_problems(&layout, &state, &exposed));
+    problems.extend(unmanaged_root_link_problems(&layout, &state, &exposed));
+    problems.extend(missing_root_link_problems(&layout, &state, &exposed));
     let count = problems.len() as u64;
 
     Ok(Report::new(DoctorOutcome {
@@ -161,10 +163,22 @@ fn repo_skill_problems(layout: &Layout, home: Option<&Utf8Path>) -> Vec<Finding>
 /// hall skills are delivered in the session's view dir instead and `ivar skill
 /// sync` removes what an earlier ivar left at the root. A path that is no
 /// longer what ivar made is not reported: sync leaves it alone. A copy counts.
-fn root_link_problems(layout: &Layout, state: &crate::domain::skill_sync::State) -> Vec<Finding> {
+fn root_link_problems(
+    layout: &Layout,
+    state: &crate::domain::skill_sync::State,
+    exposed: &[ExposedLink],
+) -> Vec<Finding> {
     let mut problems = Vec::new();
     for (id, entry) in &state.installations {
         for (target_id, provider) in &entry.providers {
+            // With `skills.expose_at_root` on, the link of a declared, enabled
+            // skill is what the hall asks for, not stale.
+            if exposed
+                .iter()
+                .any(|link| link.skill.id.as_str() == id && link.target == *target_id)
+            {
+                continue;
+            }
             let path = layout.root().join(&provider.target_path);
             // The same test sync applies before it removes a recorded path:
             // only what ivar made (a link to the recorded source, or for a
@@ -173,7 +187,8 @@ fn root_link_problems(layout: &Layout, state: &crate::domain::skill_sync::State)
             let ours = matches!(
                 crate::store::render::verify_status(&path, &entry.source_path, mode),
                 MaterialStatus::Ok | MaterialStatus::BrokenSymlink
-            );
+            ) || (fs::exists(&path).unwrap_or(false)
+                && super::sync::is_ours(&path, &entry.source_path, mode));
             if !ours {
                 continue;
             }
@@ -201,6 +216,7 @@ fn root_link_problems(layout: &Layout, state: &crate::domain::skill_sync::State)
 fn unmanaged_root_link_problems(
     layout: &Layout,
     state: &crate::domain::skill_sync::State,
+    exposed: &[ExposedLink],
 ) -> Vec<Finding> {
     // Recorded links are compared by their canonical parent dir plus name, so
     // a hall root reached through a symlinked path still matches.
@@ -233,6 +249,14 @@ fn unmanaged_root_link_problems(
             if !matches!(fs::read_symlink(&entry), Ok(fs::SymlinkTarget::Target(_))) {
                 continue;
             }
+            // What `ivar skill sync` would adopt is not a stray link.
+            if exposed.iter().any(|link| {
+                link.path == entry
+                    && super::sync::classify_root_link(&link.path, &link.skill, false)
+                        == super::sync::RootLink::Adoptable
+            }) {
+                continue;
+            }
             let Ok(resolved) = fs::canonicalize(&entry) else {
                 continue;
             };
@@ -249,6 +273,79 @@ fn unmanaged_root_link_problems(
                 "Remove the link; the skill reaches a session through its view dir.",
             ));
         }
+    }
+    problems.sort_by(|a, b| a.subject.cmp(&b.subject));
+    problems
+}
+
+/// One link `skills.expose_at_root` asks for: an enabled, hall-wide skill at
+/// the root skill dir of a provider that has one.
+struct ExposedLink {
+    skill: crate::domain::skill::Skill,
+    target: crate::domain::skill_sync::TargetId,
+    path: Utf8PathBuf,
+}
+
+/// Every link the hall asks for. Empty while the option is off.
+fn exposed_links(
+    layout: &Layout,
+    manifest: &Manifest,
+    skills: Vec<crate::domain::skill::Skill>,
+) -> Vec<ExposedLink> {
+    if !manifest.expose_skills_at_root() {
+        return Vec::new();
+    }
+    let targets = super::sync::exposed_targets(&super::available_targets(manifest));
+    let mut links = Vec::new();
+    for skill in super::sync::exposed_skills(skills) {
+        for &target in &targets {
+            let path = layout
+                .root()
+                .join(skill::target_path(target, skill.id.as_str()));
+            links.push(ExposedLink {
+                skill: skill.clone(),
+                target,
+                path,
+            });
+        }
+    }
+    links
+}
+
+/// An enabled skill the hall exposes at the root whose link is not there.
+/// A path holding something ivar did not create is a conflict `ivar skill
+/// sync` reports as it runs, not a missing link.
+fn missing_root_link_problems(
+    layout: &Layout,
+    state: &crate::domain::skill_sync::State,
+    exposed: &[ExposedLink],
+) -> Vec<Finding> {
+    let mut problems = Vec::new();
+    for link in exposed {
+        let registered = state
+            .installations
+            .get(link.skill.id.as_str())
+            .is_some_and(|entry| entry.providers.contains_key(&link.target));
+        let class = super::sync::classify_root_link(&link.path, &link.skill, registered);
+        if !matches!(
+            class,
+            super::sync::RootLink::Missing | super::sync::RootLink::Broken
+        ) {
+            continue;
+        }
+        let id = &link.skill.id;
+        problems.push(
+            Finding::new(
+                "skill.root_link_missing",
+                format!("{id}@{}", link.target.as_str()),
+                format!(
+                    "`{id}` is not linked at `{}`, but `skills.expose_at_root` is on",
+                    link.path.strip_prefix(layout.root()).unwrap_or(&link.path)
+                ),
+                "Run `ivar skill sync` to create it.",
+            )
+            .with_command("ivar skill sync"),
+        );
     }
     problems.sort_by(|a, b| a.subject.cmp(&b.subject));
     problems

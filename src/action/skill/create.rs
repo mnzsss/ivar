@@ -49,6 +49,9 @@ pub struct CreateOutcome {
     pub skill_file: Utf8PathBuf,
     /// Number of live sessions whose view dir was refreshed with the skill.
     pub sessions_refreshed: u64,
+    /// Whether `skills.expose_at_root` links the skill at the hall root, so a
+    /// thread opened there without a session sees it.
+    pub at_root: bool,
 }
 
 impl WriteHuman for CreateOutcome {
@@ -57,13 +60,17 @@ impl WriteHuman for CreateOutcome {
         writeln!(
             w,
             "Available in {} open session{} (a running agent may need its thread reopened) and in \
-             new sessions, subject to each session's profile. Not available outside a session, \
-             at the hall root.",
+             new sessions, subject to each session's profile. {}",
             self.sessions_refreshed,
             if self.sessions_refreshed == 1 {
                 ""
             } else {
                 "s"
+            },
+            if self.at_root {
+                "Also available at the hall root, whatever the profile."
+            } else {
+                "Not available outside a session, at the hall root."
             }
         )
     }
@@ -117,9 +124,16 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
             id,
             skill_file,
             sessions_refreshed,
+            at_root: manifest_exposes_at_root(&layout),
         },
         warnings,
     ))
+}
+
+/// Whether the hall's manifest asks for its skills at the hall root. A
+/// manifest that cannot be read has already been reported by the refresh.
+fn manifest_exposes_at_root(layout: &crate::store::layout::Layout) -> bool {
+    super::super::read_manifest(layout).is_ok_and(|manifest| manifest.expose_skills_at_root())
 }
 
 #[cfg(test)]

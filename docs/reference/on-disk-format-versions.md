@@ -7,7 +7,7 @@ carries today and what changed at each version.
 
 | file | version |
 | --- | --- |
-| `ivar.json` | 6 |
+| `ivar.json` | 7 |
 | `.ivar/features/<feature>/feature.json` | 3 |
 | `.ivar/features/<feature>/execution/run.json` | 2 |
 | `.ivar/features/<feature>/remote.json` | 1 |
@@ -28,7 +28,27 @@ enters the snapshot.
 `ivar.json` starts at 1. There is no version 0 to migrate from: a file with no
 `version` field is not an `ivar.json`, and is rejected rather than adopted. A
 migration chain may begin at its format's earliest supported version — `ivar.json`'s
-chain is `[1→2, 2→3, 3→4, 4→5, 5→6]` — and v0 stays unreachable.
+chain is `[1→2, 2→3, 3→4, 4→5, 5→6, 6→7]` — and v0 stays unreachable.
+
+### `ivar.json` v7
+
+v7 adds one optional setting, `skills.expose_at_root`. Nothing is written for a hall that does not use
+it, so the v6 → v7 step changes only `version` and `$schema`, and a v6 hall behaves exactly as it did:
+the hall root holds no hall skill.
+
+```json
+{
+  "version": 7,
+  "skills": { "expose_at_root": true }
+}
+```
+
+With it `true`, `ivar skill sync` (and the commands that change skills) link every enabled hall-wide
+skill into the root skill dir of each configured provider that has one (`.claude/skills`,
+`.agents/skills`), so a thread opened at the root without a session sees them. A profile's `skills`
+filter does not hide them there. A file at v7 is refused by an `ivar` that only knows v6, which is why
+the step is explicit (`ivar migrate`) and reversible: `ivar migrate --rollback` writes v6 back, byte
+for byte, and refuses while the file has `skills`.
 
 ### `ivar.json` v6
 

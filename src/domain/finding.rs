@@ -293,6 +293,7 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     // A hand-made hall-root link into the skill dirs: diagnostic only, the
     // link is the user's.
     ("skill.root_link_unmanaged", Severity::Warning),
+    ("skill.root_link_missing", Severity::Warning),
     // User edits ivar will not overwrite.
     ("provider.skill_modified", Severity::Warning),
     ("provider.command_modified", Severity::Warning),

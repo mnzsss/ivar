@@ -365,6 +365,13 @@ fn materialise_repo_skills(
             }
         };
     let admit = |id: &str| resolved.skills.as_ref().is_none_or(|t| t.value.admits(id));
+    if resolved.skills.is_some() && manifest.expose_skills_at_root() {
+        report.warnings.push(Warning::new(
+            "context.skill_filter_bypassed_at_root",
+            view_dir.as_str(),
+            "`skills.expose_at_root` is on: this profile's `skills` filter does not hide the skills linked at the hall root, which a thread opened there reads whatever the profile says",
+        ));
+    }
     let home = match crate::providers::user_home() {
         Ok(home) => Some(home),
         Err(failure) => {

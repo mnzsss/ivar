@@ -30,7 +30,7 @@ mod settings;
 
 pub use repo::{Repo, local_ref_prefix};
 pub(crate) use settings::normalise_graph_path;
-use settings::{AgentSettings, ContextSettings, MemorySettings};
+use settings::{AgentSettings, ContextSettings, MemorySettings, SkillSettings};
 pub use settings::{GatewayConfig, GatewayKind, Graph};
 use settings::{enabled, is_enabled};
 
@@ -40,8 +40,9 @@ use settings::{enabled, is_enabled};
 /// registration; v4 adds `McpOauth.token_url` and `McpOauth.resource` so
 /// refresh metadata survives across sessions; v5 drops `skills`, whose targets
 /// are derived from `providers.available`; v6 adds `context.profiles`,
-/// `context.default_profile` and each MCP server's `tools` filter.
-pub(crate) const CURRENT_VERSION: u32 = 6;
+/// `context.default_profile` and each MCP server's `tools` filter; v7 adds
+/// `skills.expose_at_root`.
+pub(crate) const CURRENT_VERSION: u32 = 7;
 
 /// The hall's identity, committed and team-shared. See the module doc comment
 /// for the full JSON shape, the contract, and how the invariants are
@@ -76,6 +77,9 @@ pub struct Manifest {
     /// Hall-wide scheduled-agent settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agents: Option<AgentSettings>,
+    /// Skill settings; absent means no hall skill is linked at the hall root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skills: Option<SkillSettings>,
     /// Whether operations that write to the hall commit what they wrote. On unless set to `false`, which also stops them pushing. `ivar hall sync` ignores it.
     #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
     auto_commit: bool,
@@ -174,6 +178,7 @@ impl Manifest {
             memory: None,
             context: None,
             agents: None,
+            skills: None,
             auto_commit: true,
             auto_push: true,
             auto_resolve: true,
@@ -187,6 +192,13 @@ impl Manifest {
     #[must_use]
     pub fn version(&self) -> u32 {
         self.version
+    }
+
+    /// Whether `skills.expose_at_root` is on: every enabled hall skill is
+    /// linked into the hall root's provider skill dirs. Off when absent.
+    #[must_use]
+    pub fn expose_skills_at_root(&self) -> bool {
+        self.skills.as_ref().is_some_and(|s| s.expose_at_root)
     }
 
     /// The hall's integration defaults — the via/strategy a feature inherits
@@ -408,6 +420,7 @@ impl Manifest {
             memory: self.memory.clone(),
             context: self.context.clone(),
             agents: self.agents.clone(),
+            skills: self.skills.clone(),
             auto_commit: self.auto_commit,
             auto_push: self.auto_push,
             auto_resolve: self.auto_resolve,

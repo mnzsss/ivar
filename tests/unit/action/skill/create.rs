@@ -81,6 +81,7 @@ fn the_human_surface_names_the_skill_file() {
         id: RepoName::new("refactor").unwrap(),
         skill_file: Utf8PathBuf::from("/hall/.ivar/skills/refactor/SKILL.md"),
         sessions_refreshed: 0,
+        at_root: false,
     };
 
     let mut out = Vec::new();
@@ -147,10 +148,24 @@ fn the_human_surface_says_where_the_skill_is_available() {
         id: RepoName::new("refactor").unwrap(),
         skill_file: Utf8PathBuf::from("/hall/.ivar/skills/refactor/SKILL.md"),
         sessions_refreshed: 2,
+        at_root: false,
     };
     let mut out = Vec::new();
     outcome.write_human(&mut out).unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("2 open sessions"), "{text}");
     assert!(text.contains("Not available outside a session"), "{text}");
+
+    let at_root = CreateOutcome {
+        at_root: true,
+        ..outcome
+    };
+    let mut out = Vec::new();
+    at_root.write_human(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        text.contains("available at the hall root") || text.contains("available at the hall root,"),
+        "{text}"
+    );
+    assert!(!text.contains("Not available outside a session"), "{text}");
 }
