@@ -117,23 +117,27 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
         ),
     )?;
 
-    let (sessions_refreshed, warnings) = super::refresh_after_change(&layout);
+    // An unreadable manifest is reported by the refresh, which reads it again.
+    let (sessions_refreshed, warnings, at_root) = match super::super::read_manifest(&layout) {
+        Ok(manifest) => {
+            let (refreshed, warnings) = super::refresh_with_manifest(&layout, &manifest);
+            (refreshed, warnings, manifest.expose_skills_at_root())
+        }
+        Err(_) => {
+            let (refreshed, warnings) = super::refresh_after_change(&layout);
+            (refreshed, warnings, false)
+        }
+    };
     Ok(Report::with_warnings(
         CreateOutcome {
             root: layout.root().to_path_buf(),
             id,
             skill_file,
             sessions_refreshed,
-            at_root: manifest_exposes_at_root(&layout),
+            at_root,
         },
         warnings,
     ))
-}
-
-/// Whether the hall's manifest asks for its skills at the hall root. A
-/// manifest that cannot be read has already been reported by the refresh.
-fn manifest_exposes_at_root(layout: &crate::store::layout::Layout) -> bool {
-    super::super::read_manifest(layout).is_ok_and(|manifest| manifest.expose_skills_at_root())
 }
 
 #[cfg(test)]

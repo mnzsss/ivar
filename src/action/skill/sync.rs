@@ -35,7 +35,7 @@ use crate::domain::skill_sync::{
 };
 use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::git;
-use crate::infra::fs;
+use crate::infra::{fs, proc};
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::render::{self, Error as RenderError};
@@ -95,7 +95,7 @@ pub fn sync(ctx: &Ctx) -> Outcome<SyncOutcome> {
 /// `chore(skills): Sync hall skills`, then everything else pending, and push.
 ///
 /// Never fails the sync: whatever could not be done is a warning.
-fn sync_changes(layout: &Layout, paths: &[Utf8PathBuf]) -> Vec<Warning> {
+pub(crate) fn sync_changes(layout: &Layout, paths: &[Utf8PathBuf]) -> Vec<Warning> {
     sync_hall(
         layout,
         &git::System,
@@ -121,7 +121,7 @@ pub(crate) fn reconcile(
 /// [`reconcile`], plus what it may have written that is committed: the hall's
 /// `state.json`. The personal root's state file (`.ivar/skills-local/`) is never
 /// in it, nor is any link.
-fn reconcile_with_paths(
+pub(crate) fn reconcile_with_paths(
     layout: &Layout,
     manifest: &Manifest,
     warnings: &mut Vec<Warning>,
@@ -135,6 +135,17 @@ fn reconcile_with_paths(
     let hall_state = read_state(layout, SkillRoot::Hall);
     let local_state = read_state(layout, SkillRoot::Local);
     let mut state = merge_states(&hall_state, &local_state);
+    // A link is absolute and personal to this clone, so none may be made
+    // where git cannot be told to ignore it: without the exclude file, links
+    // are neither created nor adopted.
+    let exclude = exclude_file(layout);
+    if let Err(why) = &exclude {
+        warnings.push(Warning::new(
+            "skill.sync.exclude_failed",
+            layout.root().to_string(),
+            format!("{why}; hall-root skill links are not created, so they cannot be committed"),
+        ));
+    }
 
     let available = super::available_targets(manifest);
     // Off (or absent): no skill is declared, so every recorded link is an
@@ -151,8 +162,14 @@ fn reconcile_with_paths(
     } else {
         Vec::new()
     };
-    let (targets, adopted) =
-        build_root_targets(layout, &skills, &root_targets, &mut state, warnings);
+    let (targets, adopted) = build_root_targets(
+        layout,
+        &skills,
+        &root_targets,
+        &mut state,
+        exclude.is_ok(),
+        warnings,
+    );
     let mut steps = crate::domain::skill_sync::plan_with_options(
         &skills,
         &targets,
@@ -167,6 +184,14 @@ fn reconcile_with_paths(
             step.target = layout.root().join(&step.target);
         }
     }
+
+    exclude_before_linking(
+        layout,
+        exclude.as_ref().map(Option::as_ref),
+        &state,
+        &mut steps,
+        warnings,
+    );
 
     // Only a link ivar created is removed: a recorded path that is no longer
     // the symlink ivar made is the user's now. Its record goes, the path stays.
@@ -195,9 +220,15 @@ fn reconcile_with_paths(
         .zip(&executed_successfully)
         .filter(|(step, ok)| **ok && step.action != Action::Unchanged)
         .count() as u64;
-    sync_exclude(layout, warnings);
+    if let Ok(Some(file)) = &exclude {
+        let paths = [SkillRoot::Hall, SkillRoot::Local]
+            .into_iter()
+            .flat_map(|root| recorded_paths(&read_state(layout, root)))
+            .collect();
+        write_exclude(file, paths, warnings);
+    }
     // The links are not in it: each is absolute and personal to this clone,
-    // and `sync_exclude` keeps git from picking them up.
+    // and the exclude keeps git from picking them up.
     Ok((
         changed,
         vec![skill::state_path(layout.root(), SkillRoot::Hall)],
@@ -303,6 +334,7 @@ fn build_root_targets(
     skills: &[Skill],
     exposed: &[TargetId],
     state: &mut State,
+    may_adopt: bool,
     warnings: &mut Vec<Warning>,
 ) -> (Vec<Target>, bool) {
     let mut targets = Vec::new();
@@ -319,6 +351,7 @@ fn build_root_targets(
                 RootLink::Missing => MaterialStatus::Missing,
                 RootLink::Linked => MaterialStatus::Ok,
                 RootLink::Broken => MaterialStatus::BrokenSymlink,
+                RootLink::Adoptable if !may_adopt => continue,
                 RootLink::Adoptable => {
                     let step = Step {
                         skill: skill.id.clone(),
@@ -375,29 +408,82 @@ const EXCLUDE_BEGIN: &str =
     "# >>> ivar: skill links at the hall root (managed, local to this clone)";
 const EXCLUDE_END: &str = "# <<< ivar";
 
-/// Keep `.git/info/exclude` listing exactly the root links ivar has recorded.
+/// Exclude every link before it exists, so no moment has one git would pick
+/// up. Without the exclude (`file` is an error or cannot be written), only the
+/// removals stay in `steps`: no link is created that could be committed.
+fn exclude_before_linking(
+    layout: &Layout,
+    file: Result<Option<&Utf8PathBuf>, &String>,
+    state: &State,
+    steps: &mut Vec<Step>,
+    warnings: &mut Vec<Warning>,
+) {
+    let written = file.is_ok_and(|file| {
+        let Some(file) = file else { return true };
+        let mut paths = recorded_paths(state);
+        paths.extend(
+            steps
+                .iter()
+                .filter(|step| step.action != Action::Remove)
+                .filter_map(|step| step.target.strip_prefix(layout.root()).ok())
+                .map(|path| format!("/{path}")),
+        );
+        write_exclude(file, paths, warnings)
+    });
+    if !written {
+        steps.retain(|step| step.action == Action::Remove);
+    }
+}
+
+/// The local exclude file git reads for this hall, wherever the git dir is:
+/// a worktree or submodule hall has a `.git` file, not a directory.
+fn exclude_file(layout: &Layout) -> Result<Option<Utf8PathBuf>, String> {
+    // No `.git` at all: not a repository, so nothing to keep out of a commit.
+    if !fs::exists(&layout.root().join(".git")).map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    let command = proc::Command::new("git")
+        .args(["rev-parse", "--git-path", "info/exclude"])
+        .cwd(layout.root());
+    let output = proc::capture(&command).map_err(|e| e.to_string())?;
+    if !output.success() {
+        return Err(format!(
+            "could not find the git exclude file ({})",
+            output.diagnostic()
+        ));
+    }
+    let path = Utf8PathBuf::from(output.stdout.trim());
+    Ok(Some(if path.is_absolute() {
+        path
+    } else {
+        layout.root().join(path)
+    }))
+}
+
+/// The `/`-rooted exclude line of every link `state` records.
+fn recorded_paths(state: &State) -> Vec<String> {
+    state
+        .installations
+        .values()
+        .flat_map(|entry| entry.providers.values())
+        .map(|provider| format!("/{}", provider.target_path))
+        .collect()
+}
+
+/// Keep the exclude file listing exactly `paths`, the root links ivar has
+/// recorded.
 ///
 /// The file is local and never committed, which is the point: a link is
 /// absolute, so committing it would break every other clone, and a personal
 /// skill's link must not publish its name. `.gitignore` would also hide
 /// skills a user committed under the same dirs. Only the block between the
-/// markers is rewritten. Nothing is written when it already says so.
-fn sync_exclude(layout: &Layout, warnings: &mut Vec<Warning>) {
-    let git_dir = layout.root().join(".git");
-    if !fs::is_real_dir(&git_dir).unwrap_or(false) {
-        return;
-    }
-    let mut paths: Vec<String> = [SkillRoot::Hall, SkillRoot::Local]
-        .into_iter()
-        .flat_map(|root| read_state(layout, root).installations.into_values())
-        .flat_map(|entry| entry.providers.into_values())
-        .map(|provider| format!("/{}", provider.target_path))
-        .collect();
+/// markers is rewritten. Nothing is written when it already says so. Whether
+/// the file says so now.
+fn write_exclude(file: &Utf8Path, mut paths: Vec<String>, warnings: &mut Vec<Warning>) -> bool {
     paths.sort();
     paths.dedup();
 
-    let file = git_dir.join("info").join("exclude");
-    let current = fs::read_text(&file).ok().flatten().unwrap_or_default();
+    let current = fs::read_text(file).ok().flatten().unwrap_or_default();
     let mut kept = Vec::new();
     let mut inside = false;
     for line in current.lines() {
@@ -426,16 +512,22 @@ fn sync_exclude(layout: &Layout, warnings: &mut Vec<Warning>) {
         text.push('\n');
     }
     if text == current {
-        return;
+        return true;
     }
-    let written = fs::ensure_dir(&git_dir.join("info")).and_then(|()| fs::write_text(&file, &text));
+    let written = match file.parent() {
+        Some(parent) => fs::ensure_dir(parent),
+        None => Ok(()),
+    }
+    .and_then(|()| fs::write_text(file, &text));
     if let Err(e) = written {
         warnings.push(Warning::new(
             "skill.sync.exclude_failed",
             file.to_string(),
             e.to_string(),
         ));
+        return false;
     }
+    true
 }
 
 // -- helpers ------------------------------------------------------------------

@@ -163,9 +163,6 @@ fn the_human_surface_says_where_the_skill_is_available() {
     let mut out = Vec::new();
     at_root.write_human(&mut out).unwrap();
     let text = String::from_utf8(out).unwrap();
-    assert!(
-        text.contains("available at the hall root") || text.contains("available at the hall root,"),
-        "{text}"
-    );
+    assert!(text.contains("available at the hall root"), "{text}");
     assert!(!text.contains("Not available outside a session"), "{text}");
 }

@@ -215,24 +215,7 @@ pub(crate) fn refresh_live_sessions(layout: &Layout, manifest: &Manifest) -> (u6
 /// skill change itself already succeeded.
 pub(crate) fn refresh_after_change(layout: &Layout) -> (u64, Vec<Warning>) {
     match super::read_manifest(layout) {
-        Ok(manifest) => {
-            // Keep the hall-root links (`skills.expose_at_root`) in step with
-            // the change before the sessions are refreshed.
-            let mut warnings = Vec::new();
-            if let Err(failure) = sync::reconcile(layout, &manifest, &mut warnings) {
-                warnings.push(Warning::new(
-                    "skill.sync.step_failed",
-                    layout.root().to_string(),
-                    format!(
-                        "could not update the hall-root skill links ({})",
-                        failure.what
-                    ),
-                ));
-            }
-            let (refreshed, more) = refresh_live_sessions(layout, &manifest);
-            warnings.extend(more);
-            (refreshed, warnings)
-        }
+        Ok(manifest) => refresh_with_manifest(layout, &manifest),
         Err(failure) => (
             0,
             vec![Warning::new(
@@ -245,6 +228,34 @@ pub(crate) fn refresh_after_change(layout: &Layout) -> (u64, Vec<Warning>) {
             )],
         ),
     }
+}
+
+/// [`refresh_after_change`] for a caller that already read the manifest.
+pub(crate) fn refresh_with_manifest(layout: &Layout, manifest: &Manifest) -> (u64, Vec<Warning>) {
+    // Keep the hall-root links (`skills.expose_at_root`) in step with the
+    // change before the sessions are refreshed.
+    let mut warnings = Vec::new();
+    match sync::reconcile_with_paths(layout, manifest, &mut warnings) {
+        Ok((steps, written)) => {
+            // `skill.unknown_repo` is for `doctor` and `sync` to report.
+            warnings.retain(|w| w.code != "skill.unknown_repo");
+            // The state file it wrote must not be left pending.
+            if steps > 0 {
+                warnings.extend(sync::sync_changes(layout, &written));
+            }
+        }
+        Err(failure) => warnings.push(Warning::new(
+            "skill.sync.step_failed",
+            layout.root().to_string(),
+            format!(
+                "could not update the hall-root skill links ({})",
+                failure.what
+            ),
+        )),
+    }
+    let (refreshed, more) = refresh_live_sessions(layout, manifest);
+    warnings.extend(more);
+    (refreshed, warnings)
 }
 
 fn not_refreshed(id: &str, why: &str) -> Warning {
