@@ -1,9 +1,9 @@
 ---
-name: ivar-agent
-description: Create a scheduled ivar agent or an Agent Task when the user asks for one, suggest one when the user states a deferred check or a rhythm in the current turn, and remove an agent when asked
+name: ivar-schedule-agent
+description: Create or remove scheduled agents and Agent Tasks. Suggest one for a deferred check or recurring request. Skip debugging an existing job or changing its application code.
 ---
 
-# ivar-agent
+# ivar-schedule-agent
 
 A scheduled agent is one Markdown file, `agents/<name>.md` at the hall root.
 Its frontmatter says when and how it runs, its body is the prompt, and systemd
@@ -14,7 +14,7 @@ fires each run. The field reference is `docs/guides/scheduled-agents.md` in the
 
 Suggest one only from a live signal: something the user states in the current
 turn. Repetition across turns or sessions is not a signal here; the
-`ivar-automate` skill owns it.
+`ivar-review-automations` skill owns it.
 
 - **Deferred check**: an explicit action, a target and a deadline ("look at the
   vendor price again in two days"). Resolve the deadline to an absolute date. If
@@ -27,7 +27,7 @@ signal. The answers are accept (with corrections) or decline. A decline, or no
 answer, records nothing, and there is no defer.
 
 An agent created from a live signal records no automation decision. Linking it
-to a repeated request happens later, through the `ivar-automate` skill's "link
+to a repeated request happens later, through the `ivar-review-automations` skill's "link
 to existing" form.
 
 ## The proposal
@@ -65,7 +65,7 @@ script is approved and 3 when it is unreviewed (never approved, or changed since
   and exits when nothing changed.
 - The machine has no systemd user instance (Linux only).
 - The work is a feature the user wants to plan and review: use a feature and the
-  `ivar-plan` skill instead.
+  `ivar-plan-feature` skill instead.
 
 Tell the user why and offer the alternative.
 
@@ -142,7 +142,7 @@ For an Agent Task, tell the user that:
   stays pending and its timer is untouched;
 - `ivar agent sync` is what installs the timer, so ask before it as above.
 
-When the `ivar-automate` skill accepts the form "scheduled agent", it hands off
+When the `ivar-review-automations` skill accepts the form "scheduled agent", it hands off
 here and uses these create steps.
 
 Afterwards, mention `ivar agent feedback <run-id> --rating up|down` so the user
@@ -150,7 +150,7 @@ can record whether a run was useful.
 
 ## Remove an agent
 
-Applies to any agent, a pending Agent Task included, and to the `ivar-automate`
+Applies to any agent, a pending Agent Task included, and to the `ivar-review-automations`
 handoff for retiring an agent.
 
 1. Confirm with the human which agent goes.

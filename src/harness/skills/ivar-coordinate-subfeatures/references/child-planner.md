@@ -17,8 +17,8 @@ writes only the child's `plan.md` and `tasks/`; it never runs
 - Parent requirements: <absolute path>
 - Parent analysis: <absolute path>
 - Parent plan: <absolute path> — this child's row in `### Children`
-- Plan template: <absolute path to ivar-plan/references/plan-template.md>
-- Task template: <absolute path to ivar-plan/references/task-template.md>
+- Plan template: <absolute path to ivar-plan-feature/references/plan-template.md>
+- Task template: <absolute path to ivar-plan-feature/references/task-template.md>
 - Current draft: <absolute path to the child's plan.md>
 - Answers from the human (empty on the first dispatch):
   <question id>: <answer>

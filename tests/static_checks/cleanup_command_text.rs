@@ -32,7 +32,7 @@ fn cleanup_command_ends_with_a_non_blocking_automation_checkpoint() {
     }
     let body = &cleanup[step..];
     assert!(body.contains("ivar automation scan --feature <feature> --json"));
-    assert!(body.contains("`ivar-automate` skill"));
+    assert!(body.contains("`ivar-review-automations` skill"));
     assert!(body.contains("never blocks cleanup"));
     assert!(body.contains("never produces a warning"));
     assert!(body.contains("Retirable automations never appear here"));

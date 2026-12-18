@@ -2,7 +2,7 @@
 //! user's own agent and never stated as fact.
 //!
 //! The agent runs through [`run_spec`], as `ivar agent run` does, with the
-//! `ivar-context` skill and the canonical sources named in
+//! `ivar-audit-context-rules` skill and the canonical sources named in
 //! [`super::semantic_sources`]. It cannot write anything. Its answer is
 //! untrusted: [`validate`] keeps only findings about sources that were sent,
 //! each with a confidence, and no finding is above a warning. Proposals it
@@ -37,7 +37,7 @@ use super::super::resolver::tool_for;
 use super::semantic_sources as sources;
 
 /// The agent's name: its receipts are filed under it.
-const AGENT: &str = "ivar-context";
+const AGENT: &str = "ivar-audit-context-rules";
 
 /// How long one run may take.
 const TIMEOUT: Duration = Duration::from_secs(5 * 60);

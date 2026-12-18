@@ -1,10 +1,10 @@
 ---
-name: ivar-checkpoint
+name: ivar-save-feature-progress
 description: Stop work in progress safely so the feature continues later or on another machine — commit partial work in every promoted worktree, pause an active run, push the feature.
 argument-hint: [feature]
 ---
 
-# ivar-checkpoint
+# ivar-save-feature-progress
 
 Use it when the human wants to stop in the middle of a run or before switching machine: a usage limit is near, the day is over, or the work continues on another computer. It leaves every promoted worktree committed, an active run paused, and the feature on the hall remote, so `ivar feature pull <feature>` on the other machine picks it up where it stopped.
 
@@ -32,6 +32,6 @@ Never add AI attribution to commit messages: no `Generated with …` line and no
    ```text
    On the other machine, in the same hall:
      ivar feature pull <feature>
-     /ivar-execute <feature>
+     /ivar-execute-approved-plan <feature>
    ```
-   `/ivar-execute` resumes a paused run with `ivar feature execute start <feature> --resume` and continues the wave it stopped in. With no run, continue the step the feature was at (planning, review or delivery).
+   `/ivar-execute-approved-plan` resumes a paused run with `ivar feature execute start <feature> --resume` and continues the wave it stopped in. With no run, continue the step the feature was at (planning, review or delivery).

@@ -16,7 +16,7 @@ fn the_guide_says_how_to_continue_on_another_machine() {
         "`ivar feature push <feature>`",
         "`ivar feature pull <feature>`",
         "`ivar feature list --remote`",
-        "`/ivar-checkpoint`",
+        "`/ivar-save-feature-progress`",
     ] {
         assert!(GUIDE.contains(cited), "the guide does not cite {cited}");
     }

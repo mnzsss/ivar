@@ -98,10 +98,10 @@ function registerCommands(pi) {
 const TARGET_COMMANDS = [
   "/ivar-connect",
   "/ivar-promote",
-  "/ivar-deliver",
+  "/ivar-deliver-feature",
   "/ivar-feature-status",
   "/ivar-feature-cleanup",
-  "/ivar-plan",
+  "/ivar-plan-feature",
   "/ivar-review",
   "/ivar-workspace",
 ];

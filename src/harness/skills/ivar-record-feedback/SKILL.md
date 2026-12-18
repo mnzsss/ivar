@@ -1,9 +1,9 @@
 ---
-name: ivar-feedback
+name: ivar-record-feedback
 description: Record ivar defects, unexpected guard denials, CLI friction, or workflow proposals
 ---
 
-# ivar-feedback
+# ivar-record-feedback
 
 When you encounter an ivar bug, an unexpected guard denial that seems incorrect,
 confusing CLI output, or tool friction while working in a hall, record a structured

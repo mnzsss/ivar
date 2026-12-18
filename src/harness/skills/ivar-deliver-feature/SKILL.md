@@ -1,11 +1,11 @@
 ---
-name: ivar-deliver
+name: ivar-deliver-feature
 description: Preview and apply delivery for a feature — push branches and create or update pull requests.
 ---
 
 # Deliver
 
-`/ivar-deliver` previews and applies delivery for a feature: it pushes branches
+`/ivar-deliver-feature` previews and applies delivery for a feature: it pushes branches
 and creates or updates pull requests.
 
 ## Usage

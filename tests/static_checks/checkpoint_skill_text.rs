@@ -1,5 +1,5 @@
-//! Text checks over the shipped `ivar-checkpoint` skill and the pointers to
-//! it from `ivar-execute`.
+//! Text checks over the shipped `ivar-save-feature-progress` skill and the pointers to
+//! it from `ivar-execute-approved-plan`.
 
 #![allow(
     clippy::unwrap_used,
@@ -12,8 +12,11 @@ use crate::shipped::shipped;
 
 #[test]
 fn checkpoint_skill_commits_pauses_pushes_and_says_how_to_continue() {
-    let skill = shipped("skills/ivar-checkpoint/SKILL.md");
-    assert!(skill.starts_with("---\nname: ivar-checkpoint\n"), "{skill}");
+    let skill = shipped("skills/ivar-save-feature-progress/SKILL.md");
+    assert!(
+        skill.starts_with("---\nname: ivar-save-feature-progress\n"),
+        "{skill}"
+    );
     for needle in [
         "before switching machine",
         "git status --porcelain",
@@ -28,9 +31,12 @@ fn checkpoint_skill_commits_pauses_pushes_and_says_how_to_continue() {
         "`feature.push_remote_moved`",
         "only when they say so",
         "ivar feature pull <feature>",
-        "/ivar-execute",
+        "/ivar-execute-approved-plan",
     ] {
-        assert!(skill.contains(needle), "ivar-checkpoint must say: {needle}");
+        assert!(
+            skill.contains(needle),
+            "ivar-save-feature-progress must say: {needle}"
+        );
     }
     assert!(skill.len() < 20_000);
 }
@@ -39,25 +45,33 @@ fn checkpoint_skill_commits_pauses_pushes_and_says_how_to_continue() {
 fn checkpoint_skill_is_in_the_shipped_catalog() {
     let skill = ivar::harness::skills::catalog()
         .iter()
-        .find(|skill| skill.id == "checkpoint")
+        .find(|skill| skill.id == "save-feature-progress")
         .expect("checkpoint is a shipped skill");
-    assert_eq!(skill.skill_dir_name(), "ivar-checkpoint");
-    assert_eq!(skill.skill_md(), shipped("skills/ivar-checkpoint/SKILL.md"));
+    assert_eq!(skill.skill_dir_name(), "ivar-save-feature-progress");
+    assert_eq!(
+        skill.skill_md(),
+        shipped("skills/ivar-save-feature-progress/SKILL.md")
+    );
 }
 
 #[test]
 fn checkpoint_skill_is_where_execute_sends_a_stop() {
-    let execute = shipped("skills/ivar-execute/SKILL.md");
+    let execute = shipped("skills/ivar-execute-approved-plan/SKILL.md");
     assert!(execute.contains("Each checkpoint already pushes the feature"));
     assert!(
-        execute.contains("**(c) Stop here**: checkpoint the wave, then load `/ivar-checkpoint`"),
-        "(c) Stop here must point to /ivar-checkpoint"
+        execute.contains(
+            "**(c) Stop here**: checkpoint the wave, then load `/ivar-save-feature-progress`"
+        ),
+        "(c) Stop here must point to /ivar-save-feature-progress"
     );
     let recovery = execute
         .lines()
         .find(|line| line.starts_with("- **A usage limit or a dead coordinator:**"))
         .expect("the usage-limit recovery entry");
-    assert!(recovery.contains("/ivar-checkpoint"), "{recovery}");
+    assert!(
+        recovery.contains("/ivar-save-feature-progress"),
+        "{recovery}"
+    );
     assert!(
         recovery.contains("ivar feature pull <feature>"),
         "{recovery}"

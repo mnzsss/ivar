@@ -13,7 +13,7 @@ List the skills in the hall's shared skills directory
 
 ## `ivar skill create`
 
-Scaffold a new skill: a folder with a SKILL.md. Every open session gets it in its view dir, subject to its profile; it is not available outside a session, at the hall root
+Scaffold a SKILL.md and refresh open sessions according to their profiles. Name the task so an agent can identify it from the name alone. Describe when to select the skill. Write the steps and checks in the body.
 
 | argument | required | description |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ Scaffold a new skill: a folder with a SKILL.md. Every open session gets it in it
 
 | flag | value | default | description |
 | --- | --- | --- | --- |
-| `--description` | `<DESCRIPTION>` |  | The skill's description, for the SKILL.md frontmatter |
+| `--description` | `<DESCRIPTION>` |  | When to use the skill and when to skip it |
 | `--hall` |  |  | Create it in the hall's committed skills directory, shared with everyone who clones the hall. Without this it stays personal to you |
 
 

@@ -264,7 +264,11 @@ fn context_packet(entries: &str) -> PacketSource {
 fn context_catalog() -> ContextCatalog {
     ContextCatalog {
         profiles: ["lean".to_owned()].into(),
-        sources: ["skill:ivar-plan".to_owned(), "memory:a.md#L1-9".to_owned()].into(),
+        sources: [
+            "skill:ivar-plan-feature".to_owned(),
+            "memory:a.md#L1-9".to_owned(),
+        ]
+        .into(),
         resolved: Default::default(),
     }
 }
@@ -279,7 +283,7 @@ fn context_codes(entries: &str) -> Vec<&'static str> {
 #[test]
 fn a_context_with_known_ids_and_reasons_is_clean() {
     let entries = "- profile: lean — only reads code\n\
-        - include: `skill:ivar-plan` — it plans\n\
+        - include: `skill:ivar-plan-feature` — it plans\n\
         - exclude: `memory:a.md` — unrelated\n\
         - profile: none — whole session context";
     assert!(context_codes(entries).is_empty());
@@ -300,7 +304,7 @@ fn a_context_rejects_an_unknown_id() {
 #[test]
 fn a_context_entry_needs_a_why() {
     assert_eq!(
-        context_codes("- include: `skill:ivar-plan`"),
+        context_codes("- include: `skill:ivar-plan-feature`"),
         [CONTEXT_WITHOUT_WHY]
     );
     assert_eq!(context_codes("- profile: lean —"), [CONTEXT_WITHOUT_WHY]);
@@ -309,7 +313,7 @@ fn a_context_entry_needs_a_why() {
 #[test]
 fn a_context_rejects_an_unknown_kind() {
     assert_eq!(
-        context_codes("- grant: `skill:ivar-plan` — x"),
+        context_codes("- grant: `skill:ivar-plan-feature` — x"),
         [CONTEXT_MALFORMED]
     );
 }

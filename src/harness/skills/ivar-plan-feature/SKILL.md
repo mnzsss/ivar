@@ -1,11 +1,11 @@
 ---
-name: ivar-plan
-description: Conduct the SPDD planning process — Requirements, Analysis, Plan, and approval gates.
+name: ivar-plan-feature
+description: Plan a scoped feature before implementation when no approved plan exists. Guide requirements, analysis, the plan and approval gates.
 ---
 
 # Plan
 
-`/ivar-plan` runs the SPDD planning process for a feature. It has three planning
+`/ivar-plan-feature` runs the SPDD planning process for a feature. It has three planning
 phases, each followed by a human approval gate.
 
 The feature to plan is the one the user named; when none was named, fall back
@@ -83,7 +83,7 @@ default is the only guard, and the rest is on you.
    GitHub, papers, trying tools in the session's `.tmp/`), following the
    discovery search preference (`discovery-external-search`, or any
    preference page that governs discovery searches) when one exists.
-   Without one, ask and save the answer as `ivar-explore` step 3 describes.
+   Without one, ask and save the answer as `ivar-investigate-problems-and-scope-changes` step 3 describes.
    Read the confirmed `../../discovery.md` when present. Follow its links to
    decisions relevant to this feature.
 
@@ -223,8 +223,8 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
    Calibration: approve unless there are serious gaps; minor wording and "nice to have" suggestions do not block approval. When the reviewer raises issues, update the plan/tasks and re-review, at most twice. If the second re-review still reports Issues Found, list what remains and hand it to the human gate in step 5.
 
 5. **Gate.** Show the plan, task packets, and plan review status, and ask:
-   - **(a) Approve and continue** — execute with `/ivar-execute` in default mode.
-   - **(b) Approve and continue in goal mode** — `/ivar-execute --mode goal`.
+   - **(a) Approve and continue** — execute with `/ivar-execute-approved-plan` in default mode.
+   - **(b) Approve and continue in goal mode** — `/ivar-execute-approved-plan --mode goal`.
    - **(c) Approve only** — stop after approval.
    - **(d) Revise.**
 
@@ -232,9 +232,9 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
 
 ## Execution
 
-Start `/ivar-execute` only when the human picked (a) or (b) at the Plan gate;
+Start `/ivar-execute-approved-plan` only when the human picked (a) or (b) at the Plan gate;
 that one answer approves the plan and starts execution. Never start it on your
-own. After (c), the human runs `/ivar-execute` when ready.
+own. After (c), the human runs `/ivar-execute-approved-plan` when ready.
 
 That workflow executes the plan wave by wave and records each approved wave in
 the run receipt with `ivar feature execute checkpoint`, leaving `plan.md` untouched.

@@ -1,4 +1,4 @@
-//! Text checks over the shipped `ivar-deliver` skill.
+//! Text checks over the shipped `ivar-deliver-feature` skill.
 
 #![allow(
     clippy::unwrap_used,
@@ -14,7 +14,7 @@ use crate::shipped::shipped;
 #[test]
 fn deliver_skill_documents_pr_metadata() {
     let source = format!(
-        "{}/src/harness/skills/ivar-deliver/SKILL.md",
+        "{}/src/harness/skills/ivar-deliver-feature/SKILL.md",
         env!("CARGO_MANIFEST_DIR")
     );
     let body = std::fs::read_to_string(source).unwrap();
@@ -60,7 +60,7 @@ fn deliver_skill_documents_pr_metadata() {
 #[test]
 fn deliver_skill_documents_only_selection() {
     let source = format!(
-        "{}/src/harness/skills/ivar-deliver/SKILL.md",
+        "{}/src/harness/skills/ivar-deliver-feature/SKILL.md",
         env!("CARGO_MANIFEST_DIR")
     );
     let body = std::fs::read_to_string(source).unwrap();
@@ -74,7 +74,7 @@ fn deliver_skill_documents_only_selection() {
 
 #[test]
 fn deliver_links_pull_requests_to_the_t3_thread_when_the_tools_exist() {
-    let deliver = shipped("skills/ivar-deliver/SKILL.md");
+    let deliver = shipped("skills/ivar-deliver-feature/SKILL.md");
     assert!(deliver.contains("## Link pull requests to the T3 Code thread"));
     assert!(deliver.contains("`link_pull_request`"));
     assert!(deliver.contains("`list_thread_pull_requests`"));

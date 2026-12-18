@@ -63,7 +63,7 @@ pub struct Known {
     pub policy: bool,
 }
 
-/// The response of the `ivar-context` skill, as the agent printed it.
+/// The response of the `ivar-audit-context-rules` skill, as the agent printed it.
 #[derive(Debug, Deserialize)]
 pub struct Response {
     pub schema_version: u32,

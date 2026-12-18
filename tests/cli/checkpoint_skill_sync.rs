@@ -1,4 +1,4 @@
-//! The shipped `/ivar-checkpoint` skill reaches the hall's provider like
+//! The shipped `/ivar-save-feature-progress` skill reaches the hall's provider like
 //! every shipped skill.
 
 #![allow(clippy::unwrap_used)]
@@ -16,8 +16,12 @@ fn sync_materialises_the_checkpoint_skill() {
     ivar().current_dir(&root).arg("sync").assert().code(0);
 
     let skill =
-        std::fs::read_to_string(root.join(".claude/skills/ivar-checkpoint/SKILL.md")).unwrap();
-    assert!(skill.contains("name: ivar-checkpoint"), "{skill}");
+        std::fs::read_to_string(root.join(".claude/skills/ivar-save-feature-progress/SKILL.md"))
+            .unwrap();
+    assert!(
+        skill.contains("name: ivar-save-feature-progress"),
+        "{skill}"
+    );
     assert!(
         skill.contains("ivar feature execute pause <feature> --summary"),
         "{skill}"

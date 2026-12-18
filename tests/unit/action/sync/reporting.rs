@@ -78,7 +78,7 @@ fn listing_t3_adds_no_sync_entry_and_removing_it_strips_nothing() {
     let ctx = Ctx::new(root.clone());
     sync(&ctx, &SyncInput::default()).unwrap();
     let claude_commands = root.join(".claude/commands/ivar-review.md");
-    let claude_skill = root.join(".claude/skills/ivar-execute/SKILL.md");
+    let claude_skill = root.join(".claude/skills/ivar-execute-approved-plan/SKILL.md");
     assert!(fs::is_file(&claude_commands).unwrap());
     assert!(fs::is_file(&claude_skill).unwrap());
 

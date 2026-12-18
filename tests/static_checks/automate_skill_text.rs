@@ -1,4 +1,4 @@
-//! Text checks over the shipped `ivar-automate` skill and its reference agent.
+//! Text checks over the shipped `ivar-review-automations` skill and its reference agent.
 
 #![allow(
     clippy::unwrap_used,
@@ -15,7 +15,7 @@ use ivar::store::agent::{AgentFile, parse};
 fn automate() -> ShippedSkill {
     *catalog()
         .iter()
-        .find(|skill| skill.id == "automate")
+        .find(|skill| skill.id == "review-automations")
         .expect("the automate skill is shipped")
 }
 
@@ -24,7 +24,7 @@ fn file(path: &str) -> &'static str {
         .files
         .iter()
         .find(|file| file.path == path)
-        .unwrap_or_else(|| panic!("ivar-automate ships {path}"))
+        .unwrap_or_else(|| panic!("ivar-review-automations ships {path}"))
         .content
 }
 
@@ -33,7 +33,7 @@ const REFERENCE: &str = "references/continuous-detection-agent.md";
 #[test]
 fn the_skill_ships_with_its_reference_and_names_it() {
     let skill = file("SKILL.md");
-    assert!(skill.starts_with("---\nname: ivar-automate\n"));
+    assert!(skill.starts_with("---\nname: ivar-review-automations\n"));
     assert!(skill.contains(REFERENCE));
     assert!(!file(REFERENCE).is_empty());
 }

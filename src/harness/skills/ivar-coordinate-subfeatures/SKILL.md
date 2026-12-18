@@ -1,10 +1,10 @@
 ---
-name: ivar-subfeatures
+name: ivar-coordinate-subfeatures
 description: Orchestrate a parent feature and its child features from the parent session with subagents — plan each child, route their questions to the human, execute in goal mode, integrate, review, and preview delivery.
 argument-hint: [parent-feature]
 ---
 
-# ivar-subfeatures
+# ivar-coordinate-subfeatures
 
 Use this when one feature — in one repo or several — breaks into slices that
 can be built in parallel. Each slice becomes a **child** feature with its own
@@ -33,7 +33,7 @@ other terminal or session is launched by hand.
   results.
 - **You never edit code or plans yourself.** Subagents make every edit; you
   run `ivar` commands, validation commands, and ask the human.
-- **Questions to the human** follow `ivar-execute`'s interactive choice
+- **Questions to the human** follow `ivar-execute-approved-plan`'s interactive choice
   convention: the harness's Ask tool when it has one, lettered options
   otherwise, one question per prompt.
 - **No AI attribution** in commits, PR titles or PR bodies; pass the rule to
@@ -50,12 +50,12 @@ other terminal or session is launched by hand.
 | Codex | not yet validated against codex-cli: its native subagents (`multi_agent`) are a deprecated flag in 0.172.0 and their edit rights and concurrency were not measured, so confirm what the harness offers and ask the human before relying on one | unknown; run one subagent at a time |
 
 Run at most three subagents at once unless the human raises the limit.
-Plan reviewers run on the smallest model the harness offers, as `ivar-plan`
+Plan reviewers run on the smallest model the harness offers, as `ivar-plan-feature`
 describes.
 
 ## 1. Plan the parent
 
-Run `/ivar-plan <parent>` — full SPDD, with the human at every gate. The
+Run `/ivar-plan-feature <parent>` — full SPDD, with the human at every gate. The
 parent plan's **Structure** carries a `### Children` table:
 
 | Child | Repos | Owns (files or dirs) | Depends on | Delivers |
@@ -73,7 +73,7 @@ Promote the parent into every repo a child will touch:
 ivar feature promote <parent> <repo>
 ```
 
-When the plan has Wave 0, execute it on the parent following `ivar-execute`
+When the plan has Wave 0, execute it on the parent following `ivar-execute-approved-plan`
 with the feature `<parent>` in goal mode, through
 `ivar feature execute finish <parent>`, before any child exists.
 
@@ -98,7 +98,7 @@ siblings in the parent plan, not grandchildren.
 
 ## 3. Plan every child
 
-Children take `ivar-plan`'s short path: `plan.md` plus task packets, no
+Children take `ivar-plan-feature`'s short path: `plan.md` plus task packets, no
 requirements or analysis.
 
 1. Dispatch one planning subagent per child, concurrently, each prompt built
@@ -108,7 +108,7 @@ requirements or analysis.
    the answers. It continues from the draft on disk and records the answers
    under `### Decisions`, so no later subagent asks again.
 3. A result of `status: done` goes to a plan reviewer subagent with
-   `ivar-plan`'s Phase 3 checklist and output format. Issues go back to a fresh
+   `ivar-plan-feature`'s Phase 3 checklist and output format. Issues go back to a fresh
    planner with the review; at most two re-reviews, then the remaining issues
    go to the human with the plan.
 4. **Batch approval.** When every child plan is done and reviewed, show the
@@ -129,19 +129,19 @@ ivar session start <child> --detached --json
 ```
 
 Keep its `session_id` and `view_dir`. Then coordinate the child exactly as
-`ivar-execute` describes, naming the feature `<child>` and goal mode:
+`ivar-execute-approved-plan` describes, naming the feature `<child>` and goal mode:
 
 ```bash
 ivar feature execute start <child> --mode goal
 ```
 
-- Implementer prompts use `ivar-execute/references/subagent.md`, with the
+- Implementer prompts use `ivar-execute-approved-plan/references/subagent.md`, with the
   child's worktree root and the child's `view_dir` as the session.
 - Wave validation, `ivar feature execute checkpoint <child> --wave <n>`, the
-  Standards and Spec review barrier, and the caps are `ivar-execute`'s.
+  Standards and Spec review barrier, and the caps are `ivar-execute-approved-plan`'s.
 - Waves of different children may run in the same dispatch batch; waves of
   one child stay in order.
-- Finish the child's run with `ivar-execute`'s report:
+- Finish the child's run with `ivar-execute-approved-plan`'s report:
 
   ```bash
   ivar feature execute finish <child> --report-json <path> --outcome <succeeded|failed|blocked>
@@ -164,7 +164,7 @@ ivar feature integrate <child> --name "<type>: <short message>"
 
 `--name` is the integration's title: the squash or merge commit on the
 parent's branch and, with `--via pr`, the PR title and merge subject. Write
-it like an `ivar-deliver` PR title — short, semantic, squash-ready,
+it like an `ivar-deliver-feature` PR title — short, semantic, squash-ready,
 `<type>: <short message>` (for example `feat: add checkout tax` or
 `fix: handle empty cart`) — describing what the child's work does, from its
 `plan.md`. No Linear issue identifiers, no AI attribution. Omitted, it
@@ -204,7 +204,7 @@ ivar feature deliver <parent> --preview
 ```
 
 Print the preview, the fingerprint, the final review summary and the
-follow-ups, then stop: "To deliver: /ivar-deliver". Never apply delivery.
+follow-ups, then stop: "To deliver: /ivar-deliver-feature". Never apply delivery.
 
 ## Resuming
 

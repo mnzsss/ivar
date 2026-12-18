@@ -1,12 +1,15 @@
-const EXPLORE: &str = include_str!("../../../src/harness/skills/ivar-explore/SKILL.md");
-const PLAN: &str = include_str!("../../../src/harness/skills/ivar-plan/SKILL.md");
+const EXPLORE: &str = include_str!(
+    "../../../src/harness/skills/ivar-investigate-problems-and-scope-changes/SKILL.md"
+);
+const PLAN: &str = include_str!("../../../src/harness/skills/ivar-plan-feature/SKILL.md");
 const TASK_TEMPLATE: &str =
-    include_str!("../../../src/harness/skills/ivar-plan/references/task-template.md");
-const EXECUTE: &str = include_str!("../../../src/harness/skills/ivar-execute/SKILL.md");
-const DELIVER: &str = include_str!("../../../src/harness/skills/ivar-deliver/SKILL.md");
+    include_str!("../../../src/harness/skills/ivar-plan-feature/references/task-template.md");
+const EXECUTE: &str =
+    include_str!("../../../src/harness/skills/ivar-execute-approved-plan/SKILL.md");
+const DELIVER: &str = include_str!("../../../src/harness/skills/ivar-deliver-feature/SKILL.md");
 const REVIEW: &str = include_str!("../../../src/harness/commands/review.md");
 const SUBAGENT: &str =
-    include_str!("../../../src/harness/skills/ivar-execute/references/subagent.md");
+    include_str!("../../../src/harness/skills/ivar-execute-approved-plan/references/subagent.md");
 
 #[test]
 fn explore_queries_memory_once_and_records_prior_knowledge_in_the_discovery() {
@@ -53,7 +56,10 @@ fn the_edited_skills_fit_the_commit_hook_limit() {
 
 #[test]
 fn reviews_always_ask_whether_follow_ups_land_in_the_same_feature_and_record_the_answer() {
-    for (name, text) in [("ivar-execute", EXECUTE), ("ivar-review", REVIEW)] {
+    for (name, text) in [
+        ("ivar-execute-approved-plan", EXECUTE),
+        ("ivar-review", REVIEW),
+    ] {
         assert!(text.contains("land in this same feature"), "{name}");
         assert!(
             text.contains("tags: [follow-ups]") || text.contains("tag `follow-ups`"),
@@ -67,9 +73,9 @@ fn reviews_always_ask_whether_follow_ups_land_in_the_same_feature_and_record_the
 #[test]
 fn memory_tool_steps_name_the_feature_argument_outside_a_feature_session() {
     for (name, text) in [
-        ("ivar-deliver", DELIVER),
-        ("ivar-plan", PLAN),
-        ("ivar-execute", EXECUTE),
+        ("ivar-deliver-feature", DELIVER),
+        ("ivar-plan-feature", PLAN),
+        ("ivar-execute-approved-plan", EXECUTE),
         ("ivar-review", REVIEW),
     ] {
         assert!(text.contains("pass `feature: <feature>`"), "{name}");
@@ -170,5 +176,35 @@ fn plan_research_reaches_outside_the_hall_under_the_discovery_preference() {
     );
     assert!(text.contains("research outside the hall too"));
     assert!(text.contains("`discovery-external-search`"));
-    assert!(text.contains("as `ivar-explore` step 3 describes"));
+    assert!(text.contains("as `ivar-investigate-problems-and-scope-changes` step 3 describes"));
+}
+
+/// The deliver checkpoint sits between preview and apply, and deferring it
+/// neither blocks apply nor invalidates the fingerprint.
+#[test]
+fn deliver_checks_relation_context_between_preview_and_apply() {
+    let content = DELIVER.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    assert!(content.contains("preview"), "was: {content}");
+    assert!(content.contains("apply"), "was: {content}");
+    assert!(content.contains("HALL.md"), "was: {content}");
+    assert!(content.contains("evidence"), "was: {content}");
+    assert!(content.contains("/ivar-relations"), "was: {content}");
+    assert!(content.contains("fingerprint"), "was: {content}");
+    assert!(content.contains("does not block apply"), "was: {content}");
+}
+
+#[test]
+fn deliver_skill_reviews_memory_before_the_preview_and_never_skips_on_its_own() {
+    let content = DELIVER;
+
+    assert!(content.contains("## Review memory before apply"));
+    assert!(content.contains("`memory_review`"));
+    assert!(content.contains("`confirm: true`"));
+    assert!(content.contains("`updated`") && content.contains("`still_valid`"));
+    assert!(content.contains("`deliver.memory_not_reviewed`"));
+    assert!(content.contains("`deliver.memory_review_outdated`"));
+    assert!(content.contains("--skip-memory-review"));
+    assert!(content.contains("Never pass it on your own"));
+    assert!(content.find("## Review memory before apply") < content.find("## What happens"));
 }

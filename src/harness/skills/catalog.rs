@@ -64,72 +64,78 @@ macro_rules! skill_file {
 
 const SKILLS: &[ShippedSkill] = &[
     ShippedSkill {
-        id: "agent",
-        files: &[skill_file!("ivar-agent", "SKILL.md")],
+        id: "schedule-agent",
+        files: &[skill_file!("ivar-schedule-agent", "SKILL.md")],
         legacy_sha256: None,
     },
     ShippedSkill {
-        id: "automate",
+        id: "review-automations",
         files: &[
-            skill_file!("ivar-automate", "SKILL.md"),
-            skill_file!("ivar-automate", "references/continuous-detection-agent.md"),
+            skill_file!("ivar-review-automations", "SKILL.md"),
+            skill_file!(
+                "ivar-review-automations",
+                "references/continuous-detection-agent.md"
+            ),
         ],
         legacy_sha256: None,
     },
     ShippedSkill {
-        id: "checkpoint",
-        files: &[skill_file!("ivar-checkpoint", "SKILL.md")],
+        id: "save-feature-progress",
+        files: &[skill_file!("ivar-save-feature-progress", "SKILL.md")],
         legacy_sha256: None,
     },
     ShippedSkill {
-        id: "context",
-        files: &[skill_file!("ivar-context", "SKILL.md")],
+        id: "audit-context-rules",
+        files: &[skill_file!("ivar-audit-context-rules", "SKILL.md")],
         legacy_sha256: None,
     },
     ShippedSkill {
-        id: "deliver",
-        files: &[skill_file!("ivar-deliver", "SKILL.md")],
+        id: "deliver-feature",
+        files: &[skill_file!("ivar-deliver-feature", "SKILL.md")],
         legacy_sha256: None,
     },
     ShippedSkill {
-        id: "doctor",
-        files: &[skill_file!("ivar-doctor", "SKILL.md")],
+        id: "diagnose-hall",
+        files: &[skill_file!("ivar-diagnose-hall", "SKILL.md")],
         legacy_sha256: None,
     },
     ShippedSkill {
-        id: "execute",
+        id: "execute-approved-plan",
         files: &[
-            skill_file!("ivar-execute", "SKILL.md"),
-            skill_file!("ivar-execute", "references/subagent.md"),
+            skill_file!("ivar-execute-approved-plan", "SKILL.md"),
+            skill_file!("ivar-execute-approved-plan", "references/subagent.md"),
         ],
         legacy_sha256: None,
     },
     ShippedSkill {
-        id: "explore",
-        files: &[skill_file!("ivar-explore", "SKILL.md")],
+        id: "investigate-problems-and-scope-changes",
+        files: &[skill_file!(
+            "ivar-investigate-problems-and-scope-changes",
+            "SKILL.md"
+        )],
         legacy_sha256: None,
     },
     ShippedSkill {
-        id: "feedback",
-        files: &[skill_file!("ivar-feedback", "SKILL.md")],
+        id: "record-feedback",
+        files: &[skill_file!("ivar-record-feedback", "SKILL.md")],
         legacy_sha256: None,
     },
     ShippedSkill {
-        id: "plan",
+        id: "plan-feature",
         files: &[
-            skill_file!("ivar-plan", "SKILL.md"),
-            skill_file!("ivar-plan", "references/plan-template.md"),
-            skill_file!("ivar-plan", "references/packet-brief.md"),
-            skill_file!("ivar-plan", "references/task-template.md"),
+            skill_file!("ivar-plan-feature", "SKILL.md"),
+            skill_file!("ivar-plan-feature", "references/plan-template.md"),
+            skill_file!("ivar-plan-feature", "references/packet-brief.md"),
+            skill_file!("ivar-plan-feature", "references/task-template.md"),
         ],
         legacy_sha256: None,
     },
     ShippedSkill {
-        id: "subfeatures",
+        id: "coordinate-subfeatures",
         files: &[
-            skill_file!("ivar-subfeatures", "SKILL.md"),
-            skill_file!("ivar-subfeatures", "references/child-planner.md"),
-            skill_file!("ivar-subfeatures", "references/state.md"),
+            skill_file!("ivar-coordinate-subfeatures", "SKILL.md"),
+            skill_file!("ivar-coordinate-subfeatures", "references/child-planner.md"),
+            skill_file!("ivar-coordinate-subfeatures", "references/state.md"),
         ],
         legacy_sha256: None,
     },

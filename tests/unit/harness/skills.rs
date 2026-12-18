@@ -22,9 +22,25 @@ fn catalog_is_complete_unique_and_current() {
             skill.skill_file_rel_path(),
             format!("ivar-{}/SKILL.md", skill.id)
         );
-        assert!(skill.skill_md().starts_with("---\n"));
-        assert!(skill.skill_md().contains("name:"));
-        assert!(skill.skill_md().contains("description:"));
+        let name = skill.skill_dir_name();
+        assert!(skill.id.contains('-') && name.len() <= 64, "{name}");
+        let (metadata, body) = skill
+            .skill_md()
+            .strip_prefix("---\n")
+            .unwrap()
+            .split_once("\n---\n")
+            .unwrap();
+        assert!(
+            metadata.lines().any(|line| line == format!("name: {name}")),
+            "{name}"
+        );
+        assert!(
+            metadata.lines().any(|line| line
+                .strip_prefix("description: ")
+                .is_some_and(|value| !value.trim().is_empty())),
+            "{name}"
+        );
+        assert!(!body.trim().is_empty(), "{name}");
     }
 }
 
@@ -32,11 +48,11 @@ fn catalog_is_complete_unique_and_current() {
 fn feedback_skill_content_satisfies_all_invariants() {
     let skill = catalog()
         .iter()
-        .find(|s| s.id == "feedback")
+        .find(|s| s.id == "record-feedback")
         .expect("feedback skill is in catalog");
 
     let content = skill.skill_md();
-    assert!(content.contains("name: ivar-feedback"));
+    assert!(content.contains("name: ivar-record-feedback"));
     assert!(content.contains("ivar feedback add"));
     assert!(content.contains("## Symptom"));
     assert!(content.contains("## Reproduction"));
@@ -52,7 +68,7 @@ fn feedback_skill_content_satisfies_all_invariants() {
 fn feedback_skill_publishes_only_through_an_approved_preview() {
     let skill = catalog()
         .iter()
-        .find(|s| s.id == "feedback")
+        .find(|s| s.id == "record-feedback")
         .expect("feedback skill is in catalog");
     let content = skill.skill_md();
     assert!(content.contains("ivar feedback submit <id> --preview"));
@@ -63,10 +79,10 @@ fn feedback_skill_publishes_only_through_an_approved_preview() {
 fn agent_skill_suggests_agents_only_after_the_user_agrees() {
     let skill = catalog()
         .iter()
-        .find(|s| s.id == "agent")
+        .find(|s| s.id == "schedule-agent")
         .expect("agent skill is in catalog");
     let content = skill.skill_md();
-    assert!(content.contains("name: ivar-agent"));
+    assert!(content.contains("name: ivar-schedule-agent"));
     assert!(content.contains("## When to suggest an agent"));
     assert!(content.contains("Create nothing\nbefore the answer."));
     assert!(content.contains("## Remove an agent"));
@@ -83,14 +99,14 @@ fn agent_skill_suggests_agents_only_after_the_user_agrees() {
 fn explore() -> ShippedSkill {
     *catalog()
         .iter()
-        .find(|skill| skill.id == "explore")
+        .find(|skill| skill.id == "investigate-problems-and-scope-changes")
         .expect("explore is shipped")
 }
 
 #[test]
 fn explore_skill_routes_on_its_description() {
     let content = explore().skill_md();
-    assert!(content.contains("name: ivar-explore"));
+    assert!(content.contains("name: ivar-investigate-problems-and-scope-changes"));
     let description = content
         .lines()
         .find_map(|line| line.strip_prefix("description: "))
@@ -120,7 +136,7 @@ fn explore_skill_walks_the_discovery_flow() {
         "ivar discovery amend",
         "ivar session convert",
         "irreversible",
-        "`ivar-plan`",
+        "`ivar-plan-feature`",
         "one question at a time",
         "Never convert automatically",
         "Never write to repositories during discovery",
@@ -156,7 +172,7 @@ fn explore_skill_uses_graph_explore_with_fallback() {
 fn subfeatures_skill_walks_the_parallel_children_loop() {
     let skill = catalog()
         .iter()
-        .find(|skill| skill.id == "subfeatures")
+        .find(|skill| skill.id == "coordinate-subfeatures")
         .expect("subfeatures is shipped");
     let body = skill.skill_md();
     for step in [
@@ -185,11 +201,11 @@ fn materialise_writes_shipped_skill_and_removes_when_disabled() {
 
     let changes = materialise(dir).expect("materialise succeeds");
     assert!(!changes.is_empty());
-    assert!(dir.join("ivar-execute/SKILL.md").is_file());
+    assert!(dir.join("ivar-execute-approved-plan/SKILL.md").is_file());
 
     let removed = remove(dir).expect("remove succeeds");
     assert!(!removed.is_empty());
-    assert!(!dir.join("ivar-execute/SKILL.md").exists());
+    assert!(!dir.join("ivar-execute-approved-plan/SKILL.md").exists());
 }
 
 #[test]
@@ -230,12 +246,12 @@ fn inspect_reports_correct_integrity() {
 fn ivar_execute_skill_content_satisfies_all_invariants() {
     let skill = catalog()
         .iter()
-        .find(|s| s.id == "execute")
+        .find(|s| s.id == "execute-approved-plan")
         .expect("skill exists");
     let content = skill.skill_md();
 
     // Invariants
-    assert!(content.contains("name: ivar-execute"));
+    assert!(content.contains("name: ivar-execute-approved-plan"));
     assert!(content.contains("subagent"));
     assert!(content.contains("Lightweight validation"));
     assert!(content.contains("lightweight validation"));
@@ -250,7 +266,7 @@ fn ivar_execute_skill_content_satisfies_all_invariants() {
 fn ivar_execute_skill_documents_affected_graph_guidance_and_fallback() {
     let skill = catalog()
         .iter()
-        .find(|s| s.id == "execute")
+        .find(|s| s.id == "execute-approved-plan")
         .expect("skill exists");
     let content = skill.skill_md();
 
@@ -285,11 +301,11 @@ fn materialise_prunes_undeclared_files_inside_a_shipped_skill() {
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
     materialise(dir).expect("first materialise succeeds");
 
-    let stray = dir.join("ivar-execute/references/retired.md");
+    let stray = dir.join("ivar-execute-approved-plan/references/retired.md");
     std::fs::create_dir_all(stray.parent().unwrap()).unwrap();
     std::fs::write(&stray, "retired").unwrap();
 
-    let deep = dir.join("ivar-plan/extra/deep/x.md");
+    let deep = dir.join("ivar-plan-feature/extra/deep/x.md");
     std::fs::create_dir_all(deep.parent().unwrap()).unwrap();
     std::fs::write(&deep, "stray").unwrap();
 
@@ -297,11 +313,11 @@ fn materialise_prunes_undeclared_files_inside_a_shipped_skill() {
 
     assert!(!stray.exists());
     assert!(!deep.exists());
-    assert!(!dir.join("ivar-plan/extra").exists());
-    assert!(dir.join("ivar-plan").is_dir());
+    assert!(!dir.join("ivar-plan-feature/extra").exists());
+    assert!(dir.join("ivar-plan-feature").is_dir());
     let execute = changes
         .iter()
-        .find(|change| change.id == "execute")
+        .find(|change| change.id == "execute-approved-plan")
         .unwrap();
     assert_eq!(execute.change, Change::Updated);
 }
@@ -316,7 +332,7 @@ fn materialise_unlinks_a_symlink_inside_a_skill_without_touching_its_target() {
     std::fs::write(&outside_file, "keep").unwrap();
     materialise(dir).unwrap();
 
-    let link = dir.join("ivar-execute/linked");
+    let link = dir.join("ivar-execute-approved-plan/linked");
     std::os::unix::fs::symlink(outside.path(), &link).unwrap();
 
     materialise(dir).unwrap();
@@ -333,18 +349,18 @@ fn materialise_restores_a_modified_declared_file() {
         materialise(dir)
             .unwrap()
             .into_iter()
-            .find(|change| change.id == "plan")
+            .find(|change| change.id == "plan-feature")
             .unwrap()
             .change
     };
     materialise(dir).unwrap();
-    let template = dir.join("ivar-plan/references/task-template.md");
+    let template = dir.join("ivar-plan-feature/references/task-template.md");
     std::fs::write(&template, "edited").unwrap();
 
     assert_eq!(plan_change(dir), Change::Updated);
     let expected = catalog()
         .iter()
-        .find(|s| s.id == "plan")
+        .find(|s| s.id == "plan-feature")
         .unwrap()
         .files
         .iter()
@@ -360,16 +376,16 @@ fn inspect_reports_the_skill_directory_for_a_modified_skill() {
     let temp = tempfile::tempdir().unwrap();
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
     materialise(dir).unwrap();
-    std::fs::write(dir.join("ivar-execute/SKILL.md"), "edited").unwrap();
+    std::fs::write(dir.join("ivar-execute-approved-plan/SKILL.md"), "edited").unwrap();
 
     let execute = inspect(dir, true)
         .unwrap()
         .into_iter()
-        .find(|inspection| inspection.id == "execute")
+        .find(|inspection| inspection.id == "execute-approved-plan")
         .unwrap();
 
     assert_eq!(execute.integrity, Integrity::Modified);
-    assert_eq!(execute.path, dir.join("ivar-execute"));
+    assert_eq!(execute.path, dir.join("ivar-execute-approved-plan"));
 }
 
 #[test]
@@ -380,17 +396,17 @@ fn inspect_reports_modified_for_a_missing_declared_file_or_an_undeclared_one() {
         inspect(dir, true)
             .unwrap()
             .into_iter()
-            .find(|inspection| inspection.id == "execute")
+            .find(|inspection| inspection.id == "execute-approved-plan")
             .unwrap()
             .integrity
     };
 
     materialise(dir).unwrap();
-    std::fs::remove_file(dir.join("ivar-execute/SKILL.md")).unwrap();
+    std::fs::remove_file(dir.join("ivar-execute-approved-plan/SKILL.md")).unwrap();
     assert_eq!(integrity(dir), Integrity::Modified);
 
     materialise(dir).unwrap();
-    let stray = dir.join("ivar-execute/references/retired.md");
+    let stray = dir.join("ivar-execute-approved-plan/references/retired.md");
     std::fs::create_dir_all(stray.parent().unwrap()).unwrap();
     std::fs::write(&stray, "retired").unwrap();
     assert_eq!(integrity(dir), Integrity::Modified);
@@ -401,7 +417,10 @@ fn inspect_reports_modified_for_a_missing_declared_file_or_an_undeclared_one() {
 
 #[test]
 fn ivar_execute_ships_a_subagent_template_with_absolute_context() {
-    let skill = catalog().iter().find(|s| s.id == "execute").unwrap();
+    let skill = catalog()
+        .iter()
+        .find(|s| s.id == "execute-approved-plan")
+        .unwrap();
     let template = skill
         .files
         .iter()
@@ -451,12 +470,12 @@ fn materialise_reports_updated_when_only_empty_subdirs_are_removed() {
     let temp = tempfile::tempdir().unwrap();
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
     materialise(dir).unwrap();
-    let empty = dir.join("ivar-plan/extra/empty");
+    let empty = dir.join("ivar-plan-feature/extra/empty");
     std::fs::create_dir_all(&empty).unwrap();
 
-    assert_eq!(change_for(dir, "plan"), Change::Updated);
-    assert!(!dir.join("ivar-plan/extra").exists());
-    assert_eq!(change_for(dir, "plan"), Change::Unchanged);
+    assert_eq!(change_for(dir, "plan-feature"), Change::Updated);
+    assert!(!dir.join("ivar-plan-feature/extra").exists());
+    assert_eq!(change_for(dir, "plan-feature"), Change::Unchanged);
 }
 
 #[cfg(unix)]
@@ -467,16 +486,16 @@ fn materialise_replaces_a_symlinked_skill_dir_without_touching_its_target() {
     let outside = tempfile::tempdir().unwrap();
     let outside_file = outside.path().join("SKILL.md");
     std::fs::write(&outside_file, "outside").unwrap();
-    let skill_dir = dir.join("ivar-execute");
+    let skill_dir = dir.join("ivar-execute-approved-plan");
     std::os::unix::fs::symlink(outside.path(), &skill_dir).unwrap();
 
-    assert_eq!(change_for(dir, "execute"), Change::Created);
+    assert_eq!(change_for(dir, "execute-approved-plan"), Change::Created);
 
     assert_eq!(std::fs::read_to_string(&outside_file).unwrap(), "outside");
     assert!(std::fs::symlink_metadata(&skill_dir).unwrap().is_dir());
     assert_eq!(
         std::fs::read_to_string(skill_dir.join("SKILL.md")).unwrap(),
-        catalog_content("execute", "SKILL.md")
+        catalog_content("execute-approved-plan", "SKILL.md")
     );
 }
 
@@ -487,7 +506,7 @@ fn materialise_replaces_a_symlinked_declared_parent_without_touching_its_target(
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
     let outside = tempfile::tempdir().unwrap();
     materialise(dir).unwrap();
-    let references = dir.join("ivar-execute/references");
+    let references = dir.join("ivar-execute-approved-plan/references");
     std::fs::remove_dir_all(&references).unwrap();
     std::os::unix::fs::symlink(outside.path(), &references).unwrap();
 
@@ -497,7 +516,7 @@ fn materialise_replaces_a_symlinked_declared_parent_without_touching_its_target(
     assert!(std::fs::symlink_metadata(&references).unwrap().is_dir());
     assert_eq!(
         std::fs::read_to_string(references.join("subagent.md")).unwrap(),
-        catalog_content("execute", "references/subagent.md")
+        catalog_content("execute-approved-plan", "references/subagent.md")
     );
 }
 
@@ -510,68 +529,27 @@ fn inspect_reports_a_symlinked_skill_dir_as_modified() {
     let intact_dir = camino::Utf8Path::from_path(intact.path()).unwrap();
     materialise(intact_dir).unwrap();
     materialise(dir).unwrap();
-    let skill_dir = dir.join("ivar-execute");
+    let skill_dir = dir.join("ivar-execute-approved-plan");
     std::fs::remove_dir_all(&skill_dir).unwrap();
-    std::os::unix::fs::symlink(intact_dir.join("ivar-execute"), &skill_dir).unwrap();
+    std::os::unix::fs::symlink(intact_dir.join("ivar-execute-approved-plan"), &skill_dir).unwrap();
 
     let execute = inspect(dir, true)
         .unwrap()
         .into_iter()
-        .find(|inspection| inspection.id == "execute")
+        .find(|inspection| inspection.id == "execute-approved-plan")
         .unwrap();
 
     assert_eq!(execute.integrity, Integrity::Modified);
 }
 
-/// The deliver checkpoint sits between preview and apply, and deferring it
-/// neither blocks apply nor invalidates the fingerprint.
-#[test]
-fn deliver_checks_relation_context_between_preview_and_apply() {
-    let content = catalog()
-        .iter()
-        .find(|s| s.id == "deliver")
-        .unwrap()
-        .skill_md()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-
-    assert!(content.contains("preview"), "was: {content}");
-    assert!(content.contains("apply"), "was: {content}");
-    assert!(content.contains("HALL.md"), "was: {content}");
-    assert!(content.contains("evidence"), "was: {content}");
-    assert!(content.contains("/ivar-relations"), "was: {content}");
-    assert!(content.contains("fingerprint"), "was: {content}");
-    assert!(content.contains("does not block apply"), "was: {content}");
-}
-
-#[test]
-fn deliver_skill_reviews_memory_before_the_preview_and_never_skips_on_its_own() {
-    let skill = catalog()
-        .iter()
-        .find(|skill| skill.id == "deliver")
-        .expect("deliver is shipped");
-    let content = skill.skill_md();
-
-    assert!(content.contains("## Review memory before apply"));
-    assert!(content.contains("`memory_review`"));
-    assert!(content.contains("`confirm: true`"));
-    assert!(content.contains("`updated`") && content.contains("`still_valid`"));
-    assert!(content.contains("`deliver.memory_not_reviewed`"));
-    assert!(content.contains("`deliver.memory_review_outdated`"));
-    assert!(content.contains("--skip-memory-review"));
-    assert!(content.contains("Never pass it on your own"));
-    assert!(content.find("## Review memory before apply") < content.find("## What happens"));
-}
-
 #[test]
 fn ivar_plan_ships_the_packet_brief_and_cites_it_with_the_lint() {
-    let plan = catalog().iter().find(|s| s.id == "plan").unwrap();
+    let plan = catalog().iter().find(|s| s.id == "plan-feature").unwrap();
     let brief = plan
         .files
         .iter()
         .find(|file| file.path == "references/packet-brief.md")
-        .expect("ivar-plan ships references/packet-brief.md");
+        .expect("ivar-plan-feature ships references/packet-brief.md");
     assert!(brief.content.contains("git grep -n"));
 
     let phase3 = plan.skill_md().split("## Phase 3").nth(1).unwrap();

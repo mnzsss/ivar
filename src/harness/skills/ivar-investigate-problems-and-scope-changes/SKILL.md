@@ -1,11 +1,11 @@
 ---
-name: ivar-explore
-description: Start or continue a guided Discovery Session when the user describes a problem, idea, decision or change that is not scoped yet and needs understanding before work begins. Do not use it for a plain question about existing code, and do not use it inside a Feature Session.
+name: ivar-investigate-problems-and-scope-changes
+description: Start or continue a Discovery Session for bug reports, unexpected behavior, ideas or changes not scoped yet, including questions that also request a change. Do not use it for a plain question about existing code and do not use it inside a Feature Session.
 ---
 
 # Explore
 
-`ivar-explore` runs a guided Discovery Session: understand a problem, explore
+`ivar-investigate-problems-and-scope-changes` runs a guided Discovery Session: understand a problem, explore
 the code, or settle a decision before committing to a Feature. The user does
 not invoke it; load it when their request is a problem, idea, decision or
 change that is not scoped yet. Answer a plain question about existing code
@@ -156,7 +156,7 @@ directly and open no session for it.
         and `ivar feature create` beforehand is unnecessary.
      4. Parse the output. Export the binding env vars.
      5. After successful conversion, ask: **(a) Plan it now**, **(b) Stop here**.
-        Load the `ivar-plan` skill only on (a). `ivar sync` ships `ivar-plan` to
+        Load the `ivar-plan-feature` skill only on (a). `ivar sync` ships `ivar-plan-feature` to
         every provider at the hall root, so do not look for it under the session
         directory.
 

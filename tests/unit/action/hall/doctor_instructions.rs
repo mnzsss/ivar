@@ -7,7 +7,7 @@ use super::*;
     "review"
 )]
 #[case::doctor_reports_missing_shipped_skill(
-    ".claude/skills/ivar-execute",
+    ".claude/skills/ivar-execute-approved-plan",
     "provider.skill_missing",
     "execute"
 )]
@@ -41,7 +41,7 @@ fn doctor_reports_a_removed_managed_file(
     "sync"
 )]
 #[case::skill(
-    ".claude/skills/ivar-execute/SKILL.md",
+    ".claude/skills/ivar-execute-approved-plan/SKILL.md",
     "tampered skill\n",
     "provider.skill_modified",
     "execute"
