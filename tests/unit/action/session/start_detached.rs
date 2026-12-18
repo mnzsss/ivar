@@ -119,7 +119,7 @@ fn a_detached_resume_reports_a_launch_command_that_resumes() {
 fn a_detached_start_with_a_prompt_quotes_it_and_keeps_no_record_of_it() {
     let (_guard, root) = hall_with_promoted_feature();
     let ctx = Ctx::new(root);
-    let prompt = "Use the ivar-execute skill on `checkout`; don't stop at $HOME";
+    let prompt = "Use the ivar-execute-approved-plan skill on `checkout`; don't stop at $HOME";
 
     let outcome = start(
         &ctx,
@@ -138,13 +138,13 @@ fn a_detached_start_with_a_prompt_quotes_it_and_keeps_no_record_of_it() {
     .value;
 
     let expected = format!(
-        r"ivar session sandbox --session {} --prompt='Use the ivar-execute skill on `checkout`; don'\''t stop at $HOME' -- claude",
+        r"ivar session sandbox --session {} --prompt='Use the ivar-execute-approved-plan skill on `checkout`; don'\''t stop at $HOME' -- claude",
         outcome.session_id
     );
     assert_eq!(outcome.launch_command.as_deref(), Some(expected.as_str()));
     let record = std::fs::read_to_string(outcome.view_dir.join("state.json")).unwrap();
     assert!(
-        !record.contains("ivar-execute"),
+        !record.contains("ivar-execute-approved-plan"),
         "the prompt is never persisted: {record}"
     );
 }

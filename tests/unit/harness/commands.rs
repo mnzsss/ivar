@@ -65,7 +65,7 @@ fn plan_is_a_shipped_skill_not_a_command() {
     assert!(
         crate::harness::skills::catalog()
             .iter()
-            .any(|skill| skill.id == "plan")
+            .any(|skill| skill.id == "plan-feature")
     );
     assert_eq!(catalog().len(), 11);
 }
@@ -452,7 +452,7 @@ fn discovery_is_a_shipped_skill_not_a_command() {
     assert!(
         crate::harness::skills::catalog()
             .iter()
-            .any(|skill| skill.id == "explore")
+            .any(|skill| skill.id == "investigate-problems-and-scope-changes")
     );
     assert_eq!(catalog().len(), 11);
 }

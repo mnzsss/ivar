@@ -18,7 +18,7 @@ fn skill_test_files_fit_the_commit_hook_limit() {
 fn plan_text() -> String {
     catalog()
         .iter()
-        .find(|skill| skill.id == "plan")
+        .find(|skill| skill.id == "plan-feature")
         .expect("plan skill shipped")
         .files
         .iter()
@@ -34,7 +34,7 @@ fn plan_text() -> String {
 fn ivar_plan_skill_ships_plan_and_task_templates() {
     let skill = catalog()
         .iter()
-        .find(|s| s.id == "plan")
+        .find(|s| s.id == "plan-feature")
         .expect("plan skill");
     let file = |path: &str| {
         skill
@@ -45,7 +45,11 @@ fn ivar_plan_skill_ships_plan_and_task_templates() {
             .content
     };
 
-    assert!(skill.skill_md().starts_with("---\nname: ivar-plan\n"));
+    assert!(
+        skill
+            .skill_md()
+            .starts_with("---\nname: ivar-plan-feature\n")
+    );
     assert!(skill.skill_md().contains("references/plan-template.md"));
     assert!(skill.skill_md().contains("references/task-template.md"));
     assert!(file("references/plan-template.md").contains("### Wave N"));
@@ -81,7 +85,10 @@ fn plan_has_three_approval_gates_and_hands_off_to_execute() {
     assert!(content.contains("approve requirements"), "was: {content}");
     assert!(content.contains("approve analysis"), "was: {content}");
     assert!(content.contains("approve plan"), "was: {content}");
-    assert!(content.contains("ivar-execute"), "was: {content}");
+    assert!(
+        content.contains("ivar-execute-approved-plan"),
+        "was: {content}"
+    );
     assert!(!content.contains("| Done |"), "was: {content}");
     assert!(!content.contains("✅"), "was: {content}");
     assert!(!content.contains("approve graph"), "was: {content}");

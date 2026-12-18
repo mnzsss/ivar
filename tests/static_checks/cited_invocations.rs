@@ -204,7 +204,12 @@ fn all_citations() -> Vec<Citation> {
     found.extend(
         ivar::harness::skills::catalog()
             .iter()
-            .filter(|skill| matches!(skill.id, "explore" | "automate"))
+            .filter(|skill| {
+                matches!(
+                    skill.id,
+                    "investigate-problems-and-scope-changes" | "review-automations"
+                )
+            })
             .flat_map(|skill| {
                 skill.files.iter().flat_map(move |file| {
                     citations(
@@ -250,10 +255,9 @@ fn prose_cites_invocations() {
 fn the_explore_skill_citations_are_among_the_validated_sources() {
     let found = all_citations();
     assert!(
-        found
-            .iter()
-            .any(|citation| citation.source == "ivar-explore/SKILL.md"
-                && citation.text.starts_with("ivar session convert")),
+        found.iter().any(|citation| citation.source
+            == "ivar-investigate-problems-and-scope-changes/SKILL.md"
+            && citation.text.starts_with("ivar session convert")),
         "the explore skill's invocations must be scanned"
     );
 }

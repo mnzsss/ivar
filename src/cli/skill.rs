@@ -10,9 +10,10 @@ use crate::action::skill::{
 pub enum SkillCommand {
     /// List the skills in the hall's shared skills directory.
     List,
-    /// Scaffold a new skill: a folder with a SKILL.md. Every open session gets
-    /// it in its view dir, subject to its profile; it is not available outside a
-    /// session, at the hall root.
+    /// Scaffold a SKILL.md and refresh open sessions according to their profiles.
+    ///
+    /// Name the task so an agent can identify it from the name alone.
+    /// Describe when to select the skill. Write the steps and checks in the body.
     Create(SkillCreateArgs),
     /// Install an external skill from a git repo.
     Add(SkillAddArgs),
@@ -60,7 +61,7 @@ pub enum SkillCommand {
 pub struct SkillCreateArgs {
     /// The skill's id — one path segment, unique across both skills roots.
     pub id: String,
-    /// The skill's description, for the SKILL.md frontmatter.
+    /// When to use the skill and when to skip it.
     #[arg(long)]
     pub description: String,
     /// Create it in the hall's committed skills directory, shared with

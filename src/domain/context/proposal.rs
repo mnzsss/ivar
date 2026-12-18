@@ -23,7 +23,7 @@ pub const REPO_PREFIX: &str = ".ivar/repos/";
 pub enum Layer {
     /// The binary, from what it can prove.
     Deterministic,
-    /// The `ivar-context` skill, from classification in the user's agent.
+    /// The `ivar-audit-context-rules` skill, from classification in the user's agent.
     Semantic,
 }
 

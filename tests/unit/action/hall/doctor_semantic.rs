@@ -223,7 +223,7 @@ fn the_agent_is_sent_the_skill_and_the_canonical_sources_and_no_derived_copy() {
 
     let prompt = agent.prompt();
     assert!(
-        prompt.contains("# ivar-context"),
+        prompt.contains("# ivar-audit-context-rules"),
         "the skill is in the prompt"
     );
     assert!(prompt.contains(&format!("## {OLD_ID}")));
@@ -322,7 +322,7 @@ fn an_agent_that_fails_is_unavailable() {
     let outcome = agent.doctor(&root, &semantic());
 
     let reason = outcome.semantic.as_ref().unwrap().reason.clone().unwrap();
-    assert!(reason.starts_with("ivar-context "), "{reason}");
+    assert!(reason.starts_with("ivar-audit-context-rules "), "{reason}");
     assert!(semantic_findings(&outcome).is_empty());
 }
 

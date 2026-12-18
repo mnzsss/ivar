@@ -1,9 +1,9 @@
 ---
-name: ivar-context
-description: Find contradictions, rules scoped too broadly and superseded decisions in the hall's agent context, as hypotheses with a confidence, and propose reorganisations. Use when the user asks to review their context for conflicts or staleness, or runs /ivar-context; `ivar doctor --semantic` runs it for you.
+name: ivar-audit-context-rules
+description: Find contradictions, rules scoped too broadly and superseded decisions in the hall's agent context, as hypotheses with a confidence, and propose reorganisations. Use when the user asks to review their context for conflicts or staleness, or runs /ivar-audit-context-rules; `ivar doctor --semantic` runs it for you.
 ---
 
-# ivar-context
+# ivar-audit-context-rules
 
 Judge the hall's agent context where a program cannot: meaning. You raise
 **hypotheses**, never facts. Every one carries a confidence, none changes a

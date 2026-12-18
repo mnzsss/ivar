@@ -141,7 +141,7 @@ the origin, such as a source id or a file.
 
 `ivar doctor --semantic` is opt-in and never part of a plain `ivar doctor`. It is your consent to
 send the hall's canonical sources to the agent you configured, through `ivar agent run` with the
-[`ivar-context` skill](../guides/context-optimize.md#semantic-findings). Those are instruction
+[`ivar-audit-context-rules` skill](../guides/context-optimize.md#semantic-findings). Those are instruction
 files, skills, and `decision`, `gotcha` and `procedure` memory pages of the hall, with the
 `ivar:policy` regions as read-only input. Derived artifacts, the user's home and files outside the
 hall and its repos are not sent.
@@ -160,7 +160,7 @@ hall and its repos are not sent.
   only with `ivar context optimize --apply <id>`.
 * One run sends as many sources as one prompt holds, those not yet analysed at their current text
   first, and says how many remain; run again to cover them. A conflict between sources of different
-  runs can be missed. A new version of the `ivar-context` skill starts over.
+  runs can be missed. A new version of the `ivar-audit-context-rules` skill starts over.
 * The room left goes to sources already analysed, those sent longest ago first. Once all are
   covered, ivar sends each source again within as many runs as the hall has candidate sources, and
   each piece of a long one within that number times its pieces. The bound counts runs that reach the

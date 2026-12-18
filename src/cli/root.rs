@@ -426,7 +426,7 @@ pub struct DoctorArgs {
     /// Your consent to send the hall's canonical instruction files, skills and
     /// decision, gotcha and procedure pages, with its policy regions as
     /// read-only input, to the agent you configured, through `ivar agent run`
-    /// with the `ivar-context` skill. Nothing else leaves the machine. Its
+    /// with the `ivar-audit-context-rules` skill. Nothing else leaves the machine. Its
     /// findings are hypotheses with a confidence, never above a warning, and
     /// nothing is changed: proposals are saved for `ivar context optimize`.
     /// Results are cached by source hash in `.ivar/context/semantic-cache.json`.

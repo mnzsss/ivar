@@ -1,12 +1,16 @@
 ---
-name: ivar-execute
-description: Execute an approved feature plan wave by wave with subagent isolation, lightweight validation, dual-axis review barrier, and gated delivery.
+name: ivar-execute-approved-plan
+description: Only use for an approved feature plan. Execute it wave by wave with subagent isolation, lightweight validation, dual-axis review barrier, and gated delivery.
 argument-hint: [feature] [plan-path] [--mode goal|default]
 ---
 
-# ivar-execute
+# ivar-execute-approved-plan
 
-`ivar-execute` executes an approved feature plan wave by wave. It acts strictly as a coordinator: it dispatches implementation to subagents, runs lightweight validation at wave checkpoints, records progress and deferred validation failures in the run receipt with `ivar feature execute checkpoint`, barriers at post-wave dual reviews (Standards review and Spec review), and facilitates human-gated delivery. Never edit `plan.md` during a run: any edit moves its fingerprint and diverges the run.
+`ivar-execute-approved-plan` executes an approved feature plan wave by wave. It acts strictly as a coordinator: it dispatches implementation to subagents, runs lightweight validation at wave checkpoints, records progress and deferred validation failures in the run receipt with `ivar feature execute checkpoint`, barriers at post-wave dual reviews (Standards review and Spec review), and facilitates human-gated delivery. Never edit `plan.md` during a run: any edit moves its fingerprint and diverges the run.
+
+If there is no plan, stop before implementation. Use `ivar-plan-feature` for
+a scoped feature or `ivar-investigate-problems-and-scope-changes` for an
+unscoped request outside a Feature Session.
 
 ## Interactive choice convention
 
@@ -74,7 +78,7 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
 2. **Lightweight validation:** run the wave's declared commands. `ivar graph affected <files...>` can point at affected tests; its output is advisory, so fall back to the declared commands or the project's test runner when it is empty or fails.
 3. **Green:**
    - Goal mode: print the proof and checkpoint.
-   - Default mode: show the result and ask — **(a) Approve and continue** to the next wave, **(b) Approve and run the remaining waves**, stopping only on a failure, **(c) Stop here**: checkpoint the wave, then load `/ivar-checkpoint`, which commits, pauses the run and pushes the feature so it resumes here or on another machine.
+   - Default mode: show the result and ask — **(a) Approve and continue** to the next wave, **(b) Approve and run the remaining waves**, stopping only on a failure, **(c) Stop here**: checkpoint the wave, then load `/ivar-save-feature-progress`, which commits, pauses the run and pushes the feature so it resumes here or on another machine.
 4. **Red:** up to 3 fix attempts, each dispatched to a subagent and revalidated.
    - Goal mode: after the third, record the failure and checkpoint.
    - Default mode: ask — **(a) Fix now** (within the 3-attempt cap), **(b) Defer failure**: carry it under `Deferred validation failures` into the review.
@@ -114,17 +118,17 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
    Never integrate or deliver while a run is active.
 4. Hand off by `is_subfeature` from `ivar feature status <feature> --json`:
    - **Subfeature:**
-     - If this session belongs to the parent (orchestrating a child from parent context): return control to the `ivar-subfeatures` loop (which stops the child session and integrates).
-     - If this session belongs to the child (`$IVAR_FEATURE` matches the target feature): stop. A child's session ends at `ivar feature execute finish`; the parent session integrates. Print "Stop this session, then integrate from the parent session: `ivar feature integrate <feature> --name "<type>: <short message>"`" (add `--via pr` when configured), filling `--name` with a semantic, squash-ready title for the child's work, as `ivar-deliver` titles PRs.
-   - **Root feature driven by `ivar-subfeatures`** (its Wave 0 run on the parent): return control to the `ivar-subfeatures` loop; it creates the children next.
-   - **Root feature, goal mode:** stop and print the outcome, the quoted status, and "To deliver: /ivar-deliver". Do NOT run `ivar feature integrate` or `ivar feature deliver`.
-   - **Root feature, default mode:** ask — **(a) Draft delivery** (default), **(b) Ready for review**, **(c) Cancel / defer**. Load the `ivar-deliver` skill (`/ivar-deliver`) and follow it end to end: preview with `ivar feature deliver <feature> --preview` (plus `--draft` for Draft delivery), show the preview and fingerprint `<fp>`, and apply with `ivar feature deliver <feature> --fingerprint <fp>` (same `--draft`) once the human confirms.
+     - If this session belongs to the parent (orchestrating a child from parent context): return control to the `ivar-coordinate-subfeatures` loop (which stops the child session and integrates).
+     - If this session belongs to the child (`$IVAR_FEATURE` matches the target feature): stop. A child's session ends at `ivar feature execute finish`; the parent session integrates. Print "Stop this session, then integrate from the parent session: `ivar feature integrate <feature> --name "<type>: <short message>"`" (add `--via pr` when configured), filling `--name` with a semantic, squash-ready title for the child's work, as `ivar-deliver-feature` titles PRs.
+   - **Root feature driven by `ivar-coordinate-subfeatures`** (its Wave 0 run on the parent): return control to the `ivar-coordinate-subfeatures` loop; it creates the children next.
+   - **Root feature, goal mode:** stop and print the outcome, the quoted status, and "To deliver: /ivar-deliver-feature". Do NOT run `ivar feature integrate` or `ivar feature deliver`.
+   - **Root feature, default mode:** ask — **(a) Draft delivery** (default), **(b) Ready for review**, **(c) Cancel / defer**. Load the `ivar-deliver-feature` skill (`/ivar-deliver-feature`) and follow it end to end: preview with `ivar feature deliver <feature> --preview` (plus `--draft` for Draft delivery), show the preview and fingerprint `<fp>`, and apply with `ivar feature deliver <feature> --fingerprint <fp>` (same `--draft`) once the human confirms.
 
 ## Recovery
 
-- **A usage limit or a dead coordinator:** run `ivar feature execute status <feature> --json`, find the last `wave <n>:` checkpoint, run `git status` in each promoted worktree, then `ivar feature execute start <feature> --resume` and continue at wave n+1. A plain `start` refuses with `execute.run_active`. To stop before a limit hits, or in the middle of a wave, run `/ivar-checkpoint`: it commits the partial work, records `ivar feature execute pause` and pushes the feature; `execute status` then shows the stop as a `paused:` line. On another machine, run `ivar feature pull <feature>` first: it brings the feature, its branches and the paused run, and the resume above continues there.
+- **A usage limit or a dead coordinator:** run `ivar feature execute status <feature> --json`, find the last `wave <n>:` checkpoint, run `git status` in each promoted worktree, then `ivar feature execute start <feature> --resume` and continue at wave n+1. A plain `start` refuses with `execute.run_active`. To stop before a limit hits, or in the middle of a wave, run `/ivar-save-feature-progress`: it commits the partial work, records `ivar feature execute pause` and pushes the feature; `execute status` then shows the stop as a `paused:` line. On another machine, run `ivar feature pull <feature>` first: it brings the feature, its branches and the paused run, and the resume above continues there.
 - **Dead or stuck subagent:** run `git status` and `git diff` in its worktree; keep edits that match the packet, `git stash` the rest, and re-dispatch the same packet with a note on what already landed.
 - **Abandon the run:** `ivar feature execute interrupt <feature>`, or `ivar feature execute start <feature> --restart` to start over. Both are the human's call.
 - **No live session:** `execute start` needs one. An orchestrating coordinator in a parent session runs `ivar session start <feature> --detached` itself; a standalone child session stops and asks the human to run `/ivar-connect <feature>`.
 - **Two live sessions on the feature:** run `execute start` from inside the session that will coordinate. It records that session (`$IVAR_SESSION_ID`) as the coordinator, and the later `execute` verbs follow the receipt's coordinator. Run from outside any session of the feature, it refuses with `session.ambiguous`.
-- **CI fails after deliver:** `gh pr checks <pr>` shows the failing job. Fix on the feature branch (dispatch a subagent), commit, then run `/ivar-deliver` again: a new preview, a new fingerprint, apply. A reviewer's requested changes take the same path.
+- **CI fails after deliver:** `gh pr checks <pr>` shows the failing job. Fix on the feature branch (dispatch a subagent), commit, then run `/ivar-deliver-feature` again: a new preview, a new fingerprint, apply. A reviewer's requested changes take the same path.

@@ -1,4 +1,4 @@
-//! Text checks over the shipped `ivar-subfeatures` skill.
+//! Text checks over the shipped `ivar-coordinate-subfeatures` skill.
 
 #![allow(
     clippy::unwrap_used,
@@ -11,7 +11,7 @@ use crate::shipped::shipped;
 
 #[test]
 fn subfeatures_orchestrates_children_with_subagents_from_the_parent_session() {
-    let skill = shipped("skills/ivar-subfeatures/SKILL.md");
+    let skill = shipped("skills/ivar-coordinate-subfeatures/SKILL.md");
     // The manual one-terminal-per-child flow is gone.
     assert!(!skill.contains("ivar session sandbox --session"));
     assert!(!skill.contains("never launch a provider yourself"));
@@ -24,7 +24,7 @@ fn subfeatures_orchestrates_children_with_subagents_from_the_parent_session() {
         "Wave 0",
         "references/child-planner.md",
         "references/state.md",
-        "ivar-execute/references/subagent.md",
+        "ivar-execute-approved-plan/references/subagent.md",
     ] {
         assert!(skill.contains(rule), "subfeatures must state: {rule}");
     }
@@ -58,7 +58,7 @@ fn subfeatures_orchestrates_children_with_subagents_from_the_parent_session() {
     // It stops before applying delivery.
     assert!(!skill.contains("ivar feature deliver <parent> --fingerprint"));
 
-    let planner = shipped("skills/ivar-subfeatures/references/child-planner.md");
+    let planner = shipped("skills/ivar-coordinate-subfeatures/references/child-planner.md");
     for field in [
         "status: done",
         "status: needs_input",
@@ -71,7 +71,7 @@ fn subfeatures_orchestrates_children_with_subagents_from_the_parent_session() {
             "child-planner must define: {field}"
         );
     }
-    let state = shipped("skills/ivar-subfeatures/references/state.md");
+    let state = shipped("skills/ivar-coordinate-subfeatures/references/state.md");
     for column in [
         "plan_gate",
         "run",
@@ -86,7 +86,7 @@ fn subfeatures_orchestrates_children_with_subagents_from_the_parent_session() {
 
 #[test]
 fn subfeatures_dispatches_a_t3_session_like_claude_code() {
-    let subfeatures = shipped("skills/ivar-subfeatures/SKILL.md");
+    let subfeatures = shipped("skills/ivar-coordinate-subfeatures/SKILL.md");
     assert!(subfeatures.contains(
         "| t3 (Claude Code in T3 Code) | the Task tool with a general-purpose subagent |"
     ));

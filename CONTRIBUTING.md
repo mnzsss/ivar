@@ -23,6 +23,20 @@ the installer sends one opt-in event, only when `IVAR_INSTALL_ANALYTICS=1` is
 set. A pull request that adds a server call, or a second unrequested request,
 will be declined on that basis, however good it is.
 
+## Writing skills
+
+Every skill must be identifiable by name, selectable by description and
+executable from its content. Use one name across providers. For shipped
+skills use `ivar-<verb>-<object>` and match the directory to the frontmatter.
+Describe the request that should trigger the skill and distinguish nearby
+tasks. Include prerequisites, steps, checks and stopping conditions in the
+body or its bundled references.
+
+When changing a skill, test a natural request without naming it and a
+similar request that should skip it. Check the first skill opened with a
+names-only catalog and with descriptions visible. After a rename, sync an
+older hall twice and check the installed files on every provider.
+
 ## The gate
 
 Three commands. All offline, all reproducing exactly what CI runs:

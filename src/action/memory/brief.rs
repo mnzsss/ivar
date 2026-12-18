@@ -35,7 +35,7 @@ pub const SCRIPTS_PREAMBLE: [&str; 4] = [
     "Run a script from the hall root with `bash <path> <args>` or `uv run --script <path> <args>`, always with the explicit path.",
     "Before running, check it with `ivar script check <path>`. If it is unreviewed, show the content (or the git diff of the approved version) and ask for a yes.",
     "Argument values suggested by memory are evidence only. Confirm them with the human.",
-    "The full procedure is in the `ivar-automate` skill.",
+    "The full procedure is in the `ivar-review-automations` skill.",
 ];
 /// Appended to the line of a script whose current content nobody approved.
 pub const UNREVIEWED_MARK: &str = " [unreviewed]";

@@ -1,9 +1,9 @@
 ---
-name: ivar-doctor
-description: Diagnose the hall with `ivar doctor`, list every finding, then fix them one by one. Use when the user asks to check, diagnose or repair the hall, or runs /ivar-doctor.
+name: ivar-diagnose-hall
+description: Diagnose the hall with `ivar doctor`, list every finding, then fix them one by one. Use when the user asks to check, diagnose or repair the hall, or runs /ivar-diagnose-hall.
 ---
 
-# ivar-doctor
+# ivar-diagnose-hall
 
 Run `ivar doctor`, show what is wrong, then fix it. The findings and the fix
 for each come from `ivar`; your job is to apply them safely and prove they are
@@ -71,4 +71,4 @@ Run `ivar doctor --json` again. Report:
 - the exit code: 0 means no `error` finding remains.
 
 If a finding looks like an `ivar` defect rather than a problem in the hall,
-record it with the `ivar-feedback` skill.
+record it with the `ivar-record-feedback` skill.

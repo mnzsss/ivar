@@ -56,30 +56,42 @@ fn sync_materialises_shipped_skills_for_available_providers() {
     let (_guard, root) = hall_with_all_providers();
     let ctx = Ctx::new(root.clone());
 
+    for provider in Provider::ALL {
+        let dir = root.join(provider.skills_dir());
+        for id in ["ivar-explore", "mine"] {
+            fs::ensure_dir(&dir.join(id)).unwrap();
+            fs::write_text(&dir.join(id).join("SKILL.md"), "keep mine").unwrap();
+        }
+    }
     let report = sync(&ctx, &SyncInput::default()).unwrap();
-
     assert!(report.is_clean());
     for provider in Provider::ALL {
-        let skill_path = root
-            .join(provider.skills_dir())
-            .join("ivar-execute/SKILL.md");
-        assert!(
-            fs::is_file(&skill_path).unwrap(),
-            "Skill must exist at {skill_path}"
+        let dir = root.join(provider.skills_dir());
+        assert!(!fs::exists(&dir.join("ivar-explore")).unwrap());
+        assert_eq!(
+            fs::read_text(&dir.join("mine/SKILL.md"))
+                .unwrap()
+                .as_deref(),
+            Some("keep mine")
         );
-        for file in ["SKILL.md", "references/continuous-detection-agent.md"] {
-            let path = root
-                .join(provider.skills_dir())
-                .join("ivar-automate")
-                .join(file);
-            assert!(
-                fs::is_file(&path).unwrap(),
-                "Skill file must exist at {path}"
-            );
+        for skill in skills::catalog() {
+            for file in skill.files {
+                let path = dir.join(skill.skill_dir_name()).join(file.path);
+                assert_eq!(
+                    fs::read_text(&path).unwrap().as_deref(),
+                    Some(file.content),
+                    "{path}"
+                );
+            }
         }
     }
     assert_eq!(
-        entry(&report.value, "opencode", "skill ivar-execute").change,
+        entry(
+            &report.value,
+            "opencode",
+            "skill ivar-execute-approved-plan"
+        )
+        .change,
         Change::Created
     );
 }

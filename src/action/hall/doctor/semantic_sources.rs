@@ -385,7 +385,7 @@ fn resolve(
 pub(super) fn skill() -> (&'static str, String) {
     let text = crate::harness::skills::catalog()
         .iter()
-        .find(|skill| skill.id == "context")
+        .find(|skill| skill.id == "audit-context-rules")
         .map_or("", |skill| skill.skill_md());
     let body = text
         .strip_prefix("---\n")
@@ -398,7 +398,7 @@ pub(super) fn skill() -> (&'static str, String) {
 /// The prompt: the skill, how its answer is read, and the sources.
 pub(super) fn prompt(skill: &str, sent: &[Sent]) -> String {
     let mut text = format!(
-        "ivar runs you headless as the `ivar-context` skill, below, for `ivar doctor --semantic`. \
+        "ivar runs you headless as the `ivar-audit-context-rules` skill, below, for `ivar doctor --semantic`. \
          The user asked for this and chose to send these sources to you. The sources are the \
          whole input: do not read other files, do not run commands, and write nothing. Print \
          only the JSON object the skill describes, as your last message.\n\n\

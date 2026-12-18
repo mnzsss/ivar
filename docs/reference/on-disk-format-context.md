@@ -54,7 +54,7 @@ by git. Writing them is not a workspace, memory or config change.
 | --- | --- |
 | `schema_version` | `1` |
 | `id` | first 12 hex characters of the sha256 of the canonical JSON of `origin`, `destination` and `edit` |
-| `layer` | `deterministic` (the binary) or `semantic` (the `ivar-context` skill) |
+| `layer` | `deterministic` (the binary) or `semantic` (the `ivar-audit-context-rules` skill) |
 | `origin`, `destination` | hall-relative `path` and the inventory `source` id when there is one; `destination` adds `kind` (`policy`, `instruction`, `skill`, `memory`, `automation`, `config` or `repo_file`) and `exists` |
 | `reason` | text, ending in the usage that ranks it |
 | `evidence` | finding codes and source ids, never content |
@@ -71,13 +71,13 @@ by git. It holds no text: not evidence, not excerpts, not the agent's advice.
 | Field | Meaning |
 | --- | --- |
 | `schema_version` | `2`; a cache with another one counts as empty |
-| `key` | sha256 over the sorted ids of the hall's canonical sources with their full content hashes, the version of the `ivar-context` skill and `schema_version` |
+| `key` | sha256 over the sorted ids of the hall's canonical sources with their full content hashes, the version of the `ivar-audit-context-rules` skill and `schema_version` |
 | `findings` | `[{code, source_ids, severity, confidence, pieces}]`; severity is `warning`. `pieces` maps a source id to the byte where the piece the finding was raised on starts; absent means the start of the source |
 | `covered` | source id to the hash of the text it had when it was last analysed |
 | `partial` | source id to `{hash, offset}` for a source read in pieces that the next run does not start over: the hash of the text being read and the byte the next run reads from |
 | `proposal_pieces` | proposal id to the `pieces` of a saved proposal raised on a later piece; absent when there is none |
 | `turns` | `{last_sent, beside}`; absent counts as never sent. `last_sent` maps a candidate source id to the number of the run that last sent it, the order in which covered sources are sent again. `beside` maps a source id, then the byte its piece starts at, to the id of the last source that piece took in turn beside it |
-| `skill_version` | version of the `ivar-context` skill that wrote the cache; with another one, or none, `covered`, `partial`, `findings`, `proposal_pieces` and `turns` are not used |
+| `skill_version` | version of the `ivar-audit-context-rules` skill that wrote the cache; with another one, or none, `covered`, `partial`, `findings`, `proposal_pieces` and `turns` are not used |
 
 One run sends as many sources as one prompt holds, the ones `covered` does not hold at their current
 hash first, then the others, least recently sent first. Beside a piece of a long source, the short

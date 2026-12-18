@@ -40,7 +40,7 @@ Everything else stays outside the block:
 
 * How to build, test and run a repo.
 * Conventions, style, and where things live.
-* Procedures and how-tos. A procedure you repeat is better as a skill (see `ivar-automate`).
+* Procedures and how-tos. A procedure you repeat is better as a skill (see `ivar-review-automations`).
 * Notes on the project's history or current focus.
 
 A profile can defer or exclude these, and the optimiser can propose moving them.

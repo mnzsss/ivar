@@ -102,6 +102,16 @@ Outside a session, at the hall root, a skill does not appear unless
 
 ## Authoring one
 
+An agent should be able to identify the task by name, select the skill
+by description and follow the instructions in its body.
+
+- **Name** the action and object, such as `prepare-release-notes`. Some
+  harnesses show the agent only names and paths before it selects a skill.
+- **Describe** when to use it. For example, “Draft release notes from merged
+  changes. Skip requests to publish a release.”
+- **Write** the inputs, steps, verification and stopping conditions in
+  `SKILL.md`. Link any supporting files using paths relative to the skill.
+
 ```sh
 # Defaults to personal root (.ivar/skills-local/)
 ivar skill create my-tool --description "..."
@@ -292,15 +302,31 @@ the sharing.
 
 ## Shipped skills and workflow commands
 
-Alongside hall skills, `ivar` ships built-in **shipped skills** (`ivar-explore`, `ivar-plan`, `ivar-execute`, `ivar-checkpoint`, `ivar-deliver`, `ivar-doctor`, `ivar-context`, `ivar-subfeatures`, `ivar-agent`, `ivar-automate`, and `ivar-feedback`) and **workflow commands** (such as `/ivar-sync` and other official workflows).
+Run `ivar sync` after upgrading. It replaces the old shipped directories
+on each enabled provider. Update explicit mentions and saved prompts using
+the table below. The CLI commands stay the same.
 
-`ivar-agent` is a skill because the agent loads it from its description, when you ask for a scheduled agent or an Agent Task, and when you state a deferred check ("look at this again in two days") or a rhythm ("every morning") in the current turn. It suggests an agent only from those live signals, never from repetition across sessions (that is the `ivar-automate` skill's job). It proposes the agent as a block with the name, when, what it does, how it runs, its scripts with their approval state, and where it notifies, and writes nothing until you agree; declining or not answering records nothing. Installing the timers (`ivar agent sync`) and the first run (`ivar agent run`) each wait for your go-ahead too. It also removes an agent when you ask: it deletes the file, asks before `ivar agent sync`, tells you to commit, and undoes the agent's `accepted` automation decision if there is one. See [Scheduled agents](scheduled-agents.md#creating-and-removing-agents-with-the-skill).
+| Previous skill | Current skill |
+|---|---|
+| `ivar-agent` | `ivar-schedule-agent` |
+| `ivar-automate` | `ivar-review-automations` |
+| `ivar-checkpoint` | `ivar-save-feature-progress` |
+| `ivar-context` | `ivar-audit-context-rules` |
+| `ivar-deliver` | `ivar-deliver-feature` |
+| `ivar-doctor` | `ivar-diagnose-hall` |
+| `ivar-execute` | `ivar-execute-approved-plan` |
+| `ivar-explore` | `ivar-investigate-problems-and-scope-changes` |
+| `ivar-feedback` | `ivar-record-feedback` |
+| `ivar-plan` | `ivar-plan-feature` |
+| `ivar-subfeatures` | `ivar-coordinate-subfeatures` |
 
-`ivar-automate` drives the recurring-request flow in an interactive session, and only when you ask: for automation proposals, for what you keep repeating, or to review, retire or keep the automations you already have. `/ivar-feature-cleanup` can hand its checkpoint to it. It runs `ivar automation scan`, proposes one automation at a time (a script, a skill, a scheduled agent or a procedure) and records your answer with `ivar automation decide`. A script it writes is approved with `ivar script approve` only after you say yes to the exact file. It ships a reference agent, `references/continuous-detection-agent.md`, that it offers once per session so the scan runs weekly; the agent only reports counts and ids, and creates nothing. See [Day to day](day-to-day.md#automation).
+Use `ivar-schedule-agent` to schedule an agent or an Agent Task. It can also suggest one when you state a deferred check ("look at this again in two days") or a rhythm ("every morning") in the current turn. It proposes the agent as a block with the name, when, what it does, how it runs, its scripts with their approval state, and where it notifies, and writes nothing until you agree; declining or not answering records nothing. Installing the timers (`ivar agent sync`) and the first run (`ivar agent run`) each wait for your go-ahead too. It also removes an agent when you ask: it deletes the file, asks before `ivar agent sync`, tells you to commit, and undoes the agent's `accepted` automation decision if there is one. See [Scheduled agents](scheduled-agents.md#creating-and-removing-agents-with-the-skill).
 
-`ivar-execute` is distributed as an official shipped skill rather than a prompt command because complex wave execution, subagent dispatch, review barriers, and delivery gates require rich skill instructions and isolation.
+`ivar-review-automations` drives the recurring-request flow in an interactive session, and only when you ask: for automation proposals, for what you keep repeating, or to review, retire or keep the automations you already have. `/ivar-feature-cleanup` can hand its checkpoint to it. It runs `ivar automation scan`, proposes one automation at a time (a script, a skill, a scheduled agent or a procedure) and records your answer with `ivar automation decide`. A script it writes is approved with `ivar script approve` only after you say yes to the exact file. It ships a reference agent, `references/continuous-detection-agent.md`, that it offers once per session so the scan runs weekly; the agent only reports counts and ids, and creates nothing. See [Day to day](day-to-day.md#automation).
 
-`ivar-explore` is a skill rather than a command because nobody should have to ask for it: the agent loads it from its description when a request describes a problem, idea, decision or change that is not scoped yet, and opens a Discovery Session. A plain question about existing code is answered directly, and the skill does nothing inside a Feature Session.
+`ivar-execute-approved-plan` is distributed as an official shipped skill rather than a prompt command because complex wave execution, subagent dispatch, review barriers, and delivery gates require rich skill instructions and isolation.
+
+`ivar-investigate-problems-and-scope-changes` opens a Discovery Session for a problem, idea, decision or change whose scope is still unclear. A plain question about existing code is answered directly, and the skill does nothing inside a Feature Session.
 
 They are a separate surface with a separate lifecycle:
 

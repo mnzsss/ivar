@@ -48,15 +48,15 @@ fn every_provider_gets_the_ivar_server_and_the_planning_memory_steps() {
 
         for (skill, needles) in [
             (
-                "ivar-explore",
+                "ivar-investigate-problems-and-scope-changes",
                 &["Conhecimento prévio", "ivar memory query"][..],
             ),
             (
-                "ivar-plan",
+                "ivar-plan-feature",
                 &["one `decision` per trade-off", "memory_write_page"][..],
             ),
             (
-                "ivar-execute",
+                "ivar-execute-approved-plan",
                 &["**Memory refs:**", "only the coordinator writes"][..],
             ),
         ] {
@@ -72,7 +72,7 @@ fn every_provider_gets_the_ivar_server_and_the_planning_memory_steps() {
         }
         let subagent = std::fs::read_to_string(
             root.join(provider.skills_dir())
-                .join("ivar-execute/references/subagent.md"),
+                .join("ivar-execute-approved-plan/references/subagent.md"),
         )
         .unwrap();
         assert!(

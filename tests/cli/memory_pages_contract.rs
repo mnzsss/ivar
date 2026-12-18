@@ -28,9 +28,11 @@ fn every_provider_gets_the_cleanup_command_and_plan_skill_with_the_memory_paths(
         .unwrap();
         ivar().current_dir(&root).arg("sync").assert().success();
 
-        let skill =
-            std::fs::read_to_string(root.join(provider.skills_dir()).join("ivar-plan/SKILL.md"))
-                .unwrap();
+        let skill = std::fs::read_to_string(
+            root.join(provider.skills_dir())
+                .join("ivar-plan-feature/SKILL.md"),
+        )
+        .unwrap();
         assert!(skill.contains("ivar memory query"), "{provider}");
         let command_path = root
             .join(provider.commands_dir())

@@ -115,7 +115,7 @@ pub struct Cache {
     /// Source id to the hash of the text it had when it was last analysed.
     #[serde(default)]
     pub covered: BTreeMap<String, String>,
-    /// The version of the `ivar-context` skill that read `covered` and raised
+    /// The version of the `ivar-audit-context-rules` skill that read `covered` and raised
     /// `findings`. Empty in a cache that does not say.
     #[serde(default)]
     pub skill_version: String,

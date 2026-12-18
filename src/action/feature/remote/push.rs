@@ -305,7 +305,7 @@ fn plan_branches(
         .fix(FixAction::safe(
             "feature.commit_first",
             format!(
-                "Commit the changes (or run `/ivar-checkpoint`), then `ivar feature push {}`.",
+                "Commit the changes (or run `/ivar-save-feature-progress`), then `ivar feature push {}`.",
                 feature.name
             ),
         )));

@@ -117,7 +117,7 @@ fn shipped_commands_encode_wave_completion_and_native_coordination() {
     assert!(feature_create.contains("announce"));
     assert!(feature_create.contains("do not ask permission"));
 
-    let plan_dir = root.join(".claude/skills/ivar-plan");
+    let plan_dir = root.join(".claude/skills/ivar-plan-feature");
     let plan = collapsed(
         [
             "SKILL.md",
@@ -135,9 +135,16 @@ fn shipped_commands_encode_wave_completion_and_native_coordination() {
     assert!(plan.contains("Step 1 carries the test's literal source"));
     assert!(plan.contains("**Sketch:**"));
     assert!(plan.contains("Literal Code"));
-    assert!(!root.join(".claude/commands/ivar-plan.md").exists());
-    assert!(!root.join(".claude/commands/ivar-execute.md").exists());
-    assert!(root.join(".claude/skills/ivar-explore/SKILL.md").is_file());
+    assert!(!root.join(".claude/commands/ivar-plan-feature.md").exists());
+    assert!(
+        !root
+            .join(".claude/commands/ivar-execute-approved-plan.md")
+            .exists()
+    );
+    assert!(
+        root.join(".claude/skills/ivar-investigate-problems-and-scope-changes/SKILL.md")
+            .is_file()
+    );
     assert!(!root.join(".claude/commands/ivar-discovery.md").exists());
 }
 
@@ -211,7 +218,7 @@ fn sync_restores_a_modified_shipped_command() {
     assert!(restored.contains("description:"), "was: {restored:?}");
 }
 
-/// Provider sync materialises shipped skills (e.g. `ivar-execute/SKILL.md`) for available providers,
+/// Provider sync materialises shipped skills (e.g. `ivar-execute-approved-plan/SKILL.md`) for available providers,
 /// removes them when unavailable, and `ivar doctor` inspects them.
 #[test]
 fn sync_materialises_shipped_skills_and_doctor_inspects_them() {
@@ -231,7 +238,10 @@ fn sync_materialises_shipped_skills_and_doctor_inspects_them() {
     ivar().current_dir(&root).arg("sync").assert().success();
 
     for dir in [".claude/skills", ".opencode/skills", ".omp/skills"] {
-        for skill in ["ivar-execute", "ivar-explore"] {
+        for skill in [
+            "ivar-execute-approved-plan",
+            "ivar-investigate-problems-and-scope-changes",
+        ] {
             assert!(
                 root.join(dir).join(skill).join("SKILL.md").is_file(),
                 "expected {dir}/{skill}/SKILL.md to exist after sync"
@@ -250,7 +260,7 @@ fn sync_materialises_shipped_skills_and_doctor_inspects_them() {
 
     // Tamper with a skill file and verify doctor catches it
     std::fs::write(
-        root.join(".claude/skills/ivar-execute/SKILL.md"),
+        root.join(".claude/skills/ivar-execute-approved-plan/SKILL.md"),
         "tampered skill content\n",
     )
     .unwrap();
@@ -264,9 +274,10 @@ fn sync_materialises_shipped_skills_and_doctor_inspects_them() {
     // Sync repairs it
     ivar().current_dir(&root).arg("sync").assert().success();
     let restored =
-        std::fs::read_to_string(root.join(".claude/skills/ivar-execute/SKILL.md")).unwrap();
+        std::fs::read_to_string(root.join(".claude/skills/ivar-execute-approved-plan/SKILL.md"))
+            .unwrap();
     assert!(restored.starts_with("---\n"));
-    assert!(restored.contains("name: ivar-execute"));
+    assert!(restored.contains("name: ivar-execute-approved-plan"));
 }
 
 /// A fingerprint-matching legacy `repo-list.md` is removed by sync; a customised
@@ -314,7 +325,10 @@ fn sync_replaces_the_deliver_command_with_the_deliver_skill() {
     ivar().current_dir(&root).arg("sync").assert().success();
 
     assert!(!root.join(".claude/commands/ivar-deliver.md").exists());
-    assert!(root.join(".claude/skills/ivar-deliver/SKILL.md").is_file());
+    assert!(
+        root.join(".claude/skills/ivar-deliver-feature/SKILL.md")
+            .is_file()
+    );
 }
 
 /// A missing convenience command is not structural degradation: `ivar status`

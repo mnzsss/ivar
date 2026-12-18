@@ -265,10 +265,9 @@ reads `.env` or `agents.env`. See
 
 ## Automation
 
-`ivar` notices the requests you keep typing: groups of similar prompts in at
-least 3 sessions on at least 2 days of the last 90. It never acts on them by
-itself. In an interactive session, ask your agent for automation proposals ("what
-do I keep repeating?") and the `ivar-automate` skill takes over: it proposes one
+When similar prompts recur in at least 3 sessions on 2 or more days in
+the last 90 days, `ivar` groups them. Ask “What do I keep repeating?” in an
+interactive session. The `ivar-review-automations` skill proposes one
 automation at a time (a script, a skill, a scheduled agent or a procedure), and
 creates it only after your yes. Each answer is recorded, so a declined request is
 not proposed again while it keeps recurring and a deferred one waits 30 days.
@@ -393,7 +392,7 @@ ivar feature close checkout --outcome delivered   # or: abandoned
 
 `/ivar-feature-cleanup` (supported by `ivar feature cleanup --preview` and `--record`) is the documented, human-approved end-of-feature workflow. It verifies delivery evidence and the feature's memory review, collects explicit human approvals for delivery and teardown, writes a durable cleanup record, and tears down local feature resources only when both gates pass and fingerprint state has not drifted.
 
-After both gates, `/ivar-feature-cleanup` ends with an automation checkpoint: it runs `ivar automation scan --feature <feature> --json` and, only when the feature has recurring requests or unused automations, hands the results to the `ivar-automate` flow (one proposal at a time, soft limit 3, then unused automations one line each). Saying "not now", or nothing, records nothing; declining or deferring a candidate is what stops it from coming back. The checkpoint never warns, never blocks cleanup and never changes its result.
+After both gates, `/ivar-feature-cleanup` ends with an automation checkpoint: it runs `ivar automation scan --feature <feature> --json` and, only when the feature has recurring requests or unused automations, hands the results to the `ivar-review-automations` flow (one proposal at a time, soft limit 3, then unused automations one line each). Saying "not now", or nothing, records nothing; declining or deferring a candidate is what stops it from coming back. The checkpoint never warns, never blocks cleanup and never changes its result.
 
 `ivar feature delete` is direct low-level teardown — worktrees, state, working documents. It preflights write access across the whole cleanup tree and collects every blocker before touching anything, so a run that cannot finish does not start. It also refuses while the feature has a live session or a promoted worktree with uncommitted or untracked changes; `--force` discards them. A feature with subfeatures is deleted together with its whole subtree, leaves first: a terminal asks once, and a non-interactive run needs `--yes`.
 

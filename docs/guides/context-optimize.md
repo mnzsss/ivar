@@ -43,12 +43,12 @@ keeps the semantic ones that `ivar doctor --semantic` saved.
 
 Policy as a destination is always a recommendation. No proposal edits inside an
 `ivar:policy` block. A repeated procedure belongs in an automation: the
-`ivar-automate` skill handles it; the binary has no evidence of repetition to
+`ivar-review-automations` skill handles it; the binary has no evidence of repetition to
 propose it from.
 
 ## Semantic findings
 
-The binary proves; the `ivar-context` skill judges. `ivar doctor --semantic` runs the skill through
+The binary proves; the `ivar-audit-context-rules` skill judges. `ivar doctor --semantic` runs the skill through
 your own agent over the canonical sources and reports `context.conflict`,
 `context.scope_too_broad` and `context.stale_semantic` as hypotheses with a confidence (see
 [doctor findings](../reference/doctor-findings.md#semantic-findings---semantic)). The proposals it
@@ -94,7 +94,7 @@ ivar context optimize --apply <id> --feature <name>
 ```
 
 The draft is `.ivar/features/<name>/context-proposal-<id>.md`. It is never
-written over an existing file. Review it with `ivar-plan` and make the change in
+written over an existing file. Review it with `ivar-plan-feature` and make the change in
 a feature session.
 
 ## After the apply

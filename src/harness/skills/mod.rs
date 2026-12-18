@@ -28,7 +28,7 @@ pub enum Change {
 pub struct SkillChange {
     /// The skill's id.
     pub id: String,
-    /// The directory name (e.g. `ivar-execute`).
+    /// The directory name (e.g. `ivar-execute-approved-plan`).
     pub dir_name: String,
     /// What happened to it.
     pub change: Change,

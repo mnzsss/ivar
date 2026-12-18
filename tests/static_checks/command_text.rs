@@ -48,8 +48,8 @@ fn shipped_commands_do_not_reference_old_slash_execute() {
         );
         let body = std::fs::read_to_string(source).unwrap();
         assert!(
-            !body.contains("/ivar-execute"),
-            "/ivar-{id} still references /ivar-execute"
+            !body.contains("/ivar-execute-approved-plan"),
+            "/ivar-{id} still references /ivar-execute-approved-plan"
         );
     }
 }
@@ -58,7 +58,7 @@ fn shipped_commands_do_not_reference_old_slash_execute() {
 fn shipped_text_names_only_env_vars_ivar_exports() {
     for path in [
         "commands/feature-cleanup.md",
-        "skills/ivar-explore/SKILL.md",
+        "skills/ivar-investigate-problems-and-scope-changes/SKILL.md",
         "commands/connect.md",
     ] {
         assert!(
@@ -67,8 +67,9 @@ fn shipped_text_names_only_env_vars_ivar_exports() {
         );
     }
     assert!(
-        !shipped("skills/ivar-explore/SKILL.md").contains("look in `.claude/skills/`"),
-        "a view dir never holds the hall's ivar-plan skill"
+        !shipped("skills/ivar-investigate-problems-and-scope-changes/SKILL.md")
+            .contains("look in `.claude/skills/`"),
+        "a view dir never holds the hall's ivar-plan-feature skill"
     );
     assert!(
         shipped("commands/connect.md").contains("Claude Code"),
