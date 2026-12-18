@@ -170,9 +170,10 @@ fn classify_inspection_error(error: &MemoryDbError) -> Check {
         MemoryDbError::Sqlite(rusqlite::Error::InvalidColumnType(..)) => {
             Check::Corrupt(error.to_string())
         }
-        MemoryDbError::Sqlite(rusqlite::Error::SqliteFailure(sqlite, _))
-            if sqlite.extended_code & 0xff == rusqlite::ffi::SQLITE_ERROR =>
-        {
+        MemoryDbError::Sqlite(
+            rusqlite::Error::SqliteFailure(sqlite, _)
+            | rusqlite::Error::SqlInputError { error: sqlite, .. },
+        ) if sqlite.extended_code & 0xff == rusqlite::ffi::SQLITE_ERROR => {
             Check::Corrupt(error.to_string())
         }
         _ => classify_error(error),
