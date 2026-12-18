@@ -104,8 +104,7 @@ fn an_ephemeral_root_accepts_session_pages_only() {
 
 #[test]
 fn shared_page_read_enforces_size_limit() {
-    let root = tempfile::tempdir().unwrap();
-    let root = camino::Utf8Path::from_path(root.path()).unwrap();
+    let (_guard, root) = crate::test_support::canonical_temp_dir();
     let dir = root.join("docs/memory/gotcha");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("x.md");
@@ -114,10 +113,10 @@ fn shared_page_read_enforces_size_limit() {
     contents.push_str(&"a".repeat(MAX_SHARED_PAGE_BYTES as usize - contents.len()));
     std::fs::write(&path, &contents).unwrap();
     assert_eq!(
-        read_shared(root, rel).unwrap().len(),
+        read_shared(&root, rel).unwrap().len(),
         MAX_SHARED_PAGE_BYTES as usize
     );
     contents.push('a');
     std::fs::write(&path, contents).unwrap();
-    assert!(read_shared(root, rel).is_none());
+    assert!(read_shared(&root, rel).is_none());
 }
