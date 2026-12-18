@@ -469,3 +469,32 @@ fn persistent_structural_damage_is_confirmed() {
     assert_eq!(finding.code, "memory.db_corrupt");
     assert!(finding.fix.action.contains("deletes every observation"));
 }
+
+#[test]
+fn persistent_schema_inspection_failures_are_confirmed() {
+    for damage in [
+        "DELETE FROM memory_schema",
+        "DROP TABLE memory_schema; CREATE TABLE memory_schema (other INTEGER)",
+    ] {
+        let (_guard, _root, layout) = initialised_hall();
+        let path = layout.memory_db();
+        drop(MemoryDb::open(path.as_std_path()).unwrap());
+        let conn = rusqlite::Connection::open(path.as_std_path()).unwrap();
+        conn.execute_batch(damage).unwrap();
+        drop(conn);
+        let finding = super::memory_db_diagnosis(&path).unwrap();
+        assert_eq!(finding.code, "memory.db_corrupt", "{damage}");
+    }
+}
+
+#[test]
+fn schema_inspection_suspicion_is_discarded_after_healthy_confirmation() {
+    let (_guard, _root, layout) = initialised_hall();
+    let path = layout.memory_db();
+    drop(MemoryDb::open(path.as_std_path()).unwrap());
+    let error =
+        rusqlite::Error::InvalidColumnType(0, "version".into(), rusqlite::types::Type::Null);
+    let initial = super::classify_inspection_error(&error.into());
+    assert!(matches!(initial, super::Check::Corrupt(_)));
+    assert!(super::diagnose_result(&path, initial).is_none());
+}

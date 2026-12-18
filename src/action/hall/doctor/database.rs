@@ -162,6 +162,23 @@ fn classify_error(error: &MemoryDbError) -> Check {
     }
 }
 
+// Inspection runs fixed queries against the expected schema. A query error or
+// an unexpected value type can therefore indicate schema damage, but must be
+// confirmed using a normal read before recommending deletion.
+fn classify_inspection_error(error: &MemoryDbError) -> Check {
+    match error {
+        MemoryDbError::Sqlite(rusqlite::Error::InvalidColumnType(..)) => {
+            Check::Corrupt(error.to_string())
+        }
+        MemoryDbError::Sqlite(rusqlite::Error::SqliteFailure(sqlite, _))
+            if sqlite.extended_code & 0xff == rusqlite::ffi::SQLITE_ERROR =>
+        {
+            Check::Corrupt(error.to_string())
+        }
+        _ => classify_error(error),
+    }
+}
+
 fn check_rows(inspection: MemoryInspection, rows: &[String]) -> Check {
     match classify_quick_check(rows) {
         Verdict::Ok => Check::Healthy(inspection),
@@ -173,7 +190,7 @@ fn check_rows(inspection: MemoryInspection, rows: &[String]) -> Check {
 fn initial_check(path: &Path) -> Check {
     let inspection = match MemoryDb::inspect(path) {
         Ok(inspection) => inspection,
-        Err(error) => return classify_error(&error),
+        Err(error) => return classify_inspection_error(&error),
     };
     let rows = open_for_reading(path).and_then(|conn| quick_check(&conn));
     match rows {
@@ -193,7 +210,7 @@ fn confirm_check(path: &Path) -> Check {
     };
     let inspection = match MemoryDb::inspect_connection(&tx) {
         Ok(inspection) => inspection,
-        Err(error) => return classify_error(&error),
+        Err(error) => return classify_inspection_error(&error),
     };
     match quick_check(&tx) {
         Ok(rows) => check_rows(inspection, &rows),
