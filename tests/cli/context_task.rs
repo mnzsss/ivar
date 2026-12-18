@@ -322,3 +322,37 @@ fn context_suggest_includes_a_skill_only_when_the_packet_names_it() {
 
 #[path = "context_task_execute.rs"]
 mod execute;
+
+#[test]
+fn task_memory_refs_without_index() {
+    let (_guard, root) = hall_with_features(&[("checkout", &[])]);
+    let db = root.join(".ivar/memory.db");
+    if db.exists() {
+        std::fs::remove_file(&db).unwrap();
+    }
+    write(
+        &root.join(".ivar/features/checkout/tasks/01-thing.md"),
+        "### Task 1: Thing\n**Memory refs:** `docs/memory/decision/beta.md`, `docs/memory/decision/beta.md`, `.ivar/memory-local/preference/secret.md`\n- `docs/memory/decision/alpha.md`\n- `docs/memory/decision/missing.md`\n```\n**Memory refs:** secret\n```\n",
+    );
+    let report = json(&root, &["context", "suggest", "checkout", "01-thing"], 0);
+    let ids: Vec<_> = report["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["id"].as_str())
+        .filter(|id| id.starts_with("memory:"))
+        .collect();
+    assert_eq!(ids, vec!["memory:decision/beta", "memory:decision/alpha"]);
+    let output = report.to_string();
+    assert!(output.contains("Memory reference 5 unavailable: invalid or inaccessible shared page"));
+    assert!(!output.contains("secret"));
+    assert!(!db.exists());
+    let human = ivar()
+        .current_dir(&root)
+        .args(["context", "suggest", "checkout", "01-thing"])
+        .assert()
+        .success();
+    let output = String::from_utf8_lossy(&human.get_output().stdout);
+    assert!(output.contains("memory:decision/beta"));
+    assert!(!output.contains("secret"));
+}

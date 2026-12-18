@@ -3,13 +3,71 @@ use crate::store::graph::db::GraphDb;
 use crate::store::layout::Layout;
 use crate::store::memory::{anchors, db};
 
-pub(super) fn memory(report: &mut SuggestReport, layout: &Layout, paths: &[TaskPath]) {
+pub(super) fn memory(
+    report: &mut SuggestReport,
+    layout: &Layout,
+    paths: &[TaskPath],
+    packet: &str,
+) {
+    use crate::domain::memory_page::{PageKind, has_number_prefix, is_kebab};
+    use crate::domain::memory_review::is_durable_page;
+    use crate::store::memory::page_source;
+    use std::collections::HashMap;
+    let mut cache = HashMap::new();
+    let mut read = |page: &str| -> Option<String> {
+        cache
+            .entry(page.to_owned())
+            .or_insert_with(|| {
+                let id = page.strip_prefix("docs/memory/")?.strip_suffix(".md")?;
+                let (kind, slug) = id.split_once('/')?;
+                let kind = PageKind::parse(kind).filter(|k| k.is_durable())?;
+                if !is_durable_page(page)
+                    || !task_sources::relative(page)
+                    || !is_kebab(slug)
+                    || (kind.numbered() && !has_number_prefix(slug))
+                {
+                    return None;
+                }
+                page_source::read_shared(layout.root(), page)
+            })
+            .clone()
+    };
+    for (index, page) in super::memories::references(packet).into_iter().enumerate() {
+        if page.starts_with(".ivar/memory-local/") {
+            continue;
+        }
+        if let Some(text) = read(&page) {
+            let Some(id) = page
+                .strip_prefix("docs/memory/")
+                .and_then(|p| p.strip_suffix(".md"))
+            else {
+                continue;
+            };
+            report.add(Candidate::new(
+                format!("memory:{id}"),
+                page,
+                "hall".into(),
+                "Named in Memory refs".into(),
+                false,
+                Some(&text),
+            ));
+        } else {
+            report.note(
+                report.task.clone(),
+                "unavailable",
+                format!(
+                    "Memory reference {} unavailable: invalid or inaccessible shared page",
+                    index + 1
+                ),
+            );
+        }
+    }
     let files: Vec<_> = paths
         .iter()
         .map(|path| (path.repo.clone(), path.path.clone()))
         .collect();
     let matches = match db::open_current_read_only(layout.memory_db().as_std_path()) {
-        Ok(db::ReadOnlyOpen::Current(conn)) => anchors::anchored_files(&conn, &files).ok(),
+        Ok(db::ReadOnlyOpen::Current(conn)) => anchors::suggested_files(&conn, &files).ok(),
         _ => None,
     };
     let Some(matches) = matches else {
@@ -21,25 +79,28 @@ pub(super) fn memory(report: &mut SuggestReport, layout: &Layout, paths: &[TaskP
         return;
     };
     for (page, repo, path) in matches {
-        let Some(id) = page
-            .strip_prefix("docs/memory/")
-            .and_then(|page| page.strip_suffix(".md"))
-        else {
-            continue;
-        };
-        let Some(file) = task_sources::memory_file(layout, id) else {
-            report.note(page, "unavailable", "Anchored memory page is missing");
-            continue;
-        };
-        let text = file_text(&file);
-        report.add(Candidate::new(
-            format!("memory:{id}"),
-            page,
-            format!("repo:{repo}"),
-            format!("Anchored to {repo}:{path}"),
-            false,
-            text.as_deref(),
-        ));
+        if let Some(text) = read(&page) {
+            let Some(id) = page
+                .strip_prefix("docs/memory/")
+                .and_then(|p| p.strip_suffix(".md"))
+            else {
+                continue;
+            };
+            report.add(Candidate::new(
+                format!("memory:{id}"),
+                page,
+                format!("repo:{repo}"),
+                format!("Anchored to {repo}:{path}"),
+                false,
+                Some(&text),
+            ));
+        } else {
+            report.note(
+                "memory.db",
+                "unavailable",
+                "An anchored memory page is unavailable",
+            );
+        }
     }
 }
 

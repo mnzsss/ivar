@@ -48,3 +48,53 @@ pub fn validate_page(rel_path: &str, source: &str) -> Vec<PageIssue> {
 #[cfg(test)]
 #[path = "../../../tests/unit/store/memory/page_source.rs"]
 mod tests;
+
+/// Read a shared page without following links in any path component.
+pub(crate) fn read_shared(root: &camino::Utf8Path, rel: &str) -> Option<String> {
+    use rustix::fs::{self as at, FileType, Mode, OFlags};
+    use std::io::Read;
+    use std::path::Component;
+    let parts: Vec<_> = std::path::Path::new(rel).components().collect();
+    if parts.is_empty()
+        || !parts
+            .iter()
+            .all(|part| matches!(part, Component::Normal(_)))
+        || rel
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return None;
+    }
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::DIRECTORY;
+    let mut roots = root.as_std_path().components();
+    let first = roots
+        .next()
+        .map_or(std::ffi::OsStr::new("."), |p| p.as_os_str());
+    let mut dir = at::open(first, flags, Mode::empty()).ok()?;
+    for part in roots {
+        dir = at::openat(&dir, part.as_os_str(), flags, Mode::empty()).ok()?;
+    }
+    for part in parts.iter().take(parts.len().saturating_sub(1)) {
+        dir = at::openat(&dir, part.as_os_str(), flags, Mode::empty()).ok()?;
+    }
+    let fd = at::openat(
+        &dir,
+        parts.last()?.as_os_str(),
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::empty(),
+    )
+    .ok()?;
+    if FileType::from_raw_mode(at::fstat(&fd).ok()?.st_mode) != FileType::RegularFile {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::from(fd).read_to_string(&mut text).ok()?;
+    let page = parse_page(rel, &text).ok()?;
+    if let Some(expiry) = page.meta.expires_at {
+        let now = crate::domain::session::rfc3339_now();
+        if expiry.get(..19)? <= now.get(..19)? {
+            return None;
+        }
+    }
+    Some(text)
+}
