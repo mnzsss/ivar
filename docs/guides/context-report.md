@@ -65,7 +65,7 @@ on tool schemas. Latency is not measured: `latency` stays `deferred`.
 
 Each session also reports `consumption`, including the session total. For
 Claude Code, the report includes one row per agent, retries and independent
-tasks. `ivar-execute` ties each subagent to its task
+tasks. `ivar-execute-approved-plan` ties each subagent to its task
 with `ivar context bind <feature>/<task> <agent_id>`; a task's usage is the sum
 over its bound agent ids, and the second and later agents of a task are its
 retries, in their own column. An `agent_id` with no bound task stays

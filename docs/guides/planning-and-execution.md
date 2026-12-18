@@ -120,7 +120,7 @@ added after the plan was approved, these refuse with
 reapprove the invalidated gates, then approve the plan. The Run keeps its
 pinned plan fingerprint while you do.
 
-The execution lifecycle is coordinated by the `ivar-execute` skill. The active provider acts strictly as coordinator: it reads `plan.md` and `../../tasks/`, executing the plan wave by wave without modifying code directly.
+The execution lifecycle is coordinated by the `ivar-execute-approved-plan` skill. The active provider acts strictly as coordinator: it reads `plan.md` and `../../tasks/`, executing the plan wave by wave without modifying code directly.
 
 ### Execution modes
 
@@ -275,7 +275,7 @@ the snapshot. It opens no pull request. It refuses while a promoted worktree
 has uncommitted changes (`feature.push_dirty`), and when the snapshot or a
 branch moved on the remote since this machine last pushed or pulled it
 (`feature.push_remote_moved`). `--force` replaces what that run read, and
-nothing newer. To stop in the middle of a wave, run `/ivar-checkpoint`
+nothing newer. To stop in the middle of a wave, run `/ivar-save-feature-progress`
 instead. It commits the partial work in each promoted worktree, records a
 pause on the active Run (`execute pause`), and pushes.
 
@@ -294,7 +294,7 @@ repo promoted only on this machine, unless you pass `--force`, and it
 refuses a child feature whose parent is not here (`feature.pull_parent_absent`).
 A repo promoted here that the pulled feature no longer promotes is a
 `feature.pull_promotion_dropped` warning; its worktree stays on disk.
-An active or paused Run continues from its next wave through `/ivar-execute`,
+An active or paused Run continues from its next wave through `/ivar-execute-approved-plan`,
 which runs `ivar feature execute start <feature> --resume`. The other
 machine's sessions are not resumed. Approvals travel with the snapshot, and
 each gate still checks its artifact's fingerprint.

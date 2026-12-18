@@ -179,7 +179,7 @@ ivar feature deliver checkout-v2 --preview
 Promote the parent into a repo before any child promotes it: a child
 promoted first asks to promote the parent (or refuses with the exact
 command), so a child is never silently cut from the default branch. The
-shipped `ivar-subfeatures` skill orchestrates the parallel loop with subagents
+shipped `ivar-coordinate-subfeatures` skill orchestrates the parallel loop with subagents
 from the parent session — plans each child, executes goal-mode runs, integrates
 leaves as they finish, and prepares the parent delivery preview once.
 

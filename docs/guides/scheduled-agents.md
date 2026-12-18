@@ -62,7 +62,7 @@ Every command takes `--json`.
 
 ## Creating and removing agents with the skill
 
-The shipped `ivar-agent` skill writes and removes agent files for you, and
+The shipped `ivar-schedule-agent` skill writes and removes agent files for you, and
 writes nothing before you agree.
 
 - **Create.** It suggests an agent only from something you state in the current
@@ -84,7 +84,7 @@ writes nothing before you agree.
   `ivar automation undo` with its id so the request can be proposed again.
 
 An agent created this way records no automation decision. Repetition across
-sessions is the `ivar-automate` skill's job, which links an existing agent to a
+sessions is the `ivar-review-automations` skill's job, which links an existing agent to a
 repeated request.
 
 ## Telegram

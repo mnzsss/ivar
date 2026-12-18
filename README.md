@@ -15,7 +15,7 @@ feature across the repos, asks the code graph where to work and previews one pul
 request per repo. You never type an ivar command after the install.
 
 <p align="center">
-  <img src="docs/assets/ivar-claude-session.gif" alt="A Claude Code session in the acme hall. You ask: add an avatarUrl field to the user profile, describe it in shared-types, return it from api, render it in web. The agent replies that the change spans three repos and runs it as one ivar feature: Bash ivar feature create avatar-url, then three shell commands that promote api, web and shared-types onto avatar-url while infra stays read-only, then the acme-ivar graph_explore MCP tool for UserProfile, which finds shared-types/user.ts used by api/src/profile.ts and web/src/profile-page.tsx. It loads the ivar-plan skill, works through a todo list for the three repos, runs a Standards and a Spec review with no findings, and loads ivar-deliver, whose preview shows a new pull request for api, shared-types and web and nothing for infra. You answer: ship it. The agent applies the delivery and names the three open pull requests: shared-types #1, api #1 and web #1." width="1093">
+  <img src="docs/assets/ivar-claude-session.gif" alt="A Claude Code session in the acme hall. You ask: add an avatarUrl field to the user profile, describe it in shared-types, return it from api, render it in web. The agent replies that the change spans three repos and runs it as one ivar feature: Bash ivar feature create avatar-url, then three shell commands that promote api, web and shared-types onto avatar-url while infra stays read-only, then the acme-ivar graph_explore MCP tool for UserProfile, which finds shared-types/user.ts used by api/src/profile.ts and web/src/profile-page.tsx. It loads the ivar-plan-feature skill, works through a todo list for the three repos, runs a Standards and a Spec review with no findings, and loads ivar-deliver-feature, whose preview shows a new pull request for api, shared-types and web and nothing for infra. You answer: ship it. The agent applies the delivery and names the three open pull requests: shared-types #1, api #1 and web #1." width="1093">
 </p>
 
 All three repos are mounted as real git worktrees on the `avatar-url` branch.
@@ -23,7 +23,7 @@ Repos you haven't promoted are guarded (kernel-enforced on Linux; see
 [Limitations](docs/reference/limitations-sessions.md)).
 
 - **Your harness:** Claude Code, OpenCode, OMP or Codex, with MCP servers declared once in `ivar.json` (`ivar mcp add figma`).
-- **Plan first:** `/ivar-plan` stops for your approval after requirements, analysis and plan.
+- **Plan first:** `/ivar-plan-feature` stops for your approval after requirements, analysis and plan.
 - **Code graph:** one local SQLite graph of every repo. In a two-repo benchmark, discovery took a median 460k tokens instead of 738k.
 - **On your disk:** single Rust binary, Apache-2.0, no account, macOS and Linux. Pull requests go through `gh`.
 
@@ -129,8 +129,8 @@ $ mkdir acme && cd acme && git init && claude
 ```
 
 Then ask for the work: the agent creates the feature, promotes the repositories
-it may change, plans with `ivar-plan` and stops for your approval, builds with
-`ivar-execute` and delivers with `ivar-deliver`. OpenCode, OMP and Codex work the same
+it may change, plans with `ivar-plan-feature` and stops for your approval, builds with
+`ivar-execute-approved-plan` and delivers with `ivar-deliver-feature`. OpenCode, OMP and Codex work the same
 way. The [getting-started guide](docs/getting-started.md) walks through both
 paths.
 
