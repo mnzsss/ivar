@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use crate::domain::memory_page::{Page, PageIssue, PageMeta, ParsedFrontmatter, build_page};
 use crate::infra::frontmatter;
 
+const MAX_SHARED_PAGE_BYTES: u64 = 1024 * 1024;
+
 const KNOWN_KEYS: [&str; 6] = ["title", "kind", "tags", "pinned", "relations", "expires_at"];
 
 fn unknown_keys(source: &str) -> Vec<String> {
@@ -84,11 +86,21 @@ pub(crate) fn read_shared(root: &camino::Utf8Path, rel: &str) -> Option<String> 
         Mode::empty(),
     )
     .ok()?;
-    if FileType::from_raw_mode(at::fstat(&fd).ok()?.st_mode) != FileType::RegularFile {
+    let stat = at::fstat(&fd).ok()?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile
+        || stat.st_size < 0
+        || stat.st_size as u64 > MAX_SHARED_PAGE_BYTES
+    {
         return None;
     }
     let mut text = String::new();
-    std::fs::File::from(fd).read_to_string(&mut text).ok()?;
+    std::fs::File::from(fd)
+        .take(MAX_SHARED_PAGE_BYTES + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    if text.len() as u64 > MAX_SHARED_PAGE_BYTES {
+        return None;
+    }
     let page = parse_page(rel, &text).ok()?;
     if let Some(expiry) = page.meta.expires_at {
         let now = crate::domain::session::rfc3339_now();

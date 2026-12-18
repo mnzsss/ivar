@@ -66,3 +66,42 @@ fn task_memory_references_skip_fences_and_reprocess_fields() {
         ]
     );
 }
+
+#[test]
+fn available_skill_catalog_cost_reserves_memory_budget() {
+    let mut skill = Candidate::new(
+        "skill:a".into(),
+        "skill".into(),
+        "hall".into(),
+        "catalog".into(),
+        false,
+        None,
+    );
+    skill.status = "available";
+    skill.tokens = Some(TokenRange { min: 4, max: 4 });
+    let mut memory = Candidate::new(
+        "memory:decision/a".into(),
+        "memory".into(),
+        "hall".into(),
+        "related".into(),
+        false,
+        None,
+    );
+    memory.tokens = Some(TokenRange { min: 3, max: 3 });
+    let mut report = SuggestReport {
+        feature: FeatureName::new("test").unwrap(),
+        task: "task.md".into(),
+        candidates: vec![skill, memory],
+        notes: vec![],
+        budget_tokens: Some(6),
+        required_tokens: TokenRange::ZERO,
+        required_excess_tokens: None,
+    };
+    allocate(&mut report);
+    assert_eq!(report.candidates[1].status, "excluded");
+    report.candidates[0].tokens = None;
+    report.candidates[1].status = "included";
+    allocate(&mut report);
+    assert_eq!(report.candidates[1].status, "excluded");
+    assert!(report.notes.iter().any(|n| n.status == "advisory"));
+}

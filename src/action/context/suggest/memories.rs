@@ -63,7 +63,9 @@ pub(super) fn allocate(report: &mut SuggestReport) {
     };
     let mut unknown = false;
     for item in &report.candidates {
-        if item.required || (item.status == "included" && !item.id.starts_with("memory:")) {
+        if item.required
+            || (matches!(item.status, "included" | "available") && !item.id.starts_with("memory:"))
+        {
             if let Some(cost) = item.tokens {
                 remaining = remaining.saturating_sub(cost.max);
             } else {
