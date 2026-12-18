@@ -387,16 +387,85 @@ fn doctor_reads_a_sound_memory_database_in_a_read_only_ivar_dir_without_calling_
 }
 
 #[test]
-fn a_read_only_or_cannot_open_error_is_unread_not_corrupt() {
-    use super::is_unreadable_here;
+fn operational_errors_are_inconclusive() {
+    use super::{Check, classify_error};
     use rusqlite::ffi;
-
-    for code in [ffi::SQLITE_READONLY, ffi::SQLITE_CANTOPEN] {
+    for code in [
+        ffi::SQLITE_BUSY,
+        ffi::SQLITE_LOCKED,
+        ffi::SQLITE_READONLY,
+        ffi::SQLITE_CANTOPEN,
+        ffi::SQLITE_IOERR,
+    ] {
         let error = rusqlite::Error::SqliteFailure(ffi::Error::new(code), None);
-        assert!(is_unreadable_here(&error), "{code}");
+        assert!(
+            matches!(classify_error(&error.into()), Check::NotChecked(_)),
+            "{code}"
+        );
     }
     for code in [ffi::SQLITE_CORRUPT, ffi::SQLITE_NOTADB] {
         let error = rusqlite::Error::SqliteFailure(ffi::Error::new(code), None);
-        assert!(!is_unreadable_here(&error), "{code}");
+        assert!(
+            matches!(classify_error(&error.into()), Check::Corrupt(_)),
+            "{code}"
+        );
     }
+}
+
+#[test]
+fn checkpoint_after_immutable_header_read_is_confirmed() {
+    use super::{Check, check_rows, diagnose_result, quick_check};
+    use crate::store::memory::db::open_for_reading;
+    let (_guard, _root, layout) = initialised_hall();
+    let path = layout.memory_db();
+    drop(MemoryDb::open(path.as_std_path()).unwrap());
+    let inspection = MemoryDb::inspect(path.as_std_path()).unwrap();
+    let reader = open_for_reading(path.as_std_path()).unwrap();
+    let writer = rusqlite::Connection::open(path.as_std_path()).unwrap();
+    writer.execute_batch("BEGIN; INSERT INTO observations (event_id, source_event, occurred_at, session_id, native_session_id, provider, ivar_version, feature, parent_feature, repo, origin, importance, attempt_id, body) WITH RECURSIVE nums(value) AS (VALUES(1) UNION ALL SELECT value+1 FROM nums WHERE value < 100) SELECT 'event-' || value, 'session.prompted', '2026-01-01', 's', '', '', '', '', '', '', 'user', 1, '', hex(randomblob(2048)) FROM nums; COMMIT; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+    let initial = match quick_check(&reader) {
+        Ok(rows) => check_rows(inspection, &rows),
+        Err(error) => super::classify_error(&error.into()),
+    };
+    assert!(matches!(initial, Check::Corrupt(_)), "{initial:?}");
+    drop(reader);
+    assert!(diagnose_result(&path, initial).is_none());
+}
+
+#[test]
+fn confirmation_failure_is_inconclusive() {
+    use super::{Check, diagnose_result};
+    let (_guard, _root, layout) = initialised_hall();
+    let finding =
+        diagnose_result(&layout.memory_db(), Check::Corrupt("suspect".to_owned())).unwrap();
+    assert_eq!(finding.code, "memory.db_not_checked");
+    assert!(!finding.fix.action.contains("memory clean"));
+}
+
+#[test]
+fn inspection_suspicion_is_discarded_after_healthy_confirmation() {
+    use super::{Check, diagnose_result};
+    let (_guard, _root, layout) = initialised_hall();
+    drop(MemoryDb::open(layout.memory_db().as_std_path()).unwrap());
+    let error = crate::store::memory::db::MemoryDbError::ForeignApplication { found: 0 };
+    assert!(diagnose_result(&layout.memory_db(), super::classify_error(&error)).is_none());
+    assert!(matches!(
+        super::confirm_check(layout.memory_db().as_std_path()),
+        Check::Healthy(_)
+    ));
+}
+
+#[test]
+fn persistent_structural_damage_is_confirmed() {
+    use std::io::{Seek, SeekFrom, Write};
+    let (_guard, _root, layout) = initialised_hall();
+    let path = layout.memory_db();
+    drop(MemoryDb::open(path.as_std_path()).unwrap());
+    let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.seek(SeekFrom::Start(100)).unwrap();
+    file.write_all(&[0]).unwrap();
+    drop(file);
+    let finding = super::memory_db_diagnosis(&path).unwrap();
+    assert_eq!(finding.code, "memory.db_corrupt");
+    assert!(finding.fix.action.contains("deletes every observation"));
 }

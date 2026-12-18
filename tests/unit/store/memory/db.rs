@@ -877,3 +877,13 @@ fn schema_eight_migrates_to_nine_giving_fingerprints_their_provider_session() {
     drop(db);
     assert_eq!(object_names(&path), memory_objects());
 }
+
+#[test]
+fn inspect_connection_reads_the_supplied_snapshot() {
+    let (_guard, path) = temp_db();
+    let db = MemoryDb::open(&path).unwrap();
+    let inspection = MemoryDb::inspect_connection(db.conn()).unwrap();
+    assert_eq!(inspection.application_id, APPLICATION_ID);
+    assert_eq!(inspection.schema_version, MEMORY_SCHEMA_VERSION);
+    assert!(!inspection.polluted);
+}
