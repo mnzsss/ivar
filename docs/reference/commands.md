@@ -179,8 +179,8 @@ Misses and usage rows are pruned after 30 days, the window `ivar graph stats` re
 | `graph.db_missing` | the graph MCP server is registered but `.ivar/graph.db` is gone | `ivar graph index` |
 | `memory.db_missing` | `.ivar/graph.db` exists without `.ivar/memory.db` | `ivar memory status` creates it |
 | `memory.fts_corrupt` | every `quick_check` row of `memory.db` is a damaged FTS5 index | `ivar memory repair`, deletes nothing |
-| `memory.db_corrupt` | `memory.db` fails to open or `quick_check`, or has another `application_id` | `ivar memory clean` (deletes observations), then `ivar memory status` |
-| `memory.db_not_checked` | `memory.db` unreadable in a read-only `.ivar/` | `ivar doctor` where it is writable |
+| `memory.db_corrupt` | corruption or foreign `application_id` confirmed with SQLite locks | `ivar memory clean` (deletes observations), then `ivar memory status` |
+| `memory.db_not_checked` | verification blocked by access, locking, or I/O | check access; retry `ivar doctor` |
 | `memory.schema_newer` | memory schema newer than the binary | `ivar upgrade` |
 | `memory.db_polluted` | an older `ivar` put graph tables in `.ivar/memory.db` | stop the older `ivar`, then `ivar memory status` repairs it |
 | `memory.split_busy` | a legacy graph at `.ivar/memory.db` is open elsewhere, so not moved | stop sessions and MCP servers of an older `ivar`, then `ivar doctor` |

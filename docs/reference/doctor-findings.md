@@ -47,9 +47,10 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
 
 `memory.fts_corrupt` and `memory.db_corrupt` are both `error`s. The first means every `quick_check`
 row of `memory.db` names a damaged FTS5 index of the schema, and `ivar memory repair` rebuilds it
-without deleting anything. The second covers every other failure (it cannot be opened, another
-`application_id`, any row that is not such an index) and its fix, `ivar memory clean`, deletes
-every observation.
+without deleting anything. The second requires corruption, an incompatible `application_id`, or other integrity damage
+confirmed on a fresh read-only connection with normal SQLite locking. Its fix, `ivar memory clean`,
+deletes every observation. If verification cannot be completed, `memory.db_not_checked` reports
+the reason and advises a retry.
 
 `context.size` is an `error` when a file exceeds the limit its provider declares (the harness
 truncates it). `context.reference_broken` and `context.symlink_outside` are `error`s, and so are

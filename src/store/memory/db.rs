@@ -293,7 +293,11 @@ impl MemoryDb {
     /// database, and [`MemoryDbError::Sqlite`] when `SQLite` fails.
     pub fn inspect(path: &Path) -> Result<MemoryInspection, MemoryDbError> {
         let conn = open_for_reading(path)?;
-        let application_id = application_id(&conn)?;
+        Self::inspect_connection(&conn)
+    }
+
+    pub(crate) fn inspect_connection(conn: &Connection) -> Result<MemoryInspection, MemoryDbError> {
+        let application_id = application_id(conn)?;
         if application_id != APPLICATION_ID {
             return Err(MemoryDbError::ForeignApplication {
                 found: application_id,
@@ -301,8 +305,8 @@ impl MemoryDb {
         }
         Ok(MemoryInspection {
             application_id,
-            schema_version: stored_version(&conn)?,
-            polluted: !foreign_objects(&conn)?.is_empty(),
+            schema_version: stored_version(conn)?,
+            polluted: !foreign_objects(conn)?.is_empty(),
         })
     }
 

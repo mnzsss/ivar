@@ -140,7 +140,10 @@ a read, not a degraded run of the same command.
   `.ivar/` is not `memory.db_corrupt`. When SQLite cannot read it at all there (a `-wal`
   with content), the doctor reports `memory.db_not_checked` instead of corruption.
 - A damaged FTS5 index is `memory.fts_corrupt`: `ivar memory repair` rebuilds it.
-  Other damage is `memory.db_corrupt`; `ivar memory clean` wipes it.
+  Other suspected damage is checked again on a fresh read-only connection using normal SQLite
+  locks and a consistent transaction. Confirmed damage is `memory.db_corrupt`; `ivar memory clean`
+  wipes it. An operational failure during confirmation is `memory.db_not_checked`; retry when
+  the database is accessible.
 
 ## Handoffs and messages
 
