@@ -88,8 +88,7 @@ pub(crate) fn read_shared(root: &camino::Utf8Path, rel: &str) -> Option<String> 
     .ok()?;
     let stat = at::fstat(&fd).ok()?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile
-        || stat.st_size < 0
-        || stat.st_size as u64 > MAX_SHARED_PAGE_BYTES
+        || u64::try_from(stat.st_size).map_or(true, |size| size > MAX_SHARED_PAGE_BYTES)
     {
         return None;
     }
