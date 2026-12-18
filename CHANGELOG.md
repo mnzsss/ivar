@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0](https://github.com/mnzsss/ivar/compare/v0.25.0...v0.26.0) - 2026-12-18
+
+### Added
+
+- add skills.expose_at_root to link hall skills at the root ([#519](https://github.com/mnzsss/ivar/pull/519))
+- link context to task outcomes and attribute first request ([#517](https://github.com/mnzsss/ivar/pull/517))
+- refresh open sessions on skill changes ([#515](https://github.com/mnzsss/ivar/pull/515))
+- let discovery research outside the hall under a saved preference ([#512](https://github.com/mnzsss/ivar/pull/512))
+- add ivar context usage for per-skill and per-tool use ([#507](https://github.com/mnzsss/ivar/pull/507))
+- prove delivery readiness: pinned revisions, honest run outcomes, contracts, attention, MCP and usage per feature ([#493](https://github.com/mnzsss/ivar/pull/493))
+- offer ivar updates in interactive agent chats ([#477](https://github.com/mnzsss/ivar/pull/477))
+
+### Changed
+
+- [**breaking**] rename shipped skills for task-based discovery ([#523](https://github.com/mnzsss/ivar/pull/523))
+- *(mcp)* [**breaking**] log in to every MCP server once per hall through ivar mcp proxy ([#478](https://github.com/mnzsss/ivar/pull/478))
+
+### Fixed
+
+- prioritize explicit task memory suggestions ([#522](https://github.com/mnzsss/ivar/pull/522))
+- report skill.repo_prefixed as info, not error ([#521](https://github.com/mnzsss/ivar/pull/521))
+- stop flagging hook-injected or tool-declared skills as unused ([#516](https://github.com/mnzsss/ivar/pull/516))
+- allow read-only cmp, diff, git remote and clone from checkout ([#513](https://github.com/mnzsss/ivar/pull/513))
+- keep json observation bodies valid when sanitizing ([#508](https://github.com/mnzsss/ivar/pull/508))
+- demote follow-ups pages in memory_query ranking ([#499](https://github.com/mnzsss/ivar/pull/499))
+- read semantic proposals one by one ([#501](https://github.com/mnzsss/ivar/pull/501))
+- *(test)* Detect exited test processes with kill -0 off Linux ([#500](https://github.com/mnzsss/ivar/pull/500))
+- serialize default-branch refresh per repo with a lock ([#498](https://github.com/mnzsss/ivar/pull/498))
+- keep failed agent tasks pending until a run succeeds ([#496](https://github.com/mnzsss/ivar/pull/496))
+
 ## [0.25.0](https://github.com/mnzsss/ivar/compare/v0.24.0...v0.25.0) - 2026-12-15
 
 ### Added
