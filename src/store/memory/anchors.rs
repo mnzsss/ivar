@@ -473,15 +473,31 @@ pub fn anchored_files(
     conn: &Connection,
     files: &[(String, String)],
 ) -> rusqlite::Result<Vec<(String, String, String)>> {
+    matching_files(conn, files, false)
+}
+
+pub(crate) fn suggested_files(
+    conn: &Connection,
+    files: &[(String, String)],
+) -> rusqlite::Result<Vec<(String, String, String)>> {
+    matching_files(conn, files, true)
+}
+
+fn matching_files(
+    conn: &Connection,
+    files: &[(String, String)],
+    paths_only: bool,
+) -> rusqlite::Result<Vec<(String, String, String)>> {
     let wanted: BTreeSet<&(String, String)> = files.iter().collect();
     let mut stmt = conn.prepare(
         "SELECT DISTINCT a.page_path, a.repo, a.path
            FROM page_anchors a JOIN pages p ON p.path = a.page_path
           WHERE a.page_path LIKE ?1
             AND (p.expires_at IS NULL OR p.expires_at > strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+            AND (?2 = 0 OR a.symbol IS NULL)
           ORDER BY a.page_path, a.repo, a.path",
     )?;
-    let rows = stmt.query_map([format!("{MEMORY_DOCS_PREFIX}%")], |r| {
+    let rows = stmt.query_map(params![format!("{MEMORY_DOCS_PREFIX}%"), paths_only], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,

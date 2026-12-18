@@ -20,6 +20,7 @@ use crate::infra::{fs, tokenize};
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
+mod memories;
 mod related;
 mod scope;
 
@@ -142,6 +143,7 @@ pub fn suggest(ctx: &Ctx, input: SuggestInput) -> Outcome<SuggestReport> {
     for_layout(&layout, input).map(Report::new)
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn for_layout(layout: &Layout, input: SuggestInput) -> Result<SuggestReport, Failure> {
     let name = FeatureName::new(input.feature)?;
     let feature = Feature::read(layout, &name)?.ok_or_else(|| {
@@ -238,11 +240,12 @@ pub(crate) fn for_layout(layout: &Layout, input: SuggestInput) -> Result<Suggest
         &entries,
         hall.as_deref(),
     );
-    related::memory(&mut report, layout, &paths);
+    related::memory(&mut report, layout, &paths, &packet);
     related::graph(&mut report, layout, &roots, &paths);
     skills(&mut report, &scan.items, &paths);
     apply_packet_entries(&mut report, entries);
     apply_budget(&mut report, &manifest);
+    memories::allocate(&mut report);
     Ok(report)
 }
 
