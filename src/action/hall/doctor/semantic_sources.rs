@@ -71,6 +71,7 @@ pub(super) struct Gathered {
     pub all: BTreeMap<String, Known>,
     /// Sources this run has no room for.
     pub omitted: usize,
+    pub skill_paths: BTreeMap<String, String>,
     /// The companions this run gave a piece.
     pub beside: Beside,
 }
@@ -175,6 +176,11 @@ pub(super) fn gather(
         known,
         batch,
         omitted: total - sent.len(),
+        skill_paths: scan
+            .skill_locations
+            .iter()
+            .map(|(id, location)| (id.to_string(), location.path.as_str().to_owned()))
+            .collect(),
         sent,
         all,
         beside,

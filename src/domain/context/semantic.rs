@@ -26,13 +26,18 @@ pub use super::semantic_cache::{
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The version of the cache file. An older one counts as empty.
-pub const CACHE_SCHEMA_VERSION: u32 = 2;
+pub const CACHE_SCHEMA_VERSION: u32 = 3;
 
 /// The three codes a semantic run may raise.
-pub const CODES: [&str; 3] = [
+pub const CODES: [&str; 8] = [
     "context.conflict",
     "context.scope_too_broad",
     "context.stale_semantic",
+    "context.skill_generic",
+    "context.skill_ambiguous",
+    "context.skill_hidden_task",
+    "context.skill_description",
+    "context.skill_overlap",
 ];
 
 /// Where decision pages live. A proposal never edits or deletes one: a
@@ -228,6 +233,15 @@ fn accept(raw: RawFinding, known: &BTreeMap<String, Known>) -> Option<Accepted> 
         "high" => Confidence::High,
         _ => return None,
     };
+    let skill_code = code.starts_with("context.skill_");
+    if skill_code
+        && raw
+            .source_ids
+            .iter()
+            .any(|id| !known.contains_key(id) || !id.starts_with("skill:"))
+    {
+        return None;
+    }
     let mut ids: Vec<String> = Vec::new();
     for id in raw.source_ids {
         if known.contains_key(&id) && !ids.contains(&id) {
@@ -236,6 +250,17 @@ fn accept(raw: RawFinding, known: &BTreeMap<String, Known>) -> Option<Accepted> 
     }
     let policy = |id: &String| known.get(id).is_some_and(|k| k.policy);
     match code {
+        "context.skill_ambiguous" | "context.skill_overlap" => {
+            if ids.len() != 2 || ids.iter().any(&policy) {
+                return None;
+            }
+            ids.sort();
+        }
+        "context.skill_generic" | "context.skill_hidden_task" | "context.skill_description" => {
+            if ids.len() != 1 || policy(ids.first()?) {
+                return None;
+            }
+        }
         "context.conflict" => {
             if ids.len() < 2 {
                 return None;

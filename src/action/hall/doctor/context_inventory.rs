@@ -392,4 +392,61 @@ impl<'a> Inventory<'a> {
         }
         findings
     }
+
+    /// Deterministic checks over parsed skill metadata and inventoried paths.
+    fn skills(&self, providers: &[Provider]) -> Vec<Finding> {
+        let mut findings = Vec::new();
+        let mut catalog_chars = 0_u64;
+        for (id, location) in &self.scan.skill_locations {
+            let directory = location.path.parent().and_then(Utf8Path::file_name).unwrap_or_default();
+            let Some(name) = location.name.as_deref() else {
+                findings.push(Finding::new("context.skill_format", id.to_string(), "skill metadata has no declared name", "Add a valid kebab-case name to the SKILL.md front matter.")
+                    .with_evidence(Evidence::new(EvidenceMethod::Exact, [("missing_name", 1)], [id.to_string()])));
+                continue;
+            };
+            if location.description.as_deref().is_none_or(str::is_empty) {
+                findings.push(Finding::new("context.skill_format", id.to_string(), "skill metadata has no description", "Add a concise description that says when to use the skill and when to skip it.")
+                    .with_evidence(Evidence::new(EvidenceMethod::Exact, [("missing_description", 1)], [id.to_string()])));
+            }
+            if location.path.as_str().contains(".agents/skills/") {
+                catalog_chars = catalog_chars.saturating_add(
+                    name.chars().count() as u64 + location.path.as_str().chars().count() as u64,
+                );
+            }
+            let valid = !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !name.starts_with('-') && !name.ends_with('-') && !name.contains("--");
+            if !valid {
+                findings.push(Finding::new("context.skill_format", id.to_string(), format!("declared skill name `{name}` is not a kebab-case id of at most 64 characters"), "Use a lowercase kebab-case name of at most 64 characters.")
+                    .with_evidence(Evidence::new(EvidenceMethod::Exact, [("name_characters", name.chars().count() as u64)], [id.to_string()])));
+            }
+            if directory != name {
+                findings.push(Finding::new("context.skill_directory", id.to_string(), format!("declared name `{name}` differs from directory `{directory}`"), "Align the skill directory and declared name after reviewing references.")
+                    .with_evidence(Evidence::new(EvidenceMethod::Exact, [("name_characters", name.chars().count() as u64), ("directory_characters", directory.chars().count() as u64)], [id.to_string()])));
+            }
+        }
+        for provider in providers {
+            let mut names: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+            for (id, location) in &self.scan.skill_locations {
+                let Some(name) = location.name.as_deref() else { continue };
+                let path = location.path.as_str();
+                let visible = match provider {
+                    Provider::Codex => path.contains(".agents/skills/"),
+                    Provider::ClaudeCode => path.contains(".claude/skills/"),
+                    Provider::Omp => path.contains(".omp/skills/"),
+                    Provider::OpenCode => path.contains(".opencode/skills/"),
+                    Provider::T3 => path.contains(".agents/skills/") || path.contains(".claude/skills/"),
+                };
+                if visible { names.entry(name).or_default().push(id.to_string()); }
+            }
+            for (name, mut ids) in names.into_iter().filter(|(_, ids)| ids.len() > 1) {
+                ids.sort();
+                findings.push(Finding::new("context.skill_collision", format!("{}:{name}", provider.id()), format!("{} inventoried skills with the same name may collide for {provider}; actual co-visibility depends on the active harness", ids.len()), "Review the provider-visible skills and give each distinct workflow a distinct name.")
+                    .with_evidence(Evidence::new(EvidenceMethod::Estimate, [("skills", ids.len() as u64)], ids)));
+            }
+        }
+        if providers.contains(&Provider::Codex) && catalog_chars > 8_000 {
+            findings.push(Finding::new("context.skill_budget", "Codex skill catalog", format!("the estimated name and location catalog is {catalog_chars} characters, above the documented 8,000-character fallback; this signals possible omission only"), "Reduce catalog size or check the active Codex version, configuration, and effective ordering.")
+                .with_evidence(Evidence::new(EvidenceMethod::Estimate, [("catalog_characters", catalog_chars), ("fallback_limit_characters", 8_000)], self.scan.skill_locations.keys().map(ToString::to_string))));
+        }
+        findings
+    }
 }

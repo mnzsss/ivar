@@ -76,6 +76,7 @@ fn evaluate_checks(
     findings.extend(inventory.data_imperative(&scan));
     findings.extend(inventory.gaps());
     findings.extend(inventory.budget(&budget, window(layout)));
+    findings.extend(inventory.skills(manifest.providers().available()));
     findings.extend(inventory.unused(
         layout,
         manifest.name(),

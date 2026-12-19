@@ -280,6 +280,41 @@ fn the_report_names_method_and_versions_and_spells_out_what_it_cannot_see() {
 }
 
 #[test]
+fn detailed_inspect_projects_skill_selection_without_leaking_paths() {
+    let (_guard, root) = seeded_hall();
+    write(
+        &root.join(".ivar/skills/release/SKILL.md"),
+        "---\nname: write-release-notes\ndescription: Write release notes. Skip deployment requests.\n---\nBody\n",
+    );
+    let report = inspect(
+        &Ctx::new(root.clone()),
+        &InspectInput {
+            detail: true,
+            ..InspectInput::default()
+        },
+    )
+    .unwrap()
+    .value;
+    let row = report.selection.first().unwrap();
+    assert_eq!(row.name.as_deref(), Some("write-release-notes"));
+    assert_eq!(row.exposure, "unknown");
+    assert!(
+        row.description
+            .as_deref()
+            .is_some_and(|d| d.contains("Skip deployment"))
+    );
+    assert_eq!(row.version, None);
+    assert_eq!(row.configuration, None);
+    assert!(!row.location.starts_with(root.as_str()));
+    let json = serde_json::to_value(report).unwrap();
+    assert_eq!(
+        json["selection"][0]["descriptions_visible"],
+        serde_json::Value::Null
+    );
+    assert_eq!(json["selection"][0]["implicit"], serde_json::Value::Null);
+}
+
+#[test]
 fn the_human_view_is_plain_text_once_colour_is_stripped() {
     let (_g, root) = seeded_hall();
     write(&root.join("HALL.md"), POLICY);

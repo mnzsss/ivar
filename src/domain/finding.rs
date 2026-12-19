@@ -323,10 +323,19 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("context.generated_drift", Severity::Warning),
     ("context.suppression_unused", Severity::Warning),
     ("context.unused", Severity::Info),
+    ("context.skill_format", Severity::Info),
+    ("context.skill_directory", Severity::Info),
+    ("context.skill_collision", Severity::Info),
+    ("context.skill_budget", Severity::Info),
     // Semantic findings: hypotheses of the user's agent, never above a warning.
     ("context.conflict", Severity::Warning),
     ("context.scope_too_broad", Severity::Warning),
     ("context.stale_semantic", Severity::Warning),
+    ("context.skill_generic", Severity::Warning),
+    ("context.skill_ambiguous", Severity::Warning),
+    ("context.skill_hidden_task", Severity::Warning),
+    ("context.skill_description", Severity::Warning),
+    ("context.skill_overlap", Severity::Warning),
 ];
 
 /// The severity of `code`: [`NON_ERROR_CODES`] says, and anything else is an

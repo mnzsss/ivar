@@ -31,6 +31,10 @@ const INVENTORY_CODES: &[&str] = &[
     "context.budget",
     "context.measurement_gap",
     "context.unused",
+    "context.skill_format",
+    "context.skill_directory",
+    "context.skill_collision",
+    "context.skill_budget",
 ];
 
 /// What changed since the baseline run.

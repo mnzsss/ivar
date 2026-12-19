@@ -81,6 +81,50 @@ fn conflict_and_stale_need_two_resolvable_sources() {
 }
 
 #[test]
+fn skill_hypotheses_require_exact_skill_source_cardinality() {
+    let mut sources = known();
+    sources.insert(
+        "skill:.ivar/skills/deploy/SKILL.md".to_owned(),
+        Known {
+            hash: content_hash(b"second skill"),
+            policy: false,
+        },
+    );
+    let out = validate(
+        parse(&response(&[
+            finding("context.skill_generic", &[B], "medium"),
+            finding("context.skill_generic", &[A], "medium"),
+            finding(
+                "context.skill_ambiguous",
+                &[B, "skill:.ivar/skills/deploy/SKILL.md"],
+                "medium",
+            ),
+            finding(
+                "context.skill_ambiguous",
+                &[B, "skill:ghost/SKILL.md"],
+                "medium",
+            ),
+            finding("context.skill_overlap", &[B], "low"),
+        ]))
+        .unwrap(),
+        &sources,
+        "2026-01-01T00:00:00Z",
+    );
+    assert_eq!(out.findings.len(), 2);
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.code == "context.skill_generic")
+    );
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.code == "context.skill_ambiguous")
+    );
+    assert_eq!(out.dropped, 3);
+}
+
+#[test]
 fn a_finding_without_a_valid_confidence_is_dropped() {
     let none = r#"{"code":"context.conflict","source_ids":["instruction:AGENTS.md","skill:.ivar/skills/release/SKILL.md"]}"#;
     let out = run(&response(&[

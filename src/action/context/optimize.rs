@@ -51,10 +51,35 @@ pub fn run(ctx: &Ctx, input: &OptimizeInput) -> Outcome<OptimizeReport> {
     if input.apply.is_empty() {
         let built = build::propose(ctx, &layout)?;
         store::replace_deterministic(&layout, &built.proposals)?;
+        let mut proposals = built.proposals;
+        let mut ids: std::collections::BTreeSet<String> =
+            proposals.iter().map(|p| p.id.clone()).collect();
+        let (semantic, _) = store::list(&layout)?;
+        {
+            for proposal in semantic.into_iter().filter(|p| {
+                p.layer == crate::domain::context::proposal::Layer::Semantic
+                    && p.evidence.iter().any(|code| {
+                        matches!(
+                            code.as_str(),
+                            "context.skill_generic"
+                                | "context.skill_ambiguous"
+                                | "context.skill_hidden_task"
+                                | "context.skill_description"
+                                | "context.skill_overlap"
+                        )
+                    })
+            }) {
+                if !ids.contains(&proposal.id) && valid_skill_proposal(ctx, &layout, &proposal) {
+                    ids.insert(proposal.id.clone());
+                    proposals.push(proposal);
+                }
+            }
+        }
+        proposals.sort_by(|a, b| b.applicable.cmp(&a.applicable).then(a.id.cmp(&b.id)));
         return Ok(Report::new(OptimizeReport {
             schema: SCHEMA,
             mode: "propose",
-            proposals: built.proposals,
+            proposals,
             missing_evidence: built.missing_evidence,
             apply: None,
         }));
@@ -92,6 +117,52 @@ pub fn run(ctx: &Ctx, input: &OptimizeInput) -> Outcome<OptimizeReport> {
         },
         warnings,
     ))
+}
+
+fn valid_skill_proposal(
+    ctx: &Ctx,
+    layout: &crate::store::layout::Layout,
+    proposal: &Proposal,
+) -> bool {
+    let source_id = proposal.origin.source.as_deref();
+    if proposal.schema_version != crate::domain::context::proposal::SCHEMA_VERSION
+        || !proposal.id_matches()
+        || proposal.applicable
+        || proposal.edit.is_some()
+        || proposal.destination.kind != "skill"
+        || proposal.origin.path != proposal.destination.path
+        || proposal.origin.source != proposal.destination.source
+        || !source_id.is_some_and(|id| id.starts_with("skill:"))
+        || proposal.sources.len() != 1
+        || proposal.sources.first().is_none_or(|source| {
+            source.path != proposal.origin.path
+                || !crate::domain::context::proposal::is_safe_relative(&source.path)
+        })
+    {
+        return false;
+    }
+    proposal.sources.iter().all(|source| {
+        let path = layout.root().join(&source.path);
+        let current = read_confined(layout.root(), &path).or_else(|| {
+            let (repo, rest) = source.path.split_once('/')?;
+            let worktree = super::inspect::repo_worktrees(layout, &ctx.cwd)
+                .ok()?
+                .into_iter()
+                .find(|(name, _)| name == repo)?
+                .1;
+            read_confined(&worktree, &worktree.join(rest))
+        });
+        current.is_some_and(|bytes| crate::domain::context::content_hash(&bytes) == source.sha256)
+    })
+}
+
+fn read_confined(root: &camino::Utf8Path, path: &camino::Utf8Path) -> Option<Vec<u8>> {
+    let canonical_root = crate::infra::fs::canonicalize(root).ok()?;
+    let canonical_path = crate::infra::fs::canonicalize(path).ok()?;
+    if !canonical_path.starts_with(canonical_root) {
+        return None;
+    }
+    crate::infra::fs::read_bytes(&canonical_path).ok().flatten()
 }
 
 impl WriteHuman for OptimizeReport {
