@@ -12,6 +12,7 @@ mod first_request;
 pub mod forget;
 pub(crate) mod gateway;
 pub mod inspect;
+mod opportunities;
 pub mod optimize;
 pub mod outcomes;
 pub mod profile;

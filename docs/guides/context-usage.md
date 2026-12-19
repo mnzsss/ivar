@@ -6,6 +6,7 @@ loads. It reads the tool calls `memory.db` already holds and changes nothing.
 ```sh
 ivar context usage            # the whole retained window
 ivar context usage --since 7d # only the last 7 days
+ivar context usage --detail   # include skill-selection evidence
 ivar --json context usage     # the `ivar.context.usage/1` schema
 ```
 
@@ -14,6 +15,9 @@ ivar --json context usage     # the `ivar.context.usage/1` schema
   sessions, last use, the bytes it loads before the first prompt and the ratio
   of those bytes to invocations. A skill never used shows the ratio `never`
   (`never_used: true` and a `null` ratio in JSON) and sorts first.
+- `--detail` adds a conservative summary of historical skill-selection
+  evidence for each skill. JSON output includes the same evidence alongside
+  the skill rows.
 - **MCP servers** and **Tools** list calls, distinct sessions and failures. A
   call counts as failed when its observation carries the failure importance.
 
