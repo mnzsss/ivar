@@ -90,6 +90,7 @@ Show which skills, tools and MCP servers recorded sessions used. Reads the tool 
 | flag | value | default | description |
 | --- | --- | --- | --- |
 | `--since` | `<Nd>` |  | Only calls from the last N days, as `7d` (limited to the 30-day retention) |
+| `--detail` |  |  | Include a conservative summary of historical skill-selection evidence |
 
 
 ## `ivar context check`
