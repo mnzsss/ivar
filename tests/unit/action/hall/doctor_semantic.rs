@@ -173,6 +173,36 @@ fn findings_are_warning_hypotheses_with_a_confidence_and_nothing_is_changed() {
 }
 
 #[test]
+fn selection_advice_reaches_optimize_without_editing_the_skill() {
+    let (_guard, root) = hall();
+    let dir = root.join(".ivar/skills/release");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("SKILL.md");
+    let body = "---\nname: release\ndescription: Write release notes\n---\n";
+    std::fs::write(&path, body).unwrap();
+    let raw = r#"{"code":"context.skill_generic","source_ids":["skill:.ivar/skills/release/SKILL.md"],"confidence":"medium","action":"Use write-release-notes."}"#;
+    let agent = Agent::install(&root, &response(raw, ""));
+    let out = agent.doctor(&root, &semantic());
+    assert!(
+        semantic_findings(&out)
+            .iter()
+            .any(|f| f.code == "context.skill_generic")
+    );
+    let report =
+        crate::action::context::optimize::run(&Ctx::new(root), &Default::default()).unwrap();
+    let advice = report
+        .value
+        .proposals
+        .iter()
+        .find(|p| p.evidence.iter().any(|id| id == "context.skill_generic"))
+        .unwrap();
+    assert!(!advice.applicable && advice.edit.is_none());
+    assert!(advice.reason.contains("write-release-notes"));
+    assert!(advice.reason.contains("historical task references"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), body);
+}
+
+#[test]
 fn a_proposal_for_a_superseded_decision_is_saved_as_a_recommendation() {
     let (_guard, root) = hall();
     let agent = Agent::install(&root, &stale_and_conflict());

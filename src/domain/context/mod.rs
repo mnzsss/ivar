@@ -16,6 +16,7 @@ pub mod pricing;
 pub mod profile;
 pub mod proposal;
 pub mod root_file;
+pub mod selection;
 pub mod semantic;
 pub mod semantic_cache;
 pub mod snapshot;

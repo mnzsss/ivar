@@ -24,7 +24,9 @@ use crate::action::Ctx;
 use crate::action::agent::run::{HostDeps, run_spec};
 use crate::domain::agent::receipt::{AgentRunOutcome, Trigger};
 use crate::domain::agent::spec::{AgentFrontmatter, AgentSpec, Runtime};
-use crate::domain::context::proposal::Proposal;
+use crate::domain::context::proposal::{
+    Destination, Layer, Origin, Proposal, SCHEMA_VERSION, SourceHash, is_safe_relative, proposal_id,
+};
 use crate::domain::context::semantic::{self, Accepted, Cache, Known, Pieces};
 use crate::domain::finding::{Evidence, EvidenceMethod, Finding};
 use crate::domain::session::rfc3339_now;
@@ -252,6 +254,9 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
         Err(malformed) => return Analysis::unavailable(malformed.to_string()),
     };
     let mut checked = semantic::validate(response, &gathered.known, &rfc3339_now());
+    filter_skill_findings(&mut checked, &gathered);
+    let mut skill_proposals = skill_advice(&checked.findings, &gathered.known, &rfc3339_now());
+    checked.proposals.append(&mut skill_proposals);
     for found in &mut checked.findings {
         found.pieces = semantic::pieces_of(&found.source_ids, &gathered.batch);
     }
@@ -292,6 +297,118 @@ pub(super) fn analyse(ctx: &Ctx, layout: &Layout, manifest: &Manifest, env: &Env
             ..status(State::Ran, done, checked.dropped, proposals)
         },
     }
+}
+
+fn filter_skill_findings(checked: &mut semantic::Validated, gathered: &sources::Gathered) {
+    let mut rejected = std::collections::BTreeSet::new();
+    checked.findings.retain(|finding| {
+        let is_pair = matches!(
+            finding.code,
+            "context.skill_ambiguous" | "context.skill_overlap"
+        );
+        let accepted = !is_pair
+            || finding.source_ids.len() == 2
+                && finding
+                    .source_ids
+                    .first()
+                    .zip(finding.source_ids.get(1))
+                    .is_some_and(|(left, right)| {
+                        skill_co_visible(
+                            gathered
+                                .skill_paths
+                                .get(left)
+                                .map(String::as_str)
+                                .unwrap_or_default(),
+                            gathered
+                                .skill_paths
+                                .get(right)
+                                .map(String::as_str)
+                                .unwrap_or_default(),
+                        )
+                    });
+        if !accepted {
+            rejected.extend(finding.source_ids.iter().cloned());
+        }
+        accepted
+    });
+    checked.proposals.retain(|proposal| {
+        !proposal
+            .origin
+            .source
+            .iter()
+            .chain(proposal.destination.source.iter())
+            .any(|id| rejected.contains(id))
+    });
+}
+
+fn skill_co_visible(left: &str, right: &str) -> bool {
+    let providers = |path: &str| {
+        let mut visible = std::collections::BTreeSet::new();
+        if path.contains("/.ivar/skills/") || path.contains("/.ivar/skills-local/") {
+            visible.extend(["codex", "claude-code", "omp", "opencode", "t3"]);
+        }
+        if path.contains(".agents/skills/") {
+            visible.insert("codex");
+            visible.insert("t3");
+        }
+        if path.contains(".claude/skills/") {
+            visible.insert("claude-code");
+            visible.insert("t3");
+        }
+        if path.contains(".omp/skills/") {
+            visible.insert("omp");
+        }
+        if path.contains(".opencode/skills/") {
+            visible.insert("opencode");
+        }
+        visible
+    };
+    !providers(left).is_disjoint(&providers(right))
+}
+
+fn skill_advice(
+    findings: &[Accepted],
+    known: &BTreeMap<String, Known>,
+    now: &str,
+) -> Vec<Proposal> {
+    let mut by_source: BTreeMap<&str, Vec<&Accepted>> = BTreeMap::new();
+    for finding in findings
+        .iter()
+        .filter(|f| f.code.starts_with("context.skill_"))
+    {
+        let Some(primary) = finding.source_ids.first() else {
+            continue;
+        };
+        by_source.entry(primary).or_default().push(finding);
+    }
+    by_source.into_iter().filter_map(|(id, advice)| {
+        let path = id.strip_prefix("skill:")?;
+        let known = known.get(id)?;
+        let relative = if is_safe_relative(path) { path.to_owned() } else { return None };
+        let first = advice.first()?;
+        let mut evidence: Vec<String> = Vec::new();
+        for finding in &advice {
+            evidence.push(finding.code.to_owned());
+            evidence.extend(finding.source_ids.iter().cloned());
+        }
+        let reason = format!("Semantic suggestion ({:?} confidence): {}. References: {}. Review any name change against historical task references; this recommendation has no edit.", first.confidence, first.action, id);
+        let origin = Origin { path: relative.clone(), source: Some(id.to_owned()) };
+        let destination = Destination { path: relative.clone(), source: Some(id.to_owned()), kind: "skill".into(), exists: true };
+        let proposal_id = proposal_id(&origin, &destination, None);
+        Some(Proposal {
+            schema_version: SCHEMA_VERSION,
+            id: proposal_id,
+            layer: Layer::Semantic,
+            origin,
+            destination,
+            reason,
+            evidence,
+            edit: None,
+            sources: vec![SourceHash { path: relative, sha256: known.hash.clone() }],
+            applicable: false,
+            created_at: now.to_owned(),
+        })
+    }).collect()
 }
 
 /// Save the `fresh` proposals of this run and drop the saved ones it looked at
@@ -408,6 +525,26 @@ fn findings_of(accepted: &[Accepted], known: &BTreeMap<String, Known>) -> Vec<Fi
                         "{first} may be superseded by {second}, so an agent can act on a decision that no longer holds; the page stays as history"
                     ),
                     "If you agree, record the newer decision; the old page is not deleted.",
+                ),
+                "context.skill_generic" => (
+                    format!("{first} may have a generic name that makes its task hard to select"),
+                    "Choose a task-based name after checking scripts, aliases, and historical references.",
+                ),
+                "context.skill_ambiguous" => (
+                    format!("{first} and {second} may be ambiguous for the same task"),
+                    "Clarify each skill's task and when it should not be selected.",
+                ),
+                "context.skill_hidden_task" => (
+                    format!("{first} may advertise an important task only in its description"),
+                    "Put the task in the skill name if it should be discoverable from names alone.",
+                ),
+                "context.skill_description" => (
+                    format!("{first} may have a description that gives weak selection guidance"),
+                    "State when the skill applies and when it should be skipped.",
+                ),
+                "context.skill_overlap" => (
+                    format!("{first} and {second} may overlap in the workflows they describe"),
+                    "Clarify the boundary between the two workflows.",
                 ),
                 _ => (
                     format!(

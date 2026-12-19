@@ -31,16 +31,27 @@ Policy regions (`ivar:policy` blocks, and a `HALL.md` without one) are read-only
 input. You may cite one, for example as the other side of a conflict. You never
 propose an edit to it, and you never call it stale or too broad.
 
-## The three findings
+## Findings
 
 | code | raise it when | `source_ids` |
 | --- | --- | --- |
 | `context.conflict` | two sources tell an agent to do incompatible things in the same situation | the two (or more) sources that disagree |
 | `context.scope_too_broad` | a rule is written for a narrower case than the scope it loads in, so it steers work it was not meant for | the one source |
 | `context.stale_semantic` | a later source says a decision no longer holds, or replaces it | first the superseded source, then the one that supersedes it |
+| `context.skill_generic` | a skill name is too generic to identify its job | one skill |
+| `context.skill_ambiguous` | two skills visible to the same provider could fit the same task | exactly two skills |
+| `context.skill_hidden_task` | an important task appears only in a description, not the name | one skill |
+| `context.skill_description` | the description is weak, unclear, or does not say when to skip the skill | one skill |
+| `context.skill_overlap` | two co-visible skills substantially cover the same workflow | exactly two skills |
 
 `conflict` and `stale_semantic` need two sources you can name by id. If you
 cannot name both, you do not have the finding: leave it out.
+
+Skill hypotheses must cite only `skill:` ids provided in the prompt. For
+ambiguity and overlap, cite exactly two skills that are visible to the same
+provider. These are semantic judgements: do not infer them from matching
+directory names alone. Keep advice as a hypothesis and do not rename, edit,
+delete, or migrate any skill.
 
 A conflict is **unresolved**. Say which sources disagree and about what; never
 say which one wins, and never edit either. A superseded decision is marked, not
@@ -75,7 +86,7 @@ One JSON object, nothing else:
 }
 ```
 
-- `code` is one of the three above, `source_ids` are ids from the sources you
+- `code` is one of the codes above, `source_ids` are ids from the sources you
   were given (never a path you made up), `confidence` is `low`, `medium` or
   `high`, `action` is one line of advice.
 - Never put quotes of the sources in a finding: ids and your judgement only.

@@ -26,6 +26,7 @@ use crate::store::memory::db::{ReadOnlyOpen, open_current_read_only};
 use crate::store::memory::observations;
 use crate::store::memory::retention::{SESSION_RETENTION_DAYS, cutoff_before};
 use crate::store::memory::telemetry;
+use camino::Utf8Path;
 
 /// The share of a provider's instruction limit from which a file is flagged
 /// before it is truncated.

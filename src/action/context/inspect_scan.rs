@@ -68,6 +68,8 @@ pub(crate) fn scan_for_doctor(
                     id.clone(),
                     SkillLocation {
                         path: path.clone(),
+                        name: crate::infra::frontmatter::parse::<super::selection::Metadata>(catalog).ok().and_then(|m| m.name),
+                        description: crate::infra::frontmatter::parse::<super::selection::Metadata>(catalog).ok().and_then(|m| m.description),
                         qualified_name: gathered.scan.plugin_skills.get(id).cloned(),
                         uses: super::tool_usage::declared_tools(catalog),
                     },
@@ -346,6 +348,7 @@ pub(super) fn inspect_with(
         sources.sort_by(source_order);
     }
     let suggestions = filter_suggestions(&catalogs);
+    let selection = selection_rows(&scan, &providers, input);
     let findings: Vec<_> = catalogs
         .into_iter()
         .filter_map(|catalog| catalog.finding)
@@ -386,6 +389,7 @@ pub(super) fn inspect_with(
         totals,
         by_class: by_class_rows,
         sources,
+        selection,
         not_covered: NOT_COVERED.to_vec(),
         unattributed: "unknown",
         partial: !exclusions.is_empty() || !findings.is_empty(),
@@ -395,6 +399,30 @@ pub(super) fn inspect_with(
         detail: input.detail || class_filter.is_some(),
     };
     Ok(Report::with_warnings(report, warnings))
+}
+
+fn selection_rows(
+    scan: &Scan,
+    providers: &[crate::domain::provider::Provider],
+    input: &InspectInput,
+) -> Vec<super::selection::SelectionRow> {
+    if input.detail && input.class.as_deref().is_none_or(|c| c == SourceClass::Skill.as_str()) {
+        super::selection::project(scan, providers, input.full)
+    } else {
+        Vec::new()
+    }
+}
+
+fn write_selection(report: &InspectReport, w: &mut impl io::Write) -> io::Result<()> {
+    if report.selection.is_empty() {
+        return Ok(());
+    }
+    writeln!(w, "Skill selection catalog (presence and visibility may be unknown):")?;
+    for row in &report.selection {
+        writeln!(w, "  {} / {}: name={:?}, alias={:?}, description={:?}, descriptions_visible={:?}, implicit={:?}, budget={:?}, exposure={}", row.provider, row.source_id, row.name, row.qualified_name, row.description, row.descriptions_visible, row.implicit, row.budget, row.exposure)?;
+        writeln!(w, "    location: {}; {}", row.location, row.reason)?;
+    }
+    Ok(())
 }
 
 fn range(t: &TokenRow) -> String {
@@ -476,6 +504,7 @@ impl WriteHuman for InspectReport {
             }
             crate::infra::table::write(w, &table)?;
         }
+        write_selection(self, w)?;
         writeln!(w)?;
         writeln!(w, "Not covered:")?;
         for n in &self.not_covered {
