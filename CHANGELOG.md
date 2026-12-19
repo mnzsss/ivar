@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.1](https://github.com/mnzsss/ivar/compare/v0.26.0...v0.26.1) - 2026-12-19
+
+### Added
+
+- explain skill discovery and missed activation opportunities ([#530](https://github.com/mnzsss/ivar/pull/530))
+
+### Fixed
+
+- confirm memory corruption before recommending cleanup ([#526](https://github.com/mnzsss/ivar/pull/526))
+
 ## [0.26.0](https://github.com/mnzsss/ivar/compare/v0.25.0...v0.26.0) - 2026-12-18
 
 ### Added
