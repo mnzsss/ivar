@@ -134,6 +134,15 @@ const TABLE: &[(&str, Severity)] = &[
     ("context.suppression_invalid", Severity::Error),
     ("context.suppression_unused", Severity::Warning),
     ("context.unused", Severity::Info),
+    ("context.skill_format", Severity::Info),
+    ("context.skill_directory", Severity::Info),
+    ("context.skill_collision", Severity::Info),
+    ("context.skill_budget", Severity::Info),
+    ("context.skill_generic", Severity::Warning),
+    ("context.skill_ambiguous", Severity::Warning),
+    ("context.skill_hidden_task", Severity::Warning),
+    ("context.skill_description", Severity::Warning),
+    ("context.skill_overlap", Severity::Warning),
     ("context.capture_proxy_down", Severity::Error),
     ("context.symlink_outside", Severity::Error),
     ("t3.binary_missing", Severity::Error),
@@ -203,6 +212,7 @@ fn every_code_literal_in_the_doctor_sources_is_in_the_table() {
         "skill.rename_one",
         "skill.fix_repos",
         "skill.rename_repo_skill",
+        "context.skill_",
     ];
     let mut missing = Vec::new();
     for file in files {

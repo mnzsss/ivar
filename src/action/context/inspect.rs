@@ -72,6 +72,9 @@ pub struct InspectReport {
     pub totals: Totals,
     pub by_class: Vec<ClassRow>,
     pub sources: Vec<SourceRow>,
+    /// How each inventoried skill may appear in each provider's selector.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub selection: Vec<super::selection::SelectionRow>,
     /// What ivar cannot see, spelled out.
     pub not_covered: Vec<NotCovered>,
     /// The part of the first request no source explains.
@@ -533,6 +536,8 @@ pub(crate) struct DoctorScan {
 #[derive(Debug)]
 pub(crate) struct SkillLocation {
     pub path: Utf8PathBuf,
+    pub name: Option<String>,
+    pub description: Option<String>,
     pub qualified_name: Option<String>,
     /// `mcp__` tool patterns the skill's `uses` front matter declares.
     pub uses: Vec<String>,
