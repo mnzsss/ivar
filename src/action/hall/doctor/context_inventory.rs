@@ -428,12 +428,13 @@ impl<'a> Inventory<'a> {
             for (id, location) in &self.scan.skill_locations {
                 let Some(name) = location.name.as_deref() else { continue };
                 let path = location.path.as_str();
+                let hall_managed = path.contains(".ivar/skills/") || path.contains(".ivar/skills-local/");
                 let visible = match provider {
-                    Provider::Codex => path.contains(".agents/skills/"),
-                    Provider::ClaudeCode => path.contains(".claude/skills/"),
-                    Provider::Omp => path.contains(".omp/skills/"),
-                    Provider::OpenCode => path.contains(".opencode/skills/"),
-                    Provider::T3 => path.contains(".agents/skills/") || path.contains(".claude/skills/"),
+                    Provider::Codex => hall_managed || path.contains(".agents/skills/"),
+                    Provider::ClaudeCode => hall_managed || path.contains(".claude/skills/"),
+                    Provider::Omp => hall_managed || path.contains(".omp/skills/"),
+                    Provider::OpenCode => hall_managed || path.contains(".opencode/skills/"),
+                    Provider::T3 => hall_managed || path.contains(".agents/skills/") || path.contains(".claude/skills/"),
                 };
                 if visible { names.entry(name).or_default().push(id.to_string()); }
             }
