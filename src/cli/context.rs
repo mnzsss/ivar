@@ -361,6 +361,9 @@ pub struct UsageArgs {
     /// Only calls from the last N days, as `7d` (limited to the 30-day retention).
     #[arg(long, value_name = "Nd", value_parser = parse_days)]
     pub since: Option<u64>,
+    /// Include a conservative summary of historical skill-selection evidence.
+    #[arg(long)]
+    pub detail: bool,
 }
 
 fn parse_days(value: &str) -> Result<u64, String> {
@@ -377,6 +380,7 @@ impl From<UsageArgs> for crate::action::context::usage_view::UsageInput {
     fn from(args: UsageArgs) -> Self {
         Self {
             since_days: args.since,
+            detail: args.detail,
         }
     }
 }

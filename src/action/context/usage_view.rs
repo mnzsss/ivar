@@ -24,6 +24,7 @@ pub const SCHEMA: &str = "ivar.context.usage/1";
 pub struct UsageInput {
     /// Only calls from the last `since_days` days; `None` is the whole retained window.
     pub since_days: Option<u64>,
+    pub detail: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -59,6 +60,8 @@ pub struct SkillRow {
     /// `startup_bytes / invocations`; `null` with `never_used`.
     pub bytes_per_invocation: Option<f64>,
     pub never_used: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) evidence: Option<super::opportunities::OpportunitySummary>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -108,6 +111,7 @@ fn skill_rows(
     scan: &DoctorScan,
     index: &UsageIndex<'_>,
     loaded: &BTreeMap<String, Counter>,
+    detail: bool,
 ) -> Vec<SkillRow> {
     let names: BTreeMap<String, String> = scan
         .skill_locations
@@ -152,6 +156,13 @@ fn skill_rows(
                 startup_bytes,
                 bytes_per_invocation: ratio,
                 never_used: invocations == 0,
+                evidence: detail.then(|| super::opportunities::summarize(&super::opportunities::Evidence {
+                    complete: false,
+                    exposed: false,
+                    eligible: 0,
+                    selected: 0,
+                    missing_reason: Some("retained records do not link a task packet to the historical catalog delivered to this session".to_owned()),
+                })),
             })
         })
         .collect();
@@ -283,7 +294,7 @@ pub fn run(ctx: &Ctx, input: &UsageInput) -> Outcome<UsageReport> {
     )
     .map_err(|e| failed(&e))?;
 
-    let skills = skill_rows(&scan, &index, &loaded);
+    let skills = skill_rows(&scan, &index, &loaded, input.detail);
 
     let mut report = empty_report(since_days, warnings);
     report.value.window.oldest = (!oldest.is_empty()).then_some(oldest);
@@ -358,6 +369,17 @@ impl WriteHuman for UsageReport {
                         .map_or("never", |at| at.get(..10).unwrap_or(at)),
                     s.startup_bytes,
                 )?;
+                if let Some(evidence) = &s.evidence {
+                    writeln!(
+                        w,
+                        "    selection evidence: {}{}",
+                        evidence.status,
+                        evidence
+                            .reason
+                            .as_deref()
+                            .map_or_else(String::new, |reason| format!(" ({reason})")),
+                    )?;
+                }
             }
         }
         write_tools(w, "MCP servers", &self.servers)?;

@@ -229,6 +229,21 @@ fn text_output_names_each_skill() {
 }
 
 #[test]
+fn detail_reports_unknown_history_without_a_rate() {
+    let fixture = Fixture::new();
+    fixture.skill("release");
+    fixture.observe("session", &now(), 2, &json!({"tool": "Read", "input": {}}));
+    let report = json_of(&fixture.usage(&["--detail"]));
+    let skill = row(&report["skills"], "release");
+    assert_eq!(skill["evidence"]["status"], "unknown");
+    assert!(skill["evidence"]["rate"].is_null());
+    assert!(skill["evidence"]["eligible"].is_null());
+    assert!(!report.to_string().contains("body\n"));
+    let text = fixture.run(&["context", "usage", "--detail"]);
+    assert!(String::from_utf8_lossy(&text.stdout).contains("selection evidence: unknown"));
+}
+
+#[test]
 fn json_schema_fields_are_fixed() {
     let fixture = Fixture::new();
     fixture.skill("one");
