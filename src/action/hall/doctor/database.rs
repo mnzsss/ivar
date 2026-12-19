@@ -11,7 +11,9 @@ use camino::Utf8Path;
 use crate::action::graph::mcp_registration::runs_graph_mcp;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
-use crate::store::memory::db::{MemoryDb, MemoryDbError, open_for_reading};
+use crate::store::memory::db::{
+    MemoryDb, MemoryDbError, MemoryInspection, open_for_reading, open_read_only,
+};
 use crate::store::memory::schema::{FTS_TABLES, MEMORY_SCHEMA_VERSION};
 use crate::store::memory::split::{SplitError, ensure_split, probe_legacy_graph_db};
 
@@ -72,6 +74,10 @@ pub(super) fn database_diagnoses(layout: &Layout, manifest: &Manifest) -> Vec<Fi
 }
 
 fn memory_db_diagnosis(path: &Utf8Path) -> Option<Finding> {
+    diagnose_result(path, initial_check(path.as_std_path()))
+}
+
+fn diagnose_result(path: &Utf8Path, initial: Check) -> Option<Finding> {
     let corrupt = |reason: String| {
         Finding::new(
             "memory.db_corrupt",
@@ -87,35 +93,28 @@ fn memory_db_diagnosis(path: &Utf8Path) -> Option<Finding> {
             "memory.db_not_checked",
             path.to_string(),
             format!("`{path}` could not be read to check it: {reason}"),
-            "Run `ivar doctor` where `.ivar/` is writable, or `ivar memory status` there \
-             to fold the write-ahead log into the database."
+            "Check access to `.ivar/`, then run `ivar doctor` again when the database is available."
                 .to_owned(),
         )
     };
-    let inspection = match MemoryDb::inspect(path.as_std_path()) {
-        Ok(inspection) => inspection,
-        Err(MemoryDbError::Sqlite(error)) if is_unreadable_here(&error) => {
-            return Some(not_checked(error.to_string()));
-        }
-        Err(error) => return Some(corrupt(error.to_string())),
+    let result = match initial {
+        Check::Corrupt(_) => confirm_check(path.as_std_path()),
+        other => other,
     };
-    match quick_check(path.as_std_path()) {
-        Ok(rows) => match classify_quick_check(&rows) {
-            Verdict::Ok => {}
-            Verdict::Fts(tables) => {
-                let names = tables.join("`, `");
-                return Some(Finding::new(
-                    "memory.fts_corrupt",
-                    path.to_string(),
-                    format!("the full-text index of `{names}` in `{path}` is damaged"),
-                    "Run `ivar memory repair`, then `ivar doctor` again.".to_owned(),
-                ));
-            }
-            Verdict::Corrupt => return Some(corrupt(rows.join("; "))),
-        },
-        Err(error) if is_unreadable_here(&error) => return Some(not_checked(error.to_string())),
-        Err(error) => return Some(corrupt(error.to_string())),
-    }
+    let inspection = match result {
+        Check::Healthy(inspection) => inspection,
+        Check::NotChecked(reason) => return Some(not_checked(reason)),
+        Check::Corrupt(reason) => return Some(corrupt(reason)),
+        Check::Fts(tables) => {
+            let names = tables.join("`, `");
+            return Some(Finding::new(
+                "memory.fts_corrupt",
+                path.to_string(),
+                format!("the full-text index of `{names}` in `{path}` is damaged"),
+                "Run `ivar memory repair`, then `ivar doctor` again.".to_owned(),
+            ));
+        }
+    };
     if inspection.schema_version > MEMORY_SCHEMA_VERSION {
         return Some(Finding::new(
             "memory.schema_newer",
@@ -140,20 +139,89 @@ fn memory_db_diagnosis(path: &Utf8Path) -> Option<Finding> {
     None
 }
 
-/// `SQLite` answers `READONLY` or `CANTOPEN`, never a corruption code, when a
-/// WAL database cannot get its `-shm` file in a directory it cannot write: the
-/// file is unread, not damaged.
-fn is_unreadable_here(error: &rusqlite::Error) -> bool {
-    matches!(
-        error.sqlite_error_code(),
-        Some(rusqlite::ErrorCode::ReadOnly | rusqlite::ErrorCode::CannotOpen)
-    )
+#[derive(Debug)]
+enum Check {
+    Healthy(MemoryInspection),
+    Fts(Vec<&'static str>),
+    Corrupt(String),
+    NotChecked(String),
+}
+
+fn classify_error(error: &MemoryDbError) -> Check {
+    match error {
+        MemoryDbError::ForeignApplication { .. } => Check::Corrupt(error.to_string()),
+        MemoryDbError::Sqlite(sqlite)
+            if matches!(
+                sqlite.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+            ) =>
+        {
+            Check::Corrupt(error.to_string())
+        }
+        _ => Check::NotChecked(error.to_string()),
+    }
+}
+
+// Inspection runs fixed queries against the expected schema. A query error or
+// an unexpected value type can therefore indicate schema damage, but must be
+// confirmed using a normal read before recommending deletion.
+fn classify_inspection_error(error: &MemoryDbError) -> Check {
+    match error {
+        MemoryDbError::Sqlite(rusqlite::Error::InvalidColumnType(..)) => {
+            Check::Corrupt(error.to_string())
+        }
+        MemoryDbError::Sqlite(
+            rusqlite::Error::SqliteFailure(sqlite, _)
+            | rusqlite::Error::SqlInputError { error: sqlite, .. },
+        ) if sqlite.extended_code & 0xff == rusqlite::ffi::SQLITE_ERROR => {
+            Check::Corrupt(error.to_string())
+        }
+        _ => classify_error(error),
+    }
+}
+
+fn check_rows(inspection: MemoryInspection, rows: &[String]) -> Check {
+    match classify_quick_check(rows) {
+        Verdict::Ok => Check::Healthy(inspection),
+        Verdict::Fts(tables) => Check::Fts(tables),
+        Verdict::Corrupt => Check::Corrupt(rows.join("; ")),
+    }
+}
+
+fn initial_check(path: &Path) -> Check {
+    let inspection = match MemoryDb::inspect(path) {
+        Ok(inspection) => inspection,
+        Err(error) => return classify_inspection_error(&error),
+    };
+    let rows = open_for_reading(path).and_then(|conn| quick_check(&conn));
+    match rows {
+        Ok(rows) => check_rows(inspection, &rows),
+        Err(error) => classify_error(&error.into()),
+    }
+}
+
+fn confirm_check(path: &Path) -> Check {
+    let mut conn = match open_read_only(path) {
+        Ok(conn) => conn,
+        Err(error) => return classify_error(&error.into()),
+    };
+    let tx = match conn.transaction() {
+        Ok(tx) => tx,
+        Err(error) => return classify_error(&error.into()),
+    };
+    let inspection = match MemoryDb::inspect_connection(&tx) {
+        Ok(inspection) => inspection,
+        Err(error) => return classify_inspection_error(&error),
+    };
+    match quick_check(&tx) {
+        Ok(rows) => check_rows(inspection, &rows),
+        Err(error) => classify_error(&error.into()),
+    }
 }
 
 // Only memory.db gets a full quick_check: it is small and primary, while
 // graph.db can be hundreds of MB and is rebuilt by `ivar graph index`.
-fn quick_check(path: &Path) -> rusqlite::Result<Vec<String>> {
-    let conn = open_for_reading(path)?;
+fn quick_check(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<String>> {
     let mut stmt = conn.prepare("PRAGMA quick_check")?;
     stmt.query_map([], |row| row.get(0))?.collect()
 }
