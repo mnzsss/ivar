@@ -53,8 +53,14 @@ of a run it reports what each stage will use:
 ```sh
 # each stage's source (hall, local, override or inherit) and its ordered targets,
 # and where the cooldown came from
-ivar workflow resolve --json
+ivar workflow resolve --feature <feature> --json
 ```
+
+A run's `--override-json` is kept with the run when you pass `--feature`: it is written next to the
+Run Receipt, in `.ivar/features/<feature>/execution/workflow-override.json`, so it travels with the
+receipt. Another coordinator that resumes the run and resolves with the same `--feature` gets the
+override back (`source` is `override`, and `override_run_id` names the run). A new run does not
+inherit it, and with no active run an override applies to that one call only.
 
 - **Matching configuration.** The agent reads the harness catalog and keeps a target only when
   exactly one enabled instance offers its exact model and effort. A target with none or several is
@@ -68,13 +74,16 @@ ivar workflow resolve --json
   enforces it: with a `writer` it never selects an OpenCode target, reports it as excluded
   (`writer_unguarded`) and moves to the next candidate. OpenCode to Codex is not verified. OpenCode
   stays usable for the read-only roles, the plan author and the reviewers.
-- **Fallback.** When a child ends with a rate limit, an unavailable instance or an unavailable
-  model, the attempt is recorded (`ivar workflow record`) and the next candidate is selected
-  (`ivar workflow select`). A task that fails on its own merits never falls back and starts no
-  cooldown.
+- **Fallback.** Only two failures are recognized as the provider's: the Claude quota error captured
+  from a T3 child (`Claude API rate limit reached. Try again later.`) and the `codex-cli` model
+  refusal on stderr. For those, the attempt is recorded (`ivar workflow record`) and the next
+  candidate is selected (`ivar workflow select`). Anything else, a Codex rate limit included, is a
+  `task_failed`: it starts no cooldown and never falls back. An instance or model the harness
+  explicitly states as unavailable can also be recorded by the agent, with that scope.
 - **Cooldown.** A failure cools one provider instance, or one model on it, never the whole
   provider: an instance-wide failure (a spent quota) skips every model of that instance, a model
-  failure skips only that model. The cooldown is shared by every run in this hall, not by other
+  failure skips only that model. The local `codex-cli` runner and a T3 instance of the same name
+  keep separate cooldowns. The cooldown is shared by every run in this hall, not by other
   halls on the machine, and lasts until the later of `now + fallback_cooldown_seconds` and the
   retry time the provider reported. When nothing is eligible, including when the only candidates
   left were already tried, `select` answers `cooling_down` with `retry_at` in Unix seconds. The run pauses, and
@@ -93,10 +102,16 @@ ivar workflow resolve --json
 - **Writer reservations.** `select` with a `writer` reserves the packet; the agent records the
   reservation in `workflow-writers.json` before dispatching. If an agent stops between the two,
   `select` answers `writer_busy` with the holder's `holder_attempt_token` and `holder_run_id`.
+  A packet is one reservation however it is spelled (`01-implement.md`, `tasks/01-implement.md`
+  and `01-implement`), and `ivar workflow writers <feature> --json` lists the reservations a
+  feature still holds. A resuming agent reconciles each one before it resolves the policy, so a
+  writer left running is never joined by a second one, even after the `implementation` setting was
+  removed; the reconciled outcome then decides what happens next: `succeeded` continues, a
+  `task_failed` goes to correction, a provider failure falls back.
   Every writer dispatch carries `attempt:<attempt_token>` on the first line of its task text, and
   only the coordinator on the Run Receipt reconciles, on resume. It finds the child by the recorded
   thread id, or by that marker. A child still running keeps the reservation; a terminal child is
-  recorded with its real outcome, so a rate limit still cools down; with no child found, the agent
+  recorded with its real outcome, so a recognized quota error still cools down; with no child found, the agent
   asks you before cancelling anything.
 
 The routing state is `.ivar/workflow/state.json`: local to this hall on this machine, outside

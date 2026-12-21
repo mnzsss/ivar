@@ -23,7 +23,8 @@ One dotdir, one manifest, one name everywhere.
                           the default branch's fast-forward (gitignored)
     repos/<name>/.bare/   the bare clone; every checkout is a worktree off it
     repos/<name>/<branch>/
-    features/<name>/      promotion records, execution/run.json, immutable
+    features/<name>/      promotion records, execution/run.json, the run's model
+                          override (execution/workflow-override.json), immutable
                           receipt and legacy-evidence archives, session view dirs,
                           remote.json (the snapshot and branch tips this machine
                           last pushed or pulled; never committed)
