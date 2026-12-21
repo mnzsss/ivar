@@ -321,6 +321,12 @@ pub fn delete(ctx: &Ctx, input: DeleteInput) -> Outcome<DeleteOutcome> {
         .chain(std::iter::once(&feature))
         .collect::<Vec<_>>();
 
+    // Reservations outlive the feature directory, so none may stay open. The
+    // routing state is held to the end of the teardown, after no run lock is
+    // taken, so none can be made meanwhile.
+    let routing = crate::store::workflow_state::hold(&layout)?;
+    super::open_writers::refuse_open_writers(&routing, all_nodes.iter().map(|node| &node.name))?;
+
     if !input.force {
         preflight_subtree_clean(&layout, &git, &name, &all_nodes, subtree.is_empty())?;
     }

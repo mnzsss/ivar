@@ -184,6 +184,12 @@ renamed away.
   a crash (its marker is still there) checks the reservations again before it goes on. Reconcile them first (`ivar workflow writers <feature>`,
   then `ivar workflow record <attempt_token>` for each writer that has stopped) and run the rename
   again. Changing only the branch is not affected.
+- **Deleting a feature.** A reservation outlives the feature's directory, so `ivar feature delete`
+  and `ivar feature cleanup` (its apply step) are refused (`feature.open_writers`) while the
+  feature, or a subfeature they would remove, holds an open writer reservation; nothing is removed.
+  Reconcile as for a rename (`ivar workflow writers <feature>`, then `ivar workflow record
+  <attempt_token>` for each writer that has stopped) and run the command again. Both hold the
+  routing state while they check and tear down, so a `select` that arrives meanwhile waits.
 
 The routing state is `.ivar/workflow/state.json`: local to this hall on this machine, outside
 feature snapshots. Deleting it also drops open attempts and writer reservations, so confirm that no

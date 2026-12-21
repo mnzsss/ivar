@@ -524,3 +524,57 @@ fn record_stays_valid_when_a_higher_number_appears_later() {
         super::record::load_and_validate_record(&record, &layout, "checkout").unwrap();
     }
 }
+
+/// An open writer reservation outlives the feature directory, so cleanup apply
+/// refuses to tear the feature down until it is reconciled.
+#[test]
+fn apply_refuses_while_the_feature_holds_an_open_writer_reservation() {
+    let (_guard, root) = hall_with_feature(&["api"], None);
+    let ctx = Ctx::new(root.clone());
+    let layout = Layout::at(root.clone());
+    let name = FeatureName::new("checkout").unwrap();
+    let preview = run_preview(&root);
+
+    fs::ensure_dir(&layout.update_pages_dir()).unwrap();
+    let record_rel_path = Utf8PathBuf::from("docs/memory/update/001-checkout.cleanup.json");
+    fs::write_text(
+        &root.join(&record_rel_path),
+        &format!(
+            r#"{{
+                "schema_version": 1,
+                "feature": "checkout",
+                "branch": "checkout",
+                "fingerprint": "{}",
+                "approvals": {{
+                    "delivery": {{ "approved": true, "at": "2026-08-28T12:00:00Z" }},
+                    "documentation": {{ "decision": "not_required", "paths": [], "reason": "Refactoring", "at": "2026-08-28T12:05:00Z" }},
+                    "teardown": {{ "approved": true, "at": "2026-08-28T12:10:00Z" }}
+                }},
+                "outcome": null
+            }}"#,
+            preview.fingerprint
+        ),
+    )
+    .unwrap();
+    crate::action::feature::open_writers::tests::reserve_writer(&layout, "checkout");
+
+    let err = cleanup(
+        &ctx,
+        CleanupInput {
+            feature: "checkout".to_owned(),
+            preview: false,
+            record: Some(record_rel_path),
+            session_id: None,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "feature.open_writers");
+    assert!(fs::is_dir(&layout.feature_dir(&name)).unwrap());
+    assert!(
+        fs::is_dir(&layout.repo_worktree(
+            &RepoName::new("api").unwrap(),
+            &BranchName::new("checkout").unwrap()
+        ))
+        .unwrap()
+    );
+}
