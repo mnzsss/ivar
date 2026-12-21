@@ -91,6 +91,19 @@ fn a_codex_cli_terminal_needs_its_source_and_a_run_id() {
 }
 
 #[test]
+fn a_t3_terminal_needs_a_run_id() {
+    let (st, token) = attempt("codex", "gpt-6.2-sol");
+    let attempt = st.attempt(&token).unwrap();
+    for status in ["completed", "cancelled", "failed"] {
+        let bad = format!(r#"{{"status":"{status}","run_id":""}}"#);
+        assert_eq!(
+            classify(attempt, &bad).unwrap_err().code,
+            "workflow.invalid_terminal"
+        );
+    }
+}
+
+#[test]
 fn outcome_names_match_their_serialized_form() {
     for outcome in [
         Outcome::Succeeded,

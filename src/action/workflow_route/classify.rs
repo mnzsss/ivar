@@ -117,6 +117,9 @@ pub(super) fn classify(attempt: &Attempt, raw: &str) -> Result<Outcome, Failure>
         ));
     }
     let t3: T3Terminal = serde_json::from_value(value).map_err(|e| bad_evidence(e.to_string()))?;
+    if t3.run_id.is_empty() {
+        return Err(bad_evidence("an empty `run_id`"));
+    }
     match t3.status.as_str() {
         "completed" => Ok(Outcome::Succeeded),
         "cancelled" => Ok(Outcome::Cancelled),
