@@ -2,6 +2,7 @@ use clap::{Args, Subcommand};
 
 use crate::action::workflow as workflow_action;
 use crate::action::workflow_route as route;
+use crate::action::workflow_writers as writers;
 
 /// The `ivar workflow` surface: which model each stage of a feature runs on.
 #[derive(Debug, Subcommand)]
@@ -47,6 +48,31 @@ pub enum WorkflowCommand {
     /// runner the attempt was selected for. Evidence that is not terminal, or
     /// from the other runner, is refused and the attempt stays open. Reporting twice is safe.
     Record(WorkflowRecordArgs),
+
+    /// List the writer reservations a feature still holds.
+    ///
+    /// Each row is a task packet whose writer was selected and never
+    /// reported: its `task`, the `run_id` of the ivar run that reserved it,
+    /// the `attempt_token` that `ivar workflow record` takes, and the
+    /// provider, model, instance and runner it was selected for. A
+    /// coordinator that resumes a run lists these first and reconciles each
+    /// one before it dispatches anything, whatever policy now resolves.
+    /// Reading only; nothing is changed.
+    Writers(WorkflowWritersArgs),
+}
+
+/// Arguments for `ivar workflow writers`.
+#[derive(Debug, Args)]
+pub struct WorkflowWritersArgs {
+    /// The feature whose open writer reservations to list
+    pub feature: String,
+}
+
+impl From<WorkflowWritersArgs> for writers::WritersInput {
+    fn from(args: WorkflowWritersArgs) -> Self {
+        let WorkflowWritersArgs { feature } = args;
+        Self { feature }
+    }
 }
 
 /// Arguments for `ivar workflow select`.

@@ -42,3 +42,12 @@ Report how a selected attempt ended, and start the cooldown it earned. Pass `--o
 | `--terminal-json` | `<JSON>` |  | The terminal evidence of the run, as JSON, to classify |
 | `--retry-at` | `<UNIX_SECONDS>` |  | A reliable time the provider can be tried again, in Unix seconds |
 
+
+## `ivar workflow writers`
+
+List the writer reservations a feature still holds. Each row is a task packet whose writer was selected and never reported: its `task`, the `run_id` of the ivar run that reserved it, the `attempt_token` that `ivar workflow record` takes, and the provider, model, instance and runner it was selected for. A coordinator that resumes a run lists these first and reconciles each one before it dispatches anything, whatever policy now resolves. Reading only; nothing is changed.
+
+| argument | required | description |
+| --- | --- | --- |
+| `feature` | yes | The feature whose open writer reservations to list |
+

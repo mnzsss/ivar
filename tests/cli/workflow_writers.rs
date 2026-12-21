@@ -90,3 +90,72 @@ fn workflow_writer_refuses_a_packet_or_feature_that_is_not_a_name() {
         assert_eq!(body["code"], "workflow.invalid_request", "{feature} {task}");
     }
 }
+
+fn writers(root: &Path, feature: &str) -> Value {
+    let out = ivar()
+        .current_dir(root)
+        .args(["workflow", "writers", feature, "--json"])
+        .assert()
+        .success();
+    serde_json::from_slice(&out.get_output().stdout).unwrap()
+}
+
+#[test]
+fn workflow_writers_lists_the_open_reservations_of_one_feature() {
+    let (_guard, root) = hall_root();
+    init_codex_hall(&root);
+    let empty = writers(&root, "checkout");
+    assert_eq!(empty["schema"], "ivar.workflow.writers/1");
+    assert_eq!(empty["feature"], "checkout");
+    assert_eq!(empty["writers"], json!([]));
+
+    let held = select(&root, "checkout", "tasks/01-implement.md", "run-a");
+    select(&root, "checkout", "02-other.md", "run-a");
+    select(&root, "billing", "01-implement.md", "run-z");
+    let listed = writers(&root, "checkout");
+    let rows = listed["writers"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{listed}");
+    assert_eq!(rows[0]["task"], "01-implement");
+    assert_eq!(rows[0]["run_id"], "run-a");
+    assert_eq!(rows[0]["attempt_token"], held["attempt_token"]);
+    assert_eq!(rows[0]["provider"], "codex");
+    assert_eq!(rows[0]["model"], "gpt-sol");
+    assert_eq!(rows[0]["instance"], "codex");
+    assert_eq!(rows[0]["runner"], "harness");
+    assert_eq!(rows[1]["task"], "02-other");
+
+    ivar()
+        .current_dir(&root)
+        .args([
+            "workflow",
+            "record",
+            held["attempt_token"].as_str().unwrap(),
+            "--outcome",
+            "succeeded",
+            "--json",
+        ])
+        .assert()
+        .success();
+    let after = writers(&root, "checkout");
+    assert_eq!(after["writers"].as_array().unwrap().len(), 1, "{after}");
+    assert_eq!(
+        writers(&root, "billing")["writers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn workflow_writers_refuses_a_name_that_is_not_a_feature() {
+    let (_guard, root) = hall_root();
+    init_codex_hall(&root);
+    let out = ivar()
+        .current_dir(&root)
+        .args(["workflow", "writers", "../checkout", "--json"])
+        .assert()
+        .failure();
+    let body: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(body["code"], "workflow.invalid_request");
+}

@@ -83,3 +83,21 @@ pub fn transact<T>(
 ) -> Result<T, Failure> {
     transact_at(layout, unix_now(), f)
 }
+
+/// Look at the state without changing it: `f` sees what is still live at the
+/// current time, and nothing is written. A hall with no state yet reads as an
+/// empty one, and no file is created.
+///
+/// # Errors
+///
+/// [`Failure`] when the lock or the state cannot be read.
+pub fn read<T>(layout: &Layout, f: impl FnOnce(&State) -> T) -> Result<T, Failure> {
+    let dir = layout.workflow_state_dir();
+    if !fs::is_dir(&dir)? {
+        return Ok(f(&State::default()));
+    }
+    let _lock = fs::lock_exclusive(&dir.join("state.lock"))?;
+    let mut state = read_state(&state_path(layout))?;
+    state.prune(unix_now());
+    Ok(f(&state))
+}

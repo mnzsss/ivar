@@ -20,9 +20,11 @@ use crate::infra::hash;
 
 mod outcome;
 mod persist;
+mod writers;
 
 pub use outcome::{Outcome, Scope, ScopeKind};
-pub use persist::{transact, transact_at, unix_now};
+pub use persist::{read, transact, transact_at, unix_now};
+pub use writers::OpenWriter;
 
 #[cfg(test)]
 #[path = "../../tests/unit/store/workflow_state.rs"]

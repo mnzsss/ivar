@@ -5,6 +5,7 @@ use super::respond::respond;
 use crate::action::Ctx;
 use crate::action::workflow as workflow_action;
 use crate::action::workflow_route as route;
+use crate::action::workflow_writers as writers;
 use crate::cli::root::WorkflowCommand;
 
 pub(super) fn dispatch_workflow(
@@ -26,6 +27,9 @@ pub(super) fn dispatch_workflow(
         }
         WorkflowCommand::Record(args) => {
             respond(route::record(ctx, &args.into()), json, stdout, stderr)
+        }
+        WorkflowCommand::Writers(args) => {
+            respond(writers::writers(ctx, &args.into()), json, stdout, stderr)
         }
     }
 }
