@@ -222,6 +222,76 @@ fn workflow_cooldown_classifies_a_captured_t3_failure() {
 }
 
 #[test]
+fn workflow_cooldown_classifies_a_writer_failure_by_the_childs_run() {
+    use crate::common::{hall_root, ivar};
+    use serde_json::{Value, json};
+    let (_guard, root) = hall_root();
+    ivar()
+        .current_dir(&root)
+        .args(["init", "--provider", "claude-code"])
+        .assert()
+        .success();
+    let request = json!({
+        "policy":{"source":"override","fallback_cooldown_seconds":300,
+            "targets":[
+                {"provider":"claude-code","model":"claude-opus-5-5"},
+                {"provider":"claude-code","model":"claude-sonnet-5-5"}
+            ]},
+        "candidates":[
+            {"index":0,"provider_instance_id":"claudeAgent"},
+            {"index":1,"provider_instance_id":"claudeAgentB"}
+        ],
+        "attempted":[],
+        "writer":{"feature":"f","task":"01-x","run_id":"8e5ee774-exec-run"}
+    })
+    .to_string();
+    let select = || -> Value {
+        let out = ivar()
+            .current_dir(&root)
+            .args([
+                "workflow",
+                "select",
+                "implementation",
+                "--request-json",
+                &request,
+                "--json",
+            ])
+            .assert()
+            .success();
+        serde_json::from_slice(&out.get_output().stdout).unwrap()
+    };
+    let first = select();
+    assert_eq!(first["status"], "selected");
+    assert_eq!(select()["status"], "writer_busy");
+    let child = "run:thread:child:ordinal:1";
+    let terminal = json!({
+        "status":"failed","run_id":child,
+        "error_items":[{"type":"error","status":"failed","runId":child,"textTruncated":false,
+            "text":"Claude API rate limit reached. Try again later."}]
+    })
+    .to_string();
+    let out = ivar()
+        .current_dir(&root)
+        .args([
+            "workflow",
+            "record",
+            first["attempt_token"].as_str().unwrap(),
+            "--terminal-json",
+            &terminal,
+            "--json",
+        ])
+        .assert()
+        .success();
+    let result: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(result["outcome"], "instance_rate_limited");
+    // The reservation is released: the packet is no longer `writer_busy`, and the
+    // rate-limited instance is skipped in favour of the other candidate.
+    let next = select();
+    assert_eq!(next["status"], "selected");
+    assert_eq!(next["index"], 1);
+}
+
+#[test]
 fn workflow_cooldown_classifies_a_captured_codex_cli_failure() {
     use crate::common::{hall_root, ivar};
     use serde_json::{Value, json};

@@ -111,7 +111,7 @@ pub struct Writer {
     pub feature: String,
     /// The task packet.
     pub task: String,
-    /// The run that owns the attempt.
+    /// The ivar execution run that reserved the packet; not the child's T3 run.
     pub run_id: String,
 }
 
@@ -243,12 +243,6 @@ impl Attempt {
     #[must_use]
     pub fn model(&self) -> &str {
         &self.model
-    }
-
-    /// The run that owns the attempt, when it writes.
-    #[must_use]
-    pub fn run_id(&self) -> Option<&str> {
-        self.writer.as_ref().map(|w| w.run_id.as_str())
     }
 }
 

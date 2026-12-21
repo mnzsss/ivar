@@ -324,6 +324,10 @@ struct T3Terminal {
 struct CliTerminal {
     #[allow(dead_code, reason = "selects this shape; checked before parsing")]
     source: String,
+    #[allow(
+        dead_code,
+        reason = "required by the shape; the attempt token binds the attempt"
+    )]
     run_id: String,
     exit_code: i64,
     #[serde(default)]
@@ -350,24 +354,12 @@ fn t3_failure(attempt: &Attempt, run_id: &str, items: &[Value]) -> Outcome {
 
 fn classify(attempt: &Attempt, raw: &str) -> Result<Outcome, Failure> {
     let value: Value = serde_json::from_str(raw).map_err(|e| bad_evidence(e.to_string()))?;
-    let run_matches = |run_id: &str| {
-        attempt
-            .run_id()
-            .is_none_or(|owner| owner == run_id)
-            .then_some(())
-            .ok_or_else(|| {
-                bad_evidence(format!(
-                    "run_id `{run_id}` is not the run that owns this attempt"
-                ))
-            })
-    };
     if value.get("source").is_some() {
         if value.get("source").and_then(Value::as_str) != Some("codex-cli") {
             return Err(bad_evidence("unknown `source`"));
         }
         let cli: CliTerminal =
             serde_json::from_value(value).map_err(|e| bad_evidence(e.to_string()))?;
-        run_matches(&cli.run_id)?;
         let refused = format!(
             "ERROR: The '{}' model is not supported when using Codex with a ChatGPT account.",
             attempt.model()
@@ -381,7 +373,6 @@ fn classify(attempt: &Attempt, raw: &str) -> Result<Outcome, Failure> {
         );
     }
     let t3: T3Terminal = serde_json::from_value(value).map_err(|e| bad_evidence(e.to_string()))?;
-    run_matches(&t3.run_id)?;
     match t3.status.as_str() {
         "completed" => Ok(Outcome::Succeeded),
         "cancelled" => Ok(Outcome::Cancelled),

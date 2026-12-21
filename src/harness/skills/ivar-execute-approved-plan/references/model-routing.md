@@ -89,7 +89,7 @@ to `attempted` and dispatch the next one.
 `ivar workflow record <attempt_token> (--outcome <o> | --terminal-json <json>) [--retry-at <unix>] --json`
 
 - A child whose T3 status is `failed`: read its activity for the same run and pass
-  `--terminal-json '{"status": "failed", "run_id": "<run>", "error_items": [<the activity items of type error>]}'`.
+  `--terminal-json '{"status": "failed", "run_id": "<childRunId>", "error_items": [<the activity items of type error>]}'`.
   The CLI classifies the item; never interpret the agent's prose yourself.
 - `completed` and `cancelled`: pass the same shape with that status, or `--outcome succeeded`
   or `--outcome cancelled` once you confirmed the result.
@@ -170,9 +170,10 @@ separate T3 worktree and never with `isolation`. Before dispatch:
    and Git status must match the baseline. EACCES, an agent declining and missing hook
    telemetry each fail the negative proof.
 4. **Reserve.** Call `select` with the request's `writer` field, `{feature, task, run_id}`, and skip dispatch on
-   `writer_busy`. The `run_id` is the T3 run of the child that owns the attempt (the `runId` on its
-   activity items); a terminal `--terminal-json` must carry that same `run_id`. Write the token and the child reference
-   to `.ivar/features/<feature>/workflow-writers.json` as soon as both exist. If the reference
+   `writer_busy`. The writer `run_id` is the ivar execution Run Receipt id (from
+   `ivar feature execute status`); the child does not exist yet. After `delegate_task` returns, write the token and the child
+   reference (its `childRunId`) to `.ivar/features/<feature>/workflow-writers.json` as soon as both exist.
+   The `run_id` of a terminal `--terminal-json` is that child's T3 `childRunId`, the `runId` on its activity items. If the reference
    is missing after an interruption, block new writes to the packet until you reconcile the
    attempt with the previous coordinator. Only a terminal `record` releases the reservation,
    and a cooldown probe expiring does not.
