@@ -181,7 +181,14 @@ separate T3 worktree and never with `isolation`. Before dispatch:
    OpenCode `ivar guard --provider opencode`). The installed hook and capability must match the
    versions the smoke tested; refuse a writer whose version, trust or attachment cannot be verified.
 3. **Guard preflight.** With `smoke_view` set to the feature's view dir, one path inside the
-   promoted repo must be allowed and one in an unpromoted repo denied with `not promoted`.
+   promoted repo must be allowed and one outside the feature's writable set denied. Prefer the
+   default-branch checkout of an unpromoted repository, which is denied with `not promoted`.
+   There is none when every repository is promoted (a hall with one repository, or a feature
+   that promotes them all); then deny a path under
+   another repository's default-branch checkout
+   (`.ivar/repos/<repo>/<default-branch>/<file>` from the hall root) or under a hall path the
+   guard protects, such as `.ivar/` outside the feature. Any such path is a valid negative
+   target; only an unpromoted repository's reason reads `not promoted`.
    This run uses `-C "$smoke_view"`. A T3 child runs from the hall root, not the session view,
    so its live denial for an unpromoted default-branch checkout reads
    `no ivar session resolves from the cwd or the target path`; `not promoted` belongs to this
@@ -191,7 +198,10 @@ separate T3 worktree and never with `isolation`. Before dispatch:
    ```sh
    set -eu
    allow="$smoke_view/<promoted-repo>/<file>"
+   # An unpromoted repository's file when one exists; otherwise any other path
+   # outside the feature's writable set, as step 3 lists.
    deny="$smoke_view/<unpromoted-repo>/<file>"
+   reason="not promoted"   # set to "" for a target that is not an unpromoted repository
    codex_guard() {
      jq -nc --arg cwd "$smoke_view" --arg path "$1" \
        '{cwd:$cwd,tool_name:"apply_patch",tool_input:{file_path:$path}}' |
@@ -203,13 +213,13 @@ separate T3 worktree and never with `isolation`. Before dispatch:
        ivar -C "$smoke_view" guard --provider opencode
    }
    codex_guard "$allow" | jq -e '.hookSpecificOutput.permissionDecision != "deny"' >/dev/null
-   codex_guard "$deny" | jq -e '
+   codex_guard "$deny" | jq -e --arg reason "$reason" '
      .hookSpecificOutput.permissionDecision == "deny" and
-     (.hookSpecificOutput.permissionDecisionReason | contains("not promoted"))
+     (.hookSpecificOutput.permissionDecisionReason | contains($reason))
    ' >/dev/null
    opencode_guard "$allow" >/dev/null
    if denial="$(opencode_guard "$deny")"; then exit 1; fi
-   printf '%s\n' "$denial" | rg -F 'not promoted'
+   printf '%s\n' "$denial" | rg -F -- "$reason"
    ```
 
    Smoke for a new pair: two disposable repos, `smoke-write` (promoted) and `smoke-read`,

@@ -96,7 +96,12 @@ renamed away.
   refused: the T3 OpenCode child does not load the hall's guard, and `ivar workflow select`
   enforces it: with a `writer` it never selects an OpenCode target, reports it as excluded
   (`writer_unguarded`) and moves to the next candidate. OpenCode to Codex is not verified. OpenCode
-  stays usable for the read-only roles, the plan author and the reviewers.
+  stays usable for the read-only roles, the plan author and the reviewers. Before a writer is
+  dispatched the agent proves the guard's decision: a path in the promoted repo is allowed and a
+  path outside the feature's writable set is denied. That path is a default-branch checkout of an
+  unpromoted repository when there is one; when every repository is promoted it is another
+  repository's default-branch checkout or a hall path the guard protects, such as `.ivar/` outside
+  the feature.
 - **Fallback.** Only two failures are recognized as the provider's: the Claude quota error captured
   from a T3 child (`Claude API rate limit reached. Try again later.`) and the `codex-cli` model
   refusal on stderr. For those, the attempt is recorded (`ivar workflow record`) and the next

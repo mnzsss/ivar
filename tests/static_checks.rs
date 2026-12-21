@@ -53,6 +53,8 @@ mod docs_reference;
 #[path = "static_checks/execute_skill_text.rs"]
 mod execute_skill_text;
 
+#[path = "static_checks/execute_guard_preflight_text.rs"]
+mod execute_guard_preflight_text;
 #[path = "static_checks/execute_writer_recovery_text.rs"]
 mod execute_writer_recovery_text;
 
