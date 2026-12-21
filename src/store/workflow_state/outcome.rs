@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::domain::workflow::Runner;
+
 /// What a cooldown covers: a provider instance, or one model on it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scope {
@@ -9,6 +11,11 @@ pub struct Scope {
     pub provider: String,
     /// The harness instance that serves it.
     pub instance: String,
+    /// How it is launched. A T3 instance may share its id with the local
+    /// `codex-cli` runner, and the two must not share a cooldown. A state
+    /// written before this field belongs to the harness.
+    #[serde(default)]
+    pub runner: Runner,
     /// The model, for a cooldown narrower than the instance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,

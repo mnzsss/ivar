@@ -28,6 +28,10 @@ pub use persist::{transact, transact_at, unix_now};
 #[path = "../../tests/unit/store/workflow_state.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "../../tests/unit/store/workflow_state_runner.rs"]
+mod runner_tests;
+
 /// The shape of `state.json`.
 pub const CURRENT_VERSION: u32 = 1;
 /// How long a probe holds its cooldown before another may claim it.
@@ -507,6 +511,7 @@ fn scope_of(candidate: &Candidate, kind: ScopeKind) -> Scope {
     Scope {
         provider: candidate.provider.clone(),
         instance: candidate.instance.clone(),
+        runner: candidate.runner,
         model: (kind == ScopeKind::Model).then(|| candidate.model.clone()),
     }
 }
@@ -515,6 +520,7 @@ fn scope_of_attempt(attempt: &Attempt, kind: ScopeKind) -> Scope {
     Scope {
         provider: attempt.provider.clone(),
         instance: attempt.instance.clone(),
+        runner: attempt.runner,
         model: (kind == ScopeKind::Model).then(|| attempt.model.clone()),
     }
 }
