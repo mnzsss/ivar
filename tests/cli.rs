@@ -181,5 +181,8 @@ mod workflow_cooldown;
 #[path = "cli/workflow_policy.rs"]
 mod workflow_policy;
 
+#[path = "cli/workflow_writers.rs"]
+mod workflow_writers;
+
 #[path = "cli/workspace_open.rs"]
 mod workspace_open;

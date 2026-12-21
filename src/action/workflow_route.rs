@@ -13,7 +13,8 @@ use std::io;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::domain::workflow::{DEFAULT_COOLDOWN_SECONDS, ModelTarget, Role, Runner};
+use crate::domain::name::FeatureName;
+use crate::domain::workflow::{DEFAULT_COOLDOWN_SECONDS, ModelTarget, Role, Runner, packet_stem};
 use crate::error::{Failure, FixAction, Outcome as Done, Report, WriteHuman};
 use crate::store::workflow_state::{
     self as state, Candidate, Outcome, RecordError, Request, Selection, Skipped, Writer,
@@ -317,6 +318,26 @@ fn split_candidates(request: &SelectIn) -> Result<Split, Failure> {
     Ok((candidates, attempted, excluded))
 }
 
+/// The writer as the state keys it: a real feature name and the packet's stem.
+fn canonical_writer(writer: &Writer) -> Result<Writer, Failure> {
+    if writer.run_id.is_empty() {
+        return Err(request_error("`writer` needs a run_id", "empty run_id"));
+    }
+    FeatureName::new(writer.feature.as_str())
+        .map_err(|e| request_error("`writer.feature` is not a feature name", e.to_string()))?;
+    let task = packet_stem(&writer.task).map_err(|why| {
+        request_error(
+            "`writer.task` is not a task packet",
+            format!("`{}`: {why}", writer.task),
+        )
+    })?;
+    Ok(Writer {
+        feature: writer.feature.clone(),
+        task,
+        run_id: writer.run_id.clone(),
+    })
+}
+
 /// Pick the first candidate of a stage that is not cooling down.
 pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
     let layout = discover_hall(ctx)?;
@@ -338,17 +359,7 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
     if targets.is_empty() {
         return Err(request_error("the stage lists no targets", "[]"));
     }
-    let writer_ok = |w: &Writer| {
-        ![&w.feature, &w.task, &w.run_id]
-            .iter()
-            .any(|s| s.is_empty())
-    };
-    if request.writer.as_ref().is_some_and(|w| !writer_ok(w)) {
-        return Err(request_error(
-            "`writer` needs a feature, a task and a run_id",
-            "empty field",
-        ));
-    }
+    let writer = request.writer.as_ref().map(canonical_writer).transpose()?;
     let (mut candidates, attempted, mut excluded) = split_candidates(&request)?;
     candidates.sort_by_key(|c| c.index);
     excluded.sort_by_key(|e| e.index);
@@ -357,7 +368,7 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
         candidates,
         attempted,
         cooldown_seconds: request.policy.fallback_cooldown_seconds,
-        writer: request.writer,
+        writer,
     };
     let selection = state::transact(&layout, |st, now| Ok(st.select(&route, now)))?;
     let mut out = SelectOutcome::new(&input.stage, SelectStatus::Unavailable);
