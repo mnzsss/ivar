@@ -42,6 +42,36 @@ pub(super) struct Blocker {
     pub(super) explanation: String,
 }
 
+/// The routing state keys a writer reservation by the feature's name, and a
+/// new name would orphan it: another writer could then take the same
+/// checkout. Reconcile the reservations first.
+fn open_writers_blocker(
+    layout: &Layout,
+    source: &Feature,
+    new_name: &FeatureName,
+) -> Result<Option<Blocker>, Failure> {
+    if *new_name == source.name {
+        return Ok(None);
+    }
+    let open =
+        crate::store::workflow_state::read(layout, |st| st.open_writers(source.name.as_str()))?;
+    if open.is_empty() {
+        return Ok(None);
+    }
+    let tasks: Vec<&str> = open.iter().map(|w| w.task.as_str()).collect();
+    Ok(Some(Blocker {
+        scope: "workflow".to_owned(),
+        subject: source.name.to_string(),
+        explanation: format!(
+            "Open writer reservations for task(s) {}. Reconcile them first: \
+             `ivar workflow writers {}` lists them, and `ivar workflow record` \
+             releases each once its writer has stopped.",
+            tasks.join(", "),
+            source.name
+        ),
+    }))
+}
+
 pub(super) fn build(
     layout: &Layout,
     manifest: &Manifest,
@@ -63,27 +93,7 @@ pub(super) fn build(
         });
     }
 
-    // The routing state keys a writer reservation by the feature's name, and a
-    // new name would orphan it: another writer could then take the same
-    // checkout. Reconcile the reservations first.
-    if new_name != source.name {
-        let open =
-            crate::store::workflow_state::read(layout, |st| st.open_writers(source.name.as_str()))?;
-        if !open.is_empty() {
-            let tasks: Vec<&str> = open.iter().map(|w| w.task.as_str()).collect();
-            blockers.push(Blocker {
-                scope: "workflow".to_owned(),
-                subject: source.name.to_string(),
-                explanation: format!(
-                    "Open writer reservations for task(s) {}. Reconcile them first: \
-                     `ivar workflow writers {}` lists them, and `ivar workflow record` \
-                     releases each once its writer has stopped.",
-                    tasks.join(", "),
-                    source.name
-                ),
-            });
-        }
-    }
+    blockers.extend(open_writers_blocker(layout, source, &new_name)?);
 
     let mut repo_plans = Vec::new();
 
