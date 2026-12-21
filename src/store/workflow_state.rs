@@ -18,8 +18,10 @@ use serde::{Deserialize, Serialize};
 use crate::domain::workflow::Runner;
 use crate::infra::hash;
 
+mod outcome;
 mod persist;
 
+pub use outcome::{Outcome, Scope, ScopeKind};
 pub use persist::{transact, transact_at, unix_now};
 
 #[cfg(test)]
@@ -39,71 +41,6 @@ const OPEN_TTL: u64 = 24 * 60 * 60;
 /// How long an expired cooldown with no probe stays before it is forgotten.
 const STALE_COOLDOWN: u64 = 7 * 24 * 60 * 60;
 const MAX_FINISHED: usize = 256;
-
-/// What a cooldown covers: a provider instance, or one model on it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Scope {
-    /// The logical provider id.
-    pub provider: String,
-    /// The harness instance that serves it.
-    pub instance: String,
-    /// The model, for a cooldown narrower than the instance.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-}
-
-/// Whether a scope is the whole instance or one model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScopeKind {
-    /// Every model of the instance.
-    Instance,
-    /// One model of the instance.
-    Model,
-}
-
-/// How an attempt ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    /// The work finished.
-    Succeeded,
-    /// The instance's quota is spent.
-    InstanceRateLimited,
-    /// The instance cannot serve anything now.
-    InstanceUnavailable,
-    /// The model, and only the model, cannot be served.
-    ModelUnavailable,
-    /// The task failed for a reason that is not the provider's.
-    TaskFailed,
-    /// The attempt was stopped.
-    Cancelled,
-}
-
-impl Outcome {
-    /// The name this outcome has on the command line and in the JSON answers.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Succeeded => "succeeded",
-            Self::InstanceRateLimited => "instance_rate_limited",
-            Self::InstanceUnavailable => "instance_unavailable",
-            Self::ModelUnavailable => "model_unavailable",
-            Self::TaskFailed => "task_failed",
-            Self::Cancelled => "cancelled",
-        }
-    }
-
-    /// The scope this outcome cools down, when it does.
-    #[must_use]
-    pub const fn cooldown(self) -> Option<ScopeKind> {
-        match self {
-            Self::InstanceRateLimited | Self::InstanceUnavailable => Some(ScopeKind::Instance),
-            Self::ModelUnavailable => Some(ScopeKind::Model),
-            Self::Succeeded | Self::TaskFailed | Self::Cancelled => None,
-        }
-    }
-}
 
 /// A choice the caller considers: a resolved target on a real instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
