@@ -21,7 +21,18 @@ fn current_run(root: &Utf8Path) -> String {
     receipt["id"].as_str().unwrap().to_owned()
 }
 
+/// The plan fingerprint of the feature's current receipt, when it has one: what a coordinator of
+/// the live run read from `execute status` and pins its packets to.
+fn current_plan(root: &Utf8Path) -> String {
+    std::fs::read(root.join(".ivar/features/checkout/execution/run.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .and_then(|receipt| receipt["plan_fingerprint"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| "no-run".to_owned())
+}
+
 fn select_as(root: &Utf8Path, run: &str) -> assert_cmd::assert::Assert {
+    let plan = current_plan(root);
     let hall: Value =
         serde_json::from_slice(&std::fs::read(root.join("ivar.json")).unwrap()).unwrap();
     let provider = hall["providers"]["available"][0].as_str().unwrap();
@@ -30,7 +41,7 @@ fn select_as(root: &Utf8Path, run: &str) -> assert_cmd::assert::Assert {
             "targets":[{"provider":provider,"model":"gpt-sol"}]},
         "candidates":[{"index":0,"provider_instance_id":provider}],
         "attempted":[],
-        "writer":{"feature":"checkout","task":"01-item.md","run_id":run}
+        "writer":{"feature":"checkout","task":"01-item.md","run_id":run,"plan_fingerprint":plan}
     })
     .to_string();
     ivar()

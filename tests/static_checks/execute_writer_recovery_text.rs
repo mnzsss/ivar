@@ -53,6 +53,8 @@ fn recovery_resolves_before_selecting_and_never_trusts_a_superseded_writer() {
         "When that fingerprint is empty or differs from the current one, treat the packet as not started:",
         "one (only the run changed), run the packet's own validation against the current packet and mark",
         "`workflow.writer_run_not_active`",
+        "It is refused with `workflow.writer_plan_changed` when the request's `plan_fingerprint` (the one",
+        "`ivar feature rename` of the feature has not finished: run it again with the same arguments.",
         "`writer_busy` until pass 1 above reconciles it.",
         "A `select` with a `writer` is refused with `workflow.writer_run_superseded` when its `run_id` is not",
     ] {
@@ -104,6 +106,11 @@ fn recovery_checks_the_reserved_plan_fingerprint_and_keeps_a_superseded_reservat
     let routing = routing_text();
     assert!(routing.contains("`execute accept-revision`"));
     assert!(routing.contains("the row's `plan_fingerprint` equals"));
+    let reference = shipped(ROUTING);
+    assert!(reference.contains("`{feature, task, run_id, plan_fingerprint}`"));
+    assert!(reference.contains("`ivar feature execute status <feature> --json`"));
+    assert!(reference.contains("`workflow.writer_plan_changed`"));
+    assert!(reference.contains("`workflow.writer_rename_pending`"));
     assert!(routing.contains("an empty one means the reservation predates the field"));
     assert!(
         routing

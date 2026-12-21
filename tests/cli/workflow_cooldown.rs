@@ -87,7 +87,7 @@ fn workflow_cooldown_reserves_one_writer_per_feature_and_packet() {
                 "targets":[{"provider":"codex","model":"gpt-sol"}]},
             "candidates":[{"index":0,"provider_instance_id":"codex"}],
             "attempted":[],
-            "writer":{"feature":"checkout","task":"01-implement.md","run_id":run}
+            "writer":{"feature":"checkout","task":"01-implement.md","run_id":run,"plan_fingerprint":"fixture"}
         })
         .to_string();
         let out = ivar()
@@ -252,7 +252,7 @@ fn workflow_cooldown_classifies_a_writer_failure_by_the_childs_run() {
             {"index":1,"provider_instance_id":"claudeAgentB"}
         ],
         "attempted":[],
-        "writer":{"feature":"f","task":"01-x","run_id":EXEC_RUN}
+        "writer":{"feature":"f","task":"01-x","run_id":EXEC_RUN,"plan_fingerprint":"fixture"}
     })
     .to_string();
     let select = || -> Value {
@@ -393,8 +393,7 @@ fn select_with_writer(
         "attempted":[]
     });
     if let Some(task) = writer_task {
-        request["writer"] =
-            json!({"feature":"f","task":task,"run_id":"d4444444-4444-4444-8444-444444444444"});
+        request["writer"] = json!({"feature":"f","task":task,"run_id":"d4444444-4444-4444-8444-444444444444","plan_fingerprint":"fixture"});
     }
     let out = ivar()
         .current_dir(root)

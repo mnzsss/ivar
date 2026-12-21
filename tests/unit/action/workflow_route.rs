@@ -189,7 +189,7 @@ fn the_recheck_refuses_a_run_that_changed_since_it_was_read() {
         ..live_writer("checkout")
     };
     for (id, status, fingerprint, code) in [
-        (RUN, "active", "v2", "workflow.writer_run_superseded"),
+        (RUN, "active", "v2", "workflow.writer_plan_changed"),
         (RUN, "blocked", "v1", "workflow.writer_run_not_active"),
         (RUN, "diverged", "v1", "workflow.writer_run_not_active"),
         (RUN, "interrupted", "v1", "workflow.writer_run_superseded"),
@@ -204,4 +204,26 @@ fn the_recheck_refuses_a_run_that_changed_since_it_was_read() {
         let err = recheck_writer_run(&layout, &writer).unwrap_err();
         assert_eq!(err.code, code, "{id} {status} {fingerprint}");
     }
+}
+
+/// A rename that crashed between moving the feature directory and finishing
+/// leaves the old name pointing at the new directory: both names pass the
+/// receipt check, and a reservation keyed by either would be lost when the rename
+/// finishes or rolls back.
+#[test]
+fn the_recheck_refuses_a_writer_while_a_rename_of_the_feature_is_pending() {
+    let (_guard, root) = crate::test_support::seeded_hall();
+    let layout = Layout::at(root.clone());
+    write_receipt(&layout, "checkout", RUN, "active", "v1");
+    let writer = Writer {
+        run_id: RUN.to_owned(),
+        plan_fingerprint: "v1".to_owned(),
+        ..live_writer("checkout")
+    };
+    recheck_writer_run(&layout, &writer).unwrap();
+    std::fs::write(root.join(".ivar/features/checkout/.renaming"), "{}").unwrap();
+    let err = recheck_writer_run(&layout, &writer).unwrap_err();
+    assert_eq!(err.code, "workflow.writer_rename_pending");
+    std::fs::remove_file(root.join(".ivar/features/checkout/.renaming")).unwrap();
+    recheck_writer_run(&layout, &writer).unwrap();
 }

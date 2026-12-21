@@ -333,11 +333,17 @@ fn canonical_writer(writer: &Writer) -> Result<Writer, Failure> {
             format!("`{}`: {why}", writer.task),
         )
     })?;
+    if writer.plan_fingerprint.is_empty() {
+        return Err(request_error(
+            "`writer` needs the `plan_fingerprint` its packet was prepared under",
+            "empty plan_fingerprint",
+        ));
+    }
     Ok(Writer {
         feature: writer.feature.clone(),
         task,
         run_id: writer.run_id.clone(),
-        plan_fingerprint: String::new(),
+        plan_fingerprint: writer.plan_fingerprint.clone(),
     })
 }
 
@@ -366,23 +372,18 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
     let (mut candidates, attempted, mut excluded) = split_candidates(&request)?;
     candidates.sort_by_key(|c| c.index);
     excluded.sort_by_key(|e| e.index);
-    let mut route = Request {
+    let route = Request {
         stage: input.stage.clone(),
         candidates,
         attempted,
         cooldown_seconds: request.policy.fallback_cooldown_seconds,
         writer,
     };
-    let _live = match route.writer.as_mut() {
-        Some(writer) => {
-            let live = hold_writer_run(&layout, writer)?;
-            writer
-                .plan_fingerprint
-                .clone_from(&live.receipt.plan_fingerprint);
-            Some(live)
-        }
-        None => None,
-    };
+    let _live = route
+        .writer
+        .as_ref()
+        .map(|writer| hold_writer_run(&layout, writer))
+        .transpose()?;
     let selection = state::transact(&layout, |st, now| {
         if let Some(writer) = &route.writer {
             recheck_writer_run(&layout, writer)?;

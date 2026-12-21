@@ -26,13 +26,21 @@ fn init_codex_hall(root: &Path) {
         .success();
 }
 
+/// The plan fingerprint [`activate_run`] gives a run.
+const PLAN: &str = "fixture";
+
 fn request(feature: &str, task: &str, run: &str) -> String {
+    request_pinned(feature, task, run, PLAN)
+}
+
+/// A request from a coordinator that prepared its packet under `plan`.
+fn request_pinned(feature: &str, task: &str, run: &str, plan: &str) -> String {
     json!({
         "policy":{"source":"override","fallback_cooldown_seconds":300,
             "targets":[{"provider":"codex","model":"gpt-sol"}]},
         "candidates":[{"index":0,"provider_instance_id":"codex"}],
         "attempted":[],
-        "writer":{"feature":feature,"task":task,"run_id":run}
+        "writer":{"feature":feature,"task":task,"run_id":run,"plan_fingerprint":plan}
     })
     .to_string()
 }
@@ -226,10 +234,18 @@ fn workflow_writers_keeps_the_plan_fingerprint_the_packet_was_reserved_under() {
     let (_guard, root) = hall_root();
     init_codex_hall(&root);
     activate_run_as(&root, "checkout", RUN_A, "active", "plan-v1");
-    select_raw(&root, &request("checkout", "01-implement.md", RUN_A)).success();
+    select_raw(
+        &root,
+        &request_pinned("checkout", "01-implement.md", RUN_A, "plan-v1"),
+    )
+    .success();
     // `execute accept-revision` changes the fingerprint and keeps the run id.
     activate_run_as(&root, "checkout", RUN_A, "active", "plan-v2");
-    select_raw(&root, &request("checkout", "02-other.md", RUN_A)).success();
+    select_raw(
+        &root,
+        &request_pinned("checkout", "02-other.md", RUN_A, "plan-v2"),
+    )
+    .success();
 
     let listed = writers(&root, "checkout");
     let rows = listed["writers"].as_array().unwrap();
@@ -245,7 +261,11 @@ fn workflow_select_reserves_a_writer_only_for_an_active_run() {
     init_codex_hall(&root);
     for status in ["blocked", "diverged"] {
         activate_run_as(&root, "checkout", RUN_A, status, "plan-v1");
-        let refused = select_raw(&root, &request("checkout", "01-implement.md", RUN_A)).failure();
+        let refused = select_raw(
+            &root,
+            &request_pinned("checkout", "01-implement.md", RUN_A, "plan-v1"),
+        )
+        .failure();
         let body: Value = serde_json::from_slice(&refused.get_output().stdout).unwrap();
         assert_eq!(
             body["code"], "workflow.writer_run_not_active",
@@ -258,7 +278,82 @@ fn workflow_select_reserves_a_writer_only_for_an_active_run() {
         );
     }
     activate_run_as(&root, "checkout", RUN_A, "active", "plan-v1");
-    let taken = select_raw(&root, &request("checkout", "01-implement.md", RUN_A)).success();
+    let taken = select_raw(
+        &root,
+        &request_pinned("checkout", "01-implement.md", RUN_A, "plan-v1"),
+    )
+    .success();
     let body: Value = serde_json::from_slice(&taken.get_output().stdout).unwrap();
     assert_eq!(body["status"], "selected");
+}
+
+fn refusal(assert: &assert_cmd::assert::Assert) -> Value {
+    serde_json::from_slice(&assert.get_output().stdout).unwrap()
+}
+
+#[test]
+fn workflow_select_refuses_a_writer_pinned_to_another_plan() {
+    let (_guard, root) = hall_root();
+    init_codex_hall(&root);
+    activate_run_as(&root, "checkout", RUN_A, "active", "plan-v2");
+    // The coordinator prepared the packet under v1; `execute accept-revision`
+    // moved the run to v2 and kept its id before this call.
+    let stale = select_raw(
+        &root,
+        &request_pinned("checkout", "01-implement.md", RUN_A, "plan-v1"),
+    )
+    .failure();
+    assert_eq!(refusal(&stale)["code"], "workflow.writer_plan_changed");
+    assert_eq!(writers(&root, "checkout")["writers"], json!([]));
+
+    let current = select_raw(
+        &root,
+        &request_pinned("checkout", "01-implement.md", RUN_A, "plan-v2"),
+    )
+    .success();
+    assert_eq!(refusal(&current)["status"], "selected");
+    let listed = writers(&root, "checkout");
+    assert_eq!(
+        listed["writers"][0]["plan_fingerprint"], "plan-v2",
+        "{listed}"
+    );
+}
+
+#[test]
+fn workflow_select_requires_the_plan_fingerprint_of_a_writer() {
+    let (_guard, root) = hall_root();
+    init_codex_hall(&root);
+    activate_run(&root, "checkout", RUN_A);
+    let mut body: Value =
+        serde_json::from_str(&request("checkout", "01-implement.md", RUN_A)).unwrap();
+    for omitted in [true, false] {
+        if omitted {
+            body["writer"]
+                .as_object_mut()
+                .unwrap()
+                .remove("plan_fingerprint");
+        } else {
+            body["writer"]["plan_fingerprint"] = json!("");
+        }
+        let refused = select_raw(&root, &body.to_string()).failure();
+        assert_eq!(refusal(&refused)["code"], "workflow.invalid_request");
+    }
+    assert_eq!(writers(&root, "checkout")["writers"], json!([]));
+}
+
+#[test]
+fn workflow_select_refuses_a_writer_while_a_rename_is_interrupted() {
+    let (_guard, root) = hall_root();
+    init_codex_hall(&root);
+    activate_run(&root, "checkout", RUN_A);
+    let marker = root.join(".ivar/features/checkout/.renaming");
+    std::fs::write(&marker, "{}").unwrap();
+    let refused = select_raw(&root, &request("checkout", "01-implement.md", RUN_A)).failure();
+    let body = refusal(&refused);
+    assert_eq!(body["code"], "workflow.writer_rename_pending", "{body}");
+    assert_eq!(writers(&root, "checkout")["writers"], json!([]));
+
+    std::fs::remove_file(&marker).unwrap();
+    let taken = select_raw(&root, &request("checkout", "01-implement.md", RUN_A)).success();
+    assert_eq!(refusal(&taken)["status"], "selected");
 }

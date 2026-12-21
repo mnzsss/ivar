@@ -77,7 +77,12 @@ apply the outcome table of section 3 to each collected outcome:
 A `select` with a `writer` is refused with `workflow.writer_run_superseded` when its `run_id` is not
 the feature's live run. That means this coordinator was replaced by a restart: dispatch nothing
 and stop. It is refused with `workflow.writer_run_not_active` when the run is paused (`blocked`)
-or its plan changed (`diverged`): resume the run first, then select again. `select` refuses a
+or its plan changed (`diverged`): resume the run first, then select again.
+It is refused with `workflow.writer_plan_changed` when the request's `plan_fingerprint` (the one
+you read from `ivar feature execute status <feature> --json`, `receipts[0].plan_fingerprint`,
+when you prepared the packet) is not the run's current one: prepare the packet again under the
+current plan. It is refused with `workflow.writer_rename_pending` while an interrupted
+`ivar feature rename` of the feature has not finished: run it again with the same arguments. `select` refuses a
 *new* request from a superseded run, but a reservation that run left stays and answers
 `writer_busy` until pass 1 above reconciles it.
 

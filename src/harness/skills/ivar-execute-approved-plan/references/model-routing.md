@@ -219,9 +219,16 @@ separate T3 worktree and never with `isolation`. Before dispatch:
    (`no ivar session resolves from the cwd or the target path` for an unpromoted default-branch
    checkout), and the denied file's contents and Git status must match the baseline. EACCES, an agent declining and missing hook
    telemetry each fail the negative proof.
-4. **Reserve.** Call `select` with the request's `writer` field, `{feature, task, run_id}`. The
-   writer `run_id` is the ivar execution Run Receipt id (from `ivar feature execute status`); the
-   child does not exist yet. Persist the reservation the moment `select` answers `selected`,
+4. **Reserve.** Call `select` with the request's `writer` field,
+   `{feature, task, run_id, plan_fingerprint}`. The writer `run_id` is the ivar execution Run
+   Receipt id and `plan_fingerprint` is the plan fingerprint that run is pinned to; read both from
+   `ivar feature execute status <feature> --json` (`receipts[0].id` and
+   `receipts[0].plan_fingerprint`) when you prepare the packet, and pass those same values at
+   `select`, not a fresh read. `select` refuses with `workflow.writer_plan_changed` when the run's
+   plan is no longer that one (`execute accept-revision` ran in between): prepare the packet again
+   under the current plan. It refuses with `workflow.writer_rename_pending` while an interrupted
+   `ivar feature rename` of the feature is unfinished: run the rename again with the same arguments
+   first. The child does not exist yet. Persist the reservation the moment `select` answers `selected`,
    before any dispatch: add the entry to `.ivar/features/<feature>/workflow-writers.json` with the
    `attempt_token` and `null` child ids. After `delegate_task` returns, fill in the child
    reference (its `childRunId` and `childThreadId`) as soon as both exist.

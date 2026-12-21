@@ -131,9 +131,13 @@ replaced.
   resolves the current policy, and only then acts: a `succeeded` writer of the current run
   continues, a `task_failed` goes to correction, a provider failure falls back to the next
   candidate of the policy it just resolved.
-  Each reservation keeps the run's plan fingerprint as it was when `select` made it, and
-  `ivar workflow writers` shows it as `plan_fingerprint` (empty for a reservation that predates the
-  field). A `succeeded` writer completes its packet only when its run is the current run and that
+  The coordinator pins the plan: the `writer` of a `select` request is
+  `{feature, task, run_id, plan_fingerprint}`, with the run id and fingerprint read from
+  `ivar feature execute status <feature> --json` when the packet was prepared. `select` stores that
+  fingerprint only when it is still the live run's, and refuses with `workflow.writer_plan_changed`
+  otherwise, so a packet prepared before `execute accept-revision` is never reserved under the
+  revised plan. `ivar workflow writers` shows the stored value as `plan_fingerprint` (empty for a
+  reservation that predates the field). A `succeeded` writer completes its packet only when its run is the current run and that
   fingerprint is the current one. `execute accept-revision` changes the fingerprint and keeps the
   run id, so a packet may change under a writer that is still running; a restart changes the run
   id. In both cases the writer's reservation is released but the packet is not done, because the
@@ -157,7 +161,10 @@ replaced.
   `select` refuses with `workflow.writer_run_not_active`; resume the run first. The run is read
   again once the routing state is held, so a feature renamed or replaced in the meantime is
   refused too (`workflow.writer_run_superseded`) rather than reserved under a name no run answers
-  to. Resolving the policy for an override is not limited to an active run.
+  to. No writer is reserved either while an `ivar feature rename` of the feature was interrupted
+  (`workflow.writer_rename_pending`): its marker leaves both names pointing at one directory, so run
+  the rename again to finish it, and select afterwards. Resolving the policy for an override is not
+  limited to an active run.
 - **Resuming on another machine.** The routing state and `workflow-writers.json` stay on the
   machine that wrote them, so after `ivar feature pull` brings a paused or active run,
   `ivar workflow writers` is empty even when a writer is still running on the old machine. The Run

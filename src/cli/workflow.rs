@@ -39,9 +39,11 @@ pub enum WorkflowCommand {
     /// when nothing else can be chosen the answer is `cooling_down`, not
     /// `unavailable`. With a `writer`, a candidate on `opencode` is never
     /// selected: its T3 children run without the hall's guard, so it is
-    /// listed under `excluded` as `writer_unguarded`. Never waits; the
-    /// cooldown covers one provider instance or one model on it and lives in
-    /// this hall's `.ivar/workflow/`.
+    /// listed under `excluded` as `writer_unguarded`. A `writer` is taken
+    /// only from the feature's active run, under the `plan_fingerprint` its
+    /// packet was prepared under, and not while a rename of the feature is
+    /// unfinished. Never waits; the cooldown covers one provider instance or
+    /// one model on it and lives in this hall's `.ivar/workflow/`.
     Select(WorkflowSelectArgs),
 
     /// Report how a selected attempt ended, and start the cooldown it earned.
@@ -89,7 +91,7 @@ pub struct WorkflowSelectArgs {
     pub stage: String,
     /// The request as JSON: `policy` (a resolved stage), `candidates`
     /// (`{index, provider_instance_id}`), `attempted` (indices) and, for a
-    /// writer, `writer` (`{feature, task, run_id}`)
+    /// writer, `writer` (`{feature, task, run_id, plan_fingerprint}`)
     #[arg(long, value_name = "JSON")]
     pub request_json: String,
 }

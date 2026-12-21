@@ -76,9 +76,10 @@ pub struct Writer {
     pub task: String,
     /// The ivar execution run that reserved the packet; not the child's T3 run.
     pub run_id: String,
-    /// The run's plan fingerprint when the packet was reserved. `select` fills
-    /// it from the live receipt, never from the request; a reservation from
-    /// before it was kept reads as empty, which matches no fingerprint.
+    /// The plan fingerprint the packet was prepared under. A `select` request
+    /// carries it (the coordinator read it from the run it dispatches for) and
+    /// `select` stores it only when it equals the live receipt's; a reservation
+    /// from before it was kept reads as empty, which matches no fingerprint.
     #[serde(default)]
     pub plan_fingerprint: String,
 }

@@ -9,6 +9,7 @@ use crate::store::layout::Layout;
 use crate::store::workflow_state::Writer;
 
 use super::super::execute::{self, LiveRun};
+use super::super::feature::rename;
 use super::request_error;
 
 /// Whether `receipt` is a run that may take a new writer reservation: the
@@ -66,7 +67,54 @@ pub(super) fn hold_writer_run(layout: &Layout, writer: &Writer) -> Result<LiveRu
         .map_err(|e| request_error("`writer.feature` is not a feature name", e.to_string()))?;
     let live = execute::lock_live_run(layout, &feature)?;
     judge_writer_run(live.as_ref().map(|live| &live.receipt), writer)?;
-    live.ok_or_else(|| request_error("no live run", writer.feature.clone()))
+    let live = live.ok_or_else(|| request_error("no live run", writer.feature.clone()))?;
+    judge_pinned_plan(&live.receipt, writer)?;
+    Ok(live)
+}
+
+/// The plan the dispatcher prepared its packet under must be the run's plan.
+///
+/// The run id alone does not say: `execute accept-revision` keeps it while the
+/// plan, and the packets with it, change. A coordinator that prepared a packet
+/// before the revision and selects after it must not have its reservation
+/// stamped with the revised plan, or recovery would later mark that packet
+/// done under a plan it was never written for.
+fn judge_pinned_plan(receipt: &RunReceipt, writer: &Writer) -> Result<(), Failure> {
+    if receipt.plan_fingerprint == writer.plan_fingerprint {
+        return Ok(());
+    }
+    Err(Failure::blocked(
+        "workflow.writer_plan_changed",
+        "the run's plan is not the one this packet was prepared under",
+    )
+    .expected(format!(
+        "the plan fingerprint of the live run: {}",
+        receipt.plan_fingerprint
+    ))
+    .actual(writer.plan_fingerprint.clone())
+    .fix(FixAction::safe(
+        "workflow.reprepare_packet",
+        "Read the run's plan fingerprint again (`ivar feature execute status <feature> --json`), \
+         prepare the packet under that plan, and select with that fingerprint.",
+    )))
+}
+
+/// A rename of the feature that was started and not finished or rolled back.
+fn judge_no_rename(layout: &Layout, feature: &FeatureName) -> Result<(), Failure> {
+    if !rename::is_pending(layout, feature)? {
+        return Ok(());
+    }
+    Err(Failure::blocked(
+        "workflow.writer_rename_pending",
+        "a rename of this feature was interrupted, so it takes no new writer",
+    )
+    .expected("a feature whose rename has finished or been rolled back")
+    .actual(format!("`{feature}` has a `.renaming` marker"))
+    .fix(FixAction::safe(
+        "workflow.finish_rename",
+        "Finish the interrupted rename by running `ivar feature rename` again with the same \
+         arguments (it resumes, or rolls back when it cannot go on), then select again.",
+    )))
 }
 
 /// The same question, asked again once the routing state is held.
@@ -75,12 +123,16 @@ pub(super) fn hold_writer_run(layout: &Layout, writer: &Writer) -> Result<LiveRu
 /// rename takes only the state lock: it can move the feature, with its
 /// execution directory, in between. Under the state lock a rename is either
 /// finished (the feature is gone from this name, and the receipt with it) or
-/// waiting for this reservation, which it then sees. The receipt must still be
-/// the same run under the same plan, or the reservation would sit under a name
-/// no run answers to.
+/// waiting for this reservation, which it then sees. A rename that crashed
+/// midway leaves its marker and both names resolving to one directory, so while
+/// a marker exists nothing is reserved under either name. The receipt must
+/// still be the same run under the plan the dispatcher pinned, or the
+/// reservation would sit under a name no run answers to, or under a plan the
+/// packet was not prepared for.
 pub(super) fn recheck_writer_run(layout: &Layout, writer: &Writer) -> Result<(), Failure> {
     let feature = FeatureName::new(writer.feature.as_str())
         .map_err(|e| request_error("`writer.feature` is not a feature name", e.to_string()))?;
+    judge_no_rename(layout, &feature)?;
     let receipt = if fs::is_dir(&layout.execution_dir(&feature))? {
         RunReceipt::read(layout, &feature)?
     } else {
@@ -88,16 +140,7 @@ pub(super) fn recheck_writer_run(layout: &Layout, writer: &Writer) -> Result<(),
     };
     judge_writer_run(receipt.as_ref(), writer)?;
     match receipt {
-        Some(r) if r.plan_fingerprint == writer.plan_fingerprint => Ok(()),
-        _ => Err(Failure::blocked(
-            "workflow.writer_run_superseded",
-            "the run's plan changed while the writer was being reserved",
-        )
-        .expected("the plan fingerprint the reservation was made under")
-        .actual(writer.plan_fingerprint.clone())
-        .fix(FixAction::safe(
-            "workflow.reselect",
-            "Select again under the run's current plan.",
-        ))),
+        Some(r) => judge_pinned_plan(&r, writer),
+        None => Err(request_error("no live run", writer.feature.clone())),
     }
 }

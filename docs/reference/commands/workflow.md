@@ -18,7 +18,7 @@ Show the model policy each stage runs on, and where it came from. Stages are `pl
 
 ## `ivar workflow select`
 
-Pick the first candidate of a stage that is not cooling down. Takes one resolved stage, the candidates the harness can run and the indices already tried. A candidate whose instance, or whose model on that instance, failed recently is skipped; the first try after a cooldown ends is reserved for one caller. Answers `selected` with an `attempt_token` to report with `ivar workflow record`, `inherit`, `unavailable`, `cooling_down` with the earliest `retry_at`, or `writer_busy` when the same feature and task already has a writer, naming it as `holder_attempt_token` and `holder_run_id`. An index in `attempted` is never selected again, but its cooldown still counts: when nothing else can be chosen the answer is `cooling_down`, not `unavailable`. With a `writer`, a candidate on `opencode` is never selected: its T3 children run without the hall's guard, so it is listed under `excluded` as `writer_unguarded`. Never waits; the cooldown covers one provider instance or one model on it and lives in this hall's `.ivar/workflow/`.
+Pick the first candidate of a stage that is not cooling down. Takes one resolved stage, the candidates the harness can run and the indices already tried. A candidate whose instance, or whose model on that instance, failed recently is skipped; the first try after a cooldown ends is reserved for one caller. Answers `selected` with an `attempt_token` to report with `ivar workflow record`, `inherit`, `unavailable`, `cooling_down` with the earliest `retry_at`, or `writer_busy` when the same feature and task already has a writer, naming it as `holder_attempt_token` and `holder_run_id`. An index in `attempted` is never selected again, but its cooldown still counts: when nothing else can be chosen the answer is `cooling_down`, not `unavailable`. With a `writer`, a candidate on `opencode` is never selected: its T3 children run without the hall's guard, so it is listed under `excluded` as `writer_unguarded`. A `writer` is taken only from the feature's active run, under the `plan_fingerprint` its packet was prepared under, and not while a rename of the feature is unfinished. Never waits; the cooldown covers one provider instance or one model on it and lives in this hall's `.ivar/workflow/`.
 
 | argument | required | description |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ Pick the first candidate of a stage that is not cooling down. Takes one resolved
 
 | flag | value | default | description |
 | --- | --- | --- | --- |
-| `--request-json` | `<JSON>` |  | The request as JSON: `policy` (a resolved stage), `candidates` (`{index, provider_instance_id}`), `attempted` (indices) and, for a writer, `writer` (`{feature, task, run_id}`) |
+| `--request-json` | `<JSON>` |  | The request as JSON: `policy` (a resolved stage), `candidates` (`{index, provider_instance_id}`), `attempted` (indices) and, for a writer, `writer` (`{feature, task, run_id, plan_fingerprint}`) |
 
 
 ## `ivar workflow record`

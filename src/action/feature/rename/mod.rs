@@ -45,6 +45,8 @@ use crate::action::Ctx;
 use crate::domain::name::{BranchName, FeatureName, RepoName};
 use crate::error::{Failure, FixAction, Outcome, WriteHuman};
 use crate::git;
+use crate::infra::fs;
+use crate::store::layout::Layout;
 
 use super::super::{discover_hall, read_manifest};
 use super::relations;
@@ -239,6 +241,26 @@ pub fn rename(ctx: &Ctx, input: RenameInput) -> Outcome<RenameOutcome> {
     let moved = plan.0.snapshot.is_some();
     steps::run(&layout, &manifest, &git, &plan.0)
         .map(|report| snapshot::publish_renamed(&layout, report, moved))
+}
+
+/// Whether a rename that involves `feature` was started and has neither
+/// finished nor rolled back: a `.renaming` marker sits in the feature's own
+/// directory, or any marker names it as the old or the new identity.
+///
+/// A crash between moving the directory and finishing leaves both names
+/// resolving to one directory, so anything keyed by the name (a writer
+/// reservation, a persisted override) must wait until the rename is finished by
+/// running it again, or rolled back. Callers hold the routing-state lock, as the
+/// rename does, so the answer cannot change under them.
+///
+/// # Errors
+///
+/// [`Failure`] when the features directory cannot be read.
+pub(crate) fn is_pending(layout: &Layout, feature: &FeatureName) -> Result<bool, Failure> {
+    if fs::is_file(&layout.feature_dir(feature).join(".renaming"))? {
+        return Ok(true);
+    }
+    Ok(steps::find_transition(layout, feature)?.is_some())
 }
 
 #[cfg(test)]
