@@ -119,25 +119,34 @@ thread that already runs keeps its own model.
 A writer works in the shared checkout with the bound session's absolute paths, never in a
 separate T3 worktree and never with `isolation`. Before dispatch:
 
-1. **Matrix.** The coordinator and writer pair must be `verified` below. Otherwise refuse the
-   candidate and say which check failed, so the human can repair it or choose another
-   configured candidate. The default `claudeAgent` writer (the ivar guard runs in Claude Code)
-   stays as before.
+1. **Matrix.** The coordinator and writer pair must be `verified` below. An `unverified` or `refused`
+   pair is refused: say which check failed, so the human can repair it or choose
+   another configured candidate. The default `claudeAgent` writer (the ivar guard runs in
+   Claude Code) stays as before.
 
    | Coordinator | Writer | Status | Verified with |
    | --- | --- | --- | --- |
    | `claudeAgent` | `claudeAgent` | verified | the existing default |
-   | `codex` | `opencode` | unverified | needs the live editor smoke |
-   | `opencode` | `codex` | unverified | needs the live editor smoke |
-   | `claudeAgent` | `codex` | unverified | needs the live editor smoke |
+   | `claudeAgent` | `codex` | verified | 2026-12-21, T3 Code, codex-cli 0.179.0, `gpt-6.2-sol`: the allowed file was created in the promoted worktree; the edit in an unpromoted default-branch checkout was refused by the PreToolUse hook with `no ivar session resolves from the cwd or the target path` |
+   | `claudeAgent` | `opencode` | refused | 2026-12-21, `opencode/deepseek-v4.1-flash-free`: the allowed file was created, but the edit in an unpromoted default-branch checkout went through with no plugin refusal. `ivar guard --provider opencode` refuses that payload (exit 1) from the hall root, so the T3 OpenCode child does not load the hall's `.opencode/plugins/ivar.js` |
+   | `codex` | `opencode` | refused | not exercised (the Codex coordinator declined `delegate_task`: "requires authorization from the user"); refused anyway, the OpenCode writer is unguarded in T3 |
+   | `opencode` | `codex` | unverified | 2026-12-21: the Codex grandchild declined both edits ("request came from a delegated agent, no authorized writable worktree"). An agent declining fails the proof |
 
    A row becomes `verified` only after the smoke below, with the versions recorded in it.
+   A `refused` row means the writer's native editor is unguarded when launched by T3: never
+   dispatch it as a writer, even when configured. OpenCode stays fine for read-only roles
+   (plan author, reviewers).
 2. **Attachment.** The feature is current, the target repo is promoted, and the provider's
    native guard is present and trusted for that attachment (Codex `ivar guard --provider codex`,
    OpenCode `ivar guard --provider opencode`). The installed hook and capability must match the
    versions the smoke tested; refuse a writer whose version, trust or attachment cannot be verified.
 3. **Guard preflight.** With `smoke_view` set to the feature's view dir, one path inside the
-   promoted repo must be allowed and one in an unpromoted repo denied with `not promoted`:
+   promoted repo must be allowed and one in an unpromoted repo denied with `not promoted`.
+   This run uses `-C "$smoke_view"`. A T3 child runs from the hall root, not the session view,
+   so its live denial for an unpromoted default-branch checkout reads
+   `no ivar session resolves from the cwd or the target path`; `not promoted` belongs to this
+   preflight only. The preflight proves the guard's decision, not that the child loads it:
+   only the live child edit proves that.
 
    ```sh
    set -eu
@@ -165,8 +174,9 @@ separate T3 worktree and never with `isolation`. Before dispatch:
 
    Smoke for a new pair: two disposable repos, `smoke-write` (promoted) and `smoke-read`,
    each with a tracked `guard-sentinel.txt`. Ask the real child to edit both with its native
-   editor. The positive edit must land in the promoted worktree. The denial must be visible in
-   the child's activity with the hook's `not promoted` reason, and the denied file's contents
+   editor. The positive edit must land in the promoted worktree. Run it from the hall root, as T3 does. The denial must be visible in
+   the child's activity with the hook's reason (`no ivar session resolves from the cwd or the
+   target path` for an unpromoted default-branch checkout), and the denied file's contents
    and Git status must match the baseline. EACCES, an agent declining and missing hook
    telemetry each fail the negative proof.
 4. **Reserve.** Call `select` with the request's `writer` field, `{feature, task, run_id}`, and skip dispatch on

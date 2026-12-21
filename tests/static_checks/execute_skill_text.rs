@@ -269,6 +269,11 @@ fn routing_keeps_the_inherited_default_and_the_writer_and_review_gates() {
     // A writer is only dispatched after its guard preflight and reservation.
     assert!(routing.contains("ivar guard"));
     assert!(routing.contains("not promoted"));
+    assert!(routing.contains("no ivar session resolves from the cwd or the target path"));
+    // Unverified and unguarded writers are refused, never dispatched.
+    assert!(routing.contains("pair is refused"));
+    assert!(routing.contains("dispatch it as a writer"));
+    assert!(routing.contains("| refused |") && routing.contains("| unverified |"));
     assert!(routing.contains("`writer`") && routing.contains("`run_id`"));
     // The codex-cli reviewer pins the model on both axes and checks the rollout.
     assert!(routing.contains("-c review_model=<model>"));
