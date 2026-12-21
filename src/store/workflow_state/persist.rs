@@ -51,6 +51,10 @@ pub fn unix_now() -> u64 {
 /// changed. When `f` fails nothing is written. A state that cannot be read is
 /// reported and left in place, never replaced.
 ///
+/// `now` is the caller's: this entry point is for tests that pin the time.
+/// Production code uses [`transact`], which reads the clock once the lock is
+/// held.
+///
 /// # Errors
 ///
 /// What `f` returns, or [`Failure`] when the lock, the state or the write fails.
@@ -59,20 +63,15 @@ pub fn transact_at<T>(
     now: u64,
     f: impl FnOnce(&mut State, u64) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
-    let dir = layout.workflow_state_dir();
-    fs::ensure_dir(&dir)?;
-    let _lock = fs::lock_exclusive(&dir.join("state.lock"))?;
-    let path = state_path(layout);
-    let mut state = read_state(&path)?;
-    state.prune(now);
-    let value = f(&mut state, now)?;
-    let json = serde_json::to_vec_pretty(&state)
-        .map_err(|e| Failure::failed("workflow.state_write_failed", e.to_string()))?;
-    fs::write_atomic(&path, &json)?;
-    Ok(value)
+    transact_with(layout, || now, f)
 }
 
-/// [`transact_at`] at the current time.
+/// [`transact_at`] at the time the lock was taken.
+///
+/// The clock is read after the exclusive lock is held, not before it is asked
+/// for: a feature rename holds the lock through remote Git operations, and a
+/// transaction that waited for it must not record a cooldown or a probe expiry
+/// from a time that has already passed.
 ///
 /// # Errors
 ///
@@ -81,7 +80,26 @@ pub fn transact<T>(
     layout: &Layout,
     f: impl FnOnce(&mut State, u64) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
-    transact_at(layout, unix_now(), f)
+    transact_with(layout, unix_now, f)
+}
+
+fn transact_with<T>(
+    layout: &Layout,
+    clock: impl FnOnce() -> u64,
+    f: impl FnOnce(&mut State, u64) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let dir = layout.workflow_state_dir();
+    fs::ensure_dir(&dir)?;
+    let _lock = fs::lock_exclusive(&dir.join("state.lock"))?;
+    let now = clock();
+    let path = state_path(layout);
+    let mut state = read_state(&path)?;
+    state.prune(now);
+    let value = f(&mut state, now)?;
+    let json = serde_json::to_vec_pretty(&state)
+        .map_err(|e| Failure::failed("workflow.state_write_failed", e.to_string()))?;
+    fs::write_atomic(&path, &json)?;
+    Ok(value)
 }
 
 /// Look at the state without changing it: `f` sees what is still live at the

@@ -76,3 +76,27 @@ fn a_held_state_sees_the_reservations_that_were_open() {
     assert_eq!(held.open_writers("checkout").len(), 1);
     assert!(held.open_writers("billing").is_empty());
 }
+
+/// A transaction that waits for the lock (a rename holds it through remote Git
+/// operations) works at the time it got the lock, not the time it was asked:
+/// a cooldown or probe expiry computed from the earlier time would already be
+/// partly spent when the transaction ends.
+#[test]
+fn a_transaction_samples_the_clock_once_it_holds_the_lock() {
+    let (_dir, root) = utf8_temp_dir();
+    let layout = Arc::new(Layout::at(root));
+    let held = hold(&layout).unwrap();
+    let asked_at = unix_now();
+
+    let waiter = {
+        let layout = Arc::clone(&layout);
+        std::thread::spawn(move || transact(&layout, |_, now| Ok(now)).unwrap())
+    };
+    std::thread::sleep(Duration::from_millis(2100));
+    drop(held);
+    let worked_at = waiter.join().unwrap();
+    assert!(
+        worked_at >= asked_at + 2,
+        "the transaction used {worked_at}, taken before the lock at {asked_at}"
+    );
+}
