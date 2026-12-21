@@ -1,0 +1,291 @@
+//! `ivar workflow select` and `ivar workflow record`: fallback and the
+//! cooldown that lasts between invocations.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+#[test]
+fn workflow_cooldown_is_shared_across_stages_and_invocations() {
+    use crate::common::{hall_root, ivar};
+    use serde_json::{Value, json};
+    let (_guard, root) = hall_root();
+    ivar().current_dir(&root).arg("init").assert().success();
+    for provider in ["opencode", "codex"] {
+        ivar()
+            .current_dir(&root)
+            .args(["provider", "add", provider])
+            .assert()
+            .success();
+    }
+    let req = json!({
+        "policy": {"source":"override","fallback_cooldown_seconds":300,"targets":[
+            {"provider":"opencode","model":"opencode/deepseek"},
+            {"provider":"codex","model":"gpt-sol"}
+        ]},
+        "candidates":[
+            {"index":0,"provider_instance_id":"opencode"},
+            {"index":1,"provider_instance_id":"codex"}
+        ],
+        "attempted":[]
+    })
+    .to_string();
+    let select = |stage| -> Value {
+        let out = ivar()
+            .current_dir(&root)
+            .args([
+                "workflow",
+                "select",
+                stage,
+                "--request-json",
+                &req,
+                "--json",
+            ])
+            .assert()
+            .success();
+        serde_json::from_slice(&out.get_output().stdout).unwrap()
+    };
+    let first = select("implementation");
+    assert_eq!(first["index"], 0);
+    ivar()
+        .current_dir(&root)
+        .args([
+            "workflow",
+            "record",
+            first["attempt_token"].as_str().unwrap(),
+            "--outcome",
+            "instance_rate_limited",
+            "--json",
+        ])
+        .assert()
+        .success();
+    let next = select("code_review");
+    assert_eq!(next["status"], "selected");
+    assert_eq!(next["index"], 1);
+}
+
+#[test]
+fn workflow_cooldown_reserves_one_writer_per_feature_and_packet() {
+    use crate::common::{hall_root, ivar};
+    use serde_json::{Value, json};
+    let (_guard, root) = hall_root();
+    ivar()
+        .current_dir(&root)
+        .args(["init", "--provider", "codex"])
+        .assert()
+        .success();
+    let select = |run: &str| -> Value {
+        let request = json!({
+            "policy":{"source":"override","fallback_cooldown_seconds":300,
+                "targets":[{"provider":"codex","model":"gpt-sol"}]},
+            "candidates":[{"index":0,"provider_instance_id":"codex"}],
+            "attempted":[],
+            "writer":{"feature":"checkout","task":"01-implement.md","run_id":run}
+        })
+        .to_string();
+        let out = ivar()
+            .current_dir(&root)
+            .args([
+                "workflow",
+                "select",
+                "implementation",
+                "--request-json",
+                &request,
+                "--json",
+            ])
+            .assert()
+            .success();
+        serde_json::from_slice(&out.get_output().stdout).unwrap()
+    };
+    let first = select("run-a");
+    assert_eq!(first["status"], "selected");
+    assert_eq!(select("run-b")["status"], "writer_busy");
+    let token = first["attempt_token"].as_str().unwrap();
+    ivar()
+        .current_dir(&root)
+        .args([
+            "workflow",
+            "record",
+            token,
+            "--terminal-json",
+            r#"{"status":"running","run_id":"run-a","error_items":[]}"#,
+            "--json",
+        ])
+        .assert()
+        .failure();
+    assert_eq!(select("run-b")["status"], "writer_busy");
+    ivar()
+        .current_dir(&root)
+        .args([
+            "workflow",
+            "record",
+            token,
+            "--outcome",
+            "cancelled",
+            "--json",
+        ])
+        .assert()
+        .success();
+    assert_eq!(select("run-b")["status"], "selected");
+}
+
+#[test]
+fn workflow_cooldown_classifies_a_captured_t3_failure() {
+    use crate::common::{hall_root, ivar};
+    use serde_json::{Value, json};
+    let (_guard, root) = hall_root();
+    ivar()
+        .current_dir(&root)
+        .args(["init", "--provider", "claude-code"])
+        .assert()
+        .success();
+    let request = json!({
+        "policy":{"source":"override","fallback_cooldown_seconds":300,
+            "targets":[{"provider":"claude-code","model":"claude-opus-5-5"}]},
+        "candidates":[{"index":0,"provider_instance_id":"claudeAgent"}],
+        "attempted":[]
+    })
+    .to_string();
+    let select = || -> Value {
+        let out = ivar()
+            .current_dir(&root)
+            .args([
+                "workflow",
+                "select",
+                "plan",
+                "--request-json",
+                &request,
+                "--json",
+            ])
+            .assert()
+            .success();
+        serde_json::from_slice(&out.get_output().stdout).unwrap()
+    };
+    let quota = "Claude API rate limit reached. Try again later.";
+    let error = |kind, run, text, truncated| {
+        json!({
+            "type":kind,"status":"failed","runId":run,"textTruncated":truncated,"text":text
+        })
+    };
+    let cases = [
+        (json!([]), "task_failed"),
+        (
+            json!([error("tool_error", "probe", quota, false)]),
+            "task_failed",
+        ),
+        (
+            json!([error("error", "other", quota, false)]),
+            "task_failed",
+        ),
+        (
+            json!([error("error", "probe", "429 in task output", false)]),
+            "task_failed",
+        ),
+        (json!([error("error", "probe", quota, true)]), "task_failed"),
+        (
+            json!([error("error", "probe", quota, false)]),
+            "instance_rate_limited",
+        ),
+    ];
+    for (error_items, want) in cases {
+        let choice = select();
+        assert_eq!(choice["status"], "selected");
+        let terminal = json!({
+            "status":"failed","run_id":"probe","error_items":error_items
+        })
+        .to_string();
+        let out = ivar()
+            .current_dir(&root)
+            .args([
+                "workflow",
+                "record",
+                choice["attempt_token"].as_str().unwrap(),
+                "--terminal-json",
+                &terminal,
+                "--json",
+            ])
+            .assert()
+            .success();
+        let result: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(result["outcome"], want);
+        if want == "task_failed" {
+            assert!(result.get("scope").is_none());
+            assert!(result.get("retry_at").is_none());
+        }
+    }
+    let blocked = select();
+    assert_eq!(blocked["status"], "cooling_down");
+    assert!(blocked["retry_at"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn workflow_cooldown_classifies_a_captured_codex_cli_failure() {
+    use crate::common::{hall_root, ivar};
+    use serde_json::{Value, json};
+    let (_guard, root) = hall_root();
+    ivar()
+        .current_dir(&root)
+        .args(["init", "--provider", "codex"])
+        .assert()
+        .success();
+    let request = json!({
+        "policy":{"source":"override","fallback_cooldown_seconds":300,
+            "targets":[{"provider":"codex","model":"gpt-6.2-sol","runner":"codex-cli"}]},
+        "candidates":[{"index":0,"provider_instance_id":"codex-cli"}],
+        "attempted":[]
+    })
+    .to_string();
+    // Captured from codex-cli 0.179.0 with `-m no-such-model-xyz review`, exit 1.
+    let refused =
+        "ERROR: The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account.";
+    let cases = [
+        (1, json!([]), "task_failed"),
+        (1, json!(["ERROR: something else"]), "task_failed"),
+        (0, json!([refused]), "task_failed"),
+        (
+            1,
+            json!([refused.replace("gpt-6.2-sol", "other-model")]),
+            "task_failed",
+        ),
+        (1, json!([refused]), "model_unavailable"),
+    ];
+    for (exit_code, stderr_errors, want) in cases {
+        let out = ivar()
+            .current_dir(&root)
+            .args([
+                "workflow",
+                "select",
+                "code_review",
+                "--request-json",
+                &request,
+                "--json",
+            ])
+            .assert()
+            .success();
+        let choice: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(choice["status"], "selected");
+        let terminal = json!({"source":"codex-cli","run_id":"probe",
+            "exit_code":exit_code,"stderr_errors":stderr_errors})
+        .to_string();
+        let out = ivar()
+            .current_dir(&root)
+            .args([
+                "workflow",
+                "record",
+                choice["attempt_token"].as_str().unwrap(),
+                "--terminal-json",
+                &terminal,
+                "--json",
+            ])
+            .assert()
+            .success();
+        let result: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(result["outcome"], want);
+        if want == "model_unavailable" {
+            assert_eq!(result["scope"], "model");
+        }
+    }
+}

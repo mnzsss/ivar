@@ -175,6 +175,9 @@ mod sync_mcp_rename;
 #[path = "cli/view_dir_lazygit.rs"]
 mod view_dir_lazygit;
 
+#[path = "cli/workflow_cooldown.rs"]
+mod workflow_cooldown;
+
 #[path = "cli/workflow_policy.rs"]
 mod workflow_policy;
 

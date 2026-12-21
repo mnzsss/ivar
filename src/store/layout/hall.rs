@@ -189,6 +189,14 @@ impl Layout {
         self.ivar_dir().join("context").join("mcp-health")
     }
 
+    /// `<hall>/.ivar/workflow/` — `state.json` and its lock: the provider
+    /// cooldowns and open attempts of workflow fallback. Local, gitignored by
+    /// `.ivar/*`, and in no feature snapshot.
+    #[must_use]
+    pub fn workflow_state_dir(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("workflow")
+    }
+
     /// `<hall>/.ivar/context/semantic-cache.json` — what `ivar doctor
     /// --semantic` found for one set of source hashes: codes, ids, severity
     /// and confidence, never text. Local and gitignored by `.ivar/*`.

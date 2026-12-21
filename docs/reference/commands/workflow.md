@@ -14,3 +14,31 @@ Show the model policy each stage runs on, and where it came from. Stages are `pl
 | --- | --- | --- | --- |
 | `--override-json` | `<JSON>` |  | A workflow policy for this run only, as JSON, shaped like `ivar.json`'s `workflow` |
 
+
+## `ivar workflow select`
+
+Pick the first candidate of a stage that is not cooling down. Takes one resolved stage, the candidates the harness can run and the indices already tried. A candidate whose instance, or whose model on that instance, failed recently is skipped; the first try after a cooldown ends is reserved for one caller. Answers `selected` with an `attempt_token` to report with `ivar workflow record`, `inherit`, `unavailable`, `cooling_down` with the earliest `retry_at`, or `writer_busy` when the same feature and task already has a writer. Never waits; the cooldown lives in this machine's `.ivar/workflow/`.
+
+| argument | required | description |
+| --- | --- | --- |
+| `stage` | yes | The stage to pick for |
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--request-json` | `<JSON>` |  | The request as JSON: `policy` (a resolved stage), `candidates` (`{index, provider_instance_id}`), `attempted` (indices) and, for a writer, `writer` (`{feature, task, run_id}`) |
+
+
+## `ivar workflow record`
+
+Report how a selected attempt ended, and start the cooldown it earned. Pass `--outcome` (`succeeded`, `instance_rate_limited`, `instance_unavailable`, `model_unavailable`, `task_failed` or `cancelled`), or `--terminal-json` with the terminal evidence of the run to classify: a T3 `{status, run_id, error_items}` or a `codex-cli` `{source, run_id, exit_code, stderr_errors}`. Evidence that is not terminal is refused and the attempt stays open. Reporting twice is safe.
+
+| argument | required | description |
+| --- | --- | --- |
+| `attempt_token` | yes | The `attempt_token` that `ivar workflow select` returned |
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--outcome` | `<OUTCOME>` |  | How the attempt ended |
+| `--terminal-json` | `<JSON>` |  | The terminal evidence of the run, as JSON, to classify |
+| `--retry-at` | `<UNIX_SECONDS>` |  | A reliable time the provider can be tried again, in Unix seconds |
+

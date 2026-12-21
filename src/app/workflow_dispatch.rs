@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use super::respond::respond;
 use crate::action::Ctx;
 use crate::action::workflow as workflow_action;
+use crate::action::workflow_route as route;
 use crate::cli::root::WorkflowCommand;
 
 pub(super) fn dispatch_workflow(
@@ -20,5 +21,11 @@ pub(super) fn dispatch_workflow(
             stdout,
             stderr,
         ),
+        WorkflowCommand::Select(args) => {
+            respond(route::select(ctx, &args.into()), json, stdout, stderr)
+        }
+        WorkflowCommand::Record(args) => {
+            respond(route::record(ctx, &args.into()), json, stdout, stderr)
+        }
     }
 }

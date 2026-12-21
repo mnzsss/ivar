@@ -120,7 +120,14 @@ impl Sandbox {
             candidate_roots.push(layout.mcp_health_dir());
         }
 
-        // 8. Provider runtime directories.
+        // 8. The workflow routing state: `ivar workflow select` and `record`
+        // run under this ruleset and lock and rewrite `state.json` there.
+        // Granted here and not in the `WritableSet`, so `ivar guard` still
+        // refuses a file tool.
+        crate::infra::fs::ensure_dir(&layout.workflow_state_dir())?;
+        candidate_roots.push(layout.workflow_state_dir());
+
+        // 9. Provider runtime directories.
         for p_root in provider_runtime_roots(provider) {
             candidate_roots.push(p_root);
         }

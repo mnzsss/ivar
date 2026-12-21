@@ -33,6 +33,7 @@ pub mod session;
 pub mod setup_receipt;
 pub mod skill;
 pub mod versioned;
+pub mod workflow_state;
 
 #[cfg(test)]
 #[path = "../../tests/unit/store/on_disk_format.rs"]

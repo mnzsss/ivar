@@ -1,0 +1,81 @@
+//! Reading and saving `state.json` under its lock.
+
+use camino::Utf8PathBuf;
+
+use super::{CURRENT_VERSION, State};
+use crate::error::{Failure, FixAction};
+use crate::infra::fs;
+use crate::store::layout::Layout;
+
+fn state_path(layout: &Layout) -> Utf8PathBuf {
+    layout.workflow_state_dir().join("state.json")
+}
+
+fn corrupt(path: &Utf8PathBuf, reason: &str) -> Failure {
+    Failure::blocked(
+        "workflow.state_unreadable",
+        format!("the workflow routing state at {path} cannot be used"),
+    )
+    .expected(format!("a version {CURRENT_VERSION} routing state"))
+    .actual(reason.to_owned())
+    .fix(FixAction::unsafe_(
+        "workflow.reset_state",
+        format!("Inspect {path}, then delete it: cooldowns it holds are lost, nothing else is."),
+    ))
+}
+
+fn read_state(path: &Utf8PathBuf) -> Result<State, Failure> {
+    let Some(text) = fs::read_text(path)? else {
+        return Ok(State::default());
+    };
+    let state: State = serde_json::from_str(&text).map_err(|e| corrupt(path, &e.to_string()))?;
+    if state.version != CURRENT_VERSION {
+        return Err(corrupt(path, &format!("version {}", state.version)));
+    }
+    Ok(state)
+}
+
+/// The current Unix second.
+#[must_use]
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Run `f` on the state at `now` under the exclusive lock, and save what it
+/// changed. When `f` fails nothing is written. A state that cannot be read is
+/// reported and left in place, never replaced.
+///
+/// # Errors
+///
+/// What `f` returns, or [`Failure`] when the lock, the state or the write fails.
+pub fn transact_at<T>(
+    layout: &Layout,
+    now: u64,
+    f: impl FnOnce(&mut State, u64) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let dir = layout.workflow_state_dir();
+    fs::ensure_dir(&dir)?;
+    let _lock = fs::lock_exclusive(&dir.join("state.lock"))?;
+    let path = state_path(layout);
+    let mut state = read_state(&path)?;
+    state.prune(now);
+    let value = f(&mut state, now)?;
+    let json = serde_json::to_vec_pretty(&state)
+        .map_err(|e| Failure::failed("workflow.state_write_failed", e.to_string()))?;
+    fs::write_atomic(&path, &json)?;
+    Ok(value)
+}
+
+/// [`transact_at`] at the current time.
+///
+/// # Errors
+///
+/// As [`transact_at`].
+pub fn transact<T>(
+    layout: &Layout,
+    f: impl FnOnce(&mut State, u64) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    transact_at(layout, unix_now(), f)
+}

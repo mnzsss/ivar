@@ -39,6 +39,7 @@ pub mod skill;
 pub mod sync;
 pub mod upgrade;
 pub mod workflow;
+pub mod workflow_route;
 
 use std::sync::Arc;
 

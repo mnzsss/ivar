@@ -1,6 +1,7 @@
 use clap::{Args, Subcommand};
 
 use crate::action::workflow as workflow_action;
+use crate::action::workflow_route as route;
 
 /// The `ivar workflow` surface: which model each stage of a feature runs on.
 #[derive(Debug, Subcommand)]
@@ -15,6 +16,100 @@ pub enum WorkflowCommand {
     /// behavior. `fallback_cooldown_seconds` resolves the same way and is 300
     /// when none sets it. Reading only; nothing is changed.
     Resolve(WorkflowResolveArgs),
+
+    /// Pick the first candidate of a stage that is not cooling down.
+    ///
+    /// Takes one resolved stage, the candidates the harness can run and the
+    /// indices already tried. A candidate whose instance, or whose model on
+    /// that instance, failed recently is skipped; the first try after a
+    /// cooldown ends is reserved for one caller. Answers `selected` with an
+    /// `attempt_token` to report with `ivar workflow record`, `inherit`,
+    /// `unavailable`, `cooling_down` with the earliest `retry_at`, or
+    /// `writer_busy` when the same feature and task already has a writer.
+    /// Never waits; the cooldown lives in this machine's `.ivar/workflow/`.
+    Select(WorkflowSelectArgs),
+
+    /// Report how a selected attempt ended, and start the cooldown it earned.
+    ///
+    /// Pass `--outcome` (`succeeded`, `instance_rate_limited`,
+    /// `instance_unavailable`, `model_unavailable`, `task_failed` or
+    /// `cancelled`), or `--terminal-json` with the terminal evidence of the run
+    /// to classify: a T3 `{status, run_id, error_items}` or a `codex-cli`
+    /// `{source, run_id, exit_code, stderr_errors}`. Evidence that is not
+    /// terminal is refused and the attempt stays open. Reporting twice is safe.
+    Record(WorkflowRecordArgs),
+}
+
+/// Arguments for `ivar workflow select`.
+#[derive(Debug, Args)]
+pub struct WorkflowSelectArgs {
+    /// The stage to pick for
+    #[arg(value_parser = ["plan", "implementation", "code_review"])]
+    pub stage: String,
+    /// The request as JSON: `policy` (a resolved stage), `candidates`
+    /// (`{index, provider_instance_id}`), `attempted` (indices) and, for a
+    /// writer, `writer` (`{feature, task, run_id}`)
+    #[arg(long, value_name = "JSON")]
+    pub request_json: String,
+}
+
+/// Arguments for `ivar workflow record`.
+#[derive(Debug, Args)]
+pub struct WorkflowRecordArgs {
+    /// The `attempt_token` that `ivar workflow select` returned
+    pub attempt_token: String,
+    /// How the attempt ended
+    #[arg(
+        long,
+        value_name = "OUTCOME",
+        conflicts_with = "terminal_json",
+        required_unless_present = "terminal_json",
+        value_parser = [
+            "succeeded",
+            "instance_rate_limited",
+            "instance_unavailable",
+            "model_unavailable",
+            "task_failed",
+            "cancelled",
+        ]
+    )]
+    pub outcome: Option<String>,
+    /// The terminal evidence of the run, as JSON, to classify
+    #[arg(long, value_name = "JSON")]
+    pub terminal_json: Option<String>,
+    /// A reliable time the provider can be tried again, in Unix seconds
+    #[arg(long, value_name = "UNIX_SECONDS")]
+    pub retry_at: Option<u64>,
+}
+
+impl From<WorkflowSelectArgs> for route::SelectInput {
+    fn from(args: WorkflowSelectArgs) -> Self {
+        let WorkflowSelectArgs {
+            stage,
+            request_json,
+        } = args;
+        Self {
+            stage,
+            request_json,
+        }
+    }
+}
+
+impl From<WorkflowRecordArgs> for route::RecordInput {
+    fn from(args: WorkflowRecordArgs) -> Self {
+        let WorkflowRecordArgs {
+            attempt_token,
+            outcome,
+            terminal_json,
+            retry_at,
+        } = args;
+        Self {
+            token: attempt_token,
+            outcome,
+            terminal_json,
+            retry_at,
+        }
+    }
 }
 
 /// Arguments for `ivar workflow resolve`.

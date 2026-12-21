@@ -101,3 +101,53 @@ fn the_mcp_health_directory_is_a_sandbox_root_and_the_guard_still_refuses_it() {
     );
     assert!(!set.allows(&layout.mcp_health_dir().join("any.json")));
 }
+
+#[test]
+fn the_workflow_state_directory_is_a_sandbox_root_and_the_guard_still_refuses_it() {
+    let (_guard, layout, set, sandbox) = session_sandbox("6f0c9d5f-0000-4000-8000-000000000036");
+    let neighbor = layout.ivar_dir().join("workflow-neighbor");
+
+    assert!(
+        sandbox.roots().contains(&layout.workflow_state_dir()),
+        "missing workflow state dir: {:?}",
+        sandbox.roots()
+    );
+    assert!(!set.allows(&layout.workflow_state_dir().join("state.json")));
+    assert!(!set.allows(&neighbor.join("state.json")));
+    assert!(
+        !sandbox
+            .roots()
+            .iter()
+            .any(|root| neighbor.starts_with(root) || layout.mcp_secrets_env().starts_with(root)),
+        "a sandbox root reaches the neighbor or the secrets: {:?}",
+        sandbox.roots()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sandboxed_process_updates_the_workflow_state_but_not_its_neighbor() {
+    if !crate::action::session::sandbox::landlock_available() {
+        return;
+    }
+    let (_guard, layout, _set, sandbox) = session_sandbox("6f0c9d5f-0000-4000-8000-000000000037");
+    let state = layout.workflow_state_dir().join("state.json");
+    let lock = layout.workflow_state_dir().join("state.lock");
+    let neighbor = layout.ivar_dir().join("workflow-neighbor.json");
+
+    let (locked, written, refused) = std::thread::spawn(move || {
+        sandbox.apply().unwrap();
+        (
+            crate::infra::fs::lock_exclusive(&lock).map(drop),
+            crate::infra::fs::write_atomic(&state, b"{}")
+                .and_then(|()| crate::infra::fs::write_atomic(&state, b"{\"v\":1}")),
+            crate::infra::fs::write_atomic(&neighbor, b"{}"),
+        )
+    })
+    .join()
+    .unwrap();
+
+    locked.unwrap();
+    written.unwrap();
+    assert!(refused.is_err(), "a neighbor of the state dir was writable");
+}
