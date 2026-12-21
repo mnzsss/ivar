@@ -188,7 +188,7 @@ fn missing_state_is_rejected() {
 // -- wrong path ----------------------------------------------------------
 
 #[test]
-fn wrong_path_is_rejected() {
+fn wrong_path_is_ignored_and_callback_is_accepted() {
     let expected_state = "test-state";
     let server = CallbackServer::bind_on(expected_state, Duration::from_secs(10)).unwrap();
     let addr = server.addr();
@@ -199,11 +199,67 @@ fn wrong_path_is_rejected() {
         stream.write_all(request.as_bytes()).expect("write");
         let mut response = String::new();
         std::io::Read::read_to_string(&mut stream, &mut response).expect("read");
-        assert!(response.starts_with("HTTP/1.1 400"));
+        assert!(response.starts_with("HTTP/1.1 404"));
+        let mut stream = TcpStream::connect(addr).expect("connect callback");
+        stream
+            .write_all(
+                b"GET /callback?code=abc&state=test-state HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            )
+            .expect("write callback");
+        let mut response = String::new();
+        stream
+            .read_to_string(&mut response)
+            .expect("read callback response");
+        assert!(response.starts_with("HTTP/1.1 200"));
     });
 
-    let err = server.wait().expect_err("should reject wrong path");
-    assert_eq!(err.code, "callback.invalid_request");
+    assert_eq!(server.wait().unwrap().0, "abc");
+}
+
+#[test]
+fn favicon_then_wrong_state_fails_with_state_mismatch() {
+    let server = CallbackServer::bind_on("test-state", Duration::from_secs(2)).unwrap();
+    let addr = server.addr();
+    std::thread::spawn(move || {
+        for (path, status) in [
+            ("/favicon.ico", "404"),
+            ("/callback?code=abc&state=wrong", "400"),
+        ] {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            assert!(response.starts_with(&format!("HTTP/1.1 {status}")));
+        }
+    });
+    assert_eq!(server.wait().unwrap_err().code, "callback.state_mismatch");
+}
+
+#[test]
+fn repeated_unrelated_requests_do_not_extend_deadline() {
+    let server = CallbackServer::bind_on("test-state", Duration::from_millis(300)).unwrap();
+    let addr = server.addr();
+    let start = std::time::Instant::now();
+    std::thread::spawn(move || {
+        loop {
+            let Ok(mut stream) = TcpStream::connect(addr) else {
+                break;
+            };
+            if stream
+                .write_all(b"GET /favicon.ico HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .is_err()
+            {
+                break;
+            }
+            let mut response = String::new();
+            if stream.read_to_string(&mut response).is_err() {
+                break;
+            }
+            assert!(response.starts_with("HTTP/1.1 404"));
+        }
+    });
+    assert_eq!(server.wait().unwrap_err().code, "callback.timeout");
+    assert!(start.elapsed() < Duration::from_secs(1));
 }
 
 // -- wrong method --------------------------------------------------------

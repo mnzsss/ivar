@@ -2,8 +2,8 @@
 //!
 //! Figma's authorization-code flow redirects the browser to a local URL
 //! carrying the `code` and `state` query parameters. This module owns that
-//! transient listener. It binds `127.0.0.1:19876` by default, accepts exactly one
-//! `GET /callback`, validates `state`, and yields the authorization code.
+//! transient listener. It binds `127.0.0.1:19876` by default, ignores unrelated
+//! paths, accepts one `GET /callback`, validates `state`, and yields the authorization code.
 //!
 //! # Design
 //!
@@ -71,6 +71,11 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// redacted from `Debug` to prevent leaks.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AuthorizationCode(pub String);
+
+enum Handled {
+    Ignored,
+    Done(Result<AuthorizationCode, Failure>),
+}
 
 impl std::fmt::Debug for AuthorizationCode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -298,21 +303,29 @@ impl CallbackServer {
                 });
             match accepted {
                 Some(Ok((stream, _))) => {
-                    let result = Self::handle_connection(stream, expected_state);
-                    drop(listeners);
-                    if tx.send(result).is_err() {
-                        #[expect(
-                            clippy::print_stderr,
-                            reason = "background worker thread with no Report to attach a Warning to; \
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        continue;
+                    }
+                    match Self::handle_connection(stream, expected_state, deadline) {
+                        Handled::Ignored => continue,
+                        Handled::Done(result) => {
+                            drop(listeners);
+                            if tx.send(result).is_err() {
+                                #[expect(
+                                    clippy::print_stderr,
+                                    reason = "background worker thread with no Report to attach a Warning to; \
                                       the wait() caller already gave up, so this is diagnostic-only"
-                        )]
-                        {
-                            eprintln!(
-                                "[ivar] oauth callback: result channel had no receiver; the wait() caller already gave up"
-                            );
+                                )]
+                                {
+                                    eprintln!(
+                                        "[ivar] oauth callback: result channel had no receiver; the wait() caller already gave up"
+                                    );
+                                }
+                            }
+                            break;
                         }
                     }
-                    break;
                 }
                 None => {
                     thread::sleep(Duration::from_millis(10));
@@ -325,27 +338,32 @@ impl CallbackServer {
     fn handle_connection(
         mut stream: TcpStream,
         expected_state: &str,
-    ) -> Result<AuthorizationCode, Failure> {
-        stream.set_nonblocking(false).map_err(|e| {
-            Failure::failed(
+        deadline: Instant,
+    ) -> Handled {
+        if let Err(e) = stream.set_nonblocking(false) {
+            return Handled::Done(Err(Failure::failed(
                 "callback.blocking_failed",
                 format!("could not set stream to blocking mode: {e}"),
-            )
-        })?;
-        stream.set_read_timeout(Some(READ_TIMEOUT)).map_err(|e| {
-            Failure::failed(
-                "callback.read_failed",
-                format!("could not set read timeout: {e}"),
-            )
-        })?;
-        stream.set_write_timeout(Some(READ_TIMEOUT)).map_err(|e| {
-            Failure::failed(
+            )));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Handled::Done(Err(Failure::failed(
+                "callback.timeout",
+                "timed out waiting for OAuth callback",
+            )));
+        }
+        if let Err(e) = stream.set_write_timeout(Some(READ_TIMEOUT.min(remaining))) {
+            return Handled::Done(Err(Failure::failed(
                 "callback.read_failed",
                 format!("could not set write timeout: {e}"),
-            )
-        })?;
+            )));
+        }
 
-        let request = Self::read_request_headers(&mut stream)?;
+        let request = match Self::read_request_headers(&mut stream, deadline) {
+            Ok(request) => request,
+            Err(error) => return Handled::Done(Err(error)),
+        };
         let (method, path, query) = Self::parse_request_line(&request);
 
         if method != "GET" {
@@ -355,27 +373,22 @@ impl CallbackServer {
                 "Method Not Allowed",
                 "<html><body><h1>405</h1><p>Use GET.</p></body></html>",
             );
-            return Err(Failure::failed(
+            return Handled::Done(Err(Failure::failed(
                 "callback.method_not_allowed",
                 "OAuth callback must be a GET request",
             )
             .expected("GET")
-            .actual(method));
+            .actual(method)));
         }
 
         if path != "/callback" {
             Self::respond(
                 &mut stream,
-                400,
-                "Bad Request",
-                "<html><body><h1>400</h1><p>Invalid callback path.</p></body></html>",
+                404,
+                "Not Found",
+                "<html><body><h1>404</h1><p>Not found.</p></body></html>",
             );
-            return Err(Failure::failed(
-                "callback.invalid_request",
-                "OAuth callback received on unexpected path",
-            )
-            .expected("/callback")
-            .actual(path));
+            return Handled::Ignored;
         }
 
         let params = Self::parse_query(&query);
@@ -387,20 +400,35 @@ impl CallbackServer {
                     "OK",
                     "<html><body><h1>Authenticated</h1><p>You may return to the terminal.</p></body></html>",
                 );
-                Ok(code)
+                Handled::Done(Ok(code))
             }
             Err(boxed) => {
                 let (status, reason, body, failure) = *boxed;
                 Self::respond(&mut stream, status, reason, body);
-                Err(failure)
+                Handled::Done(Err(failure))
             }
         }
     }
 
-    fn read_request_headers(stream: &mut TcpStream) -> Result<String, Failure> {
+    fn read_request_headers(stream: &mut TcpStream, deadline: Instant) -> Result<String, Failure> {
         let mut buf = Vec::new();
         let mut tmp_buf = [0u8; 1024];
         loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Failure::failed(
+                    "callback.timeout",
+                    "timed out waiting for OAuth callback",
+                ));
+            }
+            stream
+                .set_read_timeout(Some(READ_TIMEOUT.min(remaining)))
+                .map_err(|e| {
+                    Failure::failed(
+                        "callback.read_failed",
+                        format!("could not set read timeout: {e}"),
+                    )
+                })?;
             let n = stream.read(&mut tmp_buf).map_err(|e| {
                 Failure::failed(
                     "callback.read_failed",
