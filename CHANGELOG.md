@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.2](https://github.com/mnzsss/ivar/compare/v0.26.1...v0.26.2) - 2026-12-21
+
+### Fixed
+
+- rank memory_query by fts and drop anchors from fusion ([#535](https://github.com/mnzsss/ivar/pull/535))
+- ignore unrelated oauth callback requests ([#534](https://github.com/mnzsss/ivar/pull/534))
+- hold the repo refresh lock around every bare fetch ([#536](https://github.com/mnzsss/ivar/pull/536))
+
 ## [0.26.1](https://github.com/mnzsss/ivar/compare/v0.26.0...v0.26.1) - 2026-12-19
 
 ### Added
