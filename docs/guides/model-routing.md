@@ -1,7 +1,8 @@
 # Choosing a model for each stage
 
-Part of the [planning and execution guide](planning-and-execution.md). By default every stage runs on the model of the session that started it. The optional `workflow`
-setting picks one per stage, and a stage you leave out keeps today's behavior:
+Part of the [planning and execution guide](planning-and-execution.md). By default every stage
+runs on the model of the session that started it. The optional `workflow` setting picks one per
+stage, and a stage you leave out keeps today's behavior:
 
 - `plan` routes the plan author, the read-only task that drafts the requirements, analysis, plan and
   packet text. The planner still writes the files and runs every gate.
@@ -48,7 +49,7 @@ Ask the agent to apply it ("run this plan on the configured models"). At the sta
 reports what each stage will use:
 
 ```sh
-ivar workflow resolve --json     # each stage's source (hall, local, override or inherit) and its ordered targets
+ivar workflow resolve --json     # each stage's source (hall, local, override or inherit) and its ordered targets, and where the cooldown came from
 ```
 
 - **Matching configuration.** The agent reads the harness catalog and keeps a target only when exactly one
@@ -56,13 +57,15 @@ ivar workflow resolve --json     # each stage's source (hall, local, override or
   and when no target is left the agent stops and asks you instead of dispatching.
 - **Writers.** A writer is dispatched only on a verified pair of coordinator and writer. Claude Code to
   Claude Code and Claude Code to Codex passed the smoke in T3 Code. OpenCode as a writer is refused: the
-  T3 OpenCode child does not load the hall's guard. OpenCode to Codex is not verified. OpenCode stays
+  T3 OpenCode child does not load the hall's guard, and `ivar workflow select` enforces it: with a
+  `writer` it never selects an OpenCode target, reports it as excluded (`writer_unguarded`) and
+  moves to the next candidate. OpenCode to Codex is not verified. OpenCode stays
   usable for the read-only roles, the plan author and the reviewers.
 - **Fallback.** When a child ends with a rate limit, an unavailable instance or an unavailable model, the
   attempt is recorded (`ivar workflow record`) and the next candidate is selected (`ivar workflow select`).
   A task that fails on its own merits never falls back and starts no cooldown.
-- **Cooldown.** A failed instance or model is skipped for `fallback_cooldown_seconds`, or until the retry
-  time the provider reported, by every run on this machine. When nothing is eligible, `select` answers
+- **Cooldown.** A failed instance or model is skipped by every run on this machine until the later of
+  `now + fallback_cooldown_seconds` and the retry time the provider reported. When nothing is eligible, `select` answers
   `cooling_down` with `retry_at` in Unix seconds. The run pauses, and asking the agent to continue after
   that time resumes it: the first try after a cooldown is a single probe.
 - **`codex-cli` reviewers.** A `code_review` target with `runner: "codex-cli"` runs the local

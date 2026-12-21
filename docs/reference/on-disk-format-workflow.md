@@ -42,10 +42,12 @@ on. A user's `.ivar/local.json` takes the same object, and a run can pass one fo
 A stage takes its whole list from the first layer that declares it: the run's `--override-json`, then
 `.ivar/local.json`, then `ivar.json`. A stage no layer declares is `inherit`, and the skill keeps its
 current behavior. `fallback_cooldown_seconds` resolves the same way on its own.
-`ivar workflow resolve` reports each stage's list and the layer it came from.
+`ivar workflow resolve` reports each stage's list and the layer it came from, and the layer the
+cooldown came from (`fallback_cooldown_source`: `override`, `local`, `hall` or `default`).
 
-`.ivar/local.json` stays unversioned. Its `workflow` key is optional, the other keys of the file are
-unchanged, and an invalid `workflow` there blocks reading the file, as any other invalid key does.
+`.ivar/local.json` is not migrated with `ivar.json`: it holds one person's choices, and its
+`version` (1) is only there to refuse a file a newer build wrote. Its `workflow` key is optional, the
+other keys of the file are unchanged, and an invalid `workflow` there blocks reading the file, as any other invalid key does.
 
 ## Rollback
 
