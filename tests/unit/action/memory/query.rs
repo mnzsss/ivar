@@ -394,7 +394,7 @@ fn seed_graph(layout: &Layout) {
 }
 
 #[test]
-fn an_anchored_page_is_ranked_by_the_anchors_source_and_lists_its_anchors() {
+fn an_anchored_page_is_found_by_its_text_and_lists_its_anchors() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root.clone());
     seed_graph(&layout);
@@ -408,7 +408,7 @@ fn an_anchored_page_is_ranked_by_the_anchors_source_and_lists_its_anchors() {
 
     let hit = &outcome.pages[0];
     assert_eq!(hit.path, "docs/memory/gotcha/q.md");
-    assert!(hit.sources.iter().any(|s| s.source == "anchors"));
+    assert!(hit.sources.iter().all(|s| s.source != "anchors"));
     assert_eq!(
         hit.anchors.len(),
         1,
@@ -464,6 +464,131 @@ fn a_kind_filter_leaves_the_anchors_source_out() {
         1,
         "anchors are listed even when filtered"
     );
+}
+
+fn seed_store_files(layout: &Layout, count: usize) {
+    let g = crate::store::graph::db::GraphDb::open(layout.graph_db().as_std_path()).unwrap();
+    g.conn()
+        .execute(
+            "INSERT INTO repos (id, root_path, default_branch, indexed_at) VALUES ('ivar', '/i', 'main', 0)",
+            [],
+        )
+        .unwrap();
+    for n in 0..count {
+        g.conn()
+            .execute(
+                "INSERT INTO files (id, repo, path, content_hash, mtime_ns, size_bytes, indexed_at)
+                 VALUES (?1, 'ivar', ?2, 'h', 0, 1, 0)",
+                rusqlite::params![n as i64 + 1, format!("src/store/f{n}.rs")],
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_directory_segment_shared_through_anchors_does_not_beat_a_title_match() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    seed_store_files(&layout, 10);
+    page(
+        &layout,
+        "docs/memory/gotcha/a.md",
+        "# Store layout\n\nhow the store is laid out\n",
+    );
+    let cites: String = (0..10).map(|n| format!("`src/store/f{n}.rs` ")).collect();
+    page(
+        &layout,
+        "docs/memory/gotcha/b.md",
+        &format!("# Files\n\nSee {cites}\n"),
+    );
+
+    let outcome = query(&Ctx::new(root), &input("store")).unwrap().value;
+
+    assert_eq!(outcome.pages[0].path, "docs/memory/gotcha/a.md");
+    for hit in &outcome.pages {
+        assert!(hit.sources.iter().all(|s| s.source != "anchors"));
+    }
+    let b = outcome
+        .pages
+        .iter()
+        .find(|h| h.path == "docs/memory/gotcha/b.md")
+        .unwrap();
+    assert_eq!(b.anchors.len(), 10, "anchors are still listed");
+}
+
+#[test]
+fn an_anchor_segment_alone_does_not_bring_a_page_into_the_results() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    seed_store_files(&layout, 3);
+    for n in 0..3 {
+        page(
+            &layout,
+            &format!("docs/memory/gotcha/s{n}.md"),
+            &format!("# Notes {n}\n\nsee `src/store/f{n}.rs`\n"),
+        );
+    }
+    page(
+        &layout,
+        "docs/memory/gotcha/quiet.md",
+        "# Quiet\n\nnothing relevant\n",
+    );
+    query(&Ctx::new(root.clone()), &input("store")).unwrap();
+    let db = crate::store::memory::db::MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO page_anchors (page_path, repo, path, symbol)
+             VALUES ('docs/memory/gotcha/quiet.md', 'ivar', 'src/store/f0.rs', NULL)",
+            [],
+        )
+        .unwrap();
+    drop(db);
+
+    let outcome = query(&Ctx::new(root), &input("store")).unwrap().value;
+
+    assert!(
+        outcome
+            .pages
+            .iter()
+            .take(3)
+            .all(|h| h.path != "docs/memory/gotcha/quiet.md")
+    );
+}
+
+#[test]
+fn a_link_neighbour_never_ranks_above_an_fts_hit() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    page(
+        &layout,
+        "docs/memory/gotcha/seed.md",
+        "# Seed\nabout teardown, see [[neighbour]]\n",
+    );
+    page(
+        &layout,
+        "docs/memory/decision/neighbour.md",
+        "# Neighbour\nunrelated words\n",
+    );
+    for n in 0..12 {
+        page(
+            &layout,
+            &format!("docs/memory/gotcha/t{n:02}.md"),
+            &format!("# T{n:02}\n{}teardown\n", "filler ".repeat(n * 3 + 1)),
+        );
+    }
+
+    let outcome = query(&Ctx::new(root), &input("teardown")).unwrap().value;
+
+    let last_fts = outcome
+        .pages
+        .iter()
+        .rposition(|h| h.sources.iter().any(|s| s.source == "fts"))
+        .unwrap();
+    let first_link_only = outcome
+        .pages
+        .iter()
+        .position(|h| h.sources.iter().all(|s| s.source != "fts"));
+    assert!(first_link_only.is_none_or(|i| i > last_fts));
 }
 
 fn usage_rows(layout: &Layout) -> Vec<(String, Option<String>, i64)> {

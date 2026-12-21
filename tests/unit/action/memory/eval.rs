@@ -174,3 +174,59 @@ fn run_hits_the_subject_page_a_follow_ups_page_used_to_outrank() {
     assert!(out.queries[0].hit);
     assert!((out.queries[0].reciprocal_rank - 1.0).abs() < f64::EPSILON);
 }
+
+#[test]
+fn run_hit_rate_is_not_below_the_fts_only_order() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    page(
+        &layout,
+        "docs/memory/gotcha/store-layout.md",
+        "# Store layout\nhow the store is laid out\n",
+    );
+    page(
+        &layout,
+        "docs/memory/gotcha/files.md",
+        "# Files\nsee `src/store/a.rs` `src/store/b.rs` `src/store/c.rs`\n",
+    );
+    page(
+        &layout,
+        "docs/memory/gotcha/teardown.md",
+        "# Teardown\nworktree teardown removes the directory\n",
+    );
+    let cases = [
+        ("store", "docs/memory/gotcha/store-layout.md"),
+        ("teardown", "docs/memory/gotcha/teardown.md"),
+        ("files", "docs/memory/gotcha/files.md"),
+    ];
+    let lines: Vec<String> = cases
+        .iter()
+        .map(|(q, e)| format!(r#"{{"query":"{q}","expected":["{e}"]}}"#))
+        .collect();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let file = labels(&layout, &refs);
+
+    let out = run(&Ctx::new(root), &file, 3).unwrap().value;
+
+    let db = MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
+    let filter = crate::store::memory::pages::PageFilter {
+        kinds: vec![],
+        tier: None,
+        tag: None,
+        include_expired: false,
+        now: crate::domain::session::rfc3339_now(),
+    };
+    let baseline = cases
+        .iter()
+        .filter(|(q, e)| {
+            let expr = crate::domain::memory_rank::fts_expression(q).unwrap();
+            crate::store::memory::pages::search_pages(&db, &expr, &filter, 3)
+                .unwrap()
+                .iter()
+                .any(|h| h.path == *e)
+        })
+        .count();
+    #[allow(clippy::cast_precision_loss)]
+    let baseline_rate = baseline as f64 / cases.len() as f64;
+    assert!(out.aggregate.hit_rate + 1e-9 >= baseline_rate);
+}
