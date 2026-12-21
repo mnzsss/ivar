@@ -116,6 +116,10 @@ const SKILLS: &[ShippedSkill] = &[
             skill_file!("ivar-execute-approved-plan", "SKILL.md"),
             skill_file!("ivar-execute-approved-plan", "references/subagent.md"),
             skill_file!("ivar-execute-approved-plan", "references/model-routing.md"),
+            skill_file!(
+                "ivar-execute-approved-plan",
+                "references/codex-cli-review.md"
+            ),
         ],
         legacy_sha256: None,
     },
@@ -140,6 +144,7 @@ const SKILLS: &[ShippedSkill] = &[
             skill_file!("ivar-plan-feature", "references/packet-brief.md"),
             skill_file!("ivar-plan-feature", "references/task-template.md"),
             shared_skill_file!("references/model-routing.md", from "ivar-execute-approved-plan"),
+            shared_skill_file!("references/codex-cli-review.md", from "ivar-execute-approved-plan"),
         ],
         legacy_sha256: None,
     },

@@ -68,6 +68,9 @@ not part of `ivar.json`, never enters a feature snapshot and is not committed.
 Deleting it forgets the cooldowns, **and also the open attempts and the writer reservations**: a
 packet whose writer child is still running could then be reserved a second time. Before deleting
 it, confirm that no writer child is live. To release one stuck reservation instead, `select`
-answers `writer_busy` with `holder_attempt_token` and `holder_run_id`; once no child is writing
-for that token, `ivar workflow record <token> --outcome cancelled` releases it and keeps the rest
-of the state.
+answers `writer_busy` with `holder_attempt_token` and `holder_run_id`. The coordinator on the
+Run Receipt reconciles it on resume, finding the child by its recorded thread id or by the
+`attempt:<token>` marker on the first line of the dispatch. It releases the reservation only with
+evidence: a terminal child is recorded with `ivar workflow record <token> --terminal-json '<json>'`
+from its activity, and `--outcome cancelled` is for a cancelled child, or for no child once the human
+confirms. That keeps the rest of the state.

@@ -77,6 +77,12 @@ shared by every run in this hall, not by other halls on the machine. An index in
 never selected again, but when nothing else can be chosen its cooldown is still reported as
 `cooling_down` with `retry_at`, not as `unavailable`.
 
+`attempted` belongs to one dispatch attempt chain, the calls to `select` that follow one failed
+candidate after another. When `select` answered `cooling_down` and the run resumes after
+`retry_at`, start a new chain with an empty `attempted` list, so the cooled candidate is
+selectable again and `select` returns it with `probe: true`. Keep the old list only inside the
+chain that is still running.
+
 Dispatch with `delegate_task`. The target is `{providerInstanceId, model, options}`, where
 `providerInstanceId` is the instance `select` returned:
 
@@ -216,14 +222,30 @@ separate T3 worktree and never with `isolation`. Before dispatch:
    activity items. Only a terminal `record` releases the reservation, and a cooldown probe
    expiring does not.
 
+   **Tag every writer dispatch.**
+   The first line of the `delegate_task` task text carries `attempt:<attempt_token>`.
+   The `clientRequestId` is the attempt token.
+   The marker lets a later coordinator find a child whose dispatch never returned.
+
    **Reconcile on `writer_busy`.** The answer's `holder_attempt_token` names the attempt that owns
-   the packet and `holder_run_id` the execution run that reserved it. Find that token in
-   `workflow-writers.json`. If it has a child, `t3_thread_read` it: a live child owns the packet,
-   so wait for it. If the token has no entry, or its entry has null child ids, or its T3 child is
-   terminal, nothing is writing: run
-   `ivar workflow record <holder_attempt_token> --outcome cancelled --json`, drop the entry, and
-   `select` again. Never delete `state.json` for this: that also forgets every other open attempt
-   and writer reservation.
+   the packet and `holder_run_id` the execution run that reserved it.
+   A reservation is released only with positive evidence that its writer is not running.
+   Reconciliation runs only on resume, by the coordinator recorded on the Run Receipt.
+   Never reconcile while a dispatch may be in flight, and never from a second coordinator.
+   Find the token in `workflow-writers.json`, then look the child up by its recorded `child_thread_id` (`t3_thread_read`).
+   When `child_thread_id` is null, search this coordinator's child threads for the `attempt:<token>` marker.
+
+   - A child is found and still running or waiting: keep the reservation and wait for it.
+   - A child is found and terminal: record its real terminal evidence with
+     `ivar workflow record <holder_attempt_token> --terminal-json '{"status": ..., "run_id": "<childRunId>", "error_items": [...]}'`
+     taken from its T3 activity, so a rate limit still starts its cooldown.
+     Use `--outcome cancelled` only when that child was cancelled.
+   - No child is found and the dispatch never returned: stop and ask the human. Do not auto-cancel.
+     Only when the human confirms that nothing was dispatched, run
+     `ivar workflow record <holder_attempt_token> --outcome cancelled --json`.
+
+   After a terminal `record`, drop the entry and `select` again.
+   Never delete `state.json` for this: that also forgets every other open attempt and writer reservation.
 
 A wait timeout or a question leaves the writer reserved and the wave checkpoint untouched.
 A terminal `task_failed` keeps the partial changes and the same checkpoint, then goes to
@@ -238,51 +260,7 @@ hold unchanged.
 
 ### The `codex-cli` runner
 
-A target with `runner: "codex-cli"` skips the catalog and needs no cross-provider delegation,
-so it also serves a coordinator in a plain terminal. Its eligibility is the preflight below, not
-the T3 catalog of section 2. Check that `codex` resolves on `PATH` and
-read `codex --version`. The tested minimum is codex-cli 0.179.0: an older version, or output
-that does not parse as a version, makes the candidate incompatible (report it and skip it).
-The review rollout is the evidence (below), and codex writes it under
-`${CODEX_HOME:-~/.codex}/sessions`. A coordinator started by `ivar session start` on Linux runs
-under Landlock, which does not grant that directory, and ivar does not widen the sandbox for it.
-So the candidate is also incompatible unless
-`test -w "${CODEX_HOME:-$HOME/.codex}/sessions"` succeeds from the coordinator's own process;
-report that reason and skip it. Pass
-`{"index": <i>, "provider_instance_id": "codex-cli"}` to `select`. The cooldown of `codex-cli` is
-independent of the T3 `codex` instance, and it covers that instance, or one model on it, only.
-
-Run each axis as its own process in the promoted worktree:
-
-```bash
-codex -s read-only -m <model> -c review_model=<model> [-c model_reasoning_effort=<effort>] review "<axis instructions>"
-```
-
-- Pass `review_model`: the review turn runs in a subagent that prefers `review_model` over
-  `-m`, so a `review_model` in the user's `config.toml` would otherwise win. The command-line
-  value beats the file. Never edit the user's `config.toml`.
-- The axis prompt names the diff against each promoted repo's effective base, not the default
-  branch: read `repos[].base` of `ivar feature status <feature> --json` (the field is `base` on
-  each entry of `repos`, next to its `worktree`) and write `git diff <base>...HEAD` plus
-  uncommitted changes. A subfeature or a feature created on another base would otherwise review
-  its parent's changes.
-  codex-cli 0.179.0 refuses a prompt together with `--base` or `--uncommitted`.
-- The stderr header shows the parent session's model, not the review's. Do not use it as evidence.
-
-**Evidence, before `succeeded`.** On exit 0, verify the review rollout first; a review that ran on
-the wrong model or sandbox must never be recorded as `succeeded`. Read the `session id:` line from
-stderr. Under `${CODEX_HOME:-~/.codex}/sessions` find the `rollout-*.jsonl` whose
-`session_meta.payload.parent_thread_id` equals it and whose `source == {"subagent": "review"}`. Its `turn_context` `model`, `effort` and
-`sandbox_policy.type` must equal the target's model, its effort (when set) and `read-only`. A
-mismatch or a missing rollout makes the candidate incompatible: first
-`ivar workflow record <attempt_token> --outcome task_failed --json` (or `cancelled`) for that
-token, so no attempt stays open, then report it, add its index to `attempted` and `select` the
-next one. Only a matching rollout lets you record `succeeded`.
-
-**Failure.** On a nonzero exit call `record` with
-`--terminal-json '{"source": "codex-cli", "run_id": "<id>", "exit_code": <n>, "stderr_errors": [<lines>]}'`
-where `stderr_errors` holds the stderr lines that start with `ERROR:`. A refused model gives
-`model_unavailable`, which cools that model only. Exit 0 with no error lines classifies as
-`succeeded`, so send it only once the rollout above matched.
-Each axis is its own attempt: `select` and `record` once per axis, with that process's
-`session id:` as its `run_id`.
+A target with `runner: "codex-cli"` skips the catalog and runs the local `codex` binary, so it also
+serves a coordinator in a plain terminal. Read [codex-cli-review.md](codex-cli-review.md) before
+dispatching one: it holds the preflight (version and a real write probe), the command, the
+rollout evidence required before `succeeded`, and the failure record.

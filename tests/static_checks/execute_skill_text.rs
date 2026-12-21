@@ -9,6 +9,14 @@
 
 use crate::shipped::shipped;
 
+const ROUTING: &str = "skills/ivar-execute-approved-plan/references/model-routing.md";
+const CODEX_CLI: &str = "skills/ivar-execute-approved-plan/references/codex-cli-review.md";
+
+/// The routing reference together with the `codex-cli` runner reference it links to.
+fn routing_text() -> String {
+    format!("{}\n{}", shipped(ROUTING), shipped(CODEX_CLI))
+}
+
 /// Shipped skill `ivar-execute-approved-plan` aligns with the execution run receipt lifecycle
 /// and completion branching: starting the run in preparation, finishing before
 /// completion, and branching to integrate for subfeatures or deliver for root features.
@@ -219,7 +227,7 @@ fn execute_delegates_only_to_the_claude_provider_and_never_isolates_in_a_t3_work
 fn workflow_routes_shipped_skills_through_the_same_dispatch_contract() {
     let planner = shipped("skills/ivar-plan-feature/SKILL.md");
     let execute = shipped("skills/ivar-execute-approved-plan/SKILL.md");
-    let routing = shipped("skills/ivar-execute-approved-plan/references/model-routing.md");
+    let routing = routing_text();
     assert!(planner.contains("model-routing.md") && planner.contains("`plan`"));
     assert!(execute.contains("model-routing.md") && execute.contains("`implementation`"));
     assert!(execute.contains("`code_review`"));
@@ -257,7 +265,7 @@ fn workflow_routes_shipped_skills_through_the_same_dispatch_contract() {
 fn routing_keeps_the_inherited_default_and_the_writer_and_review_gates() {
     let planner = shipped("skills/ivar-plan-feature/SKILL.md");
     let execute = shipped("skills/ivar-execute-approved-plan/SKILL.md");
-    let routing = shipped("skills/ivar-execute-approved-plan/references/model-routing.md");
+    let routing = routing_text();
     // The inherited branch keeps today's behavior in both entry points.
     assert!(execute.contains("`inherit`") && planner.contains("`inherit`"));
     assert!(execute.contains("never set `isolation`"));
@@ -284,21 +292,24 @@ fn routing_keeps_the_inherited_default_and_the_writer_and_review_gates() {
 
 #[test]
 fn the_plan_skill_ships_its_own_copy_of_the_routing_reference() {
-    let shipped_by = |id: &str| {
+    let shipped_by = |id: &str, path: &str| {
         ivar::harness::skills::catalog()
             .iter()
             .find(|skill| skill.id == id)
-            .and_then(|skill| {
-                skill
-                    .files
-                    .iter()
-                    .find(|file| file.path == "references/model-routing.md")
-            })
+            .and_then(|skill| skill.files.iter().find(|file| file.path == path))
             .map(|file| file.content)
     };
-    let routing = shipped("skills/ivar-execute-approved-plan/references/model-routing.md");
-    assert_eq!(shipped_by("plan-feature"), Some(routing.as_str()));
-    assert_eq!(shipped_by("execute-approved-plan"), Some(routing.as_str()));
+    for (path, source) in [
+        ("references/model-routing.md", ROUTING),
+        ("references/codex-cli-review.md", CODEX_CLI),
+    ] {
+        let text = shipped(source);
+        assert_eq!(shipped_by("plan-feature", path), Some(text.as_str()));
+        assert_eq!(
+            shipped_by("execute-approved-plan", path),
+            Some(text.as_str())
+        );
+    }
     let planner = shipped("skills/ivar-plan-feature/SKILL.md");
     assert!(
         !planner.contains("../ivar-execute-approved-plan"),
@@ -308,7 +319,7 @@ fn the_plan_skill_ships_its_own_copy_of_the_routing_reference() {
 
 #[test]
 fn routing_states_what_the_binary_enforces_and_how_an_attempt_closes() {
-    let routing = shipped("skills/ivar-execute-approved-plan/references/model-routing.md");
+    let routing = routing_text();
     // The writer matrix is enforced by `select`, not left to the coordinator.
     assert!(routing.contains("`writer_unguarded`"));
     assert!(routing.contains("never selects a target whose"));
@@ -342,16 +353,47 @@ fn routing_states_what_the_binary_enforces_and_how_an_attempt_closes() {
 
 #[test]
 fn routing_recovers_a_writer_reservation_and_guards_the_codex_cli_preflight() {
-    let routing = shipped("skills/ivar-execute-approved-plan/references/model-routing.md");
+    let routing = routing_text();
     // The reservation is persisted before dispatch and released by a recorded
     // cancel, never by deleting the state file.
     assert!(routing.contains("before any dispatch"));
     assert!(routing.contains("holder_attempt_token"));
     assert!(routing.contains("--outcome cancelled"));
     assert!(routing.contains("Never delete `state.json`"));
-    // Landlock in an ivar session makes the rollout directory unwritable.
-    assert!(routing.contains("test -w \"${CODEX_HOME:-$HOME/.codex}/sessions\""));
+    // Landlock in an ivar session makes the rollout directory unwritable; the
+    // preflight creates and removes a real file, never `test -w`.
     assert!(routing.contains("Landlock"));
+    assert!(
+        routing.contains("probe=\"$dir/.ivar-probe-$$\" && : > \"$probe\" && rm -f \"$probe\"")
+    );
+    assert!(routing.contains(
+        "A coordinator launched by T3 is not under Landlock, so eligibility follows the probe, not the launch mode."
+    ));
+    assert!(!routing.contains("`test -w \"${CODEX_HOME"));
+    // A writer is released only with evidence of its real outcome.
+    for phrase in [
+        "The first line of the `delegate_task` task text carries `attempt:<attempt_token>`.",
+        "The `clientRequestId` is the attempt token.",
+        "A reservation is released only with positive evidence that its writer is not running.",
+        "Reconciliation runs only on resume, by the coordinator recorded on the Run Receipt.",
+        "Never reconcile while a dispatch may be in flight, and never from a second coordinator.",
+        "When `child_thread_id` is null, search this coordinator's child threads for the `attempt:<token>` marker.",
+        "- A child is found and still running or waiting: keep the reservation and wait for it.",
+        "- A child is found and terminal: record its real terminal evidence with",
+        "taken from its T3 activity, so a rate limit still starts its cooldown.",
+        "Use `--outcome cancelled` only when that child was cancelled.",
+        "- No child is found and the dispatch never returned: stop and ask the human. Do not auto-cancel.",
+    ] {
+        assert!(routing.contains(phrase), "routing lacks: {phrase}");
+    }
+    // `attempted` is per chain; a run resumed after `retry_at` starts empty.
+    for phrase in [
+        "`attempted` belongs to one dispatch attempt chain, the calls to `select` that follow one failed",
+        "`retry_at`, start a new chain with an empty `attempted` list, so the cooled candidate is",
+        "selectable again and `select` returns it with `probe: true`.",
+    ] {
+        assert!(routing.contains(phrase), "routing lacks: {phrase}");
+    }
     // Reviewers diff against each repo's effective base.
     assert!(routing.contains("repos[].base"));
     assert!(!routing.contains("git diff <default branch>"));

@@ -78,20 +78,26 @@ ivar workflow resolve --json
   halls on the machine, and lasts until the later of `now + fallback_cooldown_seconds` and the
   retry time the provider reported. When nothing is eligible, including when the only candidates
   left were already tried, `select` answers `cooling_down` with `retry_at` in Unix seconds. The run pauses, and
-  asking the agent to continue after that time resumes it: the first try after a cooldown is a
-  single probe.
+  asking the agent to continue after that time resumes it with an empty `attempted` list: the
+  first try after a cooldown is a single probe.
 - **`codex-cli` reviewers.** A `code_review` target with `runner: "codex-cli"` runs the local
   `codex -s read-only -m <model> -c review_model=<model> review "<axis>"`. The command-line
   `review_model` beats the one in your `config.toml`, and the evidence is the review subagent's
   rollout, not the header on stderr. The `codex-cli` runner has its own cooldown, independent of
   the T3 `codex` instance. It is skipped, and the agent says why, when `codex` is older than
-  0.179.0 or when `${CODEX_HOME:-~/.codex}/sessions` is not writable from the agent's process:
-  an agent started by `ivar session start` on Linux runs under Landlock, which does not grant that
-  directory, and the sandbox is not widened for it.
+  0.179.0 or when the agent cannot create and remove a temporary file in
+  `${CODEX_HOME:-~/.codex}/sessions` from its own process. An agent started by `ivar session start`
+  on Linux runs under Landlock, which does not grant that directory, and the sandbox is not
+  widened for it; an agent launched by T3 is not under Landlock, so eligibility follows that probe,
+  not the launch mode.
 - **Writer reservations.** `select` with a `writer` reserves the packet; the agent records the
   reservation in `workflow-writers.json` before dispatching. If an agent stops between the two,
   `select` answers `writer_busy` with the holder's `holder_attempt_token` and `holder_run_id`.
-  When no child is writing for that token, recording it as `cancelled` releases the packet.
+  Every writer dispatch carries `attempt:<attempt_token>` on the first line of its task text, and
+  only the coordinator on the Run Receipt reconciles, on resume. It finds the child by the recorded
+  thread id, or by that marker. A child still running keeps the reservation; a terminal child is
+  recorded with its real outcome, so a rate limit still cools down; with no child found, the agent
+  asks you before cancelling anything.
 
 The routing state is `.ivar/workflow/state.json`: local to this hall on this machine, outside
 feature snapshots. Deleting it also drops open attempts and writer reservations, so confirm that no
