@@ -159,3 +159,57 @@ fn workflow_writers_refuses_a_name_that_is_not_a_feature() {
     let body: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     assert_eq!(body["code"], "workflow.invalid_request");
 }
+
+fn rename_to_billing(root: &Path) -> assert_cmd::assert::Assert {
+    ivar()
+        .current_dir(root)
+        .args([
+            "feature", "rename", "checkout", "--name", "billing", "--json",
+        ])
+        .assert()
+}
+
+#[test]
+fn feature_rename_refuses_while_the_feature_holds_writer_reservations() {
+    let (_guard, root) = hall_root();
+    init_codex_hall(&root);
+    ivar()
+        .current_dir(&root)
+        .args(["feature", "create", "checkout"])
+        .assert()
+        .success();
+    let held = select(&root, "checkout", "01-implement.md", "run-a");
+
+    let refused = rename_to_billing(&root).failure();
+    let body: Value = serde_json::from_slice(&refused.get_output().stdout).unwrap();
+    assert_eq!(body["code"], "rename.blocked", "{body}");
+    let blocker = body["details"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["scope"] == "workflow")
+        .unwrap_or_else(|| panic!("no workflow blocker in {body}"));
+    let explanation = blocker["explanation"].as_str().unwrap();
+    assert!(explanation.contains("01-implement"), "{explanation}");
+    assert!(
+        explanation.contains("ivar workflow writers"),
+        "{explanation}"
+    );
+    assert!(root.join(".ivar/features/checkout/feature.json").exists());
+    assert!(!root.join(".ivar/features/billing").exists());
+
+    ivar()
+        .current_dir(&root)
+        .args([
+            "workflow",
+            "record",
+            held["attempt_token"].as_str().unwrap(),
+            "--outcome",
+            "succeeded",
+            "--json",
+        ])
+        .assert()
+        .success();
+    rename_to_billing(&root).success();
+    assert!(root.join(".ivar/features/billing/feature.json").exists());
+}
