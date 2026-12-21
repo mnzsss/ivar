@@ -80,6 +80,22 @@ pub(crate) fn lock_run(layout: &Layout, feature: &FeatureName) -> Result<std::fs
     )?)
 }
 
+/// The run lock when the feature's execution directory exists, `None` when it
+/// does not. Unlike [`lock_run`] it never creates the directory, so a lookup
+/// that races a completed rename cannot resurrect the old name's directory.
+pub(crate) fn lock_existing_run(
+    layout: &Layout,
+    feature: &FeatureName,
+) -> Result<Option<std::fs::File>, Failure> {
+    match fs::lock_exclusive(&layout.run_receipt(feature).with_extension("json.lock")) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(fs::Error::Write { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Push the feature once a checkpoint or a pause is on disk (R-WAVE-SYNC).
 ///
 /// A hall whose branch has no upstream has no remote for the feature to
@@ -237,15 +253,15 @@ pub(crate) struct LiveRun {
 ///
 /// A feature with no execution directory has no run, so there is nothing to
 /// lock and the receipt is never read unlocked: a run that starts a moment
-/// later has an id nobody holds yet.
+/// later has an id nobody holds yet. The lock never creates the directory: one
+/// a rename just moved away stays gone ([`lock_existing_run`]).
 pub(crate) fn lock_live_run(
     layout: &Layout,
     feature: &FeatureName,
 ) -> Result<Option<LiveRun>, Failure> {
-    if !fs::is_dir(&layout.execution_dir(feature))? {
+    let Some(lock) = lock_existing_run(layout, feature)? else {
         return Ok(None);
-    }
-    let lock = lock_run(layout, feature)?;
+    };
     Ok(RunReceipt::read(layout, feature)?
         .filter(|receipt| receipt.status.holds_lock())
         .map(|receipt| LiveRun {

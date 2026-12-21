@@ -232,3 +232,25 @@ fn an_override_is_not_written_under_a_name_that_no_longer_has_the_run() {
     let refused = confirm_override_target(&layout, &active).unwrap_err();
     assert_eq!(refused.code, "workflow.override_run_superseded");
 }
+
+/// A rename that completes between the existence check and the lock removes
+/// the execution directory; taking the run lock then must not recreate it, or a
+/// rename back to the old name finds it occupied.
+#[test]
+fn the_run_lock_never_recreates_a_missing_execution_directory() {
+    let (_guard, root) = hall_root();
+    let ctx = Ctx::new(root);
+    init(&ctx);
+    let layout = discover_hall(&ctx).unwrap();
+    let feature = FeatureName::new("checkout").unwrap();
+    let dir = layout.execution_dir(&feature);
+    assert!(!dir.exists());
+
+    assert!(
+        execute::lock_existing_run(&layout, &feature)
+            .unwrap()
+            .is_none()
+    );
+    assert!(execute::lock_live_run(&layout, &feature).unwrap().is_none());
+    assert!(!dir.exists());
+}
