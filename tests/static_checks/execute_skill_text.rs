@@ -375,7 +375,7 @@ fn routing_recovers_a_writer_reservation_and_guards_the_codex_cli_preflight() {
         "The first line of the `delegate_task` task text carries `attempt:<attempt_token>`.",
         "The `clientRequestId` is the attempt token.",
         "A reservation is released only with positive evidence that its writer is not running.",
-        "Reconciliation runs only on resume, by the coordinator recorded on the Run Receipt.",
+        "Reconciliation runs at every run start (a new run, a resumed run and a `--restart`ed run), whatever the resolved policy says, by the coordinator recorded on the Run Receipt.",
         "Never reconcile while a dispatch may be in flight, and never from a second coordinator.",
         "When `child_thread_id` is null, search this coordinator's child threads for the `attempt:<token>` marker.",
         "- A child is found and still running or waiting: keep the reservation and wait for it.",
@@ -433,6 +433,31 @@ fn routing_reconciles_writers_before_resolving_and_branches_on_the_outcome() {
             "`01-implement.md`, `tasks/01-implement.md` and `01-implement` are one packet"
         )
     );
+}
+
+/// Reconciliation covers every run start and a run that came from another
+/// machine, and the review barrier keeps the run's override.
+#[test]
+fn execute_reconciles_every_run_start_and_keeps_the_override_in_review() {
+    let execute = shipped("skills/ivar-execute-approved-plan/SKILL.md");
+    let routing = routing_text();
+    assert!(
+        execute.contains("At every run start (a new run, a resumed run and a `--restart`ed run)")
+    );
+    assert!(execute.contains("`--restart` abandons the receipt, not the child process"));
+    assert!(execute.contains("ask the human to confirm the previous machine's writers have stopped before dispatching anything"));
+    assert!(execute.contains("never resolve without `--feature` inside a run"));
+    assert!(execute.contains("reuse it for both axes"));
+    assert!(routing.contains("`--restart` interrupts the receipt, not the child process, so a restarted run reconciles too."));
+    assert!(
+        routing.contains(
+            "**Another machine.** The routing state and `workflow-writers.json` are local"
+        )
+    );
+    assert!(
+        routing.contains("The Run Receipt records each coordinator's session and provider but not")
+    );
+    assert!(routing.contains("with no confirmation, dispatch nothing."));
 }
 
 #[test]

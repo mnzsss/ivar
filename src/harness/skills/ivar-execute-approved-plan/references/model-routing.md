@@ -248,8 +248,17 @@ separate T3 worktree and never with `isolation`. Before dispatch:
    crash cannot launch a second writer for a packet whose first is still running. A `select`
    that answers `writer_busy` names the same holder as `holder_attempt_token` and `holder_run_id`.
    A reservation is released only with positive evidence that its writer is not running.
-   Reconciliation runs only on resume, by the coordinator recorded on the Run Receipt.
+   Reconciliation runs at every run start (a new run, a resumed run and a `--restart`ed run), whatever the resolved policy says, by the coordinator recorded on the Run Receipt.
    Never reconcile while a dispatch may be in flight, and never from a second coordinator.
+   `--restart` interrupts the receipt, not the child process, so a restarted run reconciles too.
+
+   **Another machine.** The routing state and `workflow-writers.json` are local: they do not travel
+   with `ivar feature pull`. The Run Receipt records each coordinator's session and provider but not
+   its machine, so ivar cannot tell you where the last coordinator ran. When the run (paused or
+   active) came from `ivar feature pull`, or you cannot say the last coordinator ran on this
+   machine, `ivar workflow writers` is empty even if a writer is still running there. Ask the human
+   to confirm that the previous machine's writers have stopped (or stop them) before you dispatch
+   any writer; with no confirmation, dispatch nothing.
    Find the token in `workflow-writers.json`, then look the child up by its recorded `child_thread_id` (`t3_thread_read`).
    When `child_thread_id` is null, search this coordinator's child threads for the `attempt:<token>` marker.
 
