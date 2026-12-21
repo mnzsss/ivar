@@ -14,7 +14,16 @@ fn billing_plan(layout: &Layout) -> plan::RenamePlan {
     let manifest = read_manifest(layout).unwrap();
     let source = Feature::read_or_not_found(layout, &checkout()).unwrap();
     let billing = FeatureName::new("billing").unwrap();
-    let (plan, blockers) = plan::build(layout, &manifest, &System, &source, billing, None).unwrap();
+    let (plan, blockers) = plan::build(
+        layout,
+        &crate::store::workflow_state::hold(layout).unwrap(),
+        &manifest,
+        &System,
+        &source,
+        billing,
+        None,
+    )
+    .unwrap();
     assert!(blockers.is_empty(), "{blockers:?}");
     plan
 }

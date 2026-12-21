@@ -23,7 +23,7 @@ mod persist;
 mod writers;
 
 pub use outcome::{Outcome, Scope, ScopeKind};
-pub use persist::{read, transact, transact_at, unix_now};
+pub use persist::{Held, hold, read, transact, transact_at, unix_now};
 pub use writers::OpenWriter;
 
 #[cfg(test)]
@@ -33,6 +33,10 @@ mod tests;
 #[cfg(test)]
 #[path = "../../tests/unit/store/workflow_state_runner.rs"]
 mod runner_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/store/workflow_state_hold.rs"]
+mod hold_tests;
 
 /// The shape of `state.json`.
 pub const CURRENT_VERSION: u32 = 1;

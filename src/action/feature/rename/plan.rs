@@ -9,6 +9,7 @@ use crate::git::Git;
 use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
+use crate::store::workflow_state::Held;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct RepoRenamePlan {
@@ -45,21 +46,24 @@ pub(super) struct Blocker {
 /// The routing state keys a writer reservation by the feature's name, and a
 /// new name would orphan it: another writer could then take the same
 /// checkout. Reconcile the reservations first.
+///
+/// `routing` is the state held by the caller for the whole rename, so no
+/// reservation can be made under the old name between this check and the
+/// identity change.
 fn open_writers_blocker(
-    layout: &Layout,
+    routing: &Held,
     source: &Feature,
     new_name: &FeatureName,
-) -> Result<Option<Blocker>, Failure> {
+) -> Option<Blocker> {
     if *new_name == source.name {
-        return Ok(None);
+        return None;
     }
-    let open =
-        crate::store::workflow_state::read(layout, |st| st.open_writers(source.name.as_str()))?;
+    let open = routing.open_writers(source.name.as_str());
     if open.is_empty() {
-        return Ok(None);
+        return None;
     }
     let tasks: Vec<&str> = open.iter().map(|w| w.task.as_str()).collect();
-    Ok(Some(Blocker {
+    Some(Blocker {
         scope: "workflow".to_owned(),
         subject: source.name.to_string(),
         explanation: format!(
@@ -69,11 +73,12 @@ fn open_writers_blocker(
             tasks.join(", "),
             source.name
         ),
-    }))
+    })
 }
 
 pub(super) fn build(
     layout: &Layout,
+    routing: &Held,
     manifest: &Manifest,
     git: &impl Git,
     source: &Feature,
@@ -93,7 +98,7 @@ pub(super) fn build(
         });
     }
 
-    blockers.extend(open_writers_blocker(layout, source, &new_name)?);
+    blockers.extend(open_writers_blocker(routing, source, &new_name));
 
     let mut repo_plans = Vec::new();
 

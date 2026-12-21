@@ -101,3 +101,39 @@ pub fn read<T>(layout: &Layout, f: impl FnOnce(&State) -> T) -> Result<T, Failur
     state.prune(unix_now());
     Ok(f(&state))
 }
+
+/// The routing state, held under its lock for as long as this value lives.
+///
+/// A step that must keep every reservation out while it changes something the
+/// reservations are keyed by (a feature's name) takes the state here instead of
+/// reading it and letting the lock go. Nothing else is written, and no other
+/// `ivar` process reads or changes the state until it is dropped, so a caller
+/// must not call [`read`] or [`transact`] meanwhile: they wait on the same lock.
+#[derive(Debug)]
+pub struct Held {
+    state: State,
+    _lock: std::fs::File,
+}
+
+impl Held {
+    /// Every writer `feature` holds that has not been reported, oldest first.
+    #[must_use]
+    pub fn open_writers(&self, feature: &str) -> Vec<super::OpenWriter> {
+        self.state.open_writers(feature)
+    }
+}
+
+/// Take the routing state's lock and keep it, creating the state directory
+/// when the hall has none yet so that a reservation cannot slip in unseen.
+///
+/// # Errors
+///
+/// [`Failure`] when the lock or the state cannot be read.
+pub fn hold(layout: &Layout) -> Result<Held, Failure> {
+    let dir = layout.workflow_state_dir();
+    fs::ensure_dir(&dir)?;
+    let lock = fs::lock_exclusive(&dir.join("state.lock"))?;
+    let mut state = read_state(&state_path(layout))?;
+    state.prune(unix_now());
+    Ok(Held { state, _lock: lock })
+}

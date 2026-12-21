@@ -206,6 +206,7 @@ fn find_transition_discovers_marker_in_new_path() {
     let source = Feature::read(&layout, &old_name).unwrap().unwrap();
     let plan = plan::build(
         &layout,
+        &crate::store::workflow_state::hold(&layout).unwrap(),
         &read_manifest(&layout).unwrap(),
         &git::System,
         &source,
@@ -304,6 +305,7 @@ fn rename_remote_rollback() {
     let source = Feature::read(&layout, &old_name).unwrap().unwrap();
     let mut plan = plan::build(
         &layout,
+        &crate::store::workflow_state::hold(&layout).unwrap(),
         &manifest,
         &git::System,
         &source,

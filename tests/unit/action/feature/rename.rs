@@ -364,8 +364,10 @@ fn setup_test_hall(
 
 fn build_test_plan(tc: &TestHallContext, git: &impl git::Git) -> super::plan::RenamePlan {
     let source = Feature::read(&tc.layout, &tc.old_name).unwrap().unwrap();
+    let routing = crate::store::workflow_state::hold(&tc.layout).unwrap();
     let (mut plan, blockers) = plan::build(
         &tc.layout,
+        &routing,
         &tc.manifest,
         git,
         &source,

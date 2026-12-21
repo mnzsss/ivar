@@ -157,6 +157,14 @@ pub fn rename(ctx: &Ctx, input: RenameInput) -> Outcome<RenameOutcome> {
 
     let feature_name = FeatureName::new(input.feature)?;
 
+    // Writer reservations are keyed by the feature's name. Holding the routing
+    // state from the check below to the end of the rename keeps a concurrent
+    // `workflow select` from reserving under the old name in between; it waits,
+    // and then finds no live run under that name. The order is always run lock
+    // (taken by `select` only), then this lock, and nothing here takes a run
+    // lock, so the two cannot wait on each other.
+    let routing = crate::store::workflow_state::hold(&layout)?;
+
     // An interrupted rename for this feature wins over the request — the
     // marker may live at the old or the new identity depending on how far a
     // previous attempt got, so both are checked before ordinary validation
@@ -194,6 +202,7 @@ pub fn rename(ctx: &Ctx, input: RenameInput) -> Outcome<RenameOutcome> {
 
     let plan = plan::build(
         &layout,
+        &routing,
         &manifest,
         &git,
         &source,
