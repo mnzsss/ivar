@@ -7,7 +7,8 @@ stage, and a stage you leave out keeps today's behavior:
 - `plan` routes the plan author, the read-only task that drafts the requirements, analysis, plan and
   packet text. The planner still writes the files and runs every gate.
 - `implementation` routes the task writers.
-- `code_review` routes the Standards and Spec reviewers.
+- `code_review` routes the Standards and Spec reviewers. It changes who reviews, not what: every
+  reviewer gets the same Standards and Spec criteria, memory refs and round cap.
 
 Each stage lists candidates in the order they are tried. The hall's `ivar.json` carries the shared
 list, and `.ivar/local.json` overrides a stage for you alone. A stage takes its whole list from the
@@ -71,7 +72,9 @@ Run Receipt, in `.ivar/features/<feature>/execution/workflow-override.json`, so 
 receipt. Another coordinator that resumes the run and resolves with the same `--feature` gets the
 override back (`source` is `override`, and `override_run_id` names the run), and the review
 barrier uses that same resolved policy for both reviewers. Inside a run, always resolve with
-`--feature`: without it the override is not seen. A new run does not inherit it, and with no
+`--feature`: without it the override is not seen. That includes the planner when it authors or
+revises a plan for a feature that already has a run; only a feature without a run resolves without
+`--feature`. A new run does not inherit it, and with no
 active run an override applies to that one call only. The write is serialized with the run's
 other transitions (start, pause, finish), so a restart's override is never replaced by the run it
 replaced.
@@ -128,11 +131,15 @@ replaced.
   resolves the current policy, and only then acts: a `succeeded` writer of the current run
   continues, a `task_failed` goes to correction, a provider failure falls back to the next
   candidate of the policy it just resolved.
-  A `succeeded` writer of an earlier run (the run was restarted) releases its reservation but does
-  not complete the packet, because the restarted plan may ask for different work under the same
-  file name. The agent compares the plan fingerprints of the two runs: when they differ it
-  dispatches the current packet, and when they match it re-runs the packet's validation and
-  accepts the packet only if that passes.
+  Each reservation keeps the run's plan fingerprint as it was when `select` made it, and
+  `ivar workflow writers` shows it as `plan_fingerprint` (empty for a reservation that predates the
+  field). A `succeeded` writer completes its packet only when its run is the current run and that
+  fingerprint is the current one. `execute accept-revision` changes the fingerprint and keeps the
+  run id, so a packet may change under a writer that is still running; a restart changes the run
+  id. In both cases the writer's reservation is released but the packet is not done, because the
+  plan may now ask for different work under the same file name. The agent dispatches the current
+  packet when the reserved fingerprint is empty or differs from the current one, and when only the
+  run changed it re-runs the packet's validation and accepts the packet only if that passes.
   Every writer dispatch carries `attempt:<attempt_token>` on the first line of its task text, and
   only the coordinator on the Run Receipt reconciles. It finds the child by the recorded
   thread id, or by that marker; when the id was never saved, the child belongs to the previous
@@ -142,7 +149,15 @@ replaced.
   asks you before cancelling anything.
   A coordinator whose run was restarted cannot reserve a writer any more: `select` refuses a
   writer whose run is not the feature's live run (`workflow.writer_run_superseded`), so two
-  coordinators never dispatch the same packet.
+  coordinators never dispatch the same packet. That is a refusal of a *new* request: a reservation
+  the superseded run left is not released by it. It stays, and a `select` for that packet answers
+  `writer_busy` until the agent reconciles it.
+  Only an `active` run takes a new writer reservation. A run that is paused (`blocked`) or whose
+  plan changed (`diverged`) still owns the feature, but no coordinator is dispatching for it, so
+  `select` refuses with `workflow.writer_run_not_active`; resume the run first. The run is read
+  again once the routing state is held, so a feature renamed or replaced in the meantime is
+  refused too (`workflow.writer_run_superseded`) rather than reserved under a name no run answers
+  to. Resolving the policy for an override is not limited to an active run.
 - **Resuming on another machine.** The routing state and `workflow-writers.json` stay on the
   machine that wrote them, so after `ivar feature pull` brings a paused or active run,
   `ivar workflow writers` is empty even when a writer is still running on the old machine. The Run
@@ -152,7 +167,8 @@ replaced.
 - **Renaming a feature.** Reservations are keyed by the feature's name, so `ivar feature rename
   --name` is refused (`rename.blocked`, scope `workflow`) while the feature holds open writer
   reservations; the error names the tasks. The rename holds the routing state while it checks and
-  while it changes the name, so a `select` that arrives meanwhile waits for it. Reconcile them first (`ivar workflow writers <feature>`,
+  while it changes the name, so a `select` that arrives meanwhile waits for it. A rename retried after
+  a crash (its marker is still there) checks the reservations again before it goes on. Reconcile them first (`ivar workflow writers <feature>`,
   then `ivar workflow record <attempt_token>` for each writer that has stopped) and run the rename
   again. Changing only the branch is not affected.
 
