@@ -120,6 +120,10 @@ const SKILLS: &[ShippedSkill] = &[
                 "ivar-execute-approved-plan",
                 "references/codex-cli-review.md"
             ),
+            skill_file!(
+                "ivar-execute-approved-plan",
+                "references/writer-recovery.md"
+            ),
         ],
         legacy_sha256: None,
     },
@@ -145,6 +149,7 @@ const SKILLS: &[ShippedSkill] = &[
             skill_file!("ivar-plan-feature", "references/task-template.md"),
             shared_skill_file!("references/model-routing.md", from "ivar-execute-approved-plan"),
             shared_skill_file!("references/codex-cli-review.md", from "ivar-execute-approved-plan"),
+            shared_skill_file!("references/writer-recovery.md", from "ivar-execute-approved-plan"),
         ],
         legacy_sha256: None,
     },

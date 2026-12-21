@@ -9,12 +9,18 @@
 
 use crate::shipped::shipped;
 
-const ROUTING: &str = "skills/ivar-execute-approved-plan/references/model-routing.md";
+pub(crate) const ROUTING: &str = "skills/ivar-execute-approved-plan/references/model-routing.md";
 const CODEX_CLI: &str = "skills/ivar-execute-approved-plan/references/codex-cli-review.md";
+const WRITER_RECOVERY: &str = "skills/ivar-execute-approved-plan/references/writer-recovery.md";
 
-/// The routing reference together with the `codex-cli` runner reference it links to.
-fn routing_text() -> String {
-    format!("{}\n{}", shipped(ROUTING), shipped(CODEX_CLI))
+/// The routing reference together with the runner and recovery references it links to.
+pub(crate) fn routing_text() -> String {
+    format!(
+        "{}\n{}\n{}",
+        shipped(ROUTING),
+        shipped(CODEX_CLI),
+        shipped(WRITER_RECOVERY)
+    )
 }
 
 /// Shipped skill `ivar-execute-approved-plan` aligns with the execution run receipt lifecycle
@@ -302,6 +308,7 @@ fn the_plan_skill_ships_its_own_copy_of_the_routing_reference() {
     for (path, source) in [
         ("references/model-routing.md", ROUTING),
         ("references/codex-cli-review.md", CODEX_CLI),
+        ("references/writer-recovery.md", WRITER_RECOVERY),
     ] {
         let text = shipped(source);
         assert_eq!(shipped_by("plan-feature", path), Some(text.as_str()));
@@ -377,7 +384,10 @@ fn routing_recovers_a_writer_reservation_and_guards_the_codex_cli_preflight() {
         "A reservation is released only with positive evidence that its writer is not running.",
         "Reconciliation runs at every run start (a new run, a resumed run and a `--restart`ed run), whatever the resolved policy says, by the coordinator recorded on the Run Receipt.",
         "Never reconcile while a dispatch may be in flight, and never from a second coordinator.",
-        "When `child_thread_id` is null, search this coordinator's child threads for the `attempt:<token>` marker.",
+        "When `child_thread_id` is null, the dispatch may have died before it was saved, and the child",
+        "marker there first: the child threads of the previous coordinator (the session in `coordinators`",
+        "`titleContains: \"attempt:<token>\"`, and `t3_thread_search` with the marker as the query (it skips",
+        "subagent threads, so it complements the list). Ask the human only when none of these finds a child.",
         "- A child is found and still running or waiting: keep the reservation and wait for it.",
         "- A child is found and terminal: record its real terminal evidence with",
         "taken from its T3 activity, so a rate limit still starts its cooldown.",
@@ -411,53 +421,6 @@ fn the_plan_policy_is_resolved_before_the_first_draft() {
         "the policy is resolved in the prerequisites"
     );
     assert_eq!(planner.matches("configured `plan` author").count(), 3);
-}
-
-/// A resuming coordinator reconciles open writers before it resolves the
-/// policy, then branches on the reconciled outcome.
-#[test]
-fn routing_reconciles_writers_before_resolving_and_branches_on_the_outcome() {
-    let execute = shipped("skills/ivar-execute-approved-plan/SKILL.md");
-    let routing = routing_text();
-    assert!(execute.contains("`ivar workflow writers <feature> --json`"));
-    assert!(execute.contains("before you resolve anything"));
-    assert!(execute.contains("even when the `implementation` policy has since been removed"));
-    assert!(execute.contains("`ivar workflow resolve --feature <feature> --json`"));
-    assert!(routing.contains("`ivar workflow writers <feature> --json`"));
-    assert!(routing.contains("whether or not `implementation` is still configured"));
-    assert!(routing.contains("- `succeeded`: the packet is done."));
-    assert!(routing.contains("do not `select` again"));
-    assert!(routing.contains("- `task_failed`: inspect the partial work"));
-    assert!(
-        routing.contains(
-            "`01-implement.md`, `tasks/01-implement.md` and `01-implement` are one packet"
-        )
-    );
-}
-
-/// Reconciliation covers every run start and a run that came from another
-/// machine, and the review barrier keeps the run's override.
-#[test]
-fn execute_reconciles_every_run_start_and_keeps_the_override_in_review() {
-    let execute = shipped("skills/ivar-execute-approved-plan/SKILL.md");
-    let routing = routing_text();
-    assert!(
-        execute.contains("At every run start (a new run, a resumed run and a `--restart`ed run)")
-    );
-    assert!(execute.contains("`--restart` abandons the receipt, not the child process"));
-    assert!(execute.contains("ask the human to confirm the previous machine's writers have stopped before dispatching anything"));
-    assert!(execute.contains("never resolve without `--feature` inside a run"));
-    assert!(execute.contains("reuse it for both axes"));
-    assert!(routing.contains("`--restart` interrupts the receipt, not the child process, so a restarted run reconciles too."));
-    assert!(
-        routing.contains(
-            "**Another machine.** The routing state and `workflow-writers.json` are local"
-        )
-    );
-    assert!(
-        routing.contains("The Run Receipt records each coordinator's session and provider but not")
-    );
-    assert!(routing.contains("with no confirmation, dispatch nothing."));
 }
 
 #[test]

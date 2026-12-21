@@ -73,7 +73,7 @@ Every stage is dispatched through `select` and ends with `record`. The answer's 
 | `inherit` | Dispatch as before, no configured model. |
 | `unavailable` | Nothing is left to try. Report the incompatible, attempted and `excluded` entries, ask. |
 | `cooling_down` | Show `retry_at` (Unix seconds) and the skipped entries; candidates already in `attempted` are reported too when they are cooling. Let live children settle, then pause. Do not wait in a loop. |
-| `writer_busy` | A writer already owns this feature and task; the answer names it as `holder_attempt_token` and `holder_run_id`. Do not dispatch; reconcile that attempt first (section 5, step 4). |
+| `writer_busy` | A writer already owns this feature and task; the answer names it as `holder_attempt_token` and `holder_run_id`. Do not dispatch; reconcile that attempt first ([writer-recovery.md](writer-recovery.md)). |
 
 `probe: true` marks the first try after a cooldown ended; one caller gets it.
 
@@ -239,48 +239,12 @@ separate T3 worktree and never with `isolation`. Before dispatch:
    The `clientRequestId` is the attempt token.
    The marker lets a later coordinator find a child whose dispatch never returned.
 
-   **Reconcile before you resolve, and on `writer_busy`.** The `task` of `writer` names a packet
-   by its stem: `01-implement.md`, `tasks/01-implement.md` and `01-implement` are one packet, and
-   `feature` must be the feature's name. On resume, before `resolve` and before any dispatch, run
-   `ivar workflow writers <feature> --json`: every row is a writer that was selected and never
-   reported (`task`, `run_id`, `attempt_token`, provider, model, instance, runner). Reconcile each
-   row first, whether or not `implementation` is still configured, so a policy removed since the
-   crash cannot launch a second writer for a packet whose first is still running. A `select`
-   that answers `writer_busy` names the same holder as `holder_attempt_token` and `holder_run_id`.
-   A reservation is released only with positive evidence that its writer is not running.
-   Reconciliation runs at every run start (a new run, a resumed run and a `--restart`ed run), whatever the resolved policy says, by the coordinator recorded on the Run Receipt.
-   Never reconcile while a dispatch may be in flight, and never from a second coordinator.
-   `--restart` interrupts the receipt, not the child process, so a restarted run reconciles too.
-
-   **Another machine.** The routing state and `workflow-writers.json` are local: they do not travel
-   with `ivar feature pull`. The Run Receipt records each coordinator's session and provider but not
-   its machine, so ivar cannot tell you where the last coordinator ran. When the run (paused or
-   active) came from `ivar feature pull`, or you cannot say the last coordinator ran on this
-   machine, `ivar workflow writers` is empty even if a writer is still running there. Ask the human
-   to confirm that the previous machine's writers have stopped (or stop them) before you dispatch
-   any writer; with no confirmation, dispatch nothing.
-   Find the token in `workflow-writers.json`, then look the child up by its recorded `child_thread_id` (`t3_thread_read`).
-   When `child_thread_id` is null, search this coordinator's child threads for the `attempt:<token>` marker.
-
-   - A child is found and still running or waiting: keep the reservation and wait for it.
-   - A child is found and terminal: record its real terminal evidence with
-     `ivar workflow record <attempt_token> --terminal-json '{"status": ..., "run_id": "<childRunId>", "error_items": [...]}'`
-     taken from its T3 activity, so a rate limit still starts its cooldown.
-     Use `--outcome cancelled` only when that child was cancelled.
-   - No child is found and the dispatch never returned: stop and ask the human. Do not auto-cancel.
-     Only when the human confirms that nothing was dispatched, run
-     `ivar workflow record <attempt_token> --outcome cancelled --json`.
-
-   Then apply the outcome table of section 3 to what `record` answered, and drop the entry:
-
-   - `succeeded`: the packet is done. Continue to the wave's validation; do not `select` again.
-   - `task_failed`: inspect the partial work and follow the skill's correction path; no fallback.
-   - A classified provider failure (`instance_rate_limited`, `instance_unavailable`,
-     `model_unavailable`): inspect the worktree, keep what matches the packet, then `select` the
-     next candidate.
-   - `cancelled`, or no child ever dispatched: dispatch again only when the human confirmed it.
-
-   Never delete `state.json` for this: that also forgets every other open attempt and writer reservation.
+   **Recover before you resolve, and on `writer_busy`.** The `task` of `writer` names a packet by its
+   stem: `01-implement.md`, `tasks/01-implement.md` and `01-implement` are one packet, and `feature`
+   must be the feature's name. At every run start, before `resolve` and before any dispatch, and
+   whenever `select` answers `writer_busy`, read [writer-recovery.md](writer-recovery.md) and follow
+   it: it lists the open reservations with `ivar workflow writers <feature> --json`, records what each
+   writer did, then resolves the policy, and only then selects or dispatches.
 
 A wait timeout or a question leaves the writer reserved and the wave checkpoint untouched.
 A terminal `task_failed` keeps the partial changes and the same checkpoint, then goes to
