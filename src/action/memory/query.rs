@@ -12,7 +12,7 @@ use crate::action::{Ctx, discover_hall};
 use crate::domain::memory_anchor::AnchorView;
 use crate::domain::memory_page::{PageKind, Tier};
 use crate::domain::memory_rank::{
-    FOLLOW_UPS_PRIOR, FOLLOW_UPS_TAG, LINK_TAIL_START, NEIGHBOUR_SEEDS, PINNED_BONUS,
+    CANDIDATES, FOLLOW_UPS_PRIOR, FOLLOW_UPS_TAG, LINK_TAIL_START, NEIGHBOUR_SEEDS, PINNED_BONUS,
     fts_expression, query_names_follow_ups, rrf_contribution, tier_tie_break_weight,
 };
 use crate::domain::session::rfc3339_now;
@@ -26,7 +26,6 @@ use crate::store::memory::retention::{SESSION_RETENTION_DAYS, cutoff_before};
 use crate::store::memory::usage::{self, MemoryMiss, MemoryMissKind, QueryRecord};
 
 pub(super) const MAX_LIMIT: usize = 20;
-const CANDIDATES: usize = LINK_TAIL_START;
 const ANCHORS_PER_HIT: usize = 10;
 
 #[derive(Debug, Clone)]
@@ -376,12 +375,22 @@ pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcom
     let terms = query_terms(&input.text);
     let demote_follow_ups =
         !query_names_follow_ups(&terms) && input.tag.as_deref() != Some(FOLLOW_UPS_TAG);
-    let mut pages: Vec<QueryHit> = fuse(&db, &expression, &filter, filtered)
-        .map_err(|error| sqlite_failure(&error))?
-        .into_iter()
-        .map(|ranked| into_query_hit(ranked, input.explain, demote_follow_ups))
-        .collect();
+    let (mut pages, mut link_only): (Vec<QueryHit>, Vec<QueryHit>) = (Vec::new(), Vec::new());
+    for ranked in
+        fuse(&db, &expression, &filter, filtered).map_err(|error| sqlite_failure(&error))?
+    {
+        let from_fts = ranked.sources.iter().any(|s| s.source == "fts");
+        let hit = into_query_hit(ranked, input.explain, demote_follow_ups);
+        if from_fts {
+            pages.push(hit);
+        } else {
+            link_only.push(hit);
+        }
+    }
+    // Link neighbours trail every FTS hit whatever the pinned bonus or follow-ups prior does.
     sort_hits(&mut pages);
+    sort_hits(&mut link_only);
+    pages.append(&mut link_only);
     pages.truncate(limit);
     let attached = anchors::attach_graph(db.conn(), &layout.graph_db()).is_attached();
     for hit in &mut pages {

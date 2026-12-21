@@ -591,6 +591,32 @@ fn a_link_neighbour_never_ranks_above_an_fts_hit() {
     assert!(first_link_only.is_none_or(|i| i > last_fts));
 }
 
+#[test]
+fn a_pinned_link_neighbour_still_trails_a_demoted_fts_hit() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    page(
+        &layout,
+        "docs/memory/gotcha/seed.md",
+        "# Seed\nabout teardown, see [[neighbour]]\n",
+    );
+    page(
+        &layout,
+        "docs/memory/decision/neighbour.md",
+        "---\npinned: true\n---\n# Neighbour\nunrelated words\n",
+    );
+    page(
+        &layout,
+        "docs/memory/gotcha/late.md",
+        "---\ntags: [follow-ups]\n---\n# Late\nteardown\n",
+    );
+
+    let outcome = query(&Ctx::new(root), &input("teardown")).unwrap().value;
+
+    let paths: Vec<&str> = outcome.pages.iter().map(|h| h.path.as_str()).collect();
+    assert_eq!(paths.last(), Some(&"docs/memory/decision/neighbour.md"));
+}
+
 fn usage_rows(layout: &Layout) -> Vec<(String, Option<String>, i64)> {
     let db = crate::store::memory::db::MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
     let mut stmt = db

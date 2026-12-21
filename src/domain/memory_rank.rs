@@ -4,8 +4,10 @@ use super::memory_page::Tier;
 
 pub const RRF_K: f64 = 60.0;
 pub const NEIGHBOUR_SEEDS: usize = 10;
+/// How many FTS candidates fusion takes.
+pub const CANDIDATES: usize = 50;
 /// Rank where link neighbours start: past every FTS candidate, so they trail the FTS hits.
-pub const LINK_TAIL_START: usize = 50;
+pub const LINK_TAIL_START: usize = CANDIDATES;
 pub const PINNED_BONUS: f64 = 1.1;
 pub const FOLLOW_UPS_TAG: &str = "follow-ups";
 /// Demotes review follow-up pages unless the query or a tag filter asks for them.
