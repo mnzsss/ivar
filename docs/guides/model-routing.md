@@ -123,14 +123,26 @@ replaced.
   feature still holds. The agent reconciles each one at every run start, a new run, a resumed run
   and a run restarted with `--restart`, before it resolves the policy and before any dispatch, so a
   writer left running is never joined by a second one, even after the `implementation` setting was
-  removed; a restart interrupts the receipt, not the child process. The reconciled outcome then
-  decides what happens next: `succeeded` continues, a `task_failed` goes to correction, a
-  provider failure falls back.
+  removed; a restart interrupts the receipt, not the child process. Reconciliation is two passes:
+  the agent first records every writer's outcome, without selecting or dispatching anything, then
+  resolves the current policy, and only then acts: a `succeeded` writer of the current run
+  continues, a `task_failed` goes to correction, a provider failure falls back to the next
+  candidate of the policy it just resolved.
+  A `succeeded` writer of an earlier run (the run was restarted) releases its reservation but does
+  not complete the packet, because the restarted plan may ask for different work under the same
+  file name. The agent compares the plan fingerprints of the two runs: when they differ it
+  dispatches the current packet, and when they match it re-runs the packet's validation and
+  accepts the packet only if that passes.
   Every writer dispatch carries `attempt:<attempt_token>` on the first line of its task text, and
   only the coordinator on the Run Receipt reconciles. It finds the child by the recorded
-  thread id, or by that marker. A child still running keeps the reservation; a terminal child is
+  thread id, or by that marker; when the id was never saved, the child belongs to the previous
+  coordinator, so the agent searches that coordinator's child threads and then every thread it
+  can reach for the marker. A child still running keeps the reservation; a terminal child is
   recorded with its real outcome, so a recognized quota error still cools down; with no child found, the agent
   asks you before cancelling anything.
+  A coordinator whose run was restarted cannot reserve a writer any more: `select` refuses a
+  writer whose run is not the feature's live run (`workflow.writer_run_superseded`), so two
+  coordinators never dispatch the same packet.
 - **Resuming on another machine.** The routing state and `workflow-writers.json` stay on the
   machine that wrote them, so after `ivar feature pull` brings a paused or active run,
   `ivar workflow writers` is empty even when a writer is still running on the old machine. The Run
@@ -139,7 +151,8 @@ replaced.
   until you do.
 - **Renaming a feature.** Reservations are keyed by the feature's name, so `ivar feature rename
   --name` is refused (`rename.blocked`, scope `workflow`) while the feature holds open writer
-  reservations; the error names the tasks. Reconcile them first (`ivar workflow writers <feature>`,
+  reservations; the error names the tasks. The rename holds the routing state while it checks and
+  while it changes the name, so a `select` that arrives meanwhile waits for it. Reconcile them first (`ivar workflow writers <feature>`,
   then `ivar workflow record <attempt_token>` for each writer that has stopped) and run the rename
   again. Changing only the branch is not affected.
 
