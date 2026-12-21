@@ -56,11 +56,25 @@ of a run it reports what each stage will use:
 ivar workflow resolve --feature <feature> --json
 ```
 
+Two ways to give an override, and they differ in how long it lives:
+
+```sh
+# one-off: no --feature, so it applies to this call only and nothing is kept
+ivar workflow resolve --override-json '{"models":{"implementation":[{"provider":"codex","model":"gpt-6.2-sol"}]}}' --json
+
+# persisted for the run: --feature keeps it with the feature's active run
+ivar workflow resolve --feature <feature> --override-json '{"models":{"implementation":[{"provider":"codex","model":"gpt-6.2-sol"}]}}' --json
+```
+
 A run's `--override-json` is kept with the run when you pass `--feature`: it is written next to the
 Run Receipt, in `.ivar/features/<feature>/execution/workflow-override.json`, so it travels with the
 receipt. Another coordinator that resumes the run and resolves with the same `--feature` gets the
-override back (`source` is `override`, and `override_run_id` names the run). A new run does not
-inherit it, and with no active run an override applies to that one call only.
+override back (`source` is `override`, and `override_run_id` names the run), and the review
+barrier uses that same resolved policy for both reviewers. Inside a run, always resolve with
+`--feature`: without it the override is not seen. A new run does not inherit it, and with no
+active run an override applies to that one call only. The write is serialized with the run's
+other transitions (start, pause, finish), so a restart's override is never replaced by the run it
+replaced.
 
 - **Matching configuration.** The agent reads the harness catalog and keeps a target only when
   exactly one enabled instance offers its exact model and effort. A target with none or several is
@@ -78,8 +92,10 @@ inherit it, and with no active run an override applies to that one call only.
   from a T3 child (`Claude API rate limit reached. Try again later.`) and the `codex-cli` model
   refusal on stderr. For those, the attempt is recorded (`ivar workflow record`) and the next
   candidate is selected (`ivar workflow select`). Anything else, a Codex rate limit included, is a
-  `task_failed`: it starts no cooldown and never falls back. An instance or model the harness
-  explicitly states as unavailable can also be recorded by the agent, with that scope.
+  `task_failed`: it starts no cooldown and never falls back. Besides those two auto-classified
+  failures, a harness that explicitly reports an instance-wide or a model-specific unavailability
+  may be recorded by the agent as `instance_unavailable` or `model_unavailable`; these also start
+  a cooldown on that scope and fall back to the next candidate.
 - **Cooldown.** A failure cools one provider instance, or one model on it, never the whole
   provider: an instance-wide failure (a spent quota) skips every model of that instance, a model
   failure skips only that model. The local `codex-cli` runner and a T3 instance of the same name
@@ -104,15 +120,28 @@ inherit it, and with no active run an override applies to that one call only.
   `select` answers `writer_busy` with the holder's `holder_attempt_token` and `holder_run_id`.
   A packet is one reservation however it is spelled (`01-implement.md`, `tasks/01-implement.md`
   and `01-implement`), and `ivar workflow writers <feature> --json` lists the reservations a
-  feature still holds. A resuming agent reconciles each one before it resolves the policy, so a
+  feature still holds. The agent reconciles each one at every run start, a new run, a resumed run
+  and a run restarted with `--restart`, before it resolves the policy and before any dispatch, so a
   writer left running is never joined by a second one, even after the `implementation` setting was
-  removed; the reconciled outcome then decides what happens next: `succeeded` continues, a
-  `task_failed` goes to correction, a provider failure falls back.
+  removed; a restart interrupts the receipt, not the child process. The reconciled outcome then
+  decides what happens next: `succeeded` continues, a `task_failed` goes to correction, a
+  provider failure falls back.
   Every writer dispatch carries `attempt:<attempt_token>` on the first line of its task text, and
-  only the coordinator on the Run Receipt reconciles, on resume. It finds the child by the recorded
+  only the coordinator on the Run Receipt reconciles. It finds the child by the recorded
   thread id, or by that marker. A child still running keeps the reservation; a terminal child is
   recorded with its real outcome, so a recognized quota error still cools down; with no child found, the agent
   asks you before cancelling anything.
+- **Resuming on another machine.** The routing state and `workflow-writers.json` stay on the
+  machine that wrote them, so after `ivar feature pull` brings a paused or active run,
+  `ivar workflow writers` is empty even when a writer is still running on the old machine. The Run
+  Receipt does not record which machine a coordinator ran on, so the agent cannot compare: it asks
+  you to confirm that the previous machine's writers have stopped, and dispatches no writer
+  until you do.
+- **Renaming a feature.** Reservations are keyed by the feature's name, so `ivar feature rename
+  --name` is refused (`rename.blocked`, scope `workflow`) while the feature holds open writer
+  reservations; the error names the tasks. Reconcile them first (`ivar workflow writers <feature>`,
+  then `ivar workflow record <attempt_token>` for each writer that has stopped) and run the rename
+  again. Changing only the branch is not affected.
 
 The routing state is `.ivar/workflow/state.json`: local to this hall on this machine, outside
 feature snapshots. Deleting it also drops open attempts and writer reservations, so confirm that no
