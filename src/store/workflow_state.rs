@@ -15,6 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::domain::workflow::Runner;
 use crate::infra::hash;
 
 mod persist;
@@ -115,6 +116,8 @@ pub struct Candidate {
     pub model: String,
     /// The instance that would run it.
     pub instance: String,
+    /// How it is launched; the terminal evidence of its attempt must match.
+    pub runner: Runner,
 }
 
 /// The one writer a feature's task may have.
@@ -135,6 +138,9 @@ pub struct Request {
     pub stage: String,
     /// The eligible candidates, in chain order.
     pub candidates: Vec<Candidate>,
+    /// Candidates already tried: never selected again, but their cooldown
+    /// still counts when nothing else can be selected.
+    pub attempted: Vec<Candidate>,
     /// The cooldown a classified failure of this attempt starts.
     pub cooldown_seconds: u32,
     /// Set when the attempt writes into a task.
@@ -174,7 +180,12 @@ pub enum Selection {
         skipped: Vec<Skipped>,
     },
     /// Another attempt already writes this feature's task.
-    WriterBusy,
+    WriterBusy {
+        /// The attempt token that holds the writer.
+        token: String,
+        /// The ivar execution run that reserved it.
+        run_id: String,
+    },
     /// No candidate is left to try.
     Unavailable,
 }
@@ -235,6 +246,8 @@ pub struct Attempt {
     provider: String,
     model: String,
     instance: String,
+    #[serde(default)]
+    runner: Runner,
     cooldown_seconds: u32,
     created_at: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -256,6 +269,12 @@ impl Attempt {
     #[must_use]
     pub fn model(&self) -> &str {
         &self.model
+    }
+
+    /// How the selected target is launched.
+    #[must_use]
+    pub const fn runner(&self) -> Runner {
+        self.runner
     }
 }
 
@@ -350,34 +369,23 @@ impl State {
     }
 
     /// Choose the first candidate that is not cooling down, claiming the
-    /// writer key and any expired cooldown's probe in the same step.
+    /// writer key and any expired cooldown's probe in the same step. When none
+    /// can be chosen, a cooling candidate (tried or not) makes the answer
+    /// `CoolingDown` rather than `Unavailable`.
     pub fn select(&mut self, request: &Request, now: u64) -> Selection {
         if let Some(writer) = &request.writer {
-            let busy = self.attempts.iter().any(|a| {
-                a.finished.is_none()
-                    && a.writer
-                        .as_ref()
-                        .is_some_and(|w| w.feature == writer.feature && w.task == writer.task)
+            let holder = self.attempts.iter().find_map(|a| {
+                let held = a.writer.as_ref()?;
+                (a.finished.is_none() && held.feature == writer.feature && held.task == writer.task)
+                    .then(|| (a.token.clone(), held.run_id.clone()))
             });
-            if busy {
-                return Selection::WriterBusy;
+            if let Some((token, run_id)) = holder {
+                return Selection::WriterBusy { token, run_id };
             }
         }
         let mut skipped = Vec::new();
         for candidate in &request.candidates {
-            let scopes = [
-                scope_of(candidate, ScopeKind::Instance),
-                scope_of(candidate, ScopeKind::Model),
-            ];
-            let mut claims = Vec::new();
-            let mut blocked: Option<u64> = None;
-            for scope in &scopes {
-                match self.gate(scope, now) {
-                    Gate::Free => {}
-                    Gate::Probe(at) => claims.push(at),
-                    Gate::Blocked(until) => blocked = blocked.max(Some(until)),
-                }
-            }
+            let (blocked, claims) = self.gates(candidate, now);
             if let Some(retry_at) = blocked {
                 skipped.push(Skipped {
                     index: candidate.index,
@@ -387,10 +395,34 @@ impl State {
             }
             return self.reserve(request, candidate, &claims, now, skipped);
         }
+        for candidate in &request.attempted {
+            if let (Some(retry_at), _) = self.gates(candidate, now) {
+                skipped.push(Skipped {
+                    index: candidate.index,
+                    retry_at,
+                });
+            }
+        }
+        skipped.sort_by_key(|s| s.index);
         match skipped.iter().map(|s| s.retry_at).min() {
             Some(retry_at) => Selection::CoolingDown { retry_at, skipped },
             None => Selection::Unavailable,
         }
+    }
+
+    /// The latest time a candidate's scopes are blocked until, if they are,
+    /// and the expired cooldowns it would probe otherwise.
+    fn gates(&self, candidate: &Candidate, now: u64) -> (Option<u64>, Vec<usize>) {
+        let mut claims = Vec::new();
+        let mut blocked: Option<u64> = None;
+        for kind in [ScopeKind::Instance, ScopeKind::Model] {
+            match self.gate(&scope_of(candidate, kind), now) {
+                Gate::Free => {}
+                Gate::Probe(at) => claims.push(at),
+                Gate::Blocked(until) => blocked = blocked.max(Some(until)),
+            }
+        }
+        (blocked, claims)
     }
 
     fn reserve(
@@ -425,6 +457,7 @@ impl State {
             provider: candidate.provider.clone(),
             model: candidate.model.clone(),
             instance: candidate.instance.clone(),
+            runner: candidate.runner,
             cooldown_seconds: request.cooldown_seconds,
             created_at: now,
             claims,

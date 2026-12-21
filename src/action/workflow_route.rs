@@ -13,7 +13,7 @@ use std::io;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::domain::workflow::{DEFAULT_COOLDOWN_SECONDS, ModelTarget, Role};
+use crate::domain::workflow::{DEFAULT_COOLDOWN_SECONDS, ModelTarget, Role, Runner};
 use crate::error::{Failure, FixAction, Outcome as Done, Report, WriteHuman};
 use crate::store::workflow_state::{
     self as state, Attempt, Candidate, Outcome, RecordError, Request, Selection, Skipped, Writer,
@@ -175,6 +175,12 @@ pub struct SelectOutcome {
     probe: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_at: Option<u64>,
+    /// With `writer_busy`: the attempt that holds the writer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    holder_attempt_token: Option<String>,
+    /// With `writer_busy`: the ivar execution run that reserved it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    holder_run_id: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<Skipped>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -192,6 +198,8 @@ impl SelectOutcome {
             attempt_token: None,
             probe: false,
             retry_at: None,
+            holder_attempt_token: None,
+            holder_run_id: None,
             skipped: Vec::new(),
             excluded: Vec::new(),
         }
@@ -226,6 +234,9 @@ impl WriteHuman for SelectOutcome {
                 "  candidate {} cannot write: its provider runs without the ivar guard",
                 exclusion.index + 1
             )?;
+        }
+        if let (Some(token), Some(run_id)) = (&self.holder_attempt_token, &self.holder_run_id) {
+            writeln!(w, "  held by attempt {token} of run {run_id}")?;
         }
         if let Some(token) = &self.attempt_token {
             writeln!(w, "  attempt token: {token}")?;
@@ -272,6 +283,52 @@ fn stage_role(stage: &str) -> Option<Role> {
     Role::ALL.into_iter().find(|role| role.key() == stage)
 }
 
+/// Chosen from, already tried, refused.
+type Split = (Vec<Candidate>, Vec<Candidate>, Vec<Excluded>);
+
+/// The candidates `select` may choose, those already tried, and those refused
+/// before cooldowns are looked at.
+fn split_candidates(request: &SelectIn) -> Result<Split, Failure> {
+    let targets = &request.policy.targets;
+    let mut candidates: Vec<Candidate> = Vec::new();
+    let mut attempted = Vec::new();
+    let mut excluded = Vec::new();
+    for c in &request.candidates {
+        let target = targets.get(c.index).ok_or_else(|| {
+            request_error(
+                "a candidate names a target the policy lacks",
+                c.index.to_string(),
+            )
+        })?;
+        if c.provider_instance_id.is_empty()
+            || candidates.iter().any(|k: &Candidate| k.index == c.index)
+        {
+            return Err(request_error(
+                "a candidate is empty or repeated",
+                c.index.to_string(),
+            ));
+        }
+        let candidate = Candidate {
+            index: c.index,
+            provider: target.provider.clone(),
+            model: target.model.clone(),
+            instance: c.provider_instance_id.clone(),
+            runner: target.runner.unwrap_or(Runner::Harness),
+        };
+        if request.attempted.contains(&c.index) {
+            attempted.push(candidate);
+        } else if request.writer.is_some() && target.provider == UNGUARDED_WRITER_PROVIDER {
+            excluded.push(Excluded {
+                index: c.index,
+                reason: ExcludeReason::WriterUnguarded,
+            });
+        } else {
+            candidates.push(candidate);
+        }
+    }
+    Ok((candidates, attempted, excluded))
+}
+
 /// Pick the first candidate of a stage that is not cooling down.
 pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
     let layout = discover_hall(ctx)?;
@@ -304,45 +361,13 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
             "empty field",
         ));
     }
-    let mut candidates = Vec::new();
-    let mut excluded = Vec::new();
-    for c in &request.candidates {
-        let target = targets.get(c.index).ok_or_else(|| {
-            request_error(
-                "a candidate names a target the policy lacks",
-                c.index.to_string(),
-            )
-        })?;
-        if c.provider_instance_id.is_empty()
-            || candidates.iter().any(|k: &Candidate| k.index == c.index)
-        {
-            return Err(request_error(
-                "a candidate is empty or repeated",
-                c.index.to_string(),
-            ));
-        }
-        if request.attempted.contains(&c.index) {
-            continue;
-        }
-        if request.writer.is_some() && target.provider == UNGUARDED_WRITER_PROVIDER {
-            excluded.push(Excluded {
-                index: c.index,
-                reason: ExcludeReason::WriterUnguarded,
-            });
-        } else {
-            candidates.push(Candidate {
-                index: c.index,
-                provider: target.provider.clone(),
-                model: target.model.clone(),
-                instance: c.provider_instance_id.clone(),
-            });
-        }
-    }
+    let (mut candidates, attempted, mut excluded) = split_candidates(&request)?;
     candidates.sort_by_key(|c| c.index);
     excluded.sort_by_key(|e| e.index);
     let route = Request {
         stage: input.stage.clone(),
         candidates,
+        attempted,
         cooldown_seconds: request.policy.fallback_cooldown_seconds,
         writer: request.writer,
     };
@@ -369,7 +394,11 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
             out.retry_at = Some(retry_at);
             out.skipped = skipped;
         }
-        Selection::WriterBusy => out.status = SelectStatus::WriterBusy,
+        Selection::WriterBusy { token, run_id } => {
+            out.status = SelectStatus::WriterBusy;
+            out.holder_attempt_token = Some(token);
+            out.holder_run_id = Some(run_id);
+        }
         Selection::Unavailable => {}
     }
     Ok(Report::new(out))
@@ -445,6 +474,11 @@ fn classify(attempt: &Attempt, raw: &str) -> Result<Outcome, Failure> {
         if cli.source != "codex-cli" || cli.run_id.is_empty() {
             return Err(bad_evidence("unknown `source` or empty `run_id`"));
         }
+        if attempt.runner() != Runner::CodexCli {
+            return Err(bad_evidence(
+                "a `codex-cli` terminal for an attempt that ran through the harness",
+            ));
+        }
         let refused = CODEX_MODEL_REFUSED.replace("{}", attempt.model());
         return Ok(
             match (cli.exit_code, cli.stderr_errors.contains(&refused)) {
@@ -453,6 +487,11 @@ fn classify(attempt: &Attempt, raw: &str) -> Result<Outcome, Failure> {
                 _ => Outcome::TaskFailed,
             },
         );
+    }
+    if attempt.runner() == Runner::CodexCli {
+        return Err(bad_evidence(
+            "a T3 terminal for an attempt that ran through `codex-cli`",
+        ));
     }
     let t3: T3Terminal = serde_json::from_value(value).map_err(|e| bad_evidence(e.to_string()))?;
     match t3.status.as_str() {

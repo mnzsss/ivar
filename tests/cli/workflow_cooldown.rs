@@ -102,8 +102,12 @@ fn workflow_cooldown_reserves_one_writer_per_feature_and_packet() {
     };
     let first = select("run-a");
     assert_eq!(first["status"], "selected");
-    assert_eq!(select("run-b")["status"], "writer_busy");
     let token = first["attempt_token"].as_str().unwrap();
+    let busy = select("run-b");
+    assert_eq!(busy["status"], "writer_busy");
+    // The holder is named, so an orphaned reservation can be reconciled.
+    assert_eq!(busy["holder_attempt_token"], token);
+    assert_eq!(busy["holder_run_id"], "run-a");
     ivar()
         .current_dir(&root)
         .args([
@@ -433,4 +437,55 @@ fn workflow_cooldown_never_selects_an_opencode_writer() {
     assert_eq!(reader["status"], "selected");
     assert_eq!(reader["index"], 0);
     assert!(reader.get("excluded").is_none());
+}
+
+#[test]
+fn workflow_cooldown_reports_the_cooldown_of_an_attempted_candidate() {
+    use crate::common::{hall_root, ivar};
+    use serde_json::{Value, json};
+    let (_guard, root) = hall_root();
+    ivar()
+        .current_dir(&root)
+        .args(["init", "--provider", "codex"])
+        .assert()
+        .success();
+    let select = |attempted: Value| -> Value {
+        let request = json!({
+            "policy":{"source":"override","fallback_cooldown_seconds":300,
+                "targets":[{"provider":"codex","model":"gpt-sol"}]},
+            "candidates":[{"index":0,"provider_instance_id":"codex"}],
+            "attempted":attempted
+        })
+        .to_string();
+        let out = ivar()
+            .current_dir(&root)
+            .args([
+                "workflow",
+                "select",
+                "code_review",
+                "--request-json",
+                &request,
+                "--json",
+            ])
+            .assert()
+            .success();
+        serde_json::from_slice(&out.get_output().stdout).unwrap()
+    };
+    let first = select(json!([]));
+    let token = first["attempt_token"].as_str().unwrap();
+    ivar()
+        .current_dir(&root)
+        .args([
+            "workflow",
+            "record",
+            token,
+            "--outcome",
+            "instance_rate_limited",
+            "--json",
+        ])
+        .assert()
+        .success();
+    let next = select(json!([0]));
+    assert_eq!(next["status"], "cooling_down");
+    assert!(next["retry_at"].as_u64().is_some());
 }

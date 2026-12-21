@@ -54,9 +54,12 @@ impl Role {
 }
 
 /// How a target is launched.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub enum Runner {
     /// Through the harness's own delegation. What an absent `runner` means.
+    #[default]
     #[serde(rename = "harness")]
     Harness,
     /// Through the local `codex review`, outside the harness catalog.

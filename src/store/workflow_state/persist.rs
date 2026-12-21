@@ -20,7 +20,11 @@ fn corrupt(path: &Utf8PathBuf, reason: &str) -> Failure {
     .actual(reason.to_owned())
     .fix(FixAction::unsafe_(
         "workflow.reset_state",
-        format!("Inspect {path}, then delete it: cooldowns it holds are lost, nothing else is."),
+        format!(
+            "Inspect {path}, confirm no writer child is live, then delete it: the cooldowns, \
+             open attempts and writer reservations it holds are all lost, so a packet whose \
+             writer is still running could be reserved again."
+        ),
     ))
 }
 

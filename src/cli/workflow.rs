@@ -26,11 +26,15 @@ pub enum WorkflowCommand {
     /// cooldown ends is reserved for one caller. Answers `selected` with an
     /// `attempt_token` to report with `ivar workflow record`, `inherit`,
     /// `unavailable`, `cooling_down` with the earliest `retry_at`, or
-    /// `writer_busy` when the same feature and task already has a writer. With
-    /// a `writer`, a candidate on `opencode` is never selected: its T3 children
-    /// run without the hall's guard, so it is listed under `excluded` as
-    /// `writer_unguarded`. Never waits; the cooldown lives in this machine's
-    /// `.ivar/workflow/`.
+    /// `writer_busy` when the same feature and task already has a writer,
+    /// naming it as `holder_attempt_token` and `holder_run_id`. An index in
+    /// `attempted` is never selected again, but its cooldown still counts:
+    /// when nothing else can be chosen the answer is `cooling_down`, not
+    /// `unavailable`. With a `writer`, a candidate on `opencode` is never
+    /// selected: its T3 children run without the hall's guard, so it is
+    /// listed under `excluded` as `writer_unguarded`. Never waits; the
+    /// cooldown covers one provider instance or one model on it and lives in
+    /// this hall's `.ivar/workflow/`.
     Select(WorkflowSelectArgs),
 
     /// Report how a selected attempt ended, and start the cooldown it earned.
@@ -39,8 +43,9 @@ pub enum WorkflowCommand {
     /// `instance_unavailable`, `model_unavailable`, `task_failed` or
     /// `cancelled`), or `--terminal-json` with the terminal evidence of the run
     /// to classify: a T3 `{status, run_id, error_items}` or a `codex-cli`
-    /// `{source, run_id, exit_code, stderr_errors}`. Evidence that is not
-    /// terminal is refused and the attempt stays open. Reporting twice is safe.
+    /// `{source, run_id, exit_code, stderr_errors}`, which must match the
+    /// runner the attempt was selected for. Evidence that is not terminal, or
+    /// from the other runner, is refused and the attempt stays open. Reporting twice is safe.
     Record(WorkflowRecordArgs),
 }
 

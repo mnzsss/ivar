@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::domain::workflow::Runner;
 use crate::error::Failure;
 use crate::infra::fs;
 use crate::store::layout::Layout;
@@ -21,6 +22,7 @@ fn candidate(index: usize, instance: &str, model: &str) -> Candidate {
         provider: instance.to_owned(),
         model: model.to_owned(),
         instance: instance.to_owned(),
+        runner: Runner::Harness,
     }
 }
 
@@ -28,6 +30,7 @@ fn request(candidates: Vec<Candidate>) -> Request {
     Request {
         stage: "implementation".to_owned(),
         candidates,
+        attempted: Vec::new(),
         cooldown_seconds: 300,
         writer: None,
     }
@@ -41,6 +44,13 @@ fn writer_request(run: &str) -> Request {
             run_id: run.to_owned(),
         }),
         ..request(vec![candidate(0, "codex", "sol")])
+    }
+}
+
+fn attempted_request(only: Candidate) -> Request {
+    Request {
+        attempted: vec![only],
+        ..request(Vec::new())
     }
 }
 
@@ -211,7 +221,7 @@ fn only_one_caller_holds_a_writer_key() {
         .count();
     let busy = results
         .iter()
-        .filter(|s| **s == Selection::WriterBusy)
+        .filter(|s| matches!(s, Selection::WriterBusy { .. }))
         .count();
     assert_eq!((held, busy), (1, 7));
 }
@@ -315,7 +325,10 @@ fn a_pending_writer_survives_pruning_and_only_its_record_frees_the_key() {
     st.prune(much_later);
     assert_eq!(
         st.select(&writer_request("run-b"), much_later),
-        Selection::WriterBusy
+        Selection::WriterBusy {
+            token: token.clone(),
+            run_id: "run-a".to_owned()
+        }
     );
 
     st.record(&token, Outcome::Cancelled, None, much_later)
@@ -356,6 +369,12 @@ fn an_unreadable_state_is_reported_and_left_in_place() {
 
     let failure = transact_at(&layout, T0, |_, _| Ok(())).unwrap_err();
     assert_eq!(failure.code, "workflow.state_unreadable");
+    // A reset drops more than cooldowns: the message must say what, and ask
+    // for a check that no writer child is live.
+    let advice = &failure.fix_actions.first().unwrap().what;
+    for needed in ["open attempts", "writer reservations", "no writer child"] {
+        assert!(advice.contains(needed), "`{needed}` missing from: {advice}");
+    }
     assert_eq!(fs::read_text(&path).unwrap().as_deref(), Some("{ not json"));
 }
 
@@ -412,4 +431,40 @@ fn the_state_holds_outcomes_and_no_raw_failure_text() {
         .unwrap();
     assert!(text.contains("instance_rate_limited"));
     assert!(!text.contains("error_items"));
+}
+
+#[test]
+fn an_attempted_candidate_that_is_cooling_reports_the_cooldown_not_unavailable() {
+    let mut st = State::default();
+    let only = candidate(0, "codex", "a");
+    let (_, token, _) = chosen(&st.select(&request(vec![only.clone()]), T0));
+    st.record(&token, Outcome::InstanceRateLimited, None, T0)
+        .unwrap();
+
+    let Selection::CoolingDown { retry_at, .. } =
+        st.select(&attempted_request(only.clone()), T0 + 1)
+    else {
+        panic!("the only candidate is attempted and cooling down");
+    };
+    assert_eq!(retry_at, T0 + 300);
+    // Once the cooldown ends an attempted candidate is still not selectable.
+    assert_eq!(
+        st.select(&attempted_request(only), T0 + 301),
+        Selection::Unavailable
+    );
+}
+
+#[test]
+fn a_busy_writer_names_its_holder() {
+    let mut st = State::default();
+    let (_, token, _) = chosen(&st.select(&writer_request("run-a"), T0));
+    assert_eq!(
+        st.select(&writer_request("run-b"), T0 + 1),
+        Selection::WriterBusy {
+            token: token.clone(),
+            run_id: "run-a".to_owned()
+        }
+    );
+    st.record(&token, Outcome::Cancelled, None, T0 + 2).unwrap();
+    chosen(&st.select(&writer_request("run-b"), T0 + 3));
 }
