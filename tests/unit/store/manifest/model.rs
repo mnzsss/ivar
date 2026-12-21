@@ -10,12 +10,13 @@
 )]
 
 use super::*;
+use crate::domain::provider::Provider;
 use crate::error::{Failure, Status};
 use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::test_support::utf8_temp_dir;
 
-fn sample_manifest() -> Manifest {
+pub(super) fn sample_manifest() -> Manifest {
     Manifest::new(
         HallName::new("acme").unwrap(),
         Providers::new(
@@ -154,7 +155,7 @@ fn new_rejects_duplicate_repo_names() {
 #[test]
 fn new_accepts_a_well_formed_manifest() {
     let manifest = sample_manifest();
-    assert_eq!(manifest.version(), 7);
+    assert_eq!(manifest.version(), 8);
     assert_eq!(manifest.name().as_str(), "acme");
     assert_eq!(
         manifest.providers().available(),
@@ -183,7 +184,11 @@ fn repo_accessors_return_the_constructed_values() {
 
 // -- mutation: with_repo_added / with_repo_removed -------------------------
 
-fn empty_manifest() -> Manifest {
+pub(super) fn mcp_server(name: &str) -> McpServerDef {
+    McpServerDef::new(name, "local").command("npx")
+}
+
+pub(super) fn empty_manifest() -> Manifest {
     Manifest::new(
         HallName::new("acme").unwrap(),
         Providers::new(vec![Provider::ClaudeCode], Provider::ClaudeCode),
@@ -263,113 +268,6 @@ fn repo_not_found_failure_names_the_repo_and_a_safe_fix() {
     assert_eq!(failure.code, "manifest.repo_not_found");
     assert!(failure.what.contains("ghost"));
     assert!(failure.fix_actions[0].safe);
-}
-
-// -- MCP server definitions ----------------------------------------------
-
-fn mcp_server(name: &str) -> McpServerDef {
-    McpServerDef::new(name, "local").command("npx")
-}
-
-#[test]
-fn a_manifest_without_mcp_servers_reports_an_empty_slice() {
-    let manifest = empty_manifest();
-
-    assert!(manifest.mcp_servers().is_empty());
-}
-
-#[test]
-fn with_mcp_servers_carries_the_definitions_into_the_manifest() {
-    let manifest = empty_manifest()
-        .with_mcp_servers(vec![mcp_server("docs"), mcp_server("sentry")])
-        .unwrap();
-
-    assert_eq!(manifest.mcp_servers().len(), 2);
-    assert_eq!(manifest.mcp_servers()[0].name, "docs");
-    assert_eq!(manifest.mcp_servers()[1].name, "sentry");
-}
-
-#[test]
-fn with_mcp_servers_rejects_duplicate_names() {
-    let error = empty_manifest()
-        .with_mcp_servers(vec![mcp_server("docs"), mcp_server("docs")])
-        .unwrap_err();
-
-    match error {
-        Error::DuplicateMcpServerName { name } => assert_eq!(name, "docs"),
-        other => panic!("expected DuplicateMcpServerName, got {other:?}"),
-    }
-}
-
-#[test]
-fn an_empty_server_list_is_stored_as_absent_and_omits_the_key() {
-    let manifest = empty_manifest()
-        .with_mcp_servers(vec![])
-        .unwrap()
-        .with_mcp_servers(vec![mcp_server("docs")])
-        .unwrap()
-        .with_mcp_servers(vec![])
-        .unwrap();
-
-    assert!(manifest.mcp_servers().is_empty());
-
-    let (_dir, root) = utf8_temp_dir();
-    let layout = Layout::at(root);
-    Manifest::write(&layout, &manifest).unwrap();
-    let on_disk = fs::read_text(&layout.manifest()).unwrap().unwrap();
-    assert!(
-        !on_disk.contains("mcp"),
-        "an absent mcp list must stay off disk: {on_disk}"
-    );
-}
-
-#[test]
-fn mcp_servers_round_trip_through_write_and_read() {
-    let (_dir, root) = utf8_temp_dir();
-    let layout = Layout::at(root);
-    let manifest = empty_manifest()
-        .with_mcp_servers(vec![mcp_server("docs")])
-        .unwrap();
-
-    Manifest::write(&layout, &manifest).unwrap();
-
-    let read_back = Manifest::read(&layout).unwrap().unwrap();
-    assert_eq!(read_back, manifest);
-    assert_eq!(read_back.mcp_servers()[0].name, "docs");
-}
-
-#[test]
-fn invalid_mcp_configurations_are_rejected_on_read() {
-    let (_dir, root) = utf8_temp_dir();
-    let layout = Layout::at(root);
-
-    // Test cases for invalid MCP configurations:
-    // 1. http without url
-    // 2. http with empty url
-    // 3. http carrying command/args/env
-    // 4. local without command
-    // 5. local with empty command
-    // 6. local carrying url
-    // 7. args without command
-
-    let invalid_configs = vec![
-        r#"{"version":3,"name":"acme","providers":{"available":["claude-code"],"default":"claude-code"},"repos":[],"integration":{"via":"local","strategy":"squash"},"mcp":[{"name":"http-no-url","type":"http"}]}"#,
-        r#"{"version":3,"name":"acme","providers":{"available":["claude-code"],"default":"claude-code"},"repos":[],"integration":{"via":"local","strategy":"squash"},"mcp":[{"name":"http-empty-url","type":"http","url":"  "}]}"#,
-        r#"{"version":3,"name":"acme","providers":{"available":["claude-code"],"default":"claude-code"},"repos":[],"integration":{"via":"local","strategy":"squash"},"mcp":[{"name":"http-with-cmd","type":"http","url":"http://x","command":"ls"}]}"#,
-        r#"{"version":3,"name":"acme","providers":{"available":["claude-code"],"default":"claude-code"},"repos":[],"integration":{"via":"local","strategy":"squash"},"mcp":[{"name":"local-no-cmd","type":"local"}]}"#,
-        r#"{"version":3,"name":"acme","providers":{"available":["claude-code"],"default":"claude-code"},"repos":[],"integration":{"via":"local","strategy":"squash"},"mcp":[{"name":"local-empty-cmd","type":"local","command":"  "}]}"#,
-        r#"{"version":3,"name":"acme","providers":{"available":["claude-code"],"default":"claude-code"},"repos":[],"integration":{"via":"local","strategy":"squash"},"mcp":[{"name":"local-with-url","type":"local","command":"ls","url":"http://x"}]}"#,
-        r#"{"version":3,"name":"acme","providers":{"available":["claude-code"],"default":"claude-code"},"repos":[],"integration":{"via":"local","strategy":"squash"},"mcp":[{"name":"local-args-no-cmd","type":"local","args":["-y"]}]}"#,
-    ];
-
-    for json in invalid_configs {
-        fs::write_text(&layout.manifest(), json).unwrap();
-        let error = Manifest::read(&layout).unwrap_err();
-        match error {
-            Error::InvalidMcpServerDefinition { .. } => {} // Correct
-            other => panic!("expected InvalidMcpServerDefinition, got {other:?}"),
-        }
-    }
 }
 
 // -- v2: hall integration defaults and ordered repo checks ------------------

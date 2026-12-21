@@ -114,3 +114,36 @@ pub(crate) fn record_memory_review(root: &Utf8Path, feature: &str) {
         .unwrap();
     std::io::Write::write_all(&mut file, format!("{line}\n").as_bytes()).unwrap();
 }
+
+/// Make `run_id` the live run of `feature` by writing a minimal Run Receipt:
+/// what `ivar workflow select` checks a writer's run against. Calling it again
+/// with another id stands for `execute start --restart`.
+pub(crate) fn activate_run(root: &Utf8Path, feature: &str, run_id: &str) {
+    activate_run_as(root, feature, run_id, "active", "fixture");
+}
+
+/// [`activate_run`] with the receipt's status and plan fingerprint chosen:
+/// `blocked` stands for a paused run, `diverged` for a plan that changed, and a
+/// new fingerprint under the same id for `execute accept-revision`.
+pub(crate) fn activate_run_as(
+    root: &Utf8Path,
+    feature: &str,
+    run_id: &str,
+    status: &str,
+    fingerprint: &str,
+) {
+    let dir = root.join(".ivar/features").join(feature).join("execution");
+    std::fs::create_dir_all(&dir).unwrap();
+    let receipt = serde_json::json!({
+        "version": 2,
+        "id": run_id,
+        "feature": feature,
+        "provenance": "native",
+        "status": status,
+        "plan_path": "plan.md",
+        "plan_fingerprint": fingerprint,
+        "started_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+    });
+    std::fs::write(dir.join("run.json"), receipt.to_string()).unwrap();
+}

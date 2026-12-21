@@ -45,6 +45,8 @@ use crate::action::Ctx;
 use crate::domain::name::{BranchName, FeatureName, RepoName};
 use crate::error::{Failure, FixAction, Outcome, WriteHuman};
 use crate::git;
+use crate::infra::fs;
+use crate::store::layout::Layout;
 
 use super::super::{discover_hall, read_manifest};
 use super::relations;
@@ -138,6 +140,14 @@ impl WriteHuman for RenameOutcome {
     }
 }
 
+fn rename_blocked(blockers: &[plan::Blocker]) -> Failure {
+    Failure::blocked(
+        "rename.blocked",
+        "Rename blocked by preflight checks".to_owned(),
+    )
+    .details(serde_json::to_value(blockers).unwrap_or(serde_json::Value::Null))
+}
+
 /// Rename `input.feature`'s name, branch, or both.
 ///
 /// Refuses — before any mutation — when neither target value actually
@@ -149,7 +159,8 @@ impl WriteHuman for RenameOutcome {
 ///
 /// If an interrupted rename's marker is found for `input.feature` (at either
 /// its old or new identity), it is resumed regardless of what `input` asks
-/// for — the marker wins, exactly as `session convert`'s does.
+/// for — the marker wins, exactly as `session convert`'s does. Going forward
+/// still needs the writer reservations to be clear, as for a fresh rename.
 pub fn rename(ctx: &Ctx, input: RenameInput) -> Outcome<RenameOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
@@ -157,11 +168,32 @@ pub fn rename(ctx: &Ctx, input: RenameInput) -> Outcome<RenameOutcome> {
 
     let feature_name = FeatureName::new(input.feature)?;
 
+    // Writer reservations are keyed by the feature's name. Holding the routing
+    // state from the check below to the end of the rename keeps a concurrent
+    // `workflow select` from reserving under the old name in between; it waits,
+    // and then finds no live run under that name. The order is always run lock
+    // (taken by `select` only), then this lock, and nothing here takes a run
+    // lock, so the two cannot wait on each other.
+    let routing = crate::store::workflow_state::hold(&layout)?;
+
     // An interrupted rename for this feature wins over the request — the
     // marker may live at the old or the new identity depending on how far a
     // previous attempt got, so both are checked before ordinary validation
     // runs (which would otherwise misjudge a feature already mid-move).
     if let Some((anchor, transition)) = steps::find_transition(&layout, &feature_name)? {
+        // The crash that left the marker also left the state unheld: a writer
+        // may have reserved a packet under the old name since. Going on would
+        // orphan it, so the reservations are checked again, as they are for a
+        // fresh rename. Rolling back restores the old name and needs no check.
+        if transition.direction == steps::Direction::Forward
+            && let Some(blocker) = plan::open_writers_blocker(
+                &routing,
+                &transition.plan.old_feature.name,
+                &transition.plan.new_name,
+            )
+        {
+            return Err(rename_blocked(&[blocker]));
+        }
         let moved = transition.plan.snapshot.is_some();
         return steps::resume(&layout, &manifest, &git, &anchor, transition)
             .map(|report| snapshot::publish_renamed(&layout, report, moved));
@@ -194,6 +226,7 @@ pub fn rename(ctx: &Ctx, input: RenameInput) -> Outcome<RenameOutcome> {
 
     let plan = plan::build(
         &layout,
+        &routing,
         &manifest,
         &git,
         &source,
@@ -202,16 +235,32 @@ pub fn rename(ctx: &Ctx, input: RenameInput) -> Outcome<RenameOutcome> {
     )?;
 
     if !plan.1.is_empty() {
-        return Err(Failure::blocked(
-            "rename.blocked",
-            "Rename blocked by preflight checks".to_owned(),
-        )
-        .details(serde_json::to_value(&plan.1).unwrap_or(serde_json::Value::Null)));
+        return Err(rename_blocked(&plan.1));
     }
 
     let moved = plan.0.snapshot.is_some();
     steps::run(&layout, &manifest, &git, &plan.0)
         .map(|report| snapshot::publish_renamed(&layout, report, moved))
+}
+
+/// Whether a rename that involves `feature` was started and has neither
+/// finished nor rolled back: a `.renaming` marker sits in the feature's own
+/// directory, or any marker names it as the old or the new identity.
+///
+/// A crash between moving the directory and finishing leaves both names
+/// resolving to one directory, so anything keyed by the name (a writer
+/// reservation, a persisted override) must wait until the rename is finished by
+/// running it again, or rolled back. Callers hold the routing-state lock, as the
+/// rename does, so the answer cannot change under them.
+///
+/// # Errors
+///
+/// [`Failure`] when the features directory cannot be read.
+pub(crate) fn is_pending(layout: &Layout, feature: &FeatureName) -> Result<bool, Failure> {
+    if fs::is_file(&layout.feature_dir(feature).join(".renaming"))? {
+        return Ok(true);
+    }
+    Ok(steps::find_transition(layout, feature)?.is_some())
 }
 
 #[cfg(test)]

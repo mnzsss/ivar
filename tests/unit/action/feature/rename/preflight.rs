@@ -255,6 +255,7 @@ fn preflight_pr_check_only_runs_when_branch_is_published() {
     let dummy_git = DummyRemoteGit::default();
     let (_plan, blockers_unpub) = plan::build(
         &tc.layout,
+        &crate::store::workflow_state::hold(&tc.layout).unwrap(),
         &tc.manifest,
         &dummy_git,
         &source,
@@ -273,6 +274,7 @@ fn preflight_pr_check_only_runs_when_branch_is_published() {
     };
     let (_plan, blockers_pub) = plan::build(
         &tc.layout,
+        &crate::store::workflow_state::hold(&tc.layout).unwrap(),
         &tc.manifest,
         &published_git,
         &source,

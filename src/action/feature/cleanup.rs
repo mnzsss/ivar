@@ -304,6 +304,14 @@ fn apply_cleanup(
     emit_merged(emitter, &feature, &merged);
 
     validate_record_against_preview(&record, &preview, forge_consulted)?;
+    // Reservations outlive the feature directory, so none may stay open. The
+    // routing state is held to the end of the teardown, and no run lock is
+    // taken here, so none can be made meanwhile.
+    let routing = crate::store::workflow_state::hold(layout)?;
+    super::open_writers::refuse_open_writers(
+        &routing,
+        std::iter::once(&feature.name).chain(descendants.iter().map(|(node, _)| &node.name)),
+    )?;
     preflight_deletable(layout, &feature, &descendants)?;
 
     // The pages the record says were written; they are the operation's commit.

@@ -9,6 +9,7 @@ use crate::git::Git;
 use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
+use crate::store::workflow_state::Held;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct RepoRenamePlan {
@@ -42,8 +43,45 @@ pub(super) struct Blocker {
     pub(super) explanation: String,
 }
 
+/// The routing state keys a writer reservation by the feature's name, and a
+/// new name would orphan it: another writer could then take the same
+/// checkout. Reconcile the reservations first.
+///
+/// `routing` is the state held by the caller for the whole rename, so no
+/// reservation can be made under the old name between this check and the
+/// identity change.
+///
+/// A rename resumed from its marker asks the same question: a writer may have
+/// reserved the packet while no rename process held the state.
+pub(super) fn open_writers_blocker(
+    routing: &Held,
+    old_name: &FeatureName,
+    new_name: &FeatureName,
+) -> Option<Blocker> {
+    if new_name == old_name {
+        return None;
+    }
+    let open = routing.open_writers(old_name.as_str());
+    if open.is_empty() {
+        return None;
+    }
+    let tasks: Vec<&str> = open.iter().map(|w| w.task.as_str()).collect();
+    Some(Blocker {
+        scope: "workflow".to_owned(),
+        subject: old_name.to_string(),
+        explanation: format!(
+            "Open writer reservations for task(s) {}. Reconcile them first: \
+             `ivar workflow writers {}` lists them, and `ivar workflow record` \
+             releases each once its writer has stopped.",
+            tasks.join(", "),
+            old_name
+        ),
+    })
+}
+
 pub(super) fn build(
     layout: &Layout,
+    routing: &Held,
     manifest: &Manifest,
     git: &impl Git,
     source: &Feature,
@@ -62,6 +100,8 @@ pub(super) fn build(
             explanation: format!("Feature directory `{new_dir}` already exists."),
         });
     }
+
+    blockers.extend(open_writers_blocker(routing, &source.name, &new_name));
 
     let mut repo_plans = Vec::new();
 

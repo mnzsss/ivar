@@ -25,6 +25,7 @@ pub mod integrate;
 mod lifecycle;
 pub mod list;
 mod mutation;
+pub(crate) mod open_writers;
 mod parent_promotion;
 pub mod promote;
 pub mod prune;

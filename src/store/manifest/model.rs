@@ -11,7 +11,6 @@
 //! See `mod.rs` for the full schema, contract, and the "why explicit
 //! validate" decision that keeps invariant checks out of `Deserialize`.
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
@@ -21,14 +20,20 @@ use crate::domain::mcp::McpServerDef;
 #[cfg(test)]
 use crate::domain::name::BranchName;
 use crate::domain::name::{HallName, RepoName};
-use crate::domain::provider::Provider;
+use crate::domain::workflow::WorkflowPolicy;
 
 use super::error::Error;
 
+mod providers;
 mod repo;
+mod schema_ref;
 mod settings;
 
+pub use providers::Providers;
+pub(super) use providers::provider_ids;
 pub use repo::{Repo, local_ref_prefix};
+use schema_ref::SchemaRef;
+pub(super) use schema_ref::manifest_schema_url;
 pub(crate) use settings::normalise_graph_path;
 use settings::{AgentSettings, ContextSettings, MemorySettings, SkillSettings};
 pub use settings::{GatewayConfig, GatewayKind, Graph};
@@ -41,8 +46,8 @@ use settings::{enabled, is_enabled};
 /// refresh metadata survives across sessions; v5 drops `skills`, whose targets
 /// are derived from `providers.available`; v6 adds `context.profiles`,
 /// `context.default_profile` and each MCP server's `tools` filter; v7 adds
-/// `skills.expose_at_root`.
-pub(crate) const CURRENT_VERSION: u32 = 7;
+/// `skills.expose_at_root`; v8 adds `workflow`, the per-stage model policy.
+pub(crate) const CURRENT_VERSION: u32 = 8;
 
 /// The hall's identity, committed and team-shared. See the module doc comment
 /// for the full JSON shape, the contract, and how the invariants are
@@ -80,6 +85,9 @@ pub struct Manifest {
     /// Skill settings; absent means no hall skill is linked at the hall root.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     skills: Option<SkillSettings>,
+    /// Which provider and model each stage of a feature runs on, in order, with the cooldown a failed candidate rests. Absent means every stage keeps its current behavior; `.ivar/local.json` and a run can override a stage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workflow: Option<WorkflowPolicy>,
     /// Whether operations that write to the hall commit what they wrote. On unless set to `false`, which also stops them pushing. `ivar hall sync` ignores it.
     #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
     auto_commit: bool,
@@ -89,67 +97,6 @@ pub struct Manifest {
     /// Whether the hall's sync may run the `hall-sync-resolver` agent on a rebase conflict the fixed rules do not cover. On unless set to `false`; the fixed rules still apply.
     #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
     auto_resolve: bool,
-}
-
-/// The canonical URL of the document describing manifest version `version`.
-///
-/// One document per version, because the schema pins `version` with `const`:
-/// a single URL could only ever be right for one version, and an editor that
-/// fetched it for any other would report an error on a correct file.
-#[must_use]
-pub(super) fn manifest_schema_url(version: u32) -> String {
-    format!("https://ivar.run/schema/{version}.json")
-}
-
-/// `ivar.json`'s `$schema` reference: a function of the version being
-/// written, never state carried from the file.
-///
-/// Deserialising accepts the string on disk and drops it — it may be a legacy
-/// unversioned URL, or something hand-typed — and serialising always emits
-/// [`manifest_schema_url`] for [`CURRENT_VERSION`]. Correcting the value on
-/// write would do the same thing later; holding no value at all is what makes
-/// a stale one unrepresentable, and it keeps `Manifest::write`'s `&Self`
-/// signature clone-free.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) struct SchemaRef;
-
-impl Serialize for SchemaRef {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&manifest_schema_url(CURRENT_VERSION))
-    }
-}
-
-impl<'de> Deserialize<'de> for SchemaRef {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // Read so the key is consumed rather than rejected by
-        // `deny_unknown_fields`, then dropped: see the type's doc comment.
-        String::deserialize(deserializer)?;
-        Ok(Self)
-    }
-}
-
-impl schemars::JsonSchema for SchemaRef {
-    fn schema_name() -> Cow<'static, str> {
-        "SchemaRef".into()
-    }
-
-    fn schema_id() -> Cow<'static, str> {
-        concat!(module_path!(), "::SchemaRef").into()
-    }
-
-    // Inlined rather than a `$defs` entry: `generate()` replaces the
-    // `$schema` property wholesale, so a definition would be dead weight in
-    // the published document — the same reason `McpServerDef` is removed
-    // there.
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "string"
-        })
-    }
 }
 
 impl Manifest {
@@ -179,6 +126,7 @@ impl Manifest {
             context: None,
             agents: None,
             skills: None,
+            workflow: None,
             auto_commit: true,
             auto_push: true,
             auto_resolve: true,
@@ -199,6 +147,12 @@ impl Manifest {
     #[must_use]
     pub fn expose_skills_at_root(&self) -> bool {
         self.skills.as_ref().is_some_and(|s| s.expose_at_root)
+    }
+
+    /// The hall's workflow model policy; `None` when `ivar.json` declares none.
+    #[must_use]
+    pub fn workflow(&self) -> Option<&WorkflowPolicy> {
+        self.workflow.as_ref()
     }
 
     /// The hall's integration defaults — the via/strategy a feature inherits
@@ -421,12 +375,27 @@ impl Manifest {
             context: self.context.clone(),
             agents: self.agents.clone(),
             skills: self.skills.clone(),
+            workflow: self.workflow.clone(),
             auto_commit: self.auto_commit,
             auto_push: self.auto_push,
             auto_resolve: self.auto_resolve,
         };
         manifest.validate()?;
         Ok(manifest)
+    }
+
+    /// `workflow` is well formed and names only registered providers.
+    fn validate_workflow(&self) -> Result<(), Error> {
+        let Some(workflow) = &self.workflow else {
+            return Ok(());
+        };
+        workflow
+            .validate()
+            .and_then(|()| workflow.check_registered(&self.providers.available))
+            .map_err(|e| Error::InvalidWorkflow {
+                path: e.path,
+                reason: e.reason,
+            })
     }
 
     /// The value invariants named in the module doc comment. See
@@ -513,6 +482,8 @@ impl Manifest {
             memory.validate()?;
         }
 
+        self.validate_workflow()?;
+
         if let Some(graph) = &self.graph {
             let mut seen: HashSet<&str> = HashSet::new();
             for path in &graph.paths {
@@ -534,63 +505,10 @@ impl Manifest {
     }
 }
 
-/// A hall's provider configuration: which harnesses it knows about, and which
-/// one `ivar session start` picks when none is named explicitly.
-///
-/// Unlike [`Manifest`], this type does not validate its own invariants at
-/// construction — `providers.default` being a member of `providers.available`
-/// is checked by [`Manifest::validate`], not here, because the check needs
-/// nothing from `Providers` that `Manifest` cannot already see, and keeping
-/// every invariant check in one place (rather than splitting it between this
-/// type and `Manifest`) is what keeps [`Error`]'s variants exhaustive and easy
-/// to audit against the module doc comment's list of three.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Providers {
-    /// Every provider id this hall knows about.
-    available: Vec<Provider>,
-    default: Provider,
-}
-
-impl Providers {
-    /// Build a `Providers` value. Not validated here — see the type doc
-    /// comment for why; [`Manifest::new`] validates the whole `Manifest` this
-    /// ends up inside.
-    #[must_use]
-    pub fn new(available: Vec<Provider>, default: Provider) -> Self {
-        Self { available, default }
-    }
-
-    /// Every provider this hall knows about.
-    #[must_use]
-    pub fn available(&self) -> &[Provider] {
-        &self.available
-    }
-
-    /// The provider `ivar session start` picks when none is named explicitly.
-    #[must_use]
-    pub fn default_provider(&self) -> Provider {
-        self.default
-    }
-
-    /// The listed providers that own their harness config, hosted ones excluded.
-    pub fn config_owners(&self) -> impl Iterator<Item = Provider> + '_ {
-        self.available
-            .iter()
-            .copied()
-            .filter(|provider| provider.config_owner() == *provider)
-    }
-}
-
-/// The comma-joined provider ids in `providers`, for error messages.
-pub(super) fn provider_ids(providers: &[Provider]) -> String {
-    providers
-        .iter()
-        .map(Provider::id)
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 #[cfg(test)]
 #[path = "../../../tests/unit/store/manifest/model.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/store/manifest/model_mcp.rs"]
+mod mcp_tests;

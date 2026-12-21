@@ -122,6 +122,13 @@ pinned plan fingerprint while you do.
 
 The execution lifecycle is coordinated by the `ivar-execute-approved-plan` skill. The active provider acts strictly as coordinator: it reads `plan.md` and `../../tasks/`, executing the plan wave by wave without modifying code directly.
 
+### Models per stage
+
+The optional `workflow` setting picks the provider and model for the plan author, the task writers and the
+Standards and Spec reviewers, with ordered fallback and a shared cooldown. A stage left out keeps the
+session's own model. `ivar workflow resolve` shows what each stage will use and which layer set it. See
+[choosing a model for each stage](model-routing.md).
+
 ### Execution modes
 
 `ivar feature execute start` accepts `--mode <default|goal>`. The mode is

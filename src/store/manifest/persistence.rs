@@ -148,6 +148,30 @@ fn v6_to_v7(value: serde_json::Value) -> Result<serde_json::Value, String> {
     Ok(value)
 }
 
+/// Migrate a manifest from v7 → v8.
+///
+/// v8 adds `workflow`, optional and skipped when absent, so a v7 manifest
+/// already reads as v8 with every stage inheriting and this step touches no
+/// data. `Manifest` denies unknown fields, which is why the key needs a new
+/// version: a v7 binary refuses a file that uses it. [`Manifest::rollback`]
+/// restores the v7 file byte for byte while `workflow` is not used.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "signature is fixed by MigrateFn (store/versioned/mod.rs), shared across every migration step"
+)]
+fn v7_to_v8(value: serde_json::Value) -> Result<serde_json::Value, String> {
+    Ok(value)
+}
+
+/// What a v8 manifest uses that v7 has no place for, as `ivar.json` paths.
+fn v8_only_content(root: &serde_json::Value) -> Vec<String> {
+    if root.get("workflow").is_some() {
+        vec!["workflow".to_owned()]
+    } else {
+        Vec::new()
+    }
+}
+
 /// What a v7 manifest uses that v6 has no place for, as `ivar.json` paths.
 fn v7_only_content(root: &serde_json::Value) -> Vec<String> {
     if root.get("skills").is_some() {
@@ -161,7 +185,11 @@ fn v7_only_content(root: &serde_json::Value) -> Vec<String> {
 /// what the file may not use for that step. A migration that ships without a
 /// row here is not reversible, and [`Manifest::rollback`] refuses it.
 type LostFn = fn(&serde_json::Value) -> Vec<String>;
-const ROLLBACKS: [(u32, u32, LostFn); 2] = [(7, 6, v7_only_content), (6, 5, v6_only_content)];
+const ROLLBACKS: [(u32, u32, LostFn); 3] = [
+    (8, 7, v8_only_content),
+    (7, 6, v7_only_content),
+    (6, 5, v6_only_content),
+];
 
 /// What migrating `ivar.json` would do. Produced by [`Manifest::plan`], which
 /// never touches the file.
@@ -314,17 +342,18 @@ impl Manifest {
         Ok(Some(manifest))
     }
 
-    /// Take `ivar.json` back from v7 to v6, the reverse of [`Self::migrate`]'s
+    /// Take `ivar.json` back from v8 to v7, the reverse of [`Self::migrate`]'s
     /// last step.
     ///
-    /// Refuses while the file uses anything v6 cannot hold (`skills`): dropping
-    /// it would change what sessions see, and a rollback must not. Remove it
-    /// first, or stay on v7. `Ok(None)` if there is no `ivar.json`.
+    /// Refuses while the file uses anything v7 cannot hold (`workflow`):
+    /// dropping it would change which models a feature runs on, and a rollback
+    /// must not. Remove it first, or stay on v8. `Ok(None)` if there is no
+    /// `ivar.json`.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::RollbackNotApplicable`] when the file is not at v7,
-    /// [`Error::RollbackWouldLose`] naming what v6 cannot hold, or another
+    /// Returns [`Error::RollbackNotApplicable`] when the file is not at v8,
+    /// [`Error::RollbackWouldLose`] naming what v7 cannot hold, or another
     /// [`Error`] if the file cannot be read or written.
     pub fn rollback(layout: &Layout) -> Result<Option<u32>, Error> {
         let Some(mut raw) = Self::check_rollback_raw(layout)? else {
@@ -398,6 +427,7 @@ impl Manifest {
                 Migration::new(4, 5, v4_to_v5),
                 Migration::new(5, 6, v5_to_v6),
                 Migration::new(6, 7, v6_to_v7),
+                Migration::new(7, 8, v7_to_v8),
             ],
             CURRENT_VERSION,
             Policy::Committed,
@@ -408,3 +438,11 @@ impl Manifest {
 #[cfg(test)]
 #[path = "../../../tests/unit/store/manifest/persistence.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/store/manifest/persistence_legacy.rs"]
+mod legacy_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/store/manifest/persistence_versions.rs"]
+mod version_tests;

@@ -407,3 +407,35 @@ fn a_delete_refused_for_unsaved_work_emits_nothing() {
 
     assert!(sink.records().is_empty());
 }
+
+/// An open writer reservation outlives the feature directory, so tearing the
+/// feature down would strand it and block a new feature of the same name.
+#[test]
+fn delete_refuses_while_the_feature_holds_an_open_writer_reservation() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let ctx = Ctx::new(root.clone());
+    let layout = Layout::at(root.clone());
+    let name = FeatureName::new("checkout").unwrap();
+    let token = crate::action::feature::open_writers::tests::reserve_writer(&layout, "checkout");
+
+    let err = delete(&ctx, delete_input("checkout")).unwrap_err();
+    assert_eq!(err.status, Status::Blocked);
+    assert_eq!(err.code, "feature.open_writers");
+    assert!(err.what.contains("01-a"), "{}", err.what);
+    assert!(fs::is_dir(&layout.feature_dir(&name)).unwrap());
+    assert!(fs::is_dir(&root.join(".ivar/repos/api/checkout")).unwrap());
+
+    crate::store::workflow_state::transact(&layout, |st, now| {
+        st.record(
+            &token,
+            crate::store::workflow_state::Outcome::Cancelled,
+            None,
+            now,
+        )
+        .map(|_| ())
+        .map_err(|e| Failure::failed("test", format!("{e:?}")))
+    })
+    .unwrap();
+    let report = delete(&ctx, delete_input("checkout")).unwrap();
+    assert!(report.value.feature_removed);
+}

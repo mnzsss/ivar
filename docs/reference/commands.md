@@ -60,6 +60,7 @@ Multi-repo worktrees for coding agents: one feature across repos, on one branch,
 | [`ivar feature`](commands/feature.md) | Manage features |
 | [`ivar session`](commands/session.md) | Manage sessions |
 | [`ivar provider`](commands/provider.md) | Manage providers |
+| [`ivar workflow`](commands/workflow.md) | Show which model each stage runs on |
 | [`ivar discovery`](commands/discovery.md) | Manage discovery docs: a unit of work's working brief |
 | [`ivar plan`](commands/plan.md) | Manage SPDD plans |
 | [`ivar review`](commands/review.md) | Review a feature's local changes |
@@ -84,10 +85,9 @@ your hall was written with, and something refused to write until a human agreed
 to advance it. See [On-disk format](on-disk-format.md).
 
 **`ivar cleanup` and `ivar migrate` both ask, and both refuse to act when nobody
-is there to answer.** Run either with output piped and they print what they
-*would* do and change nothing. That is deliberate: neither deletion nor a
-rewrite of a committed file should be reachable by a script that nobody is
-watching. There is no `--yes`.
+is there to answer.** Run either piped and they print what they
+*would* do and change nothing. Deliberate: no unattended script may delete
+files or rewrite a committed one. There is no `--yes`.
 
 **`ivar graph index` indexes all tracked text files and declares the graph MCP server.**
 The graph index covers every Git-tracked UTF-8 textual file across all declared repositories

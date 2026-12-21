@@ -23,6 +23,20 @@ below is that resolved name.
   planning artifacts. Name a subset — `ivar plan create <feature> plan` — to
   scaffold only that one; see "The short path" below for when that is
   appropriate.
+- Resolve the model policy before drafting anything: run
+  `ivar workflow resolve --json` once, now, and keep its `plan` stage for
+  every drafting step below. When the feature already has an execution run
+  (a plan revised during a run, as `ivar feature execute status <feature>`
+  shows), run `ivar workflow resolve --feature <feature> --json` instead, so
+  the run's persisted override applies; resolving without `--feature` is only
+  for a feature without a run. When `plan` is configured (its `source` is not
+  `inherit`), each draft is written by a read-only **plan author** dispatched
+  as `references/model-routing.md` describes (this skill ships its own copy),
+  with `role: "design"`. You write the artifact from what the author returns,
+  run the lint and conduct every gate yourself. A `plan` stage whose `source`
+  is `inherit` keeps the thread's own model, as before. The plan-document
+  reviewer in Phase 3 runs independently of its author and is not routed
+  through `plan`.
 
 ## Process Overview
 
@@ -87,7 +101,9 @@ default is the only guard, and the rest is on you.
    Read the confirmed `../../discovery.md` when present. Follow its links to
    decisions relevant to this feature.
 
-2. Write the Requirements artifact to `../../requirements.md` (relative to `$IVAR_SESSION_PATH`). Include:
+2. Write the Requirements artifact to `../../requirements.md` (relative to `$IVAR_SESSION_PATH`).
+   With a configured `plan` author (see Prerequisites), it drafts the text
+   first; you write the file. Include:
    - Functional requirements (R-* IDs: R-LOGIN, R-AUTH, etc.)
    - Non-functional requirements (performance, security)
    - Constraints
@@ -136,7 +152,8 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
    the session warned `session.base_absent`, the base branch was not found
    and the view fell back to the default branch — say so in `analysis.md`.
 3. Write the Analysis artifact to `../../analysis.md` (relative to `$IVAR_SESSION_PATH`).
-   Record each repo's effective base. If a confirmed brief exists, add
+   With a configured `plan` author (see Prerequisites), it drafts the text
+   first; you write the file. Record each repo's effective base. If a confirmed brief exists, add
    `### Changes since Discovery` and link the decisions that changed. For
    each change, state what evidence changed the decision and which requirements
    it affects. For a feature created directly, compare with the approved
@@ -156,6 +173,8 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
 ## Phase 3: Plan
 
 1. Synthesize the REASONS canvas following `references/plan-template.md`.
+   With a configured `plan` author (see Prerequisites), it drafts the canvas
+   and each wave's packets; you write `plan.md` and the packets.
 
 2. Write the Plan artifact to `../../plan.md` (relative to `$IVAR_SESSION_PATH`). Set its `repos:` frontmatter to every repo the plan edits — never context-only repos.
 

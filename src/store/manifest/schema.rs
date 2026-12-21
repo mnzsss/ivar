@@ -203,3 +203,7 @@ fn tools_schema() -> Value {
 #[cfg(test)]
 #[path = "../../../tests/unit/store/manifest/schema.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/store/manifest/schema_mcp.rs"]
+mod mcp_tests;

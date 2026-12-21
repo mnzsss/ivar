@@ -75,6 +75,15 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
    writable code, so a child on another provider or in a separate checkout would
    write unguarded or to code ivar does not track. Without those tools, dispatch
    as before.
+
+   **Configured models.** At every run start (a new run, a resumed run and a `--restart`ed run), and whatever the resolved policy says, first run `ivar workflow writers <feature> --json` and reconcile every open writer reservation it lists, as `references/writer-recovery.md` says, before you resolve anything and before any dispatch: a writer a dead coordinator left running must never get a second one, even when the `implementation` policy has since been removed, and `--restart` abandons the receipt, not the child process. When the run came from `ivar feature pull`, or its last coordinator may have run on another machine, that list is empty, so ask the human to confirm the previous machine's writers have stopped before dispatching anything (`references/writer-recovery.md`). Reconcile in two passes: record every open writer's outcome first, never calling `select` or dispatching meanwhile; then run `ivar workflow resolve --feature <feature> --json` at the start of the run and
+   again on resume, and only then `select` or dispatch what the recorded outcomes call for. A `succeeded` writer of a superseded run (its `run_id` is not the current run's) does not complete a packet: verify the work against the current plan as `references/writer-recovery.md` says. `--feature` keeps and reapplies the run's explicit `--override-json`. Reuse this resolved policy, the `code_review` stage included, for the review barrier; never call `resolve` without `--feature` inside a run. A stage whose `source` is `inherit` (no configuration) keeps everything
+   above unchanged. When `implementation` is configured, follow `references/model-routing.md`
+   for the dispatch: map the targets to the T3 catalog, `ivar workflow select` one candidate,
+   dispatch it with `delegate_task`, and `ivar workflow record` how it ended. A writer is
+   reserved per feature and task, passes its guard preflight first, and on a provider failure
+   the binary recognizes falls back to the next candidate after you inspect the worktree. The
+   default Claude-only rule above applies only to the inherited branch.
 2. **Lightweight validation:** run the wave's declared commands. `ivar graph affected <files...>` can point at affected tests; its output is advisory, so fall back to the declared commands or the project's test runner when it is empty or fails.
 3. **Green:**
    - Goal mode: print the proof and checkpoint.
@@ -94,10 +103,11 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
 
 ## Phase 3: Review barrier
 
-1. Once every wave is checkpointed, dispatch two isolated reviewers (concurrently when the harness allows):
+1. Once every wave is checkpointed, dispatch two isolated reviewers (concurrently when the harness allows), one per axis:
    - **Standards review:** repository standards, architecture and baseline smells, per repo.
    - **Spec review:** the implementation against `requirements.md` and `plan.md` across touched repos.
    Give both reviewers the same `Memory refs`. Contradicting a `decision` or repeating a registered `gotcha` is a Standards finding at today's severity: only a hard violation blocks, the rest goes to `follow_ups`.
+   These criteria, the memory refs, the 3-round cap and the blocking rules below hold for every reviewer, however it is dispatched. Only the dispatch changes: when `code_review` is configured (the policy `ivar workflow resolve --feature <feature> --json` gave in Phase 2: reuse it for both axes, and when the run resumed after its last checkpoint, run that command here first; never resolve without `--feature` inside a run, or the run's override is lost), pick each reviewer's target through `references/model-routing.md`: Standards and Spec are separate `delegate_task` children with `role: "review"`, or separate `codex review` processes for a `codex-cli` target, and each prompt carries its axis's criteria and the `Memory refs` above. A `code_review` stage that is `inherit` dispatches the two reviewers on the thread's own model, as before.
 2. Wait for both reports, then present them under separate `## Standards` and `## Spec` headings, with any Deferred validation failures from `ivar feature execute status <feature>`.
 3. Repeat the review barrier at most 3 rounds. Only hard Standards violations and Spec gaps block;
    baseline smells are reported once and never re-trigger a round. After round 3, the
@@ -126,7 +136,7 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
 
 ## Recovery
 
-- **A usage limit or a dead coordinator:** run `ivar feature execute status <feature> --json`, find the last `wave <n>:` checkpoint, run `git status` in each promoted worktree, then `ivar feature execute start <feature> --resume` and continue at wave n+1. A plain `start` refuses with `execute.run_active`. To stop before a limit hits, or in the middle of a wave, run `/ivar-save-feature-progress`: it commits the partial work, records `ivar feature execute pause` and pushes the feature; `execute status` then shows the stop as a `paused:` line. On another machine, run `ivar feature pull <feature>` first: it brings the feature, its branches and the paused run, and the resume above continues there.
+- **A usage limit or a dead coordinator:** run `ivar feature execute status <feature> --json`, find the last `wave <n>:` checkpoint, run `git status` in each promoted worktree, then `ivar feature execute start <feature> --resume` and continue at wave n+1. A plain `start` refuses with `execute.run_active`. To stop before a limit hits, or in the middle of a wave, run `/ivar-save-feature-progress`: it commits the partial work, records `ivar feature execute pause` and pushes the feature; `execute status` then shows the stop as a `paused:` line. On another machine, run `ivar feature pull <feature>` first: it brings the feature, its branches and the paused run, and the resume above continues there once the human confirms the previous machine's writers have stopped (routing state does not travel).
 - **Dead or stuck subagent:** run `git status` and `git diff` in its worktree; keep edits that match the packet, `git stash` the rest, and re-dispatch the same packet with a note on what already landed.
 - **Abandon the run:** `ivar feature execute interrupt <feature>`, or `ivar feature execute start <feature> --restart` to start over. Both are the human's call.
 - **No live session:** `execute start` needs one. An orchestrating coordinator in a parent session runs `ivar session start <feature> --detached` itself; a standalone child session stops and asks the human to run `/ivar-connect <feature>`.

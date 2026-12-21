@@ -18,12 +18,21 @@
 //! ```json
 //! { "context": { "capture": { "enabled": true, "codex_upstream": "chatgpt" } } }
 //! ```
+//!
+//! And it holds one person's workflow model preferences (`workflow`), read by
+//! [`read_workflow`]: the same shape as `ivar.json`'s, where a stage it
+//! declares replaces the hall's list for that stage.
+//!
+//! ```json
+//! { "workflow": { "models": { "implementation": [{ "provider": "codex", "model": "sol" }] } } }
+//! ```
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::domain::context::profile::{Layer, ProfileDef};
+use crate::domain::workflow::WorkflowPolicy;
 use crate::error::{Failure, FixAction};
 use crate::infra::json;
 use crate::store::layout::Layout;
@@ -38,6 +47,8 @@ struct Overlay {
     version: Option<u32>,
     #[serde(default)]
     context: Option<Context>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workflow: Option<WorkflowPolicy>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -102,7 +113,7 @@ fn read_overlay(layout: &Layout) -> Result<Option<Overlay>, Failure> {
             "context.local_overlay_invalid",
             format!("`{path}` cannot be used: {reason}"),
         )
-        .expected("a JSON object with `version` 1 and an optional `context`")
+        .expected("a JSON object with `version` 1 and an optional `context` or `workflow`")
         .actual(reason)
         .fix(FixAction::safe(
             "context.fix_local_overlay",
@@ -152,6 +163,16 @@ pub fn read_request_capture(layout: &Layout) -> Result<RequestCaptureSetting, Fa
         enabled: capture.enabled,
         codex_upstream: capture.codex_upstream,
     })
+}
+
+/// The user's own workflow model policy. Absent file or key: none.
+///
+/// # Errors
+///
+/// The same blocked [`Failure`] as [`read`], including a `workflow` key this
+/// build does not know.
+pub fn read_workflow(layout: &Layout) -> Result<Option<WorkflowPolicy>, Failure> {
+    Ok(read_overlay(layout)?.and_then(|overlay| overlay.workflow))
 }
 
 #[cfg(test)]
