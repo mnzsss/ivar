@@ -29,7 +29,8 @@ pub enum WorkflowCommand {
     /// `writer_busy` when the same feature and task already has a writer. With
     /// a `writer`, a candidate on `opencode` is never selected: its T3 children
     /// run without the hall's guard, so it is listed under `excluded` as
-    /// `writer_unguarded`. Never waits; the cooldown lives in this machine's `.ivar/workflow/`.
+    /// `writer_unguarded`. Never waits; the cooldown lives in this machine's
+    /// `.ivar/workflow/`.
     Select(WorkflowSelectArgs),
 
     /// Report how a selected attempt ended, and start the cooldown it earned.

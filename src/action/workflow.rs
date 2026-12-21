@@ -88,7 +88,8 @@ fn parse_override(raw: &str) -> Result<WorkflowPolicy, Failure> {
             "`--override-json` is not a workflow policy",
         )
         .expected(
-            "a JSON object with optional `fallback_cooldown_seconds` and `models` (`plan`, `implementation`, `code_review`)",
+            "a JSON object with optional `fallback_cooldown_seconds` and `models` \
+             (`plan`, `implementation`, `code_review`)",
         )
         .actual(e.to_string())
         .fix(FixAction::safe(

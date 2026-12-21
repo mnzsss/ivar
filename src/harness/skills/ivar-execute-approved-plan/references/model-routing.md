@@ -19,9 +19,10 @@ ivar workflow resolve --json
 Pass `--override-json '<workflow policy>'` when the human named another list for this run only.
 The answer has `roles.<stage>.{source,targets,fallback_cooldown_seconds}` for `plan`,
 `implementation` and `code_review`, plus the shared `fallback_cooldown_seconds` and its
-`fallback_cooldown_source` (`override`, `local`, `hall` or `default`). A stage whose `source` is `inherit` has no `targets`:
-dispatch it exactly as the skill did before, with no `select`, and say so. Configure
-nothing the hall did not configure. Report each stage's `source` and the order of its targets.
+`fallback_cooldown_source` (`override`, `local`, `hall` or `default`). A stage whose `source` is
+`inherit` has no `targets`: dispatch it exactly as the skill did before, with no `select`, and say
+so. Configure nothing the hall did not configure. Report each stage's `source` and the order of its
+targets.
 
 A target has `provider` (`claude-code`, `codex` or `opencode`), `model` (the native ID, kept
 intact), optional `reasoning_effort` and optional `runner` (`harness` by default, `codex-cli`
@@ -70,7 +71,8 @@ Every stage is dispatched through `select` and ends with `record`. The answer's 
 
 `probe: true` marks the first try after a cooldown ended; one caller gets it.
 
-Dispatch with `delegate_task`. The target is `{providerInstanceId, model, options}`, where `providerInstanceId` is the instance `select` returned:
+Dispatch with `delegate_task`. The target is `{providerInstanceId, model, options}`, where
+`providerInstanceId` is the instance `select` returned:
 
 - Codex: `{"providerInstanceId": "<id>", "model": "<model>", "options": {"reasoningEffort": "<effort>"}}`
 - Claude: `{"providerInstanceId": "<id>", "model": "<model>", "options": {"effort": "<effort>"}}`
@@ -188,22 +190,23 @@ separate T3 worktree and never with `isolation`. Before dispatch:
 
    Smoke for a new pair: two disposable repos, `smoke-write` (promoted) and `smoke-read`,
    each with a tracked `guard-sentinel.txt`. Ask the real child to edit both with its native
-   editor. The positive edit must land in the promoted worktree. Run it from the hall root, as T3 does. The denial must be visible in
-   the child's activity with the hook's reason (`no ivar session resolves from the cwd or the
-   target path` for an unpromoted default-branch checkout), and the denied file's contents
-   and Git status must match the baseline. EACCES, an agent declining and missing hook
+   editor. The positive edit must land in the promoted worktree. Run it from the hall root, as T3
+   does. The denial must be visible in the child's activity with the hook's reason
+   (`no ivar session resolves from the cwd or the target path` for an unpromoted default-branch
+   checkout), and the denied file's contents and Git status must match the baseline. EACCES, an agent declining and missing hook
    telemetry each fail the negative proof.
-4. **Reserve.** Call `select` with the request's `writer` field, `{feature, task, run_id}`, and skip dispatch on
-   `writer_busy`. The writer `run_id` is the ivar execution Run Receipt id (from
-   `ivar feature execute status`); the child does not exist yet. After `delegate_task` returns, write the token and the child
-   reference (its `childRunId`) to `.ivar/features/<feature>/workflow-writers.json` as soon as both exist.
+4. **Reserve.** Call `select` with the request's `writer` field, `{feature, task, run_id}`, and
+   skip dispatch on `writer_busy`. The writer `run_id` is the ivar execution Run Receipt id (from
+   `ivar feature execute status`); the child does not exist yet. After `delegate_task` returns,
+   write the token and the child reference (its `childRunId`) to
+   `.ivar/features/<feature>/workflow-writers.json` as soon as both exist.
    The file is a JSON array with one entry per reserved writer,
    `{"task": "<packet file>", "attempt_token": "<select token>", "child_run_id": "<childRunId>", "child_thread_id": "<childThreadId>"}`.
    A resuming coordinator reads it to find the open attempt of each packet, then reconciles it
-   (`t3_thread_read` of `child_thread_id`) before `record`ing or dispatching again. Remove an entry once its
-   attempt is recorded terminal.
-   The `run_id` of a terminal `--terminal-json` is that child's T3 `childRunId`, the `runId` on its activity items. If the reference
-   is missing after an interruption, block new writes to the packet until you reconcile the
+   (`t3_thread_read` of `child_thread_id`) before `record`ing or dispatching again. Remove an entry
+   once its attempt is recorded terminal.
+   The `run_id` of a terminal `--terminal-json` is that child's T3 `childRunId`, the `runId` on its
+   activity items. If the reference is missing after an interruption, block new writes to the packet until you reconcile the
    attempt with the previous coordinator. Only a terminal `record` releases the reservation,
    and a cooldown probe expiring does not.
 
@@ -224,7 +227,8 @@ A target with `runner: "codex-cli"` skips the catalog and needs no cross-provide
 so it also serves a coordinator in a plain terminal. Check that `codex` resolves on `PATH` and
 read `codex --version`. The tested minimum is codex-cli 0.179.0: an older version, or output
 that does not parse as a version, makes the candidate incompatible (report it and skip it). Pass
-`{"index": <i>, "provider_instance_id": "codex-cli"}` to `select`. The cooldown of `codex-cli` is independent of the T3 `codex` instance.
+`{"index": <i>, "provider_instance_id": "codex-cli"}` to `select`. The cooldown of `codex-cli` is
+independent of the T3 `codex` instance.
 
 Run each axis as its own process in the promoted worktree:
 
@@ -241,8 +245,8 @@ codex -s read-only -m <model> -c review_model=<model> [-c model_reasoning_effort
 
 **Evidence, before `succeeded`.** On exit 0, verify the review rollout first; a review that ran on
 the wrong model or sandbox must never be recorded as `succeeded`. Read the `session id:` line from
-stderr. Under `${CODEX_HOME:-~/.codex}/sessions` find the `rollout-*.jsonl` whose `session_meta.payload.parent_thread_id` equals it and whose
-`source == {"subagent": "review"}`. Its `turn_context` `model`, `effort` and
+stderr. Under `${CODEX_HOME:-~/.codex}/sessions` find the `rollout-*.jsonl` whose
+`session_meta.payload.parent_thread_id` equals it and whose `source == {"subagent": "review"}`. Its `turn_context` `model`, `effort` and
 `sandbox_policy.type` must equal the target's model, its effort (when set) and `read-only`. A
 mismatch or a missing rollout makes the candidate incompatible: first
 `ivar workflow record <attempt_token> --outcome task_failed --json` (or `cancelled`) for that

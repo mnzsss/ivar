@@ -386,10 +386,18 @@ fn nonterminal(status: &str) -> Failure {
 }
 
 fn bad_evidence(actual: impl Into<String>) -> Failure {
-    Failure::blocked("workflow.invalid_terminal", "`--terminal-json` is not usable evidence")
-        .expected("`{status, run_id, error_items}` or `{source: \"codex-cli\", run_id, exit_code, stderr_errors}`")
-        .actual(actual)
-        .fix(FixAction::safe("workflow.fix_terminal", "Pass the terminal shape of the runner."))
+    const SHAPES: &str = "`{status, run_id, error_items}` or \
+        `{source: \"codex-cli\", run_id, exit_code, stderr_errors}`";
+    Failure::blocked(
+        "workflow.invalid_terminal",
+        "`--terminal-json` is not usable evidence",
+    )
+    .expected(SHAPES)
+    .actual(actual)
+    .fix(FixAction::safe(
+        "workflow.fix_terminal",
+        "Pass the terminal shape of the runner.",
+    ))
 }
 
 #[derive(Debug, Deserialize)]
