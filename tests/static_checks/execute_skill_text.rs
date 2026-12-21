@@ -339,3 +339,34 @@ fn routing_states_what_the_binary_enforces_and_how_an_attempt_closes() {
         assert!(routing.contains(key), "workflow-writers.json lacks {key}");
     }
 }
+
+#[test]
+fn routing_recovers_a_writer_reservation_and_guards_the_codex_cli_preflight() {
+    let routing = shipped("skills/ivar-execute-approved-plan/references/model-routing.md");
+    // The reservation is persisted before dispatch and released by a recorded
+    // cancel, never by deleting the state file.
+    assert!(routing.contains("before any dispatch"));
+    assert!(routing.contains("holder_attempt_token"));
+    assert!(routing.contains("--outcome cancelled"));
+    assert!(routing.contains("Never delete `state.json`"));
+    // Landlock in an ivar session makes the rollout directory unwritable.
+    assert!(routing.contains("test -w \"${CODEX_HOME:-$HOME/.codex}/sessions\""));
+    assert!(routing.contains("Landlock"));
+    // Reviewers diff against each repo's effective base.
+    assert!(routing.contains("repos[].base"));
+    assert!(!routing.contains("git diff <default branch>"));
+}
+
+#[test]
+fn the_plan_policy_is_resolved_before_the_first_draft() {
+    let planner = shipped("skills/ivar-plan-feature/SKILL.md");
+    let resolve = planner
+        .find("ivar workflow resolve --json")
+        .expect("the planner resolves the policy");
+    let phase_one = planner.find("## Phase 1").expect("phase 1");
+    assert!(
+        resolve < phase_one,
+        "the policy is resolved in the prerequisites"
+    );
+    assert_eq!(planner.matches("configured `plan` author").count(), 3);
+}

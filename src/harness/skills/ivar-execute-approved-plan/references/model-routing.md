@@ -49,7 +49,8 @@ ineligible there.
   with `index` the target's position in the stage list.
 - **Zero or several:** the target is not a candidate. Report it with the reason (model missing,
   effort not offered, or the instance IDs found) and skip it. Never guess which account to use.
-- A `codex-cli` target skips the catalog (section 6).
+- A `codex-cli` target skips the catalog: its eligibility is its own preflight (section 6), not
+  catalog eligibility.
 
 When no target is a candidate, stop and ask the human for a valid choice. Do not dispatch.
 
@@ -66,10 +67,15 @@ Every stage is dispatched through `select` and ends with `record`. The answer's 
 | `selected` | Dispatch candidate `index` on `provider_instance_id`. Keep `attempt_token`. |
 | `inherit` | Dispatch as before, no configured model. |
 | `unavailable` | Nothing is left to try. Report the incompatible, attempted and `excluded` entries, ask. |
-| `cooling_down` | Show `retry_at` (Unix seconds) and the skipped entries. Let live children settle, then pause. Do not wait in a loop. |
-| `writer_busy` | A writer already owns this feature and task. Do not dispatch; reconcile that attempt first. |
+| `cooling_down` | Show `retry_at` (Unix seconds) and the skipped entries; candidates already in `attempted` are reported too when they are cooling. Let live children settle, then pause. Do not wait in a loop. |
+| `writer_busy` | A writer already owns this feature and task; the answer names it as `holder_attempt_token` and `holder_run_id`. Do not dispatch; reconcile that attempt first (section 5, step 4). |
 
 `probe: true` marks the first try after a cooldown ended; one caller gets it.
+
+A cooldown covers one provider instance, or one model on it, never the whole provider, and is
+shared by every run in this hall, not by other halls on the machine. An index in `attempted` is
+never selected again, but when nothing else can be chosen its cooldown is still reported as
+`cooling_down` with `retry_at`, not as `unavailable`.
 
 Dispatch with `delegate_task`. The target is `{providerInstanceId, model, options}`, where
 `providerInstanceId` is the instance `select` returned:
@@ -195,20 +201,29 @@ separate T3 worktree and never with `isolation`. Before dispatch:
    (`no ivar session resolves from the cwd or the target path` for an unpromoted default-branch
    checkout), and the denied file's contents and Git status must match the baseline. EACCES, an agent declining and missing hook
    telemetry each fail the negative proof.
-4. **Reserve.** Call `select` with the request's `writer` field, `{feature, task, run_id}`, and
-   skip dispatch on `writer_busy`. The writer `run_id` is the ivar execution Run Receipt id (from
-   `ivar feature execute status`); the child does not exist yet. After `delegate_task` returns,
-   write the token and the child reference (its `childRunId`) to
-   `.ivar/features/<feature>/workflow-writers.json` as soon as both exist.
+4. **Reserve.** Call `select` with the request's `writer` field, `{feature, task, run_id}`. The
+   writer `run_id` is the ivar execution Run Receipt id (from `ivar feature execute status`); the
+   child does not exist yet. Persist the reservation the moment `select` answers `selected`,
+   before any dispatch: add the entry to `.ivar/features/<feature>/workflow-writers.json` with the
+   `attempt_token` and `null` child ids. After `delegate_task` returns, fill in the child
+   reference (its `childRunId` and `childThreadId`) as soon as both exist.
    The file is a JSON array with one entry per reserved writer,
-   `{"task": "<packet file>", "attempt_token": "<select token>", "child_run_id": "<childRunId>", "child_thread_id": "<childThreadId>"}`.
+   `{"task": "<packet file>", "attempt_token": "<select token>", "child_run_id": "<childRunId>" | null, "child_thread_id": "<childThreadId>" | null}`.
    A resuming coordinator reads it to find the open attempt of each packet, then reconciles it
    (`t3_thread_read` of `child_thread_id`) before `record`ing or dispatching again. Remove an entry
    once its attempt is recorded terminal.
    The `run_id` of a terminal `--terminal-json` is that child's T3 `childRunId`, the `runId` on its
-   activity items. If the reference is missing after an interruption, block new writes to the packet until you reconcile the
-   attempt with the previous coordinator. Only a terminal `record` releases the reservation,
-   and a cooldown probe expiring does not.
+   activity items. Only a terminal `record` releases the reservation, and a cooldown probe
+   expiring does not.
+
+   **Reconcile on `writer_busy`.** The answer's `holder_attempt_token` names the attempt that owns
+   the packet and `holder_run_id` the execution run that reserved it. Find that token in
+   `workflow-writers.json`. If it has a child, `t3_thread_read` it: a live child owns the packet,
+   so wait for it. If the token has no entry, or its entry has null child ids, or its T3 child is
+   terminal, nothing is writing: run
+   `ivar workflow record <holder_attempt_token> --outcome cancelled --json`, drop the entry, and
+   `select` again. Never delete `state.json` for this: that also forgets every other open attempt
+   and writer reservation.
 
 A wait timeout or a question leaves the writer reserved and the wave checkpoint untouched.
 A terminal `task_failed` keeps the partial changes and the same checkpoint, then goes to
@@ -224,11 +239,18 @@ hold unchanged.
 ### The `codex-cli` runner
 
 A target with `runner: "codex-cli"` skips the catalog and needs no cross-provider delegation,
-so it also serves a coordinator in a plain terminal. Check that `codex` resolves on `PATH` and
+so it also serves a coordinator in a plain terminal. Its eligibility is the preflight below, not
+the T3 catalog of section 2. Check that `codex` resolves on `PATH` and
 read `codex --version`. The tested minimum is codex-cli 0.179.0: an older version, or output
-that does not parse as a version, makes the candidate incompatible (report it and skip it). Pass
+that does not parse as a version, makes the candidate incompatible (report it and skip it).
+The review rollout is the evidence (below), and codex writes it under
+`${CODEX_HOME:-~/.codex}/sessions`. A coordinator started by `ivar session start` on Linux runs
+under Landlock, which does not grant that directory, and ivar does not widen the sandbox for it.
+So the candidate is also incompatible unless
+`test -w "${CODEX_HOME:-$HOME/.codex}/sessions"` succeeds from the coordinator's own process;
+report that reason and skip it. Pass
 `{"index": <i>, "provider_instance_id": "codex-cli"}` to `select`. The cooldown of `codex-cli` is
-independent of the T3 `codex` instance.
+independent of the T3 `codex` instance, and it covers that instance, or one model on it, only.
 
 Run each axis as its own process in the promoted worktree:
 
@@ -239,7 +261,11 @@ codex -s read-only -m <model> -c review_model=<model> [-c model_reasoning_effort
 - Pass `review_model`: the review turn runs in a subagent that prefers `review_model` over
   `-m`, so a `review_model` in the user's `config.toml` would otherwise win. The command-line
   value beats the file. Never edit the user's `config.toml`.
-- The axis prompt names the diff: `git diff <default branch>...HEAD` plus uncommitted changes.
+- The axis prompt names the diff against each promoted repo's effective base, not the default
+  branch: read `repos[].base` of `ivar feature status <feature> --json` (the field is `base` on
+  each entry of `repos`, next to its `worktree`) and write `git diff <base>...HEAD` plus
+  uncommitted changes. A subfeature or a feature created on another base would otherwise review
+  its parent's changes.
   codex-cli 0.179.0 refuses a prompt together with `--base` or `--uncommitted`.
 - The stderr header shows the parent session's model, not the review's. Do not use it as evidence.
 
