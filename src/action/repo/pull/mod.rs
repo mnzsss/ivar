@@ -62,7 +62,7 @@ use crate::action::Ctx;
 use crate::action::sync::{Change, Entry};
 use crate::action::{discover_hall, read_manifest};
 
-pub(crate) use self::refresh::{refresh_all, refresh_default, refresh_worktree};
+pub(crate) use self::refresh::{lock_repo, refresh_all, refresh_default, refresh_worktree};
 
 /// What `ivar repo pull` needs.
 #[derive(Debug, Clone, Default)]

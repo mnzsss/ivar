@@ -44,10 +44,12 @@
 //! with its upstream set. When the fetch fails, the tracking ref from the last
 //! successful fetch is adopted as it stands, with a warning.
 
+use crate::action::repo::pull;
 use crate::domain::feature::Feature;
 use crate::domain::name::{BranchName, RepoName};
 use crate::error::{Failure, FixAction, Warning};
 use crate::git::{self, Git, TargetState};
+use crate::store::layout::Layout;
 
 use serde::Serialize;
 
@@ -189,10 +191,18 @@ pub(super) fn branch_origin(
 /// Returns [`Failure`] when the fetch or a read of the bare fails.
 pub(crate) fn remote_branch_to_adopt(
     git: &impl git::Git,
-    bare: &camino::Utf8Path,
+    layout: &Layout,
+    repo: &RepoName,
     branch: &BranchName,
 ) -> Result<Option<String>, Failure> {
-    git.fetch(bare)?;
+    let bare = layout.repo_bare(repo);
+    let bare = bare.as_path();
+    {
+        // Held only for the fetch: the rest of promote must not run under it.
+        let _lock = pull::lock_repo(layout, repo)
+            .map_err(|reason| Failure::failed("repo.refresh_lock_failed", reason))?;
+        git.fetch(bare)?;
+    }
     if git
         .list_branches(bare)?
         .iter()
@@ -211,7 +221,7 @@ pub(crate) fn remote_branch_to_adopt(
 /// the remote is fetched and consulted.
 pub(super) fn resolve_branch_origin(
     git: &impl git::Git,
-    (bare, local_branches, worktree_present): (&camino::Utf8Path, &[String], bool),
+    (layout, bare, local_branches, worktree_present): (&Layout, &camino::Utf8Path, &[String], bool),
     branch: &BranchName,
     repo: &RepoName,
     warnings: &mut Vec<Warning>,
@@ -224,7 +234,7 @@ pub(super) fn resolve_branch_origin(
     } else if worktree_present {
         Ok(branch_origin(git, bare, local_branches, branch.as_str())?)
     } else {
-        adopt_remote_branch(git, bare, branch, repo, warnings)
+        adopt_remote_branch(git, layout, bare, branch, repo, warnings)
     }
 }
 
@@ -236,12 +246,13 @@ pub(super) fn resolve_branch_origin(
 /// base: a local verb must keep working without the network.
 pub(super) fn adopt_remote_branch(
     git: &impl git::Git,
+    layout: &Layout,
     bare: &camino::Utf8Path,
     branch: &BranchName,
     repo: &RepoName,
     warnings: &mut Vec<Warning>,
 ) -> Result<BranchOrigin, Failure> {
-    match remote_branch_to_adopt(git, bare, branch) {
+    match remote_branch_to_adopt(git, layout, repo, branch) {
         Ok(Some(_)) => Ok(BranchOrigin::Remote),
         Ok(None) => Ok(BranchOrigin::Created),
         Err(failure) => {
