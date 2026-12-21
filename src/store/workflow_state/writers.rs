@@ -12,6 +12,11 @@ pub struct OpenWriter {
     pub task: String,
     /// The ivar execution run that reserved it.
     pub run_id: String,
+    /// The run's plan fingerprint when it was reserved; empty for a reservation
+    /// made before the fingerprint was kept. Work is current only while this
+    /// equals the run's fingerprint: `execute accept-revision` changes the
+    /// fingerprint and leaves the run id.
+    pub plan_fingerprint: String,
     /// The attempt that holds it; the token `record` takes.
     pub attempt_token: String,
     /// The logical provider of the writer.
@@ -39,6 +44,7 @@ impl State {
                 Some(OpenWriter {
                     task: held.task.clone(),
                     run_id: held.run_id.clone(),
+                    plan_fingerprint: held.plan_fingerprint.clone(),
                     attempt_token: a.token.clone(),
                     provider: a.provider.clone(),
                     model: a.model.clone(),

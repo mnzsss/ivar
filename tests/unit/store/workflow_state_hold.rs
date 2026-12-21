@@ -28,6 +28,7 @@ fn writer(feature: &str) -> Request {
             feature: feature.to_owned(),
             task: "01-a".to_owned(),
             run_id: "run-a".to_owned(),
+            plan_fingerprint: String::new(),
         }),
     }
 }

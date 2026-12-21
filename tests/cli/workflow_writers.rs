@@ -12,7 +12,7 @@ use camino::Utf8Path as Path;
 
 use serde_json::{Value, json};
 
-use crate::common::{activate_run, hall_root, ivar};
+use crate::common::{activate_run, activate_run_as, hall_root, ivar};
 
 const RUN_A: &str = "a1111111-1111-4111-8111-111111111111";
 const RUN_B: &str = "b2222222-2222-4222-8222-222222222222";
@@ -219,4 +219,46 @@ fn feature_rename_refuses_while_the_feature_holds_writer_reservations() {
         .success();
     rename_to_billing(&root).success();
     assert!(root.join(".ivar/features/billing/feature.json").exists());
+}
+
+#[test]
+fn workflow_writers_keeps_the_plan_fingerprint_the_packet_was_reserved_under() {
+    let (_guard, root) = hall_root();
+    init_codex_hall(&root);
+    activate_run_as(&root, "checkout", RUN_A, "active", "plan-v1");
+    select_raw(&root, &request("checkout", "01-implement.md", RUN_A)).success();
+    // `execute accept-revision` changes the fingerprint and keeps the run id.
+    activate_run_as(&root, "checkout", RUN_A, "active", "plan-v2");
+    select_raw(&root, &request("checkout", "02-other.md", RUN_A)).success();
+
+    let listed = writers(&root, "checkout");
+    let rows = listed["writers"].as_array().unwrap();
+    assert_eq!(rows[0]["task"], "01-implement");
+    assert_eq!(rows[0]["plan_fingerprint"], "plan-v1", "{listed}");
+    assert_eq!(rows[1]["task"], "02-other");
+    assert_eq!(rows[1]["plan_fingerprint"], "plan-v2", "{listed}");
+}
+
+#[test]
+fn workflow_select_reserves_a_writer_only_for_an_active_run() {
+    let (_guard, root) = hall_root();
+    init_codex_hall(&root);
+    for status in ["blocked", "diverged"] {
+        activate_run_as(&root, "checkout", RUN_A, status, "plan-v1");
+        let refused = select_raw(&root, &request("checkout", "01-implement.md", RUN_A)).failure();
+        let body: Value = serde_json::from_slice(&refused.get_output().stdout).unwrap();
+        assert_eq!(
+            body["code"], "workflow.writer_run_not_active",
+            "{status}: {body}"
+        );
+        assert_eq!(
+            writers(&root, "checkout")["writers"],
+            json!([]),
+            "{status} reserved nothing"
+        );
+    }
+    activate_run_as(&root, "checkout", RUN_A, "active", "plan-v1");
+    let taken = select_raw(&root, &request("checkout", "01-implement.md", RUN_A)).success();
+    let body: Value = serde_json::from_slice(&taken.get_output().stdout).unwrap();
+    assert_eq!(body["status"], "selected");
 }

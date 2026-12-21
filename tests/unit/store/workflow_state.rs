@@ -42,6 +42,7 @@ fn writer_request(run: &str) -> Request {
             feature: "checkout".to_owned(),
             task: "01.md".to_owned(),
             run_id: run.to_owned(),
+            plan_fingerprint: String::new(),
         }),
         ..request(vec![candidate(0, "codex", "sol")])
     }

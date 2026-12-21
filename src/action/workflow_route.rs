@@ -16,18 +16,18 @@ use serde_json::Value;
 use crate::domain::name::FeatureName;
 use crate::domain::workflow::{DEFAULT_COOLDOWN_SECONDS, ModelTarget, Role, Runner, packet_stem};
 use crate::error::{Failure, FixAction, Outcome as Done, Report, WriteHuman};
-use crate::store::layout::Layout;
 use crate::store::workflow_state::{
     self as state, Candidate, Outcome, RecordError, Request, Selection, Skipped, Writer,
 };
 
-use super::execute::{self, LiveRun};
 use super::{Ctx, discover_hall};
 
 mod classify;
 use classify::classify;
+mod writer_run;
 #[cfg(test)]
 use classify::{CODEX_MODEL_REFUSED, T3_RATE_LIMITS, t3_failure};
+use writer_run::{hold_writer_run, recheck_writer_run};
 
 const SELECT_SCHEMA: &str = "ivar.workflow.select/1";
 const RECORD_SCHEMA: &str = "ivar.workflow.record/1";
@@ -260,7 +260,7 @@ impl WriteHuman for RecordOutcome {
     }
 }
 
-fn request_error(what: impl Into<String>, actual: impl Into<String>) -> Failure {
+pub(super) fn request_error(what: impl Into<String>, actual: impl Into<String>) -> Failure {
     Failure::blocked("workflow.invalid_request", what)
         .expected("a request with `policy`, `candidates`, `attempted` and optionally `writer`")
         .actual(actual)
@@ -337,40 +337,8 @@ fn canonical_writer(writer: &Writer) -> Result<Writer, Failure> {
         feature: writer.feature.clone(),
         task,
         run_id: writer.run_id.clone(),
+        plan_fingerprint: String::new(),
     })
-}
-
-/// The feature's live run, locked, when it is the run that asks for the writer.
-///
-/// A coordinator that was replaced by `execute start --restart` still holds
-/// its old run id, and the new coordinator has already reconciled the old
-/// reservations: letting the old one reserve again would put two writers on
-/// one packet. The lock is held by the caller across the reservation, so the
-/// run cannot be replaced between this check and the write to the state. The
-/// order is always run lock, then state lock.
-fn hold_writer_run(layout: &Layout, writer: &Writer) -> Result<LiveRun, Failure> {
-    let feature = FeatureName::new(writer.feature.as_str())
-        .map_err(|e| request_error("`writer.feature` is not a feature name", e.to_string()))?;
-    let live = execute::lock_live_run(layout, &feature)?;
-    let current = live.as_ref().map(|live| live.receipt.id.to_string());
-    match live {
-        Some(live) if current.as_deref() == Some(writer.run_id.as_str()) => Ok(live),
-        _ => Err(Failure::blocked(
-            "workflow.writer_run_superseded",
-            "this run is not the feature's live execution run",
-        )
-        .expected(format!(
-            "the live run of `{}`: {}",
-            writer.feature,
-            current.as_deref().unwrap_or("none")
-        ))
-        .actual(writer.run_id.clone())
-        .fix(FixAction::safe(
-            "workflow.stop_superseded_coordinator",
-            "Stop dispatching writers from this run: it was replaced or has ended. \
-             The live run's coordinator owns the feature's packets.",
-        ))),
-    }
 }
 
 /// Pick the first candidate of a stage that is not cooling down.
@@ -398,19 +366,29 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
     let (mut candidates, attempted, mut excluded) = split_candidates(&request)?;
     candidates.sort_by_key(|c| c.index);
     excluded.sort_by_key(|e| e.index);
-    let route = Request {
+    let mut route = Request {
         stage: input.stage.clone(),
         candidates,
         attempted,
         cooldown_seconds: request.policy.fallback_cooldown_seconds,
         writer,
     };
-    let _live = route
-        .writer
-        .as_ref()
-        .map(|writer| hold_writer_run(&layout, writer))
-        .transpose()?;
-    let selection = state::transact(&layout, |st, now| Ok(st.select(&route, now)))?;
+    let _live = match route.writer.as_mut() {
+        Some(writer) => {
+            let live = hold_writer_run(&layout, writer)?;
+            writer
+                .plan_fingerprint
+                .clone_from(&live.receipt.plan_fingerprint);
+            Some(live)
+        }
+        None => None,
+    };
+    let selection = state::transact(&layout, |st, now| {
+        if let Some(writer) = &route.writer {
+            recheck_writer_run(&layout, writer)?;
+        }
+        Ok(st.select(&route, now))
+    })?;
     let mut out = SelectOutcome::new(&input.stage, SelectStatus::Unavailable);
     out.excluded = excluded;
     match selection {
