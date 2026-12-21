@@ -62,6 +62,17 @@ macro_rules! skill_file {
     };
 }
 
+/// A file one skill ships from the source directory of another, so the
+/// installed skill works from its own bundled references.
+macro_rules! shared_skill_file {
+    ($path:literal, from $dir:literal) => {
+        SkillFile {
+            path: $path,
+            content: include_str!(concat!($dir, "/", $path)),
+        }
+    };
+}
+
 const SKILLS: &[ShippedSkill] = &[
     ShippedSkill {
         id: "schedule-agent",
@@ -128,6 +139,7 @@ const SKILLS: &[ShippedSkill] = &[
             skill_file!("ivar-plan-feature", "references/plan-template.md"),
             skill_file!("ivar-plan-feature", "references/packet-brief.md"),
             skill_file!("ivar-plan-feature", "references/task-template.md"),
+            shared_skill_file!("references/model-routing.md", from "ivar-execute-approved-plan"),
         ],
         legacy_sha256: None,
     },

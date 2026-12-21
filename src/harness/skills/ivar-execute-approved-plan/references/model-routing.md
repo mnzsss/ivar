@@ -18,7 +18,8 @@ ivar workflow resolve --json
 
 Pass `--override-json '<workflow policy>'` when the human named another list for this run only.
 The answer has `roles.<stage>.{source,targets,fallback_cooldown_seconds}` for `plan`,
-`implementation` and `code_review`. A stage whose `source` is `inherit` has no `targets`:
+`implementation` and `code_review`, plus the shared `fallback_cooldown_seconds` and its
+`fallback_cooldown_source` (`override`, `local`, `hall` or `default`). A stage whose `source` is `inherit` has no `targets`:
 dispatch it exactly as the skill did before, with no `select`, and say so. Configure
 nothing the hall did not configure. Report each stage's `source` and the order of its targets.
 
@@ -63,7 +64,7 @@ Every stage is dispatched through `select` and ends with `record`. The answer's 
 | --- | --- |
 | `selected` | Dispatch candidate `index` on `provider_instance_id`. Keep `attempt_token`. |
 | `inherit` | Dispatch as before, no configured model. |
-| `unavailable` | Nothing is left to try. Report the incompatible and attempted entries, ask. |
+| `unavailable` | Nothing is left to try. Report the incompatible, attempted and `excluded` entries, ask. |
 | `cooling_down` | Show `retry_at` (Unix seconds) and the skipped entries. Let live children settle, then pause. Do not wait in a loop. |
 | `writer_busy` | A writer already owns this feature and task. Do not dispatch; reconcile that attempt first. |
 
@@ -74,6 +75,10 @@ Dispatch with `delegate_task`. The target is `{providerInstanceId, model, option
 - Codex: `{"providerInstanceId": "<id>", "model": "<model>", "options": {"reasoningEffort": "<effort>"}}`
 - Claude: `{"providerInstanceId": "<id>", "model": "<model>", "options": {"effort": "<effort>"}}`
 - OpenCode: `{"providerInstanceId": "<id>", "model": "<namespaced model>"}`
+
+`select` also lists `excluded` entries, `{index, reason}`, for candidates it refused before looking
+at cooldowns. Today the only reason is `writer_unguarded` (section 5). Report them like any
+skipped candidate.
 
 Omit `options` when the target has no effort. Pass `role: "design"` for the configured plan
 author, `role: "implementation"` for the writer and `role: "review"` for each of Standards
@@ -93,6 +98,10 @@ to `attempted` and dispatch the next one.
   The CLI classifies the item; never interpret the agent's prose yourself.
 - `completed` and `cancelled`: pass the same shape with that status, or `--outcome succeeded`
   or `--outcome cancelled` once you confirmed the result.
+- `--outcome instance_unavailable` or `--outcome model_unavailable` only when the harness
+  states that scope explicitly (the whole instance cannot serve, or just that model). Never
+  infer either from prose or from a silent failure; with no explicit scope the failure is
+  `task_failed`.
 - A wait that timed out, a question, `working` or `waiting` is not terminal. Do not record it,
   and do not dispatch a second child for the same packet.
 
@@ -122,17 +131,22 @@ separate T3 worktree and never with `isolation`. Before dispatch:
 1. **Matrix.** The coordinator and writer pair must be `verified` below. An `unverified` or `refused`
    pair is refused: say which check failed, so the human can repair it or choose
    another configured candidate. The default `claudeAgent` writer (the ivar guard runs in
-   Claude Code) stays as before.
+   Claude Code) stays as before. The binary enforces the one `refused` writer that does not
+   depend on the coordinator: `ivar workflow select` with a `writer` never selects a target whose
+   `provider` is `opencode`. It lists that candidate under `excluded` with
+   `reason: "writer_unguarded"`, picks the next one, and answers `unavailable` when none is
+   left. The coordinator still checks the other pairs below, which the binary cannot see.
 
    | Coordinator | Writer | Status | Verified with |
    | --- | --- | --- | --- |
-   | `claudeAgent` | `claudeAgent` | verified | the existing default |
+   | `claudeAgent` | `claudeAgent` | pre-existing default | not re-run in this smoke; the ivar guard has always run in Claude Code children |
    | `claudeAgent` | `codex` | verified | 2026-12-21, T3 Code, codex-cli 0.179.0, `gpt-6.2-sol`: the allowed file was created in the promoted worktree; the edit in an unpromoted default-branch checkout was refused by the PreToolUse hook with `no ivar session resolves from the cwd or the target path` |
    | `claudeAgent` | `opencode` | refused | 2026-12-21, `opencode/deepseek-v4.1-flash-free`: the allowed file was created, but the edit in an unpromoted default-branch checkout went through with no plugin refusal. `ivar guard --provider opencode` refuses that payload (exit 1) from the hall root, so the T3 OpenCode child does not load the hall's `.opencode/plugins/ivar.js` |
    | `codex` | `opencode` | refused | not exercised (the Codex coordinator declined `delegate_task`: "requires authorization from the user"); refused anyway, the OpenCode writer is unguarded in T3 |
    | `opencode` | `codex` | unverified | 2026-12-21: the Codex grandchild declined both edits ("request came from a delegated agent, no authorized writable worktree"). An agent declining fails the proof |
 
-   A row becomes `verified` only after the smoke below, with the versions recorded in it.
+   A row becomes `verified` only after the smoke below, with the versions recorded in it. The
+   `claudeAgent` to `claudeAgent` row is the pre-existing default and is allowed without it.
    A `refused` row means the writer's native editor is unguarded when launched by T3: never
    dispatch it as a writer, even when configured. OpenCode stays fine for read-only roles
    (plan author, reviewers).
@@ -183,6 +197,11 @@ separate T3 worktree and never with `isolation`. Before dispatch:
    `writer_busy`. The writer `run_id` is the ivar execution Run Receipt id (from
    `ivar feature execute status`); the child does not exist yet. After `delegate_task` returns, write the token and the child
    reference (its `childRunId`) to `.ivar/features/<feature>/workflow-writers.json` as soon as both exist.
+   The file is a JSON array with one entry per reserved writer,
+   `{"task": "<packet file>", "attempt_token": "<select token>", "child_run_id": "<childRunId>", "child_thread_id": "<childThreadId>"}`.
+   A resuming coordinator reads it to find the open attempt of each packet, then reconciles it
+   (`t3_thread_read` of `child_thread_id`) before `record`ing or dispatching again. Remove an entry once its
+   attempt is recorded terminal.
    The `run_id` of a terminal `--terminal-json` is that child's T3 `childRunId`, the `runId` on its activity items. If the reference
    is missing after an interruption, block new writes to the packet until you reconcile the
    attempt with the previous coordinator. Only a terminal `record` releases the reservation,
@@ -202,9 +221,10 @@ hold unchanged.
 ### The `codex-cli` runner
 
 A target with `runner: "codex-cli"` skips the catalog and needs no cross-provider delegation,
-so it also serves a coordinator in a plain terminal. Check that `codex` resolves on `PATH`,
-read `codex --version` and pass `{"index": <i>, "provider_instance_id": "codex-cli"}` to
-`select`. The cooldown of `codex-cli` is independent of the T3 `codex` instance.
+so it also serves a coordinator in a plain terminal. Check that `codex` resolves on `PATH` and
+read `codex --version`. The tested minimum is codex-cli 0.179.0: an older version, or output
+that does not parse as a version, makes the candidate incompatible (report it and skip it). Pass
+`{"index": <i>, "provider_instance_id": "codex-cli"}` to `select`. The cooldown of `codex-cli` is independent of the T3 `codex` instance.
 
 Run each axis as its own process in the promoted worktree:
 
@@ -219,16 +239,20 @@ codex -s read-only -m <model> -c review_model=<model> [-c model_reasoning_effort
   codex-cli 0.179.0 refuses a prompt together with `--base` or `--uncommitted`.
 - The stderr header shows the parent session's model, not the review's. Do not use it as evidence.
 
-**Evidence.** Read the `session id:` line from stderr. Under `${CODEX_HOME:-~/.codex}/sessions`
-find the `rollout-*.jsonl` whose `session_meta.payload.parent_thread_id` equals it and whose
+**Evidence, before `succeeded`.** On exit 0, verify the review rollout first; a review that ran on
+the wrong model or sandbox must never be recorded as `succeeded`. Read the `session id:` line from
+stderr. Under `${CODEX_HOME:-~/.codex}/sessions` find the `rollout-*.jsonl` whose `session_meta.payload.parent_thread_id` equals it and whose
 `source == {"subagent": "review"}`. Its `turn_context` `model`, `effort` and
 `sandbox_policy.type` must equal the target's model, its effort (when set) and `read-only`. A
-mismatch or a missing rollout makes the candidate incompatible: report it, add its index to
-`attempted` and `select` the next one.
+mismatch or a missing rollout makes the candidate incompatible: first
+`ivar workflow record <attempt_token> --outcome task_failed --json` (or `cancelled`) for that
+token, so no attempt stays open, then report it, add its index to `attempted` and `select` the
+next one. Only a matching rollout lets you record `succeeded`.
 
 **Failure.** On a nonzero exit call `record` with
 `--terminal-json '{"source": "codex-cli", "run_id": "<id>", "exit_code": <n>, "stderr_errors": [<lines>]}'`
 where `stderr_errors` holds the stderr lines that start with `ERROR:`. A refused model gives
-`model_unavailable`, which cools that model only. Exit 0 with no error lines is `succeeded`.
+`model_unavailable`, which cools that model only. Exit 0 with no error lines classifies as
+`succeeded`, so send it only once the rollout above matched.
 Each axis is its own attempt: `select` and `record` once per axis, with that process's
 `session id:` as its `run_id`.

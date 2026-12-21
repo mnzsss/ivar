@@ -281,3 +281,61 @@ fn routing_keeps_the_inherited_default_and_the_writer_and_review_gates() {
     assert!(routing.contains("`sandbox_policy.type`"));
     assert!(routing.contains("`ERROR:`"));
 }
+
+#[test]
+fn the_plan_skill_ships_its_own_copy_of_the_routing_reference() {
+    let shipped_by = |id: &str| {
+        ivar::harness::skills::catalog()
+            .iter()
+            .find(|skill| skill.id == id)
+            .and_then(|skill| {
+                skill
+                    .files
+                    .iter()
+                    .find(|file| file.path == "references/model-routing.md")
+            })
+            .map(|file| file.content)
+    };
+    let routing = shipped("skills/ivar-execute-approved-plan/references/model-routing.md");
+    assert_eq!(shipped_by("plan-feature"), Some(routing.as_str()));
+    assert_eq!(shipped_by("execute-approved-plan"), Some(routing.as_str()));
+    let planner = shipped("skills/ivar-plan-feature/SKILL.md");
+    assert!(
+        !planner.contains("../ivar-execute-approved-plan"),
+        "a skill must work from its own bundled references"
+    );
+}
+
+#[test]
+fn routing_states_what_the_binary_enforces_and_how_an_attempt_closes() {
+    let routing = shipped("skills/ivar-execute-approved-plan/references/model-routing.md");
+    // The writer matrix is enforced by `select`, not left to the coordinator.
+    assert!(routing.contains("`writer_unguarded`"));
+    assert!(routing.contains("never selects a target whose"));
+    // A codex-cli attempt is closed before the next candidate is selected, and
+    // `succeeded` waits for the rollout.
+    let evidence = routing
+        .split("**Evidence, before `succeeded`.**")
+        .nth(1)
+        .expect("the codex-cli evidence section");
+    let record = evidence
+        .find("--outcome task_failed")
+        .expect("closes the attempt");
+    let attempted = evidence
+        .find("add its index to `attempted`")
+        .expect("reselects");
+    assert!(record < attempted);
+    assert!(routing.contains("codex-cli 0.179.0"));
+    assert!(routing.contains("makes the candidate incompatible"));
+    // Typed outcomes need an explicit scope from the harness.
+    assert!(routing.contains("only when the harness"));
+    // The resume file's shape is documented.
+    for key in [
+        "\"task\"",
+        "\"attempt_token\"",
+        "\"child_run_id\"",
+        "\"child_thread_id\"",
+    ] {
+        assert!(routing.contains(key), "workflow-writers.json lacks {key}");
+    }
+}
