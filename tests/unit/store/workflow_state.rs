@@ -361,6 +361,32 @@ fn finished_attempts_and_stale_cooldowns_are_pruned() {
     assert!(!chosen(&st.select(&req, T0 + 8 * 24 * 60 * 60)).2);
 }
 
+/// The cap keeps the most recently completed attempts, not the earliest
+/// selected: a writer that was long-running and finishes after the cap is full
+/// is still answerable on a repeated report.
+#[test]
+fn the_finished_cap_evicts_by_completion_time_and_keeps_the_current_one() {
+    let mut st = State::default();
+    let req = request(vec![candidate(0, "codex", "a")]);
+    let (_, slow, _) = chosen(&st.select(&req, T0));
+    for i in 0..(MAX_FINISHED as u64 + 4) {
+        let (_, token, _) = chosen(&st.select(&req, T0 + 1 + i));
+        st.record(&token, Outcome::Succeeded, None, T0 + 1 + i)
+            .unwrap();
+        st.prune(T0 + 1 + i);
+    }
+    let done = T0 + 1_000;
+    let (first, _) = st.record(&slow, Outcome::Succeeded, None, done).unwrap();
+    st.prune(done);
+    let (again, repeated) = st
+        .record(&slow, Outcome::TaskFailed, None, done + 1)
+        .unwrap();
+    assert!(repeated);
+    assert_eq!(first, again);
+    let finished = st.attempts.iter().filter(|a| a.finished.is_some()).count();
+    assert_eq!(finished, MAX_FINISHED);
+}
+
 #[test]
 fn an_unreadable_state_is_reported_and_left_in_place() {
     let (_dir, layout) = hall();

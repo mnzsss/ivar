@@ -296,19 +296,24 @@ impl State {
             Some(done) => now.saturating_sub(done.at) <= FINISHED_TTL,
             None => a.writer.is_some() || now.saturating_sub(a.created_at) <= OPEN_TTL,
         });
-        let finished = self
+        // The cap keeps the most recently completed attempts: evict the oldest
+        // completions first, and never one completed at `now`, the step that
+        // is pruning, so a result just recorded is always answerable again.
+        let mut done: Vec<(u64, &str)> = self
             .attempts
             .iter()
-            .filter(|a| a.finished.is_some())
-            .count();
-        let mut excess = finished.saturating_sub(MAX_FINISHED);
-        self.attempts.retain(|a| {
-            if excess > 0 && a.finished.is_some() {
-                excess -= 1;
-                return false;
-            }
-            true
-        });
+            .filter_map(|a| a.finished.as_ref().map(|f| (f.at, a.token.as_str())))
+            .collect();
+        done.sort_unstable();
+        let excess = done.len().saturating_sub(MAX_FINISHED);
+        let evict: Vec<String> = done
+            .into_iter()
+            .take(excess)
+            .filter(|(at, _)| *at < now)
+            .map(|(_, token)| token.to_owned())
+            .collect();
+        self.attempts
+            .retain(|a| !(a.finished.is_some() && evict.contains(&a.token)));
         self.cooldowns.retain(|c| {
             c.until > now
                 || c.probe.as_ref().is_some_and(|p| p.expires_at > now)
