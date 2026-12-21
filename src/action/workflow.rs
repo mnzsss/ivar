@@ -47,8 +47,8 @@ impl WriteHuman for ResolveOutcome {
         }
         writeln!(
             w,
-            "fallback cooldown: {}s",
-            self.resolved.fallback_cooldown_seconds
+            "fallback cooldown: {}s ({})",
+            self.resolved.fallback_cooldown_seconds, self.resolved.fallback_cooldown_source
         )
     }
 }
@@ -61,14 +61,7 @@ fn write_role(w: &mut impl io::Write, name: &str, role: &ResolvedRole) -> io::Re
             write!(w, " effort={effort}")?;
         }
         if let Some(runner) = target.runner {
-            write!(
-                w,
-                " runner={}",
-                serde_json::to_value(runner)
-                    .ok()
-                    .and_then(|value| value.as_str().map(str::to_owned))
-                    .unwrap_or_default()
-            )?;
+            write!(w, " runner={}", runner.as_str())?;
         }
         writeln!(w)?;
     }

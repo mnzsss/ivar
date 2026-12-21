@@ -111,3 +111,34 @@ fn workflow_policy_keeps_unspecified_roles_inherited_and_rejects_empty_chains() 
             .failure();
     }
 }
+
+#[test]
+fn workflow_policy_reports_where_the_cooldown_came_from() {
+    use crate::common::{hall_root, ivar};
+    use serde_json::Value;
+    let (_guard, root) = hall_root();
+    ivar().current_dir(&root).arg("init").assert().success();
+    let resolve = |extra: &[&str]| -> Value {
+        let out = ivar()
+            .current_dir(&root)
+            .args(["workflow", "resolve", "--json"])
+            .args(extra)
+            .assert()
+            .success();
+        serde_json::from_slice(&out.get_output().stdout).unwrap()
+    };
+    let none = resolve(&[]);
+    assert_eq!(none["fallback_cooldown_seconds"], 300);
+    assert_eq!(none["fallback_cooldown_source"], "default");
+    std::fs::write(
+        root.join(".ivar/local.json"),
+        r#"{"workflow":{"fallback_cooldown_seconds":120}}"#,
+    )
+    .unwrap();
+    let local = resolve(&[]);
+    assert_eq!(local["fallback_cooldown_seconds"], 120);
+    assert_eq!(local["fallback_cooldown_source"], "local");
+    let over = resolve(&["--override-json", r#"{"fallback_cooldown_seconds":60}"#]);
+    assert_eq!(over["fallback_cooldown_seconds"], 60);
+    assert_eq!(over["fallback_cooldown_source"], "override");
+}

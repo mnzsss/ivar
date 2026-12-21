@@ -64,6 +64,17 @@ pub enum Runner {
     CodexCli,
 }
 
+impl Runner {
+    /// The name this runner has in the policy files.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Runner::Harness => "harness",
+            Runner::CodexCli => "codex-cli",
+        }
+    }
+}
+
 /// One candidate for a stage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -273,6 +284,31 @@ impl fmt::Display for Source {
     }
 }
 
+/// Which layer supplied the cooldown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CooldownSource {
+    /// `ivar.json`.
+    Hall,
+    /// `.ivar/local.json`.
+    Local,
+    /// The run's own `--override-json`.
+    Override,
+    /// No layer set one: [`DEFAULT_COOLDOWN_SECONDS`].
+    Default,
+}
+
+impl fmt::Display for CooldownSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            CooldownSource::Hall => "hall",
+            CooldownSource::Local => "local",
+            CooldownSource::Override => "override",
+            CooldownSource::Default => "default",
+        })
+    }
+}
+
 /// One stage after resolution.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResolvedRole {
@@ -302,6 +338,8 @@ pub struct ResolvedWorkflow {
     pub roles: ResolvedRoles,
     /// The cooldown every stage shares.
     pub fallback_cooldown_seconds: u32,
+    /// The layer that set the cooldown.
+    pub fallback_cooldown_source: CooldownSource,
 }
 
 /// Resolve the layers into one policy: per stage, the first of `run`, `local`
@@ -325,10 +363,18 @@ pub fn resolve_workflow(
             policy.validate()?;
         }
     }
-    let cooldown = layers
-        .iter()
-        .find_map(|(_, layer)| layer.and_then(|policy| policy.fallback_cooldown_seconds))
-        .unwrap_or(DEFAULT_COOLDOWN_SECONDS);
+    let (cooldown_source, cooldown) = [
+        (CooldownSource::Override, run),
+        (CooldownSource::Local, local),
+        (CooldownSource::Hall, hall),
+    ]
+    .into_iter()
+    .find_map(|(source, layer)| {
+        layer
+            .and_then(|policy| policy.fallback_cooldown_seconds)
+            .map(|seconds| (source, seconds))
+    })
+    .unwrap_or((CooldownSource::Default, DEFAULT_COOLDOWN_SECONDS));
     let resolve_role = |role: Role| {
         let (source, targets) = layers
             .iter()
@@ -351,6 +397,7 @@ pub fn resolve_workflow(
             code_review: resolve_role(Role::CodeReview),
         },
         fallback_cooldown_seconds: cooldown,
+        fallback_cooldown_source: cooldown_source,
     })
 }
 
