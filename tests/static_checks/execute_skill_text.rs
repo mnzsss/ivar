@@ -214,3 +214,65 @@ fn execute_delegates_only_to_the_claude_provider_and_never_isolates_in_a_t3_work
     assert!(execute.contains("`claudeAgent`"));
     assert!(execute.contains("never set `isolation`"));
 }
+
+#[test]
+fn workflow_routes_shipped_skills_through_the_same_dispatch_contract() {
+    let planner = shipped("skills/ivar-plan-feature/SKILL.md");
+    let execute = shipped("skills/ivar-execute-approved-plan/SKILL.md");
+    let routing = shipped("skills/ivar-execute-approved-plan/references/model-routing.md");
+    assert!(planner.contains("model-routing.md") && planner.contains("`plan`"));
+    assert!(execute.contains("model-routing.md") && execute.contains("`implementation`"));
+    assert!(execute.contains("`code_review`"));
+    for contract in [
+        "ivar workflow resolve",
+        "ivar workflow select",
+        "ivar workflow record",
+        "`delegate_task`",
+        "`orchestrator_capabilities`",
+        "`--terminal-json`",
+        "`reasoningEffort`",
+        "`effort`",
+        "`cooling_down`",
+        "`writer_busy`",
+        "`task_failed`",
+        "`providerInstanceId`",
+        "`codex-cli`",
+        "-s read-only",
+        "model_reasoning_effort",
+        "review_model",
+        "parent_thread_id",
+        "`stderr_errors`",
+    ] {
+        assert!(
+            routing.contains(contract),
+            "missing routing contract: {contract}"
+        );
+    }
+    assert!(routing.contains("| `claude-code` | `claudeAgent` | `effort` |"));
+    assert!(routing.contains("| `codex` | `codex` | `reasoningEffort` |"));
+    assert!(routing.contains("| `opencode` | `opencode` | unsupported |"));
+}
+
+#[test]
+fn routing_keeps_the_inherited_default_and_the_writer_and_review_gates() {
+    let planner = shipped("skills/ivar-plan-feature/SKILL.md");
+    let execute = shipped("skills/ivar-execute-approved-plan/SKILL.md");
+    let routing = shipped("skills/ivar-execute-approved-plan/references/model-routing.md");
+    // The inherited branch keeps today's behavior in both entry points.
+    assert!(execute.contains("`inherit`") && planner.contains("`inherit`"));
+    assert!(execute.contains("never set `isolation`"));
+    assert!(planner.contains("independently of its author"));
+    // The configured plan author returns text; the planner writes the artifacts.
+    assert!(routing.contains("`role: \"design\"`"));
+    assert!(routing.contains("`role: \"implementation\"`"));
+    assert!(routing.contains("`role: \"review\"`"));
+    // A writer is only dispatched after its guard preflight and reservation.
+    assert!(routing.contains("ivar guard"));
+    assert!(routing.contains("not promoted"));
+    assert!(routing.contains("`writer`") && routing.contains("`run_id`"));
+    // The codex-cli reviewer pins the model on both axes and checks the rollout.
+    assert!(routing.contains("-c review_model=<model>"));
+    assert!(routing.contains("`source == {\"subagent\": \"review\"}`"));
+    assert!(routing.contains("`sandbox_policy.type`"));
+    assert!(routing.contains("`ERROR:`"));
+}

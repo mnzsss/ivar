@@ -104,6 +104,7 @@ const SKILLS: &[ShippedSkill] = &[
         files: &[
             skill_file!("ivar-execute-approved-plan", "SKILL.md"),
             skill_file!("ivar-execute-approved-plan", "references/subagent.md"),
+            skill_file!("ivar-execute-approved-plan", "references/model-routing.md"),
         ],
         legacy_sha256: None,
     },

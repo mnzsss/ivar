@@ -75,6 +75,15 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
    writable code, so a child on another provider or in a separate checkout would
    write unguarded or to code ivar does not track. Without those tools, dispatch
    as before.
+
+   **Configured models.** Run `ivar workflow resolve --json` at the start of the run and
+   again on resume. A stage whose `source` is `inherit` (no configuration) keeps everything
+   above unchanged. When `implementation` is configured, follow `references/model-routing.md`
+   for the dispatch: map the targets to the T3 catalog, `ivar workflow select` one candidate,
+   dispatch it with `delegate_task`, and `ivar workflow record` how it ended. A writer is
+   reserved per feature and task, passes its guard preflight first, and on a recoverable
+   provider failure falls back to the next candidate after you inspect the worktree. The
+   default Claude-only rule above applies only to the inherited branch.
 2. **Lightweight validation:** run the wave's declared commands. `ivar graph affected <files...>` can point at affected tests; its output is advisory, so fall back to the declared commands or the project's test runner when it is empty or fails.
 3. **Green:**
    - Goal mode: print the proof and checkpoint.
@@ -94,7 +103,7 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
 
 ## Phase 3: Review barrier
 
-1. Once every wave is checkpointed, dispatch two isolated reviewers (concurrently when the harness allows):
+1. Once every wave is checkpointed, dispatch two isolated reviewers (concurrently when the harness allows). When `code_review` is configured (`ivar workflow resolve --json`), pick each reviewer's model through `references/model-routing.md`: Standards and Spec are separate `delegate_task` children with `role: "review"`, or separate `codex review` processes for a `codex-cli` target. A `code_review` stage that is `inherit` runs as below:
    - **Standards review:** repository standards, architecture and baseline smells, per repo.
    - **Spec review:** the implementation against `requirements.md` and `plan.md` across touched repos.
    Give both reviewers the same `Memory refs`. Contradicting a `decision` or repeating a registered `gotcha` is a Standards finding at today's severity: only a hard violation blocks, the rest goes to `follow_ups`.

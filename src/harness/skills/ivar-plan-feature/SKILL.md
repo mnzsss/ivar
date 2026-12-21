@@ -177,6 +177,15 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
    <feature>` after each wave and fix what it reports before generating the
    next.
 
+   **Configured plan author.** Run `ivar workflow resolve --json`. When `plan` is
+   configured, the requirements, analysis, plan and packet drafts come from a read-only
+   author dispatched as `references/model-routing.md` describes (it lives in the
+   `ivar-execute-approved-plan` skill: `../ivar-execute-approved-plan/references/model-routing.md`).
+   The author returns text with `role: "design"`; you write the artifacts, run the lint and
+   conduct every gate. A `plan` stage whose `source` is `inherit` keeps the thread's own
+   model, as before. The plan-document reviewer below runs independently of its author and
+   is not routed through `plan`.
+
 4. Run `ivar plan lint <feature>` and fix every problem it reports before calling the reviewer. It exits `1` with one coded warning per problem and `0` when the packets are clean.
 
    Then dispatch a plan-document reviewer subagent to review `../../plan.md` and `../../tasks/`.
