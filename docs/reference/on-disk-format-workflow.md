@@ -1,0 +1,54 @@
+# On-disk format: the `workflow` setting
+
+Part of the [on-disk format](on-disk-format.md) contract. `workflow` arrived with `ivar.json` v8
+([versions](on-disk-format-versions.md)) and says which provider and model each stage of a feature runs
+on. A user's `.ivar/local.json` takes the same object, and a run can pass one for itself.
+
+```json
+{
+  "version": 8,
+  "workflow": {
+    "fallback_cooldown_seconds": 300,
+    "models": {
+      "plan": [{ "provider": "claude-code", "model": "opus" }],
+      "implementation": [
+        { "provider": "claude-code", "model": "sonnet" },
+        { "provider": "codex", "model": "sol", "reasoning_effort": "xhigh" }
+      ],
+      "code_review": [
+        { "provider": "codex", "model": "sol" },
+        { "provider": "codex", "model": "sol", "runner": "codex-cli" }
+      ]
+    }
+  }
+}
+```
+
+## Shape
+
+- The stages are `plan`, `implementation` and `code_review`. Any other key under `models` is an error, and
+  so is an unknown key anywhere else in the object.
+- A stage lists its candidates in the order they are tried. A stage that declares a list needs at least one
+  entry; leave the stage out to inherit.
+- An entry names a `provider` registered in `providers.available` and a `model`, kept as the provider
+  writes it. `reasoning_effort` is optional. `runner` is `harness` when absent; `codex-cli` is valid only
+  for `codex` in `code_review`.
+- No list repeats a provider, model and runner. The same model under another runner is a different
+  candidate.
+- `fallback_cooldown_seconds` is a positive number of seconds, 300 when no layer sets it.
+
+## Precedence
+
+A stage takes its whole list from the first layer that declares it: the run's `--override-json`, then
+`.ivar/local.json`, then `ivar.json`. A stage no layer declares is `inherit`, and the skill keeps its
+current behavior. `fallback_cooldown_seconds` resolves the same way on its own.
+`ivar workflow resolve` reports each stage's list and the layer it came from.
+
+`.ivar/local.json` stays unversioned. Its `workflow` key is optional, the other keys of the file are
+unchanged, and an invalid `workflow` there blocks reading the file, as any other invalid key does.
+
+## Rollback
+
+`ivar migrate --rollback` from v8 writes v7 back, byte for byte, while the file has no `workflow`. With
+`workflow` present it refuses and changes nothing, because dropping it would change which models a feature
+runs on.

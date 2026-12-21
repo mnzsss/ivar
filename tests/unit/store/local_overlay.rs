@@ -93,3 +93,41 @@ fn an_unknown_capture_key_or_upstream_is_an_error() {
         failure.what
     );
 }
+
+#[test]
+fn the_workflow_policy_is_read_and_leaves_the_profile_layer_alone() {
+    let (_dir, layout) = layout_with(Some(
+        r#"{"workflow":{"fallback_cooldown_seconds":60,"models":{"implementation":[
+            {"provider":"codex","model":"sol","reasoning_effort":"xhigh"},
+            {"provider":"claude-code","model":"sonnet"}]}}}"#,
+    ));
+    let policy = read_workflow(&layout).unwrap().unwrap();
+    assert_eq!(policy.fallback_cooldown_seconds, Some(60));
+    let chain = policy.models.implementation.unwrap();
+    assert_eq!(chain[0].provider, "codex");
+    assert_eq!(chain[1].model, "sonnet");
+    assert!(read(&layout).unwrap().profiles.is_empty());
+}
+
+#[test]
+fn a_missing_overlay_or_workflow_key_is_no_policy() {
+    let (_dir, layout) = layout_with(None);
+    assert!(read_workflow(&layout).unwrap().is_none());
+    let (_dir, layout) = layout_with(Some(r#"{"context":{"default_profile":"lean"}}"#));
+    assert!(read_workflow(&layout).unwrap().is_none());
+}
+
+#[test]
+fn a_structurally_invalid_workflow_blocks() {
+    for text in [
+        r#"{"workflow":{"models":{"review":[]}}}"#,
+        r#"{"workflow":{"models":{"plan":[{"provider":"codex"}]}}}"#,
+        r#"{"workflow":{"models":{"plan":[{"provider":"codex","model":"sol","runner":"ssh"}]}}}"#,
+        r#"{"workflow":{"models":{"plan":"codex"}}}"#,
+        r#"{"workflow":{"cooldown":5}}"#,
+    ] {
+        let (_dir, layout) = layout_with(Some(text));
+        let failure = read_workflow(&layout).unwrap_err();
+        assert_eq!(failure.code, "context.local_overlay_invalid", "{text}");
+    }
+}

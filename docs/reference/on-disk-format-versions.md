@@ -7,7 +7,7 @@ carries today and what changed at each version.
 
 | file | version |
 | --- | --- |
-| `ivar.json` | 7 |
+| `ivar.json` | 8 |
 | `.ivar/features/<feature>/feature.json` | 3 |
 | `.ivar/features/<feature>/execution/run.json` | 2 |
 | `.ivar/features/<feature>/remote.json` | 1 |
@@ -28,7 +28,16 @@ enters the snapshot.
 `ivar.json` starts at 1. There is no version 0 to migrate from: a file with no
 `version` field is not an `ivar.json`, and is rejected rather than adopted. A
 migration chain may begin at its format's earliest supported version — `ivar.json`'s
-chain is `[1→2, 2→3, 3→4, 4→5, 5→6, 6→7]` — and v0 stays unreachable.
+chain is `[1→2, 2→3, 3→4, 4→5, 5→6, 6→7, 7→8]` — and v0 stays unreachable.
+
+### `ivar.json` v8
+
+v8 adds one optional setting, `workflow`: which provider and model each stage of a feature runs on. Nothing
+is written for a hall that does not use it, so the v7 → v8 step changes only `version` and `$schema`, and a
+v7 hall behaves exactly as it did, with every stage inheriting. A file at v8 is refused by an `ivar` that only
+knows v7, which is why the step is explicit (`ivar migrate`) and reversible: `ivar migrate --rollback` writes v7
+back, byte for byte, and refuses while the file has `workflow`. The shape, validation and precedence are in
+[the `workflow` setting](on-disk-format-workflow.md).
 
 ### `ivar.json` v7
 

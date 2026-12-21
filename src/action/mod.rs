@@ -38,6 +38,7 @@ pub mod session;
 pub mod skill;
 pub mod sync;
 pub mod upgrade;
+pub mod workflow;
 
 use std::sync::Arc;
 

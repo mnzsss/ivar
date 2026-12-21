@@ -1,0 +1,91 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use super::*;
+use crate::action::hall::{self, InitInput};
+use crate::infra::fs;
+use crate::test_support::hall_root;
+use camino::Utf8PathBuf;
+
+fn init(ctx: &Ctx) {
+    hall::init(
+        ctx,
+        &InitInput {
+            path: Utf8PathBuf::from("."),
+            name: Some("acme".to_owned()),
+            provider: None,
+            git: false,
+            origin: None,
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_new_hall_inherits_every_stage() {
+    let (_guard, root) = hall_root();
+    let ctx = Ctx::new(root);
+    init(&ctx);
+    let outcome = resolve(&ctx, &ResolveInput::default()).unwrap().value;
+    let json = serde_json::to_value(&outcome).unwrap();
+    assert_eq!(json["schema"], RESOLVE_SCHEMA);
+    assert_eq!(json["roles"]["plan"]["source"], "inherit");
+    assert_eq!(json["fallback_cooldown_seconds"], 300);
+}
+
+#[test]
+fn an_override_naming_an_unregistered_provider_is_blocked() {
+    let (_guard, root) = hall_root();
+    let ctx = Ctx::new(root);
+    init(&ctx);
+    let failure = resolve(
+        &ctx,
+        &ResolveInput {
+            override_json: Some(
+                r#"{"models":{"plan":[{"provider":"codex","model":"sol"}]}}"#.into(),
+            ),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(failure.code, "workflow.invalid_policy");
+}
+
+#[test]
+fn a_malformed_override_is_blocked() {
+    let (_guard, root) = hall_root();
+    let ctx = Ctx::new(root);
+    init(&ctx);
+    let failure = resolve(
+        &ctx,
+        &ResolveInput {
+            override_json: Some("not json".into()),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(failure.code, "workflow.invalid_override");
+}
+
+#[test]
+fn the_local_overlay_replaces_a_stage_and_a_bad_key_blocks() {
+    let (_guard, root) = hall_root();
+    let ctx = Ctx::new(root.clone());
+    init(&ctx);
+    fs::write_atomic(
+        &root.join(".ivar/local.json"),
+        br#"{"workflow":{"models":{"plan":[{"provider":"claude-code","model":"opus"}]}}}"#,
+    )
+    .unwrap();
+    let json =
+        serde_json::to_value(resolve(&ctx, &ResolveInput::default()).unwrap().value).unwrap();
+    assert_eq!(json["roles"]["plan"]["source"], "local");
+    fs::write_atomic(
+        &root.join(".ivar/local.json"),
+        br#"{"workflow":{"models":{"review":[]}}}"#,
+    )
+    .unwrap();
+    assert!(resolve(&ctx, &ResolveInput::default()).is_err());
+}

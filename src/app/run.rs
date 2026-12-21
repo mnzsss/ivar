@@ -14,14 +14,6 @@ use crate::action::confirm;
 use crate::action::feature::select::{feature_from_env, resolve_single_feature};
 use crate::action::hall;
 use crate::action::memory::delivery::SpoolSink;
-use crate::action::provider::{
-    add as provider_add, default as provider_default, list as provider_list,
-    remove as provider_remove,
-};
-use crate::action::repo::{
-    add, create as repo_create, list as repo_list, pull, remove, setup as repo_setup,
-    upstream as repo_upstream, view as repo_view,
-};
 use crate::action::review::comment as review_comment;
 use crate::action::session::guard_cmd as session_guard_cmd;
 use crate::action::sync;
@@ -30,9 +22,7 @@ use crate::action::upgrade::command as upgrade_cmd;
 use crate::app::capture::{capture_event, is_capture_invocation, lenient_provider};
 use crate::app::respond::{current_dir, respond, respond_failure};
 use crate::cli::MemoryCommand;
-use crate::cli::root::{
-    Cli, Command, CommentCommand, HallCommand, ProviderCommand, RepoCommand, ReviewCommand,
-};
+use crate::cli::root::{Cli, Command, CommentCommand, HallCommand, ReviewCommand};
 use crate::infra::progress;
 use crate::infra::term;
 
@@ -155,48 +145,9 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Hall(HallCommand::Sync) => {
             respond(hall::sync(&ctx), json, &mut stdout, &mut stderr)
         }
-        Command::Repo(cmd) => match cmd {
-            RepoCommand::List => respond(repo_list::list(&ctx), json, &mut stdout, &mut stderr),
-            RepoCommand::Add(args) => {
-                respond(add::add(&ctx, args.into()), json, &mut stdout, &mut stderr)
-            }
-            RepoCommand::Create(args) => respond(
-                repo_create::create(&ctx, args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-            RepoCommand::Remove(args) => respond(
-                remove::remove(&ctx, args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-            RepoCommand::Pull(args) => respond(
-                pull::pull(&ctx, &args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-            RepoCommand::Setup(args) => respond(
-                repo_setup::setup(&ctx, args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-            RepoCommand::View(args) => respond(
-                repo_view::view(&ctx, args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-            RepoCommand::Upstream(args) => respond(
-                repo_upstream::upstream(&ctx, args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-        },
+        Command::Repo(cmd) => {
+            super::repo_dispatch::dispatch_repo(cmd, &ctx, json, &mut stdout, &mut stderr)
+        }
         Command::Feature(cmd) => super::feature_dispatch::dispatch_feature(
             cmd,
             &ctx,
@@ -213,29 +164,12 @@ pub fn run(cli: Cli) -> ExitCode {
             &mut stdout,
             &mut stderr,
         ),
-        Command::Provider(cmd) => match cmd {
-            ProviderCommand::List => {
-                respond(provider_list::list(&ctx), json, &mut stdout, &mut stderr)
-            }
-            ProviderCommand::Add(args) => respond(
-                provider_add::add(&ctx, &args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-            ProviderCommand::Remove(args) => respond(
-                provider_remove::remove(&ctx, &args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-            ProviderCommand::Default(args) => respond(
-                provider_default::set_default(&ctx, &args.into()),
-                json,
-                &mut stdout,
-                &mut stderr,
-            ),
-        },
+        Command::Provider(cmd) => {
+            super::provider_dispatch::dispatch_provider(cmd, &ctx, json, &mut stdout, &mut stderr)
+        }
+        Command::Workflow(cmd) => {
+            super::workflow_dispatch::dispatch_workflow(cmd, &ctx, json, &mut stdout, &mut stderr)
+        }
         Command::Discovery(cmd) => {
             super::planning_dispatch::dispatch_discovery(cmd, &ctx, json, &mut stdout, &mut stderr)
         }

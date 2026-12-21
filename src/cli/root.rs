@@ -126,6 +126,9 @@ pub enum Command {
     /// Manage providers.
     #[command(subcommand)]
     Provider(ProviderCommand),
+    /// Show which model each stage runs on.
+    #[command(subcommand)]
+    Workflow(WorkflowCommand),
     /// Manage discovery docs: a unit of work's working brief.
     #[command(subcommand)]
     Discovery(DiscoveryCommand),
@@ -289,6 +292,8 @@ mod script;
 mod session;
 #[path = "skill.rs"]
 mod skill;
+#[path = "workflow.rs"]
+mod workflow;
 
 pub use discovery::{
     DiscoveryAmendArgs, DiscoveryArgs, DiscoveryCloseArgs, DiscoveryCommand, DiscoveryCreateArgs,
@@ -327,6 +332,7 @@ pub use skill::{
     SkillAddArgs, SkillCommand, SkillCreateArgs, SkillDetachArgs, SkillRemoveArgs, SkillToggleArgs,
     SkillUpdateArgs,
 };
+pub use workflow::{WorkflowCommand, WorkflowResolveArgs};
 
 /// Arguments for `ivar init`.
 ///
