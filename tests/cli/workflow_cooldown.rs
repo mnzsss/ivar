@@ -359,3 +359,78 @@ fn workflow_cooldown_classifies_a_captured_codex_cli_failure() {
         }
     }
 }
+
+fn select_with_writer(
+    root: &camino::Utf8Path,
+    targets: &[(&str, &str)],
+    writer_task: Option<&str>,
+) -> serde_json::Value {
+    use crate::common::ivar;
+    use serde_json::json;
+    let policy_targets: Vec<_> = targets
+        .iter()
+        .map(|(provider, model)| json!({"provider":provider,"model":model}))
+        .collect();
+    let candidates: Vec<_> = targets
+        .iter()
+        .enumerate()
+        .map(|(index, (provider, _))| json!({"index":index,"provider_instance_id":provider}))
+        .collect();
+    let mut request = json!({
+        "policy":{"source":"override","fallback_cooldown_seconds":300,"targets":policy_targets},
+        "candidates":candidates,
+        "attempted":[]
+    });
+    if let Some(task) = writer_task {
+        request["writer"] = json!({"feature":"f","task":task,"run_id":"exec-run"});
+    }
+    let out = ivar()
+        .current_dir(root)
+        .args([
+            "workflow",
+            "select",
+            "implementation",
+            "--request-json",
+            &request.to_string(),
+            "--json",
+        ])
+        .assert()
+        .success();
+    serde_json::from_slice(&out.get_output().stdout).unwrap()
+}
+
+#[test]
+fn workflow_cooldown_never_selects_an_opencode_writer() {
+    use crate::common::{hall_root, ivar};
+    use serde_json::json;
+    let (_guard, root) = hall_root();
+    ivar().current_dir(&root).arg("init").assert().success();
+    for provider in ["opencode", "codex"] {
+        ivar()
+            .current_dir(&root)
+            .args(["provider", "add", provider])
+            .assert()
+            .success();
+    }
+    // The OpenCode writer is unguarded in T3: skipped for the next candidate.
+    let both = [("opencode", "opencode/deepseek"), ("codex", "gpt-sol")];
+    let chosen = select_with_writer(&root, &both, Some("01-a"));
+    assert_eq!(chosen["status"], "selected");
+    assert_eq!(chosen["index"], 1);
+    assert_eq!(
+        chosen["excluded"],
+        json!([{"index":0,"reason":"writer_unguarded"}])
+    );
+    // Nothing left: unavailable, and the reason stays visible.
+    let alone = select_with_writer(&root, &both[..1], Some("02-b"));
+    assert_eq!(alone["status"], "unavailable");
+    assert_eq!(
+        alone["excluded"],
+        json!([{"index":0,"reason":"writer_unguarded"}])
+    );
+    // Without a writer (a reviewer or the plan author) OpenCode is fine.
+    let reader = select_with_writer(&root, &both, None);
+    assert_eq!(reader["status"], "selected");
+    assert_eq!(reader["index"], 0);
+    assert!(reader.get("excluded").is_none());
+}

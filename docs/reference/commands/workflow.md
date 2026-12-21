@@ -8,7 +8,7 @@ Show which model each stage runs on
 
 ## `ivar workflow resolve`
 
-Show the model policy each stage runs on, and where it came from. Stages are `plan`, `implementation` and `code_review`. Each lists its candidates in order. A stage takes its whole list from the first layer that declares it: this run's `--override-json`, then the `workflow` in your `.ivar/local.json`, then the hall's `workflow` in `ivar.json`. A stage no layer declares is `inherit`: the skill keeps its current behavior. `fallback_cooldown_seconds` resolves the same way and is 300 when none sets it. Reading only; nothing is changed.
+Show the model policy each stage runs on, and where it came from. Stages are `plan`, `implementation` and `code_review`. Each lists its candidates in order. A stage takes its whole list from the first layer that declares it: this run's `--override-json`, then the `workflow` in your `.ivar/local.json`, then the hall's `workflow` in `ivar.json`. A stage no layer declares is `inherit`: the skill keeps its current behavior. `fallback_cooldown_seconds` resolves the same way and is 300 when none sets it; `fallback_cooldown_source` says which layer did. Reading only; nothing is changed.
 
 | flag | value | default | description |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ Show the model policy each stage runs on, and where it came from. Stages are `pl
 
 ## `ivar workflow select`
 
-Pick the first candidate of a stage that is not cooling down. Takes one resolved stage, the candidates the harness can run and the indices already tried. A candidate whose instance, or whose model on that instance, failed recently is skipped; the first try after a cooldown ends is reserved for one caller. Answers `selected` with an `attempt_token` to report with `ivar workflow record`, `inherit`, `unavailable`, `cooling_down` with the earliest `retry_at`, or `writer_busy` when the same feature and task already has a writer. Never waits; the cooldown lives in this machine's `.ivar/workflow/`.
+Pick the first candidate of a stage that is not cooling down. Takes one resolved stage, the candidates the harness can run and the indices already tried. A candidate whose instance, or whose model on that instance, failed recently is skipped; the first try after a cooldown ends is reserved for one caller. Answers `selected` with an `attempt_token` to report with `ivar workflow record`, `inherit`, `unavailable`, `cooling_down` with the earliest `retry_at`, or `writer_busy` when the same feature and task already has a writer. With a `writer`, a candidate on `opencode` is never selected: its T3 children run without the hall's guard, so it is listed under `excluded` as `writer_unguarded`. Never waits; the cooldown lives in this machine's `.ivar/workflow/`.
 
 | argument | required | description |
 | --- | --- | --- |

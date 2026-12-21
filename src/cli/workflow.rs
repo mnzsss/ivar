@@ -14,7 +14,8 @@ pub enum WorkflowCommand {
     /// your `.ivar/local.json`, then the hall's `workflow` in `ivar.json`. A
     /// stage no layer declares is `inherit`: the skill keeps its current
     /// behavior. `fallback_cooldown_seconds` resolves the same way and is 300
-    /// when none sets it. Reading only; nothing is changed.
+    /// when none sets it; `fallback_cooldown_source` says which layer did.
+    /// Reading only; nothing is changed.
     Resolve(WorkflowResolveArgs),
 
     /// Pick the first candidate of a stage that is not cooling down.
@@ -25,8 +26,10 @@ pub enum WorkflowCommand {
     /// cooldown ends is reserved for one caller. Answers `selected` with an
     /// `attempt_token` to report with `ivar workflow record`, `inherit`,
     /// `unavailable`, `cooling_down` with the earliest `retry_at`, or
-    /// `writer_busy` when the same feature and task already has a writer.
-    /// Never waits; the cooldown lives in this machine's `.ivar/workflow/`.
+    /// `writer_busy` when the same feature and task already has a writer. With
+    /// a `writer`, a candidate on `opencode` is never selected: its T3 children
+    /// run without the hall's guard, so it is listed under `excluded` as
+    /// `writer_unguarded`. Never waits; the cooldown lives in this machine's `.ivar/workflow/`.
     Select(WorkflowSelectArgs),
 
     /// Report how a selected attempt ended, and start the cooldown it earned.

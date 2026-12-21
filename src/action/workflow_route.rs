@@ -7,6 +7,7 @@
 //! prove is the provider's starts a cooldown every later run sees. Neither
 //! sleeps or runs the work: the skill does, and asks again.
 
+use std::fmt;
 use std::io;
 
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,7 @@ use serde_json::Value;
 use crate::domain::workflow::{DEFAULT_COOLDOWN_SECONDS, ModelTarget, Role};
 use crate::error::{Failure, FixAction, Outcome as Done, Report, WriteHuman};
 use crate::store::workflow_state::{
-    self as state, Attempt, Candidate, Outcome, Request, Selection, Skipped, Writer,
+    self as state, Attempt, Candidate, Outcome, RecordError, Request, Selection, Skipped, Writer,
 };
 
 use super::{Ctx, discover_hall};
@@ -24,10 +25,25 @@ const SELECT_SCHEMA: &str = "ivar.workflow.select/1";
 const RECORD_SCHEMA: &str = "ivar.workflow.record/1";
 
 /// The one failure text of a Claude attempt that is known to be a spent quota.
+///
+/// Captured from a Claude child run through T3 Code on 2026-12-21: the run's
+/// `error` activity item carried exactly this text with `textTruncated: false`.
 const T3_RATE_LIMITS: &[(&str, &str)] = &[(
     "claude-code",
     "Claude API rate limit reached. Try again later.",
 )];
+
+/// The stderr line of `codex review` when the account cannot use the model;
+/// `{}` is the model id.
+///
+/// Captured from codex-cli 0.179.0 with `-m no-such-model-xyz review` (exit 1)
+/// on a ChatGPT account, and recorded in the model routing reference.
+const CODEX_MODEL_REFUSED: &str =
+    "ERROR: The '{}' model is not supported when using Codex with a ChatGPT account.";
+
+/// The provider whose T3 children run without the hall's `ivar guard`, so a
+/// write it makes is not checked against the feature's promoted worktrees.
+const UNGUARDED_WRITER_PROVIDER: &str = "opencode";
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -41,10 +57,6 @@ enum PolicySource {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PolicyIn {
-    #[allow(
-        dead_code,
-        reason = "named for the reader; routing does not depend on the layer"
-    )]
     source: PolicySource,
     #[serde(default = "default_cooldown")]
     fallback_cooldown_seconds: u32,
@@ -97,13 +109,62 @@ pub struct RecordInput {
     pub retry_at: Option<u64>,
 }
 
+/// How a `select` ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectStatus {
+    /// A candidate was chosen.
+    Selected,
+    /// The stage is not configured: dispatch as before.
+    Inherit,
+    /// No candidate is left to try.
+    Unavailable,
+    /// Every candidate is cooling down.
+    CoolingDown,
+    /// Another attempt already writes this feature's task.
+    WriterBusy,
+}
+
+impl SelectStatus {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Selected => "selected",
+            Self::Inherit => "inherit",
+            Self::Unavailable => "unavailable",
+            Self::CoolingDown => "cooling_down",
+            Self::WriterBusy => "writer_busy",
+        }
+    }
+}
+
+impl fmt::Display for SelectStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Why `select` refused a candidate before looking at cooldowns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExcludeReason {
+    /// The candidate would write, but its provider's T3 children run without
+    /// the hall's guard.
+    WriterUnguarded,
+}
+
+/// A candidate `select` never considered, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Excluded {
+    index: usize,
+    reason: ExcludeReason,
+}
+
 /// What `ivar workflow select` chose.
 #[derive(Debug, Clone, Serialize)]
 pub struct SelectOutcome {
     schema: &'static str,
     stage: String,
-    /// `selected`, `inherit`, `unavailable`, `cooling_down` or `writer_busy`.
-    status: &'static str,
+    status: SelectStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     index: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -116,10 +177,12 @@ pub struct SelectOutcome {
     retry_at: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<Skipped>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    excluded: Vec<Excluded>,
 }
 
 impl SelectOutcome {
-    fn new(stage: &str, status: &'static str) -> Self {
+    fn new(stage: &str, status: SelectStatus) -> Self {
         Self {
             schema: SELECT_SCHEMA,
             stage: stage.to_owned(),
@@ -130,6 +193,7 @@ impl SelectOutcome {
             probe: false,
             retry_at: None,
             skipped: Vec::new(),
+            excluded: Vec::new(),
         }
     }
 }
@@ -155,6 +219,14 @@ impl WriteHuman for SelectOutcome {
                 skip.retry_at
             )?;
         }
+        for exclusion in &self.excluded {
+            let ExcludeReason::WriterUnguarded = exclusion.reason;
+            writeln!(
+                w,
+                "  candidate {} cannot write: its provider runs without the ivar guard",
+                exclusion.index + 1
+            )?;
+        }
         if let Some(token) = &self.attempt_token {
             writeln!(w, "  attempt token: {token}")?;
         }
@@ -175,11 +247,7 @@ pub struct RecordOutcome {
 
 impl WriteHuman for RecordOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        let name = serde_json::to_value(self.recorded.outcome)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_default();
-        write!(w, "recorded: {name}")?;
+        write!(w, "recorded: {}", self.recorded.outcome.as_str())?;
         if let Some(at) = self.recorded.retry_at {
             write!(w, ", cooling down until {at}")?;
         }
@@ -217,7 +285,10 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
         return Err(request_error("the cooldown must be positive", "0"));
     }
     if matches!(request.policy.source, PolicySource::Inherit) {
-        return Ok(Report::new(SelectOutcome::new(&input.stage, "inherit")));
+        return Ok(Report::new(SelectOutcome::new(
+            &input.stage,
+            SelectStatus::Inherit,
+        )));
     }
     if targets.is_empty() {
         return Err(request_error("the stage lists no targets", "[]"));
@@ -234,6 +305,7 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
         ));
     }
     let mut candidates = Vec::new();
+    let mut excluded = Vec::new();
     for c in &request.candidates {
         let target = targets.get(c.index).ok_or_else(|| {
             request_error(
@@ -249,7 +321,15 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
                 c.index.to_string(),
             ));
         }
-        if !request.attempted.contains(&c.index) {
+        if request.attempted.contains(&c.index) {
+            continue;
+        }
+        if request.writer.is_some() && target.provider == UNGUARDED_WRITER_PROVIDER {
+            excluded.push(Excluded {
+                index: c.index,
+                reason: ExcludeReason::WriterUnguarded,
+            });
+        } else {
             candidates.push(Candidate {
                 index: c.index,
                 provider: target.provider.clone(),
@@ -259,6 +339,7 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
         }
     }
     candidates.sort_by_key(|c| c.index);
+    excluded.sort_by_key(|e| e.index);
     let route = Request {
         stage: input.stage.clone(),
         candidates,
@@ -266,7 +347,8 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
         writer: request.writer,
     };
     let selection = state::transact(&layout, |st, now| Ok(st.select(&route, now)))?;
-    let mut out = SelectOutcome::new(&input.stage, "unavailable");
+    let mut out = SelectOutcome::new(&input.stage, SelectStatus::Unavailable);
+    out.excluded = excluded;
     match selection {
         Selection::Selected {
             index,
@@ -275,7 +357,7 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
             probe,
             skipped,
         } => {
-            out.status = "selected";
+            out.status = SelectStatus::Selected;
             out.index = Some(index);
             out.provider_instance_id = Some(instance);
             out.attempt_token = Some(token);
@@ -283,11 +365,11 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
             out.skipped = skipped;
         }
         Selection::CoolingDown { retry_at, skipped } => {
-            out.status = "cooling_down";
+            out.status = SelectStatus::CoolingDown;
             out.retry_at = Some(retry_at);
             out.skipped = skipped;
         }
-        Selection::WriterBusy => out.status = "writer_busy",
+        Selection::WriterBusy => out.status = SelectStatus::WriterBusy,
         Selection::Unavailable => {}
     }
     Ok(Report::new(out))
@@ -322,12 +404,7 @@ struct T3Terminal {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CliTerminal {
-    #[allow(dead_code, reason = "selects this shape; checked before parsing")]
     source: String,
-    #[allow(
-        dead_code,
-        reason = "required by the shape; the attempt token binds the attempt"
-    )]
     run_id: String,
     exit_code: i64,
     #[serde(default)]
@@ -355,15 +432,12 @@ fn t3_failure(attempt: &Attempt, run_id: &str, items: &[Value]) -> Outcome {
 fn classify(attempt: &Attempt, raw: &str) -> Result<Outcome, Failure> {
     let value: Value = serde_json::from_str(raw).map_err(|e| bad_evidence(e.to_string()))?;
     if value.get("source").is_some() {
-        if value.get("source").and_then(Value::as_str) != Some("codex-cli") {
-            return Err(bad_evidence("unknown `source`"));
-        }
         let cli: CliTerminal =
             serde_json::from_value(value).map_err(|e| bad_evidence(e.to_string()))?;
-        let refused = format!(
-            "ERROR: The '{}' model is not supported when using Codex with a ChatGPT account.",
-            attempt.model()
-        );
+        if cli.source != "codex-cli" || cli.run_id.is_empty() {
+            return Err(bad_evidence("unknown `source` or empty `run_id`"));
+        }
+        let refused = CODEX_MODEL_REFUSED.replace("{}", attempt.model());
         return Ok(
             match (cli.exit_code, cli.stderr_errors.contains(&refused)) {
                 (0, _) if cli.stderr_errors.is_empty() => Outcome::Succeeded,
@@ -417,7 +491,9 @@ pub fn record(ctx: &Ctx, input: &RecordInput) -> Done<RecordOutcome> {
             (None, None) => return Err(unknown()),
         };
         st.record(&input.token, outcome, input.retry_at, now)
-            .map_err(|_| unknown())
+            .map_err(|e| match e {
+                RecordError::UnknownAttempt => unknown(),
+            })
     })?;
     Ok(Report::new(RecordOutcome {
         schema: RECORD_SCHEMA,
@@ -425,3 +501,7 @@ pub fn record(ctx: &Ctx, input: &RecordInput) -> Done<RecordOutcome> {
         already_recorded,
     }))
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/action/workflow_route.rs"]
+mod tests;

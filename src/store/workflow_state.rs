@@ -80,6 +80,19 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// The name this outcome has on the command line and in the JSON answers.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Succeeded => "succeeded",
+            Self::InstanceRateLimited => "instance_rate_limited",
+            Self::InstanceUnavailable => "instance_unavailable",
+            Self::ModelUnavailable => "model_unavailable",
+            Self::TaskFailed => "task_failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
     /// The scope this outcome cools down, when it does.
     #[must_use]
     pub const fn cooldown(self) -> Option<ScopeKind> {
