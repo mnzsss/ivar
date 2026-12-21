@@ -307,11 +307,7 @@ impl CallbackServer {
                     if remaining.is_zero() {
                         continue;
                     }
-                    match Self::handle_connection(
-                        stream,
-                        expected_state,
-                        READ_TIMEOUT.min(remaining),
-                    ) {
+                    match Self::handle_connection(stream, expected_state, deadline) {
                         Handled::Ignored => continue,
                         Handled::Done(result) => {
                             drop(listeners);
@@ -342,7 +338,7 @@ impl CallbackServer {
     fn handle_connection(
         mut stream: TcpStream,
         expected_state: &str,
-        timeout: Duration,
+        deadline: Instant,
     ) -> Handled {
         if let Err(e) = stream.set_nonblocking(false) {
             return Handled::Done(Err(Failure::failed(
@@ -350,20 +346,21 @@ impl CallbackServer {
                 format!("could not set stream to blocking mode: {e}"),
             )));
         }
-        if let Err(e) = stream.set_read_timeout(Some(timeout)) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
             return Handled::Done(Err(Failure::failed(
-                "callback.read_failed",
-                format!("could not set read timeout: {e}"),
+                "callback.timeout",
+                "timed out waiting for OAuth callback",
             )));
         }
-        if let Err(e) = stream.set_write_timeout(Some(timeout)) {
+        if let Err(e) = stream.set_write_timeout(Some(READ_TIMEOUT.min(remaining))) {
             return Handled::Done(Err(Failure::failed(
                 "callback.read_failed",
                 format!("could not set write timeout: {e}"),
             )));
         }
 
-        let request = match Self::read_request_headers(&mut stream) {
+        let request = match Self::read_request_headers(&mut stream, deadline) {
             Ok(request) => request,
             Err(error) => return Handled::Done(Err(error)),
         };
@@ -413,10 +410,25 @@ impl CallbackServer {
         }
     }
 
-    fn read_request_headers(stream: &mut TcpStream) -> Result<String, Failure> {
+    fn read_request_headers(stream: &mut TcpStream, deadline: Instant) -> Result<String, Failure> {
         let mut buf = Vec::new();
         let mut tmp_buf = [0u8; 1024];
         loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Failure::failed(
+                    "callback.timeout",
+                    "timed out waiting for OAuth callback",
+                ));
+            }
+            stream
+                .set_read_timeout(Some(READ_TIMEOUT.min(remaining)))
+                .map_err(|e| {
+                    Failure::failed(
+                        "callback.read_failed",
+                        format!("could not set read timeout: {e}"),
+                    )
+                })?;
             let n = stream.read(&mut tmp_buf).map_err(|e| {
                 Failure::failed(
                     "callback.read_failed",
