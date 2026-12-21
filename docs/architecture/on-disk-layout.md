@@ -19,8 +19,8 @@ One dotdir, one manifest, one name everywhere.
     state.json            local hall state (gitignored)
     hall-sync.lock        held while `ivar hall sync` commits and pushes (gitignored)
     hall-sync.log         output of the sync a SessionEnd hook starts (gitignored)
-    locks/repos/<name>.lock  held while a repo's default branch is fetched and
-                          fast-forwarded (gitignored)
+    locks/repos/<name>.lock  held around every fetch into a repo's bare clone and
+                          the default branch's fast-forward (gitignored)
     repos/<name>/.bare/   the bare clone; every checkout is a worktree off it
     repos/<name>/<branch>/
     features/<name>/      promotion records, execution/run.json, immutable

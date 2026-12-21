@@ -203,7 +203,8 @@ pub fn promote(ctx: &Ctx, input: PromoteInput) -> Outcome<PromoteOutcome> {
     // pushed by a teammate, left by a deleted-and-recreated feature, or carried
     // in from whatever they used before `ivar`.
     let existing_branches = git.list_branches(&bare)?;
-    let found = (bare.as_path(), &existing_branches[..], worktree_present);
+    let branches = &existing_branches[..];
+    let found = (&layout, bare.as_path(), branches, worktree_present);
     let origin = resolve_branch_origin(&git, found, &feature.branch, &repo_name, &mut warnings)?;
 
     let base = match existing

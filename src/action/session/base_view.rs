@@ -198,7 +198,10 @@ fn prepare_base(
     // as `refs/remotes/origin/<branch>`, which `add_worktree` checks out as
     // a new tracking branch.
     let bare = layout.repo_bare(repo.name());
-    let fetched = match git.fetch(&bare) {
+    // Held only for the fetch, so `add_worktree` below runs unlocked.
+    let fetch = pull::lock_repo(layout, repo.name())
+        .and_then(|_lock| git.fetch(&bare).map_err(|error| error.to_string()));
+    let fetched = match fetch {
         Ok(()) => true,
         Err(error) => {
             warnings.push(Warning::new(

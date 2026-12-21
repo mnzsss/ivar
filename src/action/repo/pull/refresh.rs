@@ -6,6 +6,23 @@ use crate::action::sync::run_setup_script;
 
 use super::diagnosis::{diagnose_divergence, remote_ref, safe_to_reset};
 
+/// Take the repo's exclusive refresh lock ([`Layout::repo_refresh_lock`]),
+/// waiting for any other holder. Every fetch into the repo's bare clone runs
+/// under it, so no two processes race on git's ref lock. The lock is released
+/// when the returned file drops.
+///
+/// The wait has no timeout, and the flock blocks even for the same process:
+/// never call this while already holding the lock (for example, around
+/// [`refresh_default`]).
+pub(crate) fn lock_repo(layout: &Layout, repo: &RepoName) -> Result<std::fs::File, String> {
+    let lock_path = layout.repo_refresh_lock(repo);
+    if let Some(parent) = lock_path.parent() {
+        std::fs::create_dir_all(parent.as_std_path())
+            .map_err(|error| format!("cannot create the refresh lock directory: {error}"))?;
+    }
+    fs::lock_exclusive(&lock_path).map_err(|error| format!("cannot take the refresh lock: {error}"))
+}
+
 /// Fetch-and-fast-forward one repo's default-branch worktree.
 ///
 /// The fetch runs *inside* the worktree (see [`Git::fetch_branch`] for why),
@@ -19,7 +36,7 @@ use super::diagnosis::{diagnose_divergence, remote_ref, safe_to_reset};
 /// fails mid-merge would leave the branch advanced but the files missing.
 ///
 /// Refreshes of the same repo are serialised across processes by an
-/// exclusive lock ([`Layout::repo_refresh_lock`]) held from the guard lift to
+/// exclusive lock ([`lock_repo`]) held from the guard lift to
 /// the end of setup, so two runs never race on git's ref lock or on the
 /// fast-forward. The wait has no timeout: a fetch stuck on the network holds
 /// the others for as long as it would have held its own run.
@@ -34,28 +51,10 @@ pub(crate) fn refresh_default(
     diagnose: bool,
     resolve: bool,
 ) -> (PullStatus, Option<Entry>) {
-    let lock_path = layout.repo_refresh_lock(repo.name());
-    if let Some(parent) = lock_path.parent()
-        && let Err(error) = std::fs::create_dir_all(parent.as_std_path())
-    {
-        return (
-            PullStatus::Failed {
-                reason: format!("cannot create the refresh lock directory: {error}"),
-            },
-            None,
-        );
-    }
     // Declared first so it drops last, after the guard and the setup.
-    let _lock = match fs::lock_exclusive(&lock_path) {
+    let _lock = match lock_repo(layout, repo.name()) {
         Ok(lock) => lock,
-        Err(error) => {
-            return (
-                PullStatus::Failed {
-                    reason: format!("cannot take the refresh lock: {error}"),
-                },
-                None,
-            );
-        }
+        Err(reason) => return (PullStatus::Failed { reason }, None),
     };
     let worktree = layout.repo_worktree(repo.name(), repo.default_branch());
 

@@ -325,7 +325,7 @@ fn promote_all(
         let bare = layout.repo_bare(repo);
         // Fetches the bare. The branch is local by now, so this answers
         // `None`; the fetch is what makes the tracking ref current.
-        remote_branch_to_adopt(git, &bare, &feature.branch)?;
+        remote_branch_to_adopt(git, layout, repo, &feature.branch)?;
         let remote_tip = match git.revision_commit(&bare, &format!("refs/remotes/origin/{branch}"))
         {
             Ok(tip) => tip,

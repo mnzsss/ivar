@@ -197,8 +197,10 @@ origins have and not what the last sync left. It is best effort: a repo whose
 fetch fails or whose default branch cannot fast-forward is read as it is on
 disk, and the receipt names it in `fetch_warnings`
 (`agent.smart_fetch_failed` or `agent.smart_fetch_skipped`). The outcome does
-not change. Simultaneous runs fetch one at a time per repo, so none of them
-fails on git's ref lock.
+not change. Every fetch into a repo's bare clone (Smart Fetch, `feature promote`,
+session base views) runs under one per-repo lock, so simultaneous runs fetch
+one at a time and none of them fails on git's ref lock. The wait has no
+timeout: a fetch stuck on the network holds the others.
 
 ### Declaring an outcome
 

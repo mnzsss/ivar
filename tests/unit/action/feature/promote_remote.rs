@@ -157,13 +157,71 @@ fn promote_remote_tip_is_offered_only_when_the_bare_lacks_the_branch() {
     let branch = BranchName::new("checkout").unwrap();
 
     assert_eq!(
-        remote_branch_to_adopt(&crate::git::System, &bare(&root), &branch).unwrap(),
+        remote_branch_to_adopt(
+            &crate::git::System,
+            &Layout::at(root.clone()),
+            &api(),
+            &branch
+        )
+        .unwrap(),
         Some(tip)
     );
 
     git(&bare(&root), &["branch", "checkout", "main"]);
     assert_eq!(
-        remote_branch_to_adopt(&crate::git::System, &bare(&root), &branch).unwrap(),
+        remote_branch_to_adopt(
+            &crate::git::System,
+            &Layout::at(root.clone()),
+            &api(),
+            &branch
+        )
+        .unwrap(),
         None
     );
+}
+
+fn api() -> RepoName {
+    RepoName::new("api").unwrap()
+}
+
+/// A Smart Fetch sweep and a remote-branch lookup on one repo, at once, take
+/// the per-repo lock in turn: neither loses git's ref lock, and the tracking
+/// ref ends at the origin tip.
+#[test]
+fn remote_branch_lookup_and_a_smart_fetch_do_not_race_on_the_ref_lock() {
+    let (_guard, root, origin) = hall_with_feature();
+    let layout = Layout::at(root.clone());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let branch = BranchName::new("checkout").unwrap();
+    for round in 0..4 {
+        std::fs::write(origin.join("MAIN.md"), format!("{round}\n")).unwrap();
+        git(&origin, &["add", "MAIN.md"]);
+        git(&origin, &["commit", "-m", "advance main"]);
+
+        std::thread::scope(|scope| {
+            let sweep = scope.spawn(|| {
+                crate::action::repo::pull::refresh_all(
+                    &crate::git::System,
+                    &layout,
+                    &manifest,
+                    &crate::infra::progress::Silent,
+                )
+            });
+            let lookup = scope
+                .spawn(|| remote_branch_to_adopt(&crate::git::System, &layout, &api(), &branch));
+            for (name, status) in sweep.join().unwrap() {
+                assert_eq!(
+                    status,
+                    crate::action::repo::pull::PullStatus::Refreshed,
+                    "{name}"
+                );
+            }
+            lookup.join().unwrap().unwrap();
+        });
+
+        assert_eq!(
+            rev_parse(&bare(&root), "refs/remotes/origin/main"),
+            rev_parse(&origin, "main")
+        );
+    }
 }

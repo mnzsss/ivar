@@ -437,3 +437,47 @@ fn prepare_creates_the_base_worktree_offline_from_the_local_branch() {
         "develop"
     );
 }
+
+/// Preparing a base view and a Smart Fetch sweep on one repo, at once, take
+/// the per-repo lock in turn: both succeed and the tracking ref ends at the
+/// origin tip.
+#[test]
+fn prepare_and_a_smart_fetch_do_not_race_on_the_ref_lock() {
+    let (_guard, layout, origin) = synced_hall(false);
+    let manifest = manifest_of(&layout);
+    let root = record(&layout, "checkout", Some("develop"), None, false);
+    advance_develop(&origin, "v1\n");
+    git(&origin, &["checkout", "main"]);
+    std::fs::write(origin.join("MAIN.md"), "main moved\n").unwrap();
+    git(&origin, &["add", "MAIN.md"]);
+    git(&origin, &["commit", "-m", "advance main"]);
+
+    let (warnings, sweep) = std::thread::scope(|scope| {
+        let sweep = scope.spawn(|| {
+            crate::action::repo::pull::refresh_all(
+                &System,
+                &layout,
+                &manifest,
+                &crate::infra::progress::Silent,
+            )
+        });
+        let warnings = scope.spawn(|| prepare(&System, &layout, &manifest, &root));
+        (warnings.join().unwrap(), sweep.join().unwrap())
+    });
+
+    assert!(warnings.is_empty(), "{warnings:?}");
+    for (name, status) in sweep {
+        assert_eq!(
+            status,
+            crate::action::repo::pull::PullStatus::Refreshed,
+            "{name}"
+        );
+    }
+    let bare = layout.repo_bare(&RepoName::new("api").unwrap());
+    assert_eq!(
+        System
+            .revision_commit(&bare, "refs/remotes/origin/main")
+            .unwrap(),
+        System.revision_commit(&origin, "main").unwrap()
+    );
+}
