@@ -51,6 +51,7 @@ half-understood state file is worse than no state file.
   .ivar/spool/memory/           local        capture spool: <key>.jsonl (key `delivery` for delivery events), <key>.<nanos>.draining, <key>.dropped, _drain.json, _sweep.json, _consolidate.json
   .ivar/repos/                  local        bare clones and worktrees
   .ivar/features/               local        promotion records, Run Receipts, working docs
+  .ivar/workflow/               local        provider cooldowns shared by every run on this machine (`state.json`, `state.lock`); never in a feature snapshot
   .ivar/features/<f>/remote.json local      snapshot and branch tips this machine last pushed or pulled
   .ivar/sessions/               local        discovery-session view dirs
   .claude/commands/ivar-*.md    local        derived workflow commands (Claude Code)

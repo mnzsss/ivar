@@ -52,3 +52,10 @@ unchanged, and an invalid `workflow` there blocks reading the file, as any other
 `ivar migrate --rollback` from v8 writes v7 back, byte for byte, while the file has no `workflow`. With
 `workflow` present it refuses and changes nothing, because dropping it would change which models a feature
 runs on.
+
+## Cooldown state
+
+Fallback keeps one local file, `.ivar/workflow/state.json`, guarded by `.ivar/workflow/state.lock`. It holds
+the open attempts and the cooldowns that `ivar workflow select` and `ivar workflow record` share between
+every run on this machine. It is not part of `ivar.json`, never enters a feature snapshot and is not
+committed. Deleting it forgets the cooldowns and nothing else.
