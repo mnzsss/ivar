@@ -2,10 +2,15 @@
 
 use super::eval::{run, sample};
 use crate::action::Ctx;
+use crate::domain::memory_rank::fts_expression;
+use crate::domain::session::rfc3339_now;
 use crate::store::layout::Layout;
 use crate::store::memory::db::MemoryDb;
+use crate::store::memory::pages::{PageFilter, search_pages};
 use crate::store::memory::usage::{QueryRecord, record_query};
 use crate::test_support::seeded_hall;
+
+const EVAL_LIMIT: usize = 3;
 
 fn page(layout: &Layout, rel: &str, text: &str) {
     let path = layout.root().join(rel);
@@ -77,7 +82,7 @@ fn run_scores_hits_and_misses_without_recording_usage() {
         ],
     );
 
-    let report = run(&Ctx::new(root), &file, 3).unwrap();
+    let report = run(&Ctx::new(root), &file, EVAL_LIMIT).unwrap();
 
     assert!(report.warnings.is_empty());
     let out = report.value;
@@ -116,7 +121,7 @@ fn run_ranks_the_named_page_first_despite_follow_up_pages() {
         ],
     );
 
-    let out = run(&Ctx::new(root), &file, 3).unwrap().value;
+    let out = run(&Ctx::new(root), &file, EVAL_LIMIT).unwrap().value;
 
     assert!(out.queries[0].hit);
     assert!((out.queries[0].reciprocal_rank - 1.0).abs() < f64::EPSILON);
@@ -137,7 +142,7 @@ fn run_skips_unlabelled_lines_and_warns_about_missing_pages() {
         ],
     );
 
-    let report = run(&Ctx::new(root), &file, 3).unwrap();
+    let report = run(&Ctx::new(root), &file, EVAL_LIMIT).unwrap();
 
     assert_eq!(report.warnings.len(), 1);
     let out = report.value;
@@ -169,8 +174,64 @@ fn run_hits_the_subject_page_a_follow_ups_page_used_to_outrank() {
         ],
     );
 
-    let out = run(&Ctx::new(root), &file, 3).unwrap().value;
+    let out = run(&Ctx::new(root), &file, EVAL_LIMIT).unwrap().value;
 
     assert!(out.queries[0].hit);
     assert!((out.queries[0].reciprocal_rank - 1.0).abs() < f64::EPSILON);
+}
+
+#[test]
+fn run_hit_rate_is_not_below_the_fts_only_order() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    page(
+        &layout,
+        "docs/memory/gotcha/store-layout.md",
+        "# Store layout\nhow the store is laid out\n",
+    );
+    page(
+        &layout,
+        "docs/memory/gotcha/files.md",
+        "# Files\nsee `src/store/a.rs` `src/store/b.rs` `src/store/c.rs`\n",
+    );
+    page(
+        &layout,
+        "docs/memory/gotcha/teardown.md",
+        "# Teardown\nworktree teardown removes the directory\n",
+    );
+    let cases = [
+        ("store", "docs/memory/gotcha/store-layout.md"),
+        ("teardown", "docs/memory/gotcha/teardown.md"),
+        ("files", "docs/memory/gotcha/files.md"),
+    ];
+    let lines: Vec<String> = cases
+        .iter()
+        .map(|(q, e)| format!(r#"{{"query":"{q}","expected":["{e}"]}}"#))
+        .collect();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let file = labels(&layout, &refs);
+
+    let out = run(&Ctx::new(root), &file, EVAL_LIMIT).unwrap().value;
+
+    let db = MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
+    let filter = PageFilter {
+        kinds: vec![],
+        tier: None,
+        tag: None,
+        include_expired: false,
+        now: rfc3339_now(),
+    };
+    let baseline = cases
+        .iter()
+        .filter(|(q, e)| {
+            let expr = fts_expression(q).unwrap();
+            search_pages(&db, &expr, &filter, EVAL_LIMIT)
+                .unwrap()
+                .iter()
+                .any(|h| h.path == *e)
+        })
+        .count();
+    #[allow(clippy::cast_precision_loss)]
+    let baseline_rate = baseline as f64 / cases.len() as f64;
+    assert!(out.aggregate.hit_rate >= baseline_rate - f64::EPSILON);
 }

@@ -260,8 +260,9 @@ that true:
   page is.
 - `action::memory::{reindex,query}` own the behaviour: the reindex refreshes the index from
   disk (before `query` and `status`, in `sync`, and on the MCP leader's tick) and never
-  touches `observations`; the query fuses page FTS and one-hop link neighbours with the
-  ranking constants of `domain::memory_rank`.
+  touches `observations`; the query ranks pages by FTS with the ranking constants of
+  `domain::memory_rank`, appends one-hop link neighbours behind them and attaches anchors
+  to the hits without scoring them.
 
 Because the index is derived, a corrupt or stale one is repaired by
 `ivar memory reindex`, not migrated. See [ADR-0010](../adr/0010-pages-in-hall-docs.md).

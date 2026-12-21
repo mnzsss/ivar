@@ -12,8 +12,8 @@ use crate::action::{Ctx, discover_hall};
 use crate::domain::memory_anchor::AnchorView;
 use crate::domain::memory_page::{PageKind, Tier};
 use crate::domain::memory_rank::{
-    FOLLOW_UPS_PRIOR, FOLLOW_UPS_TAG, NEIGHBOUR_SEEDS, PINNED_BONUS, fts_expression,
-    query_names_follow_ups, rrf_contribution, tier_tie_break_weight,
+    CANDIDATES, FOLLOW_UPS_PRIOR, FOLLOW_UPS_TAG, LINK_TAIL_START, NEIGHBOUR_SEEDS, PINNED_BONUS,
+    fts_expression, query_names_follow_ups, rrf_contribution, tier_tie_break_weight,
 };
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
@@ -26,7 +26,6 @@ use crate::store::memory::retention::{SESSION_RETENTION_DAYS, cutoff_before};
 use crate::store::memory::usage::{self, MemoryMiss, MemoryMissKind, QueryRecord};
 
 pub(super) const MAX_LIMIT: usize = 20;
-const CANDIDATES: usize = 50;
 const ANCHORS_PER_HIT: usize = 10;
 
 #[derive(Debug, Clone)]
@@ -188,7 +187,6 @@ fn query_terms(text: &str) -> Vec<String> {
 fn fuse(
     db: &MemoryDb,
     expression: &str,
-    terms: &[String],
     filter: &PageFilter,
     filtered: bool,
 ) -> rusqlite::Result<Vec<Ranked>> {
@@ -219,14 +217,8 @@ fn fuse(
     let linked = pages::linked_paths(db, &seeds)?
         .into_iter()
         .enumerate()
-        .map(|(index, path)| (NEIGHBOUR_SEEDS + index, path));
+        .map(|(index, path)| (LINK_TAIL_START + index, path));
     add_source(db, &mut ranked, "links", linked, live_at)?;
-    let matched = anchors::match_terms(db.conn(), terms)?;
-    let anchored = matched
-        .into_iter()
-        .enumerate()
-        .map(|(rank, (path, _, _))| (rank, path));
-    add_source(db, &mut ranked, "anchors", anchored, live_at)?;
     Ok(ranked.into_values().collect())
 }
 
@@ -383,12 +375,22 @@ pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcom
     let terms = query_terms(&input.text);
     let demote_follow_ups =
         !query_names_follow_ups(&terms) && input.tag.as_deref() != Some(FOLLOW_UPS_TAG);
-    let mut pages: Vec<QueryHit> = fuse(&db, &expression, &terms, &filter, filtered)
-        .map_err(|error| sqlite_failure(&error))?
-        .into_iter()
-        .map(|ranked| into_query_hit(ranked, input.explain, demote_follow_ups))
-        .collect();
+    let (mut pages, mut link_only): (Vec<QueryHit>, Vec<QueryHit>) = (Vec::new(), Vec::new());
+    for ranked in
+        fuse(&db, &expression, &filter, filtered).map_err(|error| sqlite_failure(&error))?
+    {
+        let from_fts = ranked.sources.iter().any(|s| s.source == "fts");
+        let hit = into_query_hit(ranked, input.explain, demote_follow_ups);
+        if from_fts {
+            pages.push(hit);
+        } else {
+            link_only.push(hit);
+        }
+    }
+    // Link neighbours trail every FTS hit whatever the pinned bonus or follow-ups prior does.
     sort_hits(&mut pages);
+    sort_hits(&mut link_only);
+    pages.append(&mut link_only);
     pages.truncate(limit);
     let attached = anchors::attach_graph(db.conn(), &layout.graph_db()).is_attached();
     for hit in &mut pages {

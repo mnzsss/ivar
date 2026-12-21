@@ -29,10 +29,15 @@ script approvals. What session capture does not record is in
 - Ranking constants (the fusion constant, the tier tie-break weights, the pinned bonus,
   the `follow-ups` prior that demotes pages tagged `follow-ups` unless the query or
   `--tag` names them) belong to the binary and are not configurable.
-- Link expansion adds the neighbours of the ten best matches, ranked behind them. It is
-  skipped when `--kind`, `--tier` or `--tag` is set.
-- Anchors are absent: a page is found as a whole, never at a heading, and the lint has no
-  anchor check.
+- The result order follows the page FTS (BM25 weights title 10, tags 5, body 1) in
+  reciprocal-rank fusion with k=60, times the pinned bonus 1.1 and the `follow-ups`
+  prior 0.82. Nothing else scores.
+- Link expansion adds the neighbours of the ten best matches only as a tail: they come
+  after every FTS hit and never reorder them. It is skipped when `--kind`, `--tier` or
+  `--tag` is set.
+- Anchors are attached to each hit and listed with it, but they do not weigh in the
+  score and do not bring pages into the result. A page is found as a whole, never at a
+  heading.
 - `docs/memory/` is indexed twice until the retrieval slice: `ivar graph index` still
   reads `docs/` as text, so the same page can also answer `graph_explore`.
 - Observations answer only when no page matches and no filter is set, and only the ones
