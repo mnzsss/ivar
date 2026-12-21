@@ -144,3 +144,62 @@ fn test_resume_rollback_from_every_checkpoint() {
         assert!(!fs::is_file(&plan.new_dir.join(".renaming")).unwrap());
     }
 }
+
+/// A rename that crashed after writing its marker left the routing state
+/// unheld, so a writer could reserve the packet before the retry. The retry must
+/// look at the reservations again rather than resume past them.
+#[test]
+fn resuming_a_pending_rename_refuses_while_a_writer_holds_the_old_name() {
+    let tc = setup_test_hall("pend-old", "pend-new", "feat/pend-new-b");
+    let git = git::System;
+    let plan = build_test_plan(&tc, &git);
+    let marker = plan.old_dir.join(".renaming");
+    let transition = steps::Transition {
+        version: 1,
+        plan: plan.clone(),
+        direction: steps::Direction::Forward,
+        step: steps::Step::Initialize,
+    };
+    json::write_canonical(&marker, &transition).unwrap();
+
+    crate::store::workflow_state::transact(&tc.layout, |st, now| {
+        st.select(
+            &crate::store::workflow_state::Request {
+                stage: "implementation".to_owned(),
+                candidates: vec![crate::store::workflow_state::Candidate {
+                    index: 0,
+                    provider: "codex".to_owned(),
+                    model: "gpt-sol".to_owned(),
+                    instance: "codex".to_owned(),
+                    runner: crate::domain::workflow::Runner::Harness,
+                }],
+                attempted: Vec::new(),
+                cooldown_seconds: 300,
+                writer: Some(crate::store::workflow_state::Writer {
+                    feature: "pend-old".to_owned(),
+                    task: "01-a".to_owned(),
+                    run_id: "run-a".to_owned(),
+                    plan_fingerprint: "fp".to_owned(),
+                }),
+            },
+            now,
+        );
+        Ok(())
+    })
+    .unwrap();
+
+    let ctx = Ctx::new(tc.layout.root().to_owned());
+    let err = rename(
+        &ctx,
+        rename_input("pend-old", Some("pend-new"), Some("feat/pend-new-b")),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, Status::Blocked);
+    assert_eq!(err.code, "rename.blocked");
+    assert!(
+        fs::is_file(&marker).unwrap(),
+        "the marker stays for a retry"
+    );
+    assert!(fs::is_dir(&plan.old_dir).unwrap());
+    assert!(!fs::is_dir(&plan.new_dir).unwrap());
+}

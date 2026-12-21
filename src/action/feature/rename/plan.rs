@@ -50,28 +50,31 @@ pub(super) struct Blocker {
 /// `routing` is the state held by the caller for the whole rename, so no
 /// reservation can be made under the old name between this check and the
 /// identity change.
-fn open_writers_blocker(
+///
+/// A rename resumed from its marker asks the same question: a writer may have
+/// reserved the packet while no rename process held the state.
+pub(super) fn open_writers_blocker(
     routing: &Held,
-    source: &Feature,
+    old_name: &FeatureName,
     new_name: &FeatureName,
 ) -> Option<Blocker> {
-    if *new_name == source.name {
+    if new_name == old_name {
         return None;
     }
-    let open = routing.open_writers(source.name.as_str());
+    let open = routing.open_writers(old_name.as_str());
     if open.is_empty() {
         return None;
     }
     let tasks: Vec<&str> = open.iter().map(|w| w.task.as_str()).collect();
     Some(Blocker {
         scope: "workflow".to_owned(),
-        subject: source.name.to_string(),
+        subject: old_name.to_string(),
         explanation: format!(
             "Open writer reservations for task(s) {}. Reconcile them first: \
              `ivar workflow writers {}` lists them, and `ivar workflow record` \
              releases each once its writer has stopped.",
             tasks.join(", "),
-            source.name
+            old_name
         ),
     })
 }
@@ -98,7 +101,7 @@ pub(super) fn build(
         });
     }
 
-    blockers.extend(open_writers_blocker(routing, source, &new_name));
+    blockers.extend(open_writers_blocker(routing, &source.name, &new_name));
 
     let mut repo_plans = Vec::new();
 

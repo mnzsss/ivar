@@ -138,6 +138,14 @@ impl WriteHuman for RenameOutcome {
     }
 }
 
+fn rename_blocked(blockers: &[plan::Blocker]) -> Failure {
+    Failure::blocked(
+        "rename.blocked",
+        "Rename blocked by preflight checks".to_owned(),
+    )
+    .details(serde_json::to_value(blockers).unwrap_or(serde_json::Value::Null))
+}
+
 /// Rename `input.feature`'s name, branch, or both.
 ///
 /// Refuses — before any mutation — when neither target value actually
@@ -149,7 +157,8 @@ impl WriteHuman for RenameOutcome {
 ///
 /// If an interrupted rename's marker is found for `input.feature` (at either
 /// its old or new identity), it is resumed regardless of what `input` asks
-/// for — the marker wins, exactly as `session convert`'s does.
+/// for — the marker wins, exactly as `session convert`'s does. Going forward
+/// still needs the writer reservations to be clear, as for a fresh rename.
 pub fn rename(ctx: &Ctx, input: RenameInput) -> Outcome<RenameOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
@@ -170,6 +179,19 @@ pub fn rename(ctx: &Ctx, input: RenameInput) -> Outcome<RenameOutcome> {
     // previous attempt got, so both are checked before ordinary validation
     // runs (which would otherwise misjudge a feature already mid-move).
     if let Some((anchor, transition)) = steps::find_transition(&layout, &feature_name)? {
+        // The crash that left the marker also left the state unheld: a writer
+        // may have reserved a packet under the old name since. Going on would
+        // orphan it, so the reservations are checked again, as they are for a
+        // fresh rename. Rolling back restores the old name and needs no check.
+        if transition.direction == steps::Direction::Forward
+            && let Some(blocker) = plan::open_writers_blocker(
+                &routing,
+                &transition.plan.old_feature.name,
+                &transition.plan.new_name,
+            )
+        {
+            return Err(rename_blocked(&[blocker]));
+        }
         let moved = transition.plan.snapshot.is_some();
         return steps::resume(&layout, &manifest, &git, &anchor, transition)
             .map(|report| snapshot::publish_renamed(&layout, report, moved));
@@ -211,11 +233,7 @@ pub fn rename(ctx: &Ctx, input: RenameInput) -> Outcome<RenameOutcome> {
     )?;
 
     if !plan.1.is_empty() {
-        return Err(Failure::blocked(
-            "rename.blocked",
-            "Rename blocked by preflight checks".to_owned(),
-        )
-        .details(serde_json::to_value(&plan.1).unwrap_or(serde_json::Value::Null)));
+        return Err(rename_blocked(&plan.1));
     }
 
     let moved = plan.0.snapshot.is_some();
