@@ -412,3 +412,37 @@ fn the_plan_policy_is_resolved_before_the_first_draft() {
     );
     assert_eq!(planner.matches("configured `plan` author").count(), 3);
 }
+
+/// A resuming coordinator reconciles open writers before it resolves the
+/// policy, then branches on the reconciled outcome.
+#[test]
+fn routing_reconciles_writers_before_resolving_and_branches_on_the_outcome() {
+    let execute = shipped("skills/ivar-execute-approved-plan/SKILL.md");
+    let routing = routing_text();
+    assert!(execute.contains("`ivar workflow writers <feature> --json`"));
+    assert!(execute.contains("before you resolve anything"));
+    assert!(execute.contains("even when the `implementation` policy has since been removed"));
+    assert!(execute.contains("`ivar workflow resolve --feature <feature> --json`"));
+    assert!(routing.contains("`ivar workflow writers <feature> --json`"));
+    assert!(routing.contains("whether or not `implementation` is still configured"));
+    assert!(routing.contains("- `succeeded`: the packet is done."));
+    assert!(routing.contains("do not `select` again"));
+    assert!(routing.contains("- `task_failed`: inspect the partial work"));
+    assert!(
+        routing.contains(
+            "`01-implement.md`, `tasks/01-implement.md` and `01-implement` are one packet"
+        )
+    );
+}
+
+#[test]
+fn routing_keeps_the_run_override_and_limits_the_fallback_promise() {
+    let routing = routing_text();
+    assert!(routing.contains("ivar workflow resolve --feature <feature> --json"));
+    assert!(routing.contains("`override_run_id`"));
+    assert!(routing.contains("A new run does not"));
+    assert!(routing.contains("Only two failures are recognized as the provider's"));
+    assert!(routing.contains("a Codex rate limit included, is"));
+    assert!(routing.contains("blocks every model on that instance"));
+    assert!(routing.contains("blocks only that model"));
+}

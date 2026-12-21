@@ -76,13 +76,13 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
    write unguarded or to code ivar does not track. Without those tools, dispatch
    as before.
 
-   **Configured models.** Run `ivar workflow resolve --json` at the start of the run and
-   again on resume. A stage whose `source` is `inherit` (no configuration) keeps everything
+   **Configured models.** On resume, first run `ivar workflow writers <feature> --json` and reconcile every open writer reservation it lists, as `references/model-routing.md` section 5 says, before you resolve anything: a writer a dead coordinator left running must never get a second one, even when the `implementation` policy has since been removed. Then run `ivar workflow resolve --feature <feature> --json` at the start of the run and
+   again on resume; `--feature` keeps and reapplies the run's explicit `--override-json`. A stage whose `source` is `inherit` (no configuration) keeps everything
    above unchanged. When `implementation` is configured, follow `references/model-routing.md`
    for the dispatch: map the targets to the T3 catalog, `ivar workflow select` one candidate,
    dispatch it with `delegate_task`, and `ivar workflow record` how it ended. A writer is
-   reserved per feature and task, passes its guard preflight first, and on a recoverable
-   provider failure falls back to the next candidate after you inspect the worktree. The
+   reserved per feature and task, passes its guard preflight first, and on a provider failure
+   the binary recognizes falls back to the next candidate after you inspect the worktree. The
    default Claude-only rule above applies only to the inherited branch.
 2. **Lightweight validation:** run the wave's declared commands. `ivar graph affected <files...>` can point at affected tests; its output is advisory, so fall back to the declared commands or the project's test runner when it is empty or fails.
 3. **Green:**

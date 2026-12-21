@@ -13,10 +13,15 @@ At the start of plan authoring or of a run (and again on resume, showing what ch
 run:
 
 ```bash
-ivar workflow resolve --json
+ivar workflow resolve --feature <feature> --json
 ```
 
 Pass `--override-json '<workflow policy>'` when the human named another list for this run only.
+With `--feature`, the override is kept with the feature's active run, next to its Run Receipt,
+and travels with it: a coordinator that resumes the run resolves again with the same `--feature`
+and gets it back (`source: "override"`, and `override_run_id` names the run). A new run does not
+inherit it, and without an active run it applies to that one call only. During plan authoring,
+before any run exists, leave `--feature` out.
 The answer has `roles.<stage>.{source,targets,fallback_cooldown_seconds}` for `plan`,
 `implementation` and `code_review`, plus the shared `fallback_cooldown_seconds` and its
 `fallback_cooldown_source` (`override`, `local`, `hall` or `default`). A stage whose `source` is
@@ -73,7 +78,10 @@ Every stage is dispatched through `select` and ends with `record`. The answer's 
 `probe: true` marks the first try after a cooldown ended; one caller gets it.
 
 A cooldown covers one provider instance, or one model on it, never the whole provider, and is
-shared by every run in this hall, not by other halls on the machine. An index in `attempted` is
+shared by every run in this hall, not by other halls on the machine. An instance-wide cooldown
+(`instance_rate_limited`, `instance_unavailable`) blocks every model on that instance; a
+model-specific one (`model_unavailable`) blocks only that model. The local `codex-cli` runner
+and a T3 instance with the same id never share a cooldown. An index in `attempted` is
 never selected again, but when nothing else can be chosen its cooldown is still reported as
 `cooling_down` with `retry_at`, not as `unavailable`.
 
@@ -116,6 +124,10 @@ to `attempted` and dispatch the next one.
   states that scope explicitly (the whole instance cannot serve, or just that model). Never
   infer either from prose or from a silent failure; with no explicit scope the failure is
   `task_failed`.
+- Only two failures are recognized as the provider's: the captured Claude quota error
+  (`Claude API rate limit reached. Try again later.`, a complete `error` item of that run) and
+  the `codex-cli` model refusal on stderr. Anything else, a Codex rate limit included, is
+  `task_failed`: no cooldown and no fallback. Do not claim a fallback for it.
 - A wait that timed out, a question, `working` or `waiting` is not terminal. Do not record it,
   and do not dispatch a second child for the same packet.
 
@@ -227,8 +239,14 @@ separate T3 worktree and never with `isolation`. Before dispatch:
    The `clientRequestId` is the attempt token.
    The marker lets a later coordinator find a child whose dispatch never returned.
 
-   **Reconcile on `writer_busy`.** The answer's `holder_attempt_token` names the attempt that owns
-   the packet and `holder_run_id` the execution run that reserved it.
+   **Reconcile before you resolve, and on `writer_busy`.** The `task` of `writer` names a packet
+   by its stem: `01-implement.md`, `tasks/01-implement.md` and `01-implement` are one packet, and
+   `feature` must be the feature's name. On resume, before `resolve` and before any dispatch, run
+   `ivar workflow writers <feature> --json`: every row is a writer that was selected and never
+   reported (`task`, `run_id`, `attempt_token`, provider, model, instance, runner). Reconcile each
+   row first, whether or not `implementation` is still configured, so a policy removed since the
+   crash cannot launch a second writer for a packet whose first is still running. A `select`
+   that answers `writer_busy` names the same holder as `holder_attempt_token` and `holder_run_id`.
    A reservation is released only with positive evidence that its writer is not running.
    Reconciliation runs only on resume, by the coordinator recorded on the Run Receipt.
    Never reconcile while a dispatch may be in flight, and never from a second coordinator.
@@ -237,14 +255,22 @@ separate T3 worktree and never with `isolation`. Before dispatch:
 
    - A child is found and still running or waiting: keep the reservation and wait for it.
    - A child is found and terminal: record its real terminal evidence with
-     `ivar workflow record <holder_attempt_token> --terminal-json '{"status": ..., "run_id": "<childRunId>", "error_items": [...]}'`
+     `ivar workflow record <attempt_token> --terminal-json '{"status": ..., "run_id": "<childRunId>", "error_items": [...]}'`
      taken from its T3 activity, so a rate limit still starts its cooldown.
      Use `--outcome cancelled` only when that child was cancelled.
    - No child is found and the dispatch never returned: stop and ask the human. Do not auto-cancel.
      Only when the human confirms that nothing was dispatched, run
-     `ivar workflow record <holder_attempt_token> --outcome cancelled --json`.
+     `ivar workflow record <attempt_token> --outcome cancelled --json`.
 
-   After a terminal `record`, drop the entry and `select` again.
+   Then apply the outcome table of section 3 to what `record` answered, and drop the entry:
+
+   - `succeeded`: the packet is done. Continue to the wave's validation; do not `select` again.
+   - `task_failed`: inspect the partial work and follow the skill's correction path; no fallback.
+   - A classified provider failure (`instance_rate_limited`, `instance_unavailable`,
+     `model_unavailable`): inspect the worktree, keep what matches the packet, then `select` the
+     next candidate.
+   - `cancelled`, or no child ever dispatched: dispatch again only when the human confirmed it.
+
    Never delete `state.json` for this: that also forgets every other open attempt and writer reservation.
 
 A wait timeout or a question leaves the writer reserved and the wave checkpoint untouched.
