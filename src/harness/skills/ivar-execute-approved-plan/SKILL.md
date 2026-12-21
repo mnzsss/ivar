@@ -103,10 +103,11 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
 
 ## Phase 3: Review barrier
 
-1. Once every wave is checkpointed, dispatch two isolated reviewers (concurrently when the harness allows). When `code_review` is configured (the policy `ivar workflow resolve --feature <feature> --json` gave in Phase 2: reuse it for both axes, and when the run resumed after its last checkpoint, run that command here first; never resolve without `--feature` inside a run, or the run's override is lost), pick each reviewer's model through `references/model-routing.md`: Standards and Spec are separate `delegate_task` children with `role: "review"`, or separate `codex review` processes for a `codex-cli` target. A `code_review` stage that is `inherit` runs as below:
+1. Once every wave is checkpointed, dispatch two isolated reviewers (concurrently when the harness allows), one per axis:
    - **Standards review:** repository standards, architecture and baseline smells, per repo.
    - **Spec review:** the implementation against `requirements.md` and `plan.md` across touched repos.
    Give both reviewers the same `Memory refs`. Contradicting a `decision` or repeating a registered `gotcha` is a Standards finding at today's severity: only a hard violation blocks, the rest goes to `follow_ups`.
+   These criteria, the memory refs, the 3-round cap and the blocking rules below hold for every reviewer, however it is dispatched. Only the dispatch changes: when `code_review` is configured (the policy `ivar workflow resolve --feature <feature> --json` gave in Phase 2: reuse it for both axes, and when the run resumed after its last checkpoint, run that command here first; never resolve without `--feature` inside a run, or the run's override is lost), pick each reviewer's target through `references/model-routing.md`: Standards and Spec are separate `delegate_task` children with `role: "review"`, or separate `codex review` processes for a `codex-cli` target, and each prompt carries its axis's criteria and the `Memory refs` above. A `code_review` stage that is `inherit` dispatches the two reviewers on the thread's own model, as before.
 2. Wait for both reports, then present them under separate `## Standards` and `## Spec` headings, with any Deferred validation failures from `ivar feature execute status <feature>`.
 3. Repeat the review barrier at most 3 rounds. Only hard Standards violations and Spec gaps block;
    baseline smells are reported once and never re-trigger a round. After round 3, the

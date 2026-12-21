@@ -434,3 +434,43 @@ fn routing_keeps_the_run_override_and_limits_the_fallback_promise() {
     assert!(routing.contains("blocks every model on that instance"));
     assert!(routing.contains("blocks only that model"));
 }
+
+/// The review criteria belong to every reviewer: only the dispatch varies with
+/// the stage, so the Standards and Spec axes sit outside the `inherit` branch
+/// and every non-inherit prompt is told to carry them.
+#[test]
+fn the_review_criteria_apply_to_every_reviewer_and_not_only_the_inherited_one() {
+    let execute = shipped("skills/ivar-execute-approved-plan/SKILL.md");
+    let routing = routing_text();
+    let codex = shipped(CODEX_CLI);
+    let inherit = execute
+        .find("A `code_review` stage that is `inherit`")
+        .expect("the inherit branch");
+    for criteria in [
+        "- **Standards review:** repository standards, architecture and baseline smells, per repo.",
+        "- **Spec review:** the implementation against `requirements.md` and `plan.md` across touched repos.",
+        "Give both reviewers the same `Memory refs`.",
+        "These criteria, the memory refs, the 3-round cap and the blocking rules below hold for every reviewer",
+    ] {
+        let at = execute
+            .find(criteria)
+            .unwrap_or_else(|| panic!("the skill lacks: {criteria}"));
+        assert!(at < inherit, "`{criteria}` sits in the inherit-only branch");
+    }
+    assert!(
+        execute.contains("each prompt carries its axis's criteria and the `Memory refs` above")
+    );
+    assert!(routing.contains("each prompt carries the\nskill's own Phase 3 criteria for its axis"));
+    assert!(codex.contains("The axis prompt carries the same criteria as any other reviewer's"));
+}
+
+/// A plan authored or revised for a feature that has a run resolves with
+/// `--feature`, so the run's override applies.
+#[test]
+fn a_plan_revision_resolves_the_policy_with_the_run_override() {
+    let planner = shipped("skills/ivar-plan-feature/SKILL.md");
+    assert!(planner.contains("`ivar workflow resolve --feature <feature> --json` instead, so"));
+    assert!(
+        planner.contains("resolving without `--feature` is only\n  for a feature without a run")
+    );
+}

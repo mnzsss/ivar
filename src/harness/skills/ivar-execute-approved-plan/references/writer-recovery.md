@@ -56,17 +56,18 @@ A recorded provider failure is only collected here: do not `select` the next can
 when the writer started, and map its `implementation` targets to candidates (section 2). Then
 apply the outcome table of section 3 to each collected outcome:
 
-- `succeeded` and the row's `run_id` is the current run's (`ivar feature execute status <feature> --json`):
-  the packet is done. Continue to the wave's validation; do not `select` again.
-- `succeeded` and the row's `run_id` is another run's, because the run was restarted or replaced:
-  recording it releases the reservation and nothing more. The packet is not done, since the
-  current plan may ask for different work under the same file name. Read that run's
-  `plan_fingerprint` (`ivar feature execute status <feature> --run <run_id> --json`) and the current
-  run's. When they differ, or the old receipt cannot be read, treat the packet as not started:
-  inspect what the old writer left and dispatch the current packet. When they match, run the
-  packet's own validation against the current packet; mark it done only when that passes, and
-  otherwise correct or dispatch it again. Only a `succeeded` reservation of the current run
-  skips the packet.
+- `succeeded`, the row's `run_id` is the current run's **and** the row's `plan_fingerprint` equals
+  the current one (`ivar feature execute status <feature> --json`): the packet is done. Continue to
+  the wave's validation; do not `select` again.
+- `succeeded` in any other case: recording it releases the reservation and nothing more. The
+  packet is not done, since the current plan may ask for different work under the same file name.
+  Either the run was restarted or replaced (another `run_id`), or `execute accept-revision`
+  changed the plan and kept the run id (another `plan_fingerprint`); the row carries the
+  fingerprint it was reserved under, and an empty one means the reservation predates the field.
+  When that fingerprint is empty or differs from the current one, treat the packet as not started:
+  inspect what the old writer left and dispatch the current packet. When it equals the current
+  one (only the run changed), run the packet's own validation against the current packet and mark
+  it done only when that passes; otherwise correct or dispatch it again.
 - `task_failed`: inspect the partial work and follow the skill's correction path; no fallback.
 - A classified provider failure (`instance_rate_limited`, `instance_unavailable`,
   `model_unavailable`): inspect the worktree, keep what matches the packet, then `select` the
@@ -75,6 +76,9 @@ apply the outcome table of section 3 to each collected outcome:
 
 A `select` with a `writer` is refused with `workflow.writer_run_superseded` when its `run_id` is not
 the feature's live run. That means this coordinator was replaced by a restart: dispatch nothing
-and stop.
+and stop. It is refused with `workflow.writer_run_not_active` when the run is paused (`blocked`)
+or its plan changed (`diverged`): resume the run first, then select again. `select` refuses a
+*new* request from a superseded run, but a reservation that run left stays and answers
+`writer_busy` until pass 1 above reconciles it.
 
 Never delete `state.json` for this: that also forgets every other open attempt and writer reservation.

@@ -33,6 +33,9 @@ codex -s read-only -m <model> -c review_model=<model> [-c model_reasoning_effort
 - Pass `review_model`: the review turn runs in a subagent that prefers `review_model` over
   `-m`, so a `review_model` in the user's `config.toml` would otherwise win. The command-line
   value beats the file. Never edit the user's `config.toml`.
+- The axis prompt carries the same criteria as any other reviewer's: the Standards or the Spec
+  text of the skill's Phase 3 and the same `Memory refs`, so a `codex-cli` review judges what
+  an inherited one would.
 - The axis prompt names the diff against each promoted repo's effective base, not the default
   branch: read `repos[].base` of `ivar feature status <feature> --json` (the field is `base` on
   each entry of `repos`, next to its `worktree`) and write `git diff <base>...HEAD` plus

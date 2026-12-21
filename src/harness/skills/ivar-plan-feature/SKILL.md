@@ -25,7 +25,11 @@ below is that resolved name.
   appropriate.
 - Resolve the model policy before drafting anything: run
   `ivar workflow resolve --json` once, now, and keep its `plan` stage for
-  every drafting step below. When `plan` is configured (its `source` is not
+  every drafting step below. When the feature already has an execution run
+  (a plan revised during a run, as `ivar feature execute status <feature>`
+  shows), run `ivar workflow resolve --feature <feature> --json` instead, so
+  the run's persisted override applies; resolving without `--feature` is only
+  for a feature without a run. When `plan` is configured (its `source` is not
   `inherit`), each draft is written by a read-only **plan author** dispatched
   as `references/model-routing.md` describes (this skill ships its own copy),
   with `role: "design"`. You write the artifact from what the author returns,

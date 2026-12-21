@@ -254,8 +254,11 @@ correction with no cooldown.
 
 `code_review` runs Standards and Spec as two independent tasks. A T3 target runs as two
 `delegate_task` children with `role: "review"`, each reading the diff and reporting findings
-without writing. The author of the code never reviews it, and the round limits of the skill
-hold unchanged.
+without writing. The routing picks who reviews, not what is reviewed: each prompt carries the
+skill's own Phase 3 criteria for its axis (Standards: repository standards, architecture and
+baseline smells; Spec: the implementation against `requirements.md` and `plan.md`) and the
+same `Memory refs`. The author of the code never reviews it, and the round cap and the blocking
+rules of the skill hold unchanged.
 
 ### The `codex-cli` runner
 

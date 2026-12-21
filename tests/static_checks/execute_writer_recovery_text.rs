@@ -24,7 +24,7 @@ fn routing_reconciles_writers_before_resolving_and_branches_on_the_outcome() {
     assert!(routing.contains("`ivar workflow writers <feature> --json`"));
     assert!(routing.contains("whether or not `implementation` is still configured"));
     assert!(routing.contains(
-        "- `succeeded` and the row's `run_id` is the current run's (`ivar feature execute status <feature> --json`):"
+        "- `succeeded`, the row's `run_id` is the current run's **and** the row's `plan_fingerprint` equals"
     ));
     assert!(routing.contains("do not `select` again"));
     assert!(routing.contains("- `task_failed`: inspect the partial work"));
@@ -47,12 +47,13 @@ fn recovery_resolves_before_selecting_and_never_trusts_a_superseded_writer() {
         "**Pass 2, resolve, then act.** With every row recorded, run",
         "`model_unavailable`): inspect the worktree, keep what matches the packet, then `select` the",
         "next candidate from the policy you just resolved.",
-        "- `succeeded` and the row's `run_id` is another run's, because the run was restarted or replaced:",
-        "recording it releases the reservation and nothing more. The packet is not done, since the",
-        "`plan_fingerprint` (`ivar feature execute status <feature> --run <run_id> --json`) and the current",
-        "run's. When they differ, or the old receipt cannot be read, treat the packet as not started:",
-        "packet's own validation against the current packet; mark it done only when that passes, and",
-        "otherwise correct or dispatch it again. Only a `succeeded` reservation of the current run",
+        "- `succeeded` in any other case: recording it releases the reservation and nothing more. The",
+        "packet is not done, since the current plan may ask for different work under the same file name.",
+        "changed the plan and kept the run id (another `plan_fingerprint`); the row carries the",
+        "When that fingerprint is empty or differs from the current one, treat the packet as not started:",
+        "one (only the run changed), run the packet's own validation against the current packet and mark",
+        "`workflow.writer_run_not_active`",
+        "`writer_busy` until pass 1 above reconciles it.",
         "A `select` with a `writer` is refused with `workflow.writer_run_superseded` when its `run_id` is not",
     ] {
         assert!(routing.contains(phrase), "routing lacks: {phrase}");
@@ -93,4 +94,20 @@ fn execute_reconciles_every_run_start_and_keeps_the_override_in_review() {
         routing.contains("The Run Receipt records each coordinator's session and provider but not")
     );
     assert!(routing.contains("with no confirmation, dispatch nothing."));
+}
+
+/// Recovered work counts only under the plan it was reserved under: the row's
+/// fingerprint, not the run id alone, decides, and the superseded-run refusal
+/// is not mistaken for a release of what that run left.
+#[test]
+fn recovery_checks_the_reserved_plan_fingerprint_and_keeps_a_superseded_reservation() {
+    let routing = routing_text();
+    assert!(routing.contains("`execute accept-revision`"));
+    assert!(routing.contains("the row's `plan_fingerprint` equals"));
+    assert!(routing.contains("an empty one means the reservation predates the field"));
+    assert!(
+        routing
+            .contains("*new* request from a superseded run, but a reservation that run left stays")
+    );
+    assert!(!routing.contains("`--run <run_id> --json`"));
 }
