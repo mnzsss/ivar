@@ -223,3 +223,33 @@ pub(crate) fn import_legacy(
     )?;
     Ok(())
 }
+
+/// A feature's run that has not ended, with the run lock that keeps it so.
+pub(crate) struct LiveRun {
+    pub(crate) receipt: RunReceipt,
+    _lock: std::fs::File,
+}
+
+/// The feature's run that has not ended, read while holding the run lock
+/// `start`, `pause` and `finish` take to replace the receipt. The lock is held
+/// until the returned value is dropped, so no restart can slip in between this
+/// lookup and what the caller does with the run's id.
+///
+/// A feature with no execution directory has no run, so there is nothing to
+/// lock and the receipt is never read unlocked: a run that starts a moment
+/// later has an id nobody holds yet.
+pub(crate) fn lock_live_run(
+    layout: &Layout,
+    feature: &FeatureName,
+) -> Result<Option<LiveRun>, Failure> {
+    if !fs::is_dir(&layout.execution_dir(feature))? {
+        return Ok(None);
+    }
+    let lock = lock_run(layout, feature)?;
+    Ok(RunReceipt::read(layout, feature)?
+        .filter(|receipt| receipt.status.holds_lock())
+        .map(|receipt| LiveRun {
+            receipt,
+            _lock: lock,
+        }))
+}

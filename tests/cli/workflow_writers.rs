@@ -12,7 +12,11 @@ use camino::Utf8Path as Path;
 
 use serde_json::{Value, json};
 
-use crate::common::{hall_root, ivar};
+use crate::common::{activate_run, hall_root, ivar};
+
+const RUN_A: &str = "a1111111-1111-4111-8111-111111111111";
+const RUN_B: &str = "b2222222-2222-4222-8222-222222222222";
+const RUN_Z: &str = "c3333333-3333-4333-8333-333333333333";
 
 fn init_codex_hall(root: &Path) {
     ivar()
@@ -47,7 +51,10 @@ fn select_raw(root: &Path, request: &str) -> assert_cmd::assert::Assert {
         .assert()
 }
 
+/// Select as `run`, which becomes the feature's live run first: a second run
+/// for the same feature stands for a restart that replaced the first.
 fn select(root: &Path, feature: &str, task: &str, run: &str) -> Value {
+    activate_run(root, feature, run);
     let out = select_raw(root, &request(feature, task, run)).success();
     serde_json::from_slice(&out.get_output().stdout).unwrap()
 }
@@ -56,18 +63,18 @@ fn select(root: &Path, feature: &str, task: &str, run: &str) -> Value {
 fn workflow_writer_names_one_packet_however_it_is_spelled() {
     let (_guard, root) = hall_root();
     init_codex_hall(&root);
-    let first = select(&root, "checkout", "01-implement.md", "run-a");
+    let first = select(&root, "checkout", "01-implement.md", RUN_A);
     assert_eq!(first["status"], "selected");
     for spelling in [
         "tasks/01-implement.md",
         "01-implement",
         "tasks/01-implement",
     ] {
-        let busy = select(&root, "checkout", spelling, "run-b");
+        let busy = select(&root, "checkout", spelling, RUN_B);
         assert_eq!(busy["status"], "writer_busy", "{spelling}");
-        assert_eq!(busy["holder_run_id"], "run-a", "{spelling}");
+        assert_eq!(busy["holder_run_id"], RUN_A, "{spelling}");
     }
-    let other = select(&root, "checkout", "02-other.md", "run-b");
+    let other = select(&root, "checkout", "02-other.md", RUN_B);
     assert_eq!(other["status"], "selected");
 }
 
@@ -85,7 +92,7 @@ fn workflow_writer_refuses_a_packet_or_feature_that_is_not_a_name() {
         ("Checkout", "01-implement.md"),
         ("../checkout", "01-implement.md"),
     ] {
-        let out = select_raw(&root, &request(feature, task, "run-a")).failure();
+        let out = select_raw(&root, &request(feature, task, RUN_A)).failure();
         let body: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
         assert_eq!(body["code"], "workflow.invalid_request", "{feature} {task}");
     }
@@ -109,14 +116,14 @@ fn workflow_writers_lists_the_open_reservations_of_one_feature() {
     assert_eq!(empty["feature"], "checkout");
     assert_eq!(empty["writers"], json!([]));
 
-    let held = select(&root, "checkout", "tasks/01-implement.md", "run-a");
-    select(&root, "checkout", "02-other.md", "run-a");
-    select(&root, "billing", "01-implement.md", "run-z");
+    let held = select(&root, "checkout", "tasks/01-implement.md", RUN_A);
+    select(&root, "checkout", "02-other.md", RUN_A);
+    select(&root, "billing", "01-implement.md", RUN_Z);
     let listed = writers(&root, "checkout");
     let rows = listed["writers"].as_array().unwrap();
     assert_eq!(rows.len(), 2, "{listed}");
     assert_eq!(rows[0]["task"], "01-implement");
-    assert_eq!(rows[0]["run_id"], "run-a");
+    assert_eq!(rows[0]["run_id"], RUN_A);
     assert_eq!(rows[0]["attempt_token"], held["attempt_token"]);
     assert_eq!(rows[0]["provider"], "codex");
     assert_eq!(rows[0]["model"], "gpt-sol");
@@ -178,7 +185,7 @@ fn feature_rename_refuses_while_the_feature_holds_writer_reservations() {
         .args(["feature", "create", "checkout"])
         .assert()
         .success();
-    let held = select(&root, "checkout", "01-implement.md", "run-a");
+    let held = select(&root, "checkout", "01-implement.md", RUN_A);
 
     let refused = rename_to_billing(&root).failure();
     let body: Value = serde_json::from_slice(&refused.get_output().stdout).unwrap();

@@ -184,6 +184,9 @@ mod workflow_override;
 #[path = "cli/workflow_policy.rs"]
 mod workflow_policy;
 
+#[path = "cli/workflow_run_guard.rs"]
+mod workflow_run_guard;
+
 #[path = "cli/workflow_writers.rs"]
 mod workflow_writers;
 

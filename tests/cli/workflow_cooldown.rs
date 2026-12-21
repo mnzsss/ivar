@@ -69,8 +69,10 @@ fn workflow_cooldown_is_shared_across_stages_and_invocations() {
 
 #[test]
 fn workflow_cooldown_reserves_one_writer_per_feature_and_packet() {
-    use crate::common::{hall_root, ivar};
+    use crate::common::{activate_run, hall_root, ivar};
     use serde_json::{Value, json};
+    const RUN_A: &str = "a1111111-1111-4111-8111-111111111111";
+    const RUN_B: &str = "b2222222-2222-4222-8222-222222222222";
     let (_guard, root) = hall_root();
     ivar()
         .current_dir(&root)
@@ -78,6 +80,8 @@ fn workflow_cooldown_reserves_one_writer_per_feature_and_packet() {
         .assert()
         .success();
     let select = |run: &str| -> Value {
+        // The run asking is the feature's live run; a later one replaced it.
+        activate_run(&root, "checkout", run);
         let request = json!({
             "policy":{"source":"override","fallback_cooldown_seconds":300,
                 "targets":[{"provider":"codex","model":"gpt-sol"}]},
@@ -100,14 +104,14 @@ fn workflow_cooldown_reserves_one_writer_per_feature_and_packet() {
             .success();
         serde_json::from_slice(&out.get_output().stdout).unwrap()
     };
-    let first = select("run-a");
+    let first = select(RUN_A);
     assert_eq!(first["status"], "selected");
     let token = first["attempt_token"].as_str().unwrap();
-    let busy = select("run-b");
+    let busy = select(RUN_B);
     assert_eq!(busy["status"], "writer_busy");
     // The holder is named, so an orphaned reservation can be reconciled.
     assert_eq!(busy["holder_attempt_token"], token);
-    assert_eq!(busy["holder_run_id"], "run-a");
+    assert_eq!(busy["holder_run_id"], RUN_A);
     ivar()
         .current_dir(&root)
         .args([
@@ -115,12 +119,12 @@ fn workflow_cooldown_reserves_one_writer_per_feature_and_packet() {
             "record",
             token,
             "--terminal-json",
-            r#"{"status":"running","run_id":"run-a","error_items":[]}"#,
+            r#"{"status":"running","run_id":"child-run","error_items":[]}"#,
             "--json",
         ])
         .assert()
         .failure();
-    assert_eq!(select("run-b")["status"], "writer_busy");
+    assert_eq!(select(RUN_B)["status"], "writer_busy");
     ivar()
         .current_dir(&root)
         .args([
@@ -133,7 +137,7 @@ fn workflow_cooldown_reserves_one_writer_per_feature_and_packet() {
         ])
         .assert()
         .success();
-    assert_eq!(select("run-b")["status"], "selected");
+    assert_eq!(select(RUN_B)["status"], "selected");
 }
 
 #[test]
@@ -227,7 +231,8 @@ fn workflow_cooldown_classifies_a_captured_t3_failure() {
 
 #[test]
 fn workflow_cooldown_classifies_a_writer_failure_by_the_childs_run() {
-    use crate::common::{hall_root, ivar};
+    const EXEC_RUN: &str = "8e5ee774-0000-4000-8000-0000000000f1";
+    use crate::common::{activate_run, hall_root, ivar};
     use serde_json::{Value, json};
     let (_guard, root) = hall_root();
     ivar()
@@ -235,6 +240,7 @@ fn workflow_cooldown_classifies_a_writer_failure_by_the_childs_run() {
         .args(["init", "--provider", "claude-code"])
         .assert()
         .success();
+    activate_run(&root, "f", EXEC_RUN);
     let request = json!({
         "policy":{"source":"override","fallback_cooldown_seconds":300,
             "targets":[
@@ -246,7 +252,7 @@ fn workflow_cooldown_classifies_a_writer_failure_by_the_childs_run() {
             {"index":1,"provider_instance_id":"claudeAgentB"}
         ],
         "attempted":[],
-        "writer":{"feature":"f","task":"01-x","run_id":"8e5ee774-exec-run"}
+        "writer":{"feature":"f","task":"01-x","run_id":EXEC_RUN}
     })
     .to_string();
     let select = || -> Value {
@@ -369,8 +375,9 @@ fn select_with_writer(
     targets: &[(&str, &str)],
     writer_task: Option<&str>,
 ) -> serde_json::Value {
-    use crate::common::ivar;
+    use crate::common::{activate_run, ivar};
     use serde_json::json;
+    activate_run(root, "f", "d4444444-4444-4444-8444-444444444444");
     let policy_targets: Vec<_> = targets
         .iter()
         .map(|(provider, model)| json!({"provider":provider,"model":model}))
@@ -386,7 +393,8 @@ fn select_with_writer(
         "attempted":[]
     });
     if let Some(task) = writer_task {
-        request["writer"] = json!({"feature":"f","task":task,"run_id":"exec-run"});
+        request["writer"] =
+            json!({"feature":"f","task":task,"run_id":"d4444444-4444-4444-8444-444444444444"});
     }
     let out = ivar()
         .current_dir(root)

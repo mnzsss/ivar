@@ -2,13 +2,14 @@
 //!
 //! Reads the hall's `workflow`, the user's `.ivar/local.json` and an optional
 //! per-run override, and reports each stage's list with the layer it came
-//! from. Reading only: nothing here changes the hall.
+//! from. With `--feature`, an explicit override is also kept with the feature's
+//! live run (see [`active_run`]); nothing else here changes the hall.
 
 use std::io;
 
 use serde::Serialize;
 
-use crate::domain::feature::{RunId, RunReceipt};
+use crate::domain::feature::RunId;
 use crate::domain::name::FeatureName;
 use crate::domain::workflow::{
     PolicyError, ResolvedRole, ResolvedWorkflow, WorkflowPolicy, resolve_workflow,
@@ -113,17 +114,19 @@ fn parse_override(raw: &str) -> Result<WorkflowPolicy, Failure> {
 struct ActiveRun {
     feature: FeatureName,
     run: RunId,
-    _lock: Option<std::fs::File>,
+    _live: execute::LiveRun,
 }
 
 /// The feature's run that has not ended, when a feature is named, and the
 /// run lock that keeps it that run.
 ///
 /// The lock is the one `execute start`, `pause` and `finish` take to replace
-/// the receipt. Holding it from the lookup to the end of the override read
-/// and write keeps a concurrent restart from slipping a new run in between,
-/// so the override on disk is always keyed to the run current when it was
-/// written. A feature with no execution directory has no run to lock.
+/// the receipt ([`execute::lock_live_run`]). Holding it from the lookup to the
+/// end of the override read and write keeps a concurrent restart from slipping
+/// a new run in between, so the override on disk is always keyed to the run
+/// current when it was written. The receipt is never read without the lock; a
+/// feature with no execution directory has no run, and its override is used
+/// once and not kept.
 fn active_run(layout: &Layout, feature: Option<&str>) -> Result<Option<ActiveRun>, Failure> {
     let Some(raw) = feature else {
         return Ok(None);
@@ -140,17 +143,13 @@ fn active_run(layout: &Layout, feature: Option<&str>) -> Result<Option<ActiveRun
             "Pass the feature the run executes.",
         ))
     })?;
-    let lock = if crate::infra::fs::is_dir(&layout.execution_dir(&name))? {
-        Some(execute::lock_run(layout, &name)?)
-    } else {
-        None
-    };
-    let receipt = RunReceipt::read(layout, &name)?.filter(|r| r.status.holds_lock());
-    Ok(receipt.map(|r| ActiveRun {
-        feature: name,
-        run: r.id,
-        _lock: lock,
-    }))
+    Ok(
+        execute::lock_live_run(layout, &name)?.map(|live| ActiveRun {
+            feature: name,
+            run: live.receipt.id.clone(),
+            _live: live,
+        }),
+    )
 }
 
 /// Resolve the hall's, the user's and this run's workflow policy.
