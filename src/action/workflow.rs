@@ -9,16 +9,18 @@ use std::io;
 
 use serde::Serialize;
 
-use crate::domain::feature::RunId;
+use crate::domain::feature::{RunId, RunReceipt};
 use crate::domain::name::FeatureName;
 use crate::domain::workflow::{
     PolicyError, ResolvedRole, ResolvedWorkflow, WorkflowPolicy, resolve_workflow,
 };
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
+use crate::infra::fs;
 use crate::store::feature::workflow_override::RunOverride;
 use crate::store::layout::Layout;
 use crate::store::local_overlay;
 
+use super::feature::rename;
 use super::{Ctx, discover_hall, execute, read_manifest};
 
 /// The `schema` a resolved policy carries, so a reader can tell the shape.
@@ -126,7 +128,10 @@ struct ActiveRun {
 /// a new run in between, so the override on disk is always keyed to the run
 /// current when it was written. The receipt is never read without the lock; a
 /// feature with no execution directory has no run, and its override is used
-/// once and not kept.
+/// once and not kept. A run that has not ended is enough, whether it is active,
+/// paused (`blocked`) or `diverged`. A rename takes the routing state rather
+/// than this lock, so the write also takes the routing state, after this lock,
+/// and checks again that the name still has the run ([`confirm_override_target`]).
 fn active_run(layout: &Layout, feature: Option<&str>) -> Result<Option<ActiveRun>, Failure> {
     let Some(raw) = feature else {
         return Ok(None);
@@ -150,6 +155,51 @@ fn active_run(layout: &Layout, feature: Option<&str>) -> Result<Option<ActiveRun
             _live: live,
         }),
     )
+}
+
+/// Under the routing-state lock, that the override is still being written for
+/// the run it was read for, under a name that still resolves to it.
+///
+/// A feature rename holds the routing state and not the run lock. By the time
+/// this runs the rename has either finished (the feature is gone from this
+/// name, and writing would recreate the old execution directory with an
+/// override nothing reads), or it is interrupted and its marker is there, or it
+/// is waiting for this write and moves the override with the directory.
+fn confirm_override_target(layout: &Layout, active: &ActiveRun) -> Result<(), Failure> {
+    if rename::is_pending(layout, &active.feature)? {
+        return Err(Failure::blocked(
+            "workflow.override_rename_pending",
+            "a rename of this feature was interrupted, so its override is not kept",
+        )
+        .expected("a feature whose rename has finished or been rolled back")
+        .actual(format!("`{}` has a `.renaming` marker", active.feature))
+        .fix(FixAction::safe(
+            "workflow.finish_rename",
+            "Finish the interrupted rename by running `ivar feature rename` again with the \
+             same arguments, then resolve again with the feature's current name.",
+        )));
+    }
+    let current = if fs::is_dir(&layout.execution_dir(&active.feature))? {
+        RunReceipt::read(layout, &active.feature)?
+    } else {
+        None
+    };
+    if current.is_some_and(|r| r.status.holds_lock() && r.id == active.run) {
+        return Ok(());
+    }
+    Err(Failure::blocked(
+        "workflow.override_run_superseded",
+        "the feature no longer has this run under this name",
+    )
+    .expected(format!(
+        "run {} of `{}`, the one the override was read for",
+        active.run, active.feature
+    ))
+    .actual("the feature was renamed or its run ended")
+    .fix(FixAction::safe(
+        "workflow.resolve_again",
+        "Resolve again with the feature's current name.",
+    )))
 }
 
 /// Resolve the hall's, the user's and this run's workflow policy.
@@ -187,6 +237,10 @@ pub fn resolve(ctx: &Ctx, input: &ResolveInput) -> Outcome<ResolveOutcome> {
     let mut override_run_id = None;
     if let (Some(policy), Some(active)) = (&run, &active) {
         if explicit.is_some() {
+            // Run lock (held by `active`), then the routing state, the order
+            // `workflow select` takes them in; a rename takes only the latter.
+            let _routing = crate::store::workflow_state::hold(&layout)?;
+            confirm_override_target(&layout, active)?;
             RunOverride::new(active.run.clone(), policy.clone()).write(&layout, &active.feature)?;
         }
         override_run_id = Some(active.run.to_string());

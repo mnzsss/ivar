@@ -78,6 +78,12 @@ revises a plan for a feature that already has a run; only a feature without a ru
 active run an override applies to that one call only. The write is serialized with the run's
 other transitions (start, pause, finish), so a restart's override is never replaced by the run it
 replaced.
+The override is kept for any run that has not ended, whether it is active, paused (`blocked`) or
+`diverged`, not only an active one. The write also waits for a `feature rename`, which holds the
+routing state: it is refused (`workflow.override_rename_pending`) while an interrupted rename's
+marker is there, and when the feature no longer has that run under the name given
+(`workflow.override_run_superseded`), so an override is never written under a name that was just
+renamed away.
 
 - **Matching configuration.** The agent reads the harness catalog and keeps a target only when
   exactly one enabled instance offers its exact model and effort. A target with none or several is
