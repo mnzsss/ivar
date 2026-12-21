@@ -8,11 +8,12 @@ Show which model each stage runs on
 
 ## `ivar workflow resolve`
 
-Show the model policy each stage runs on, and where it came from. Stages are `plan`, `implementation` and `code_review`. Each lists its candidates in order. A stage takes its whole list from the first layer that declares it: this run's `--override-json`, then the `workflow` in your `.ivar/local.json`, then the hall's `workflow` in `ivar.json`. A stage no layer declares is `inherit`: the skill keeps its current behavior. `fallback_cooldown_seconds` resolves the same way and is 300 when none sets it; `fallback_cooldown_source` says which layer did. Reading only; nothing is changed.
+Show the model policy each stage runs on, and where it came from. Stages are `plan`, `implementation` and `code_review`. Each lists its candidates in order. A stage takes its whole list from the first layer that declares it: this run's `--override-json`, then the `workflow` in your `.ivar/local.json`, then the hall's `workflow` in `ivar.json`. A stage no layer declares is `inherit`: the skill keeps its current behavior. `fallback_cooldown_seconds` resolves the same way and is 300 when none sets it; `fallback_cooldown_source` says which layer did. With `--feature`, an `--override-json` is also kept with that feature's active run, next to its Run Receipt, so a coordinator that resumes the run resolves again with the same `--feature` and gets the override back (`source: "override"`, plus `override_run_id`). A new run does not inherit it. Without `--feature`, or with no active run, the override applies to this call only. Reading only, except for that kept override.
 
 | flag | value | default | description |
 | --- | --- | --- | --- |
 | `--override-json` | `<JSON>` |  | A workflow policy for this run only, as JSON, shaped like `ivar.json`'s `workflow` |
+| `--feature` | `<FEATURE>` |  | The feature whose run the override belongs to. The override is kept with that run, and later calls with the same `--feature` apply it again until the run ends or another run starts |
 
 
 ## `ivar workflow select`

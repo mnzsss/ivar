@@ -178,6 +178,9 @@ mod view_dir_lazygit;
 #[path = "cli/workflow_cooldown.rs"]
 mod workflow_cooldown;
 
+#[path = "cli/workflow_override.rs"]
+mod workflow_override;
+
 #[path = "cli/workflow_policy.rs"]
 mod workflow_policy;
 

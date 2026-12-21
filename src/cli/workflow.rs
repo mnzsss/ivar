@@ -16,7 +16,13 @@ pub enum WorkflowCommand {
     /// stage no layer declares is `inherit`: the skill keeps its current
     /// behavior. `fallback_cooldown_seconds` resolves the same way and is 300
     /// when none sets it; `fallback_cooldown_source` says which layer did.
-    /// Reading only; nothing is changed.
+    /// With `--feature`, an `--override-json` is also kept with that
+    /// feature's active run, next to its Run Receipt, so a coordinator that
+    /// resumes the run resolves again with the same `--feature` and gets the
+    /// override back (`source: "override"`, plus `override_run_id`). A new run
+    /// does not inherit it. Without `--feature`, or with no active run,
+    /// the override applies to this call only. Reading only, except for
+    /// that kept override.
     Resolve(WorkflowResolveArgs),
 
     /// Pick the first candidate of a stage that is not cooling down.
@@ -153,11 +159,22 @@ pub struct WorkflowResolveArgs {
     /// A workflow policy for this run only, as JSON, shaped like `ivar.json`'s `workflow`
     #[arg(long, value_name = "JSON")]
     pub override_json: Option<String>,
+    /// The feature whose run the override belongs to. The override is kept
+    /// with that run, and later calls with the same `--feature` apply it
+    /// again until the run ends or another run starts
+    #[arg(long, value_name = "FEATURE")]
+    pub feature: Option<String>,
 }
 
 impl From<WorkflowResolveArgs> for workflow_action::ResolveInput {
     fn from(args: WorkflowResolveArgs) -> Self {
-        let WorkflowResolveArgs { override_json } = args;
-        Self { override_json }
+        let WorkflowResolveArgs {
+            override_json,
+            feature,
+        } = args;
+        Self {
+            override_json,
+            feature,
+        }
     }
 }

@@ -22,6 +22,7 @@
 //!
 pub mod remote;
 pub mod run;
+pub mod workflow_override;
 
 use crate::domain::feature::{ApprovalState, Feature};
 use crate::domain::name::FeatureName;

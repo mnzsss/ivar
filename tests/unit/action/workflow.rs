@@ -48,6 +48,7 @@ fn an_override_naming_an_unregistered_provider_is_blocked() {
             override_json: Some(
                 r#"{"models":{"plan":[{"provider":"codex","model":"sol"}]}}"#.into(),
             ),
+            ..ResolveInput::default()
         },
     )
     .unwrap_err();
@@ -63,6 +64,7 @@ fn a_malformed_override_is_blocked() {
         &ctx,
         &ResolveInput {
             override_json: Some("not json".into()),
+            ..ResolveInput::default()
         },
     )
     .unwrap_err();

@@ -124,6 +124,14 @@ impl Layout {
         self.execution_dir(feature).join(RUN_FILE)
     }
 
+    /// `<hall>/.ivar/features/<feature>/execution/workflow-override.json` — the
+    /// explicit model override of the current run. It sits in `execution/`, so
+    /// it travels with the receipt it belongs to.
+    #[must_use]
+    pub fn workflow_override(&self, feature: &FeatureName) -> Utf8PathBuf {
+        self.execution_dir(feature).join("workflow-override.json")
+    }
+
     /// `<hall>/.ivar/features/<feature>/execution/archive/` — everything the
     /// lifecycle has finished with, kept forever.
     #[must_use]

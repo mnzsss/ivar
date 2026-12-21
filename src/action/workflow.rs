@@ -8,10 +8,14 @@ use std::io;
 
 use serde::Serialize;
 
+use crate::domain::feature::{RunId, RunReceipt};
+use crate::domain::name::FeatureName;
 use crate::domain::workflow::{
     PolicyError, ResolvedRole, ResolvedWorkflow, WorkflowPolicy, resolve_workflow,
 };
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
+use crate::store::feature::workflow_override::RunOverride;
+use crate::store::layout::Layout;
 use crate::store::local_overlay;
 
 use super::{Ctx, discover_hall, read_manifest};
@@ -24,6 +28,9 @@ const RESOLVE_SCHEMA: &str = "ivar.workflow.resolve/1";
 pub struct ResolveInput {
     /// A workflow policy for this run only, as JSON; the same shape as `ivar.json`'s `workflow`.
     pub override_json: Option<String>,
+    /// The feature whose run the override belongs to. With it, an override is
+    /// kept with the run and applied again when the run is resumed.
+    pub feature: Option<String>,
 }
 
 /// What `ivar workflow resolve` found.
@@ -33,6 +40,9 @@ pub struct ResolveOutcome {
     pub schema: &'static str,
     #[serde(flatten)]
     resolved: ResolvedWorkflow,
+    /// The run whose kept override applies, when one does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    override_run_id: Option<String>,
 }
 
 impl WriteHuman for ResolveOutcome {
@@ -99,16 +109,48 @@ fn parse_override(raw: &str) -> Result<WorkflowPolicy, Failure> {
     })
 }
 
+/// The feature's run that has not ended, when a feature is named.
+fn active_run(
+    layout: &Layout,
+    feature: Option<&str>,
+) -> Result<Option<(FeatureName, RunId)>, Failure> {
+    let Some(raw) = feature else {
+        return Ok(None);
+    };
+    let name = FeatureName::new(raw).map_err(|e| {
+        Failure::blocked(
+            "workflow.invalid_request",
+            "`--feature` is not a feature name",
+        )
+        .expected("a feature name, as `ivar feature list` shows it")
+        .actual(e.to_string())
+        .fix(FixAction::safe(
+            "workflow.fix_request",
+            "Pass the feature the run executes.",
+        ))
+    })?;
+    let receipt = RunReceipt::read(layout, &name)?.filter(|r| r.status.holds_lock());
+    Ok(receipt.map(|r| (name, r.id)))
+}
+
 /// Resolve the hall's, the user's and this run's workflow policy.
 pub fn resolve(ctx: &Ctx, input: &ResolveInput) -> Outcome<ResolveOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
     let local = local_overlay::read_workflow(&layout)?;
-    let run = input
+    let explicit = input
         .override_json
         .as_deref()
         .map(parse_override)
         .transpose()?;
+    let active = active_run(&layout, input.feature.as_deref())?;
+    let kept = match (&explicit, &active) {
+        (None, Some((feature, run))) => RunOverride::read(&layout, feature)?
+            .filter(|kept| &kept.run_id == run)
+            .map(|kept| kept.policy),
+        _ => None,
+    };
+    let run = explicit.clone().or(kept);
 
     // The hall's layer was checked against its providers when the manifest was
     // read; the others are checked here, under their own names.
@@ -123,9 +165,17 @@ pub fn resolve(ctx: &Ctx, input: &ResolveInput) -> Outcome<ResolveOutcome> {
     }
     let resolved = resolve_workflow(manifest.workflow(), local.as_ref(), run.as_ref())
         .map_err(|e| invalid("workflow", &e))?;
+    let mut override_run_id = None;
+    if let (Some(policy), Some((feature, run))) = (&run, &active) {
+        if explicit.is_some() {
+            RunOverride::new(run.clone(), policy.clone()).write(&layout, feature)?;
+        }
+        override_run_id = Some(run.to_string());
+    }
     Ok(Report::new(ResolveOutcome {
         schema: RESOLVE_SCHEMA,
         resolved,
+        override_run_id,
     }))
 }
 
