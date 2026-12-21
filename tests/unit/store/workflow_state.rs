@@ -468,3 +468,26 @@ fn a_busy_writer_names_its_holder() {
     st.record(&token, Outcome::Cancelled, None, T0 + 2).unwrap();
     chosen(&st.select(&writer_request("run-b"), T0 + 3));
 }
+
+#[test]
+fn a_fresh_attempted_list_after_the_cooldown_probes_the_candidate() {
+    let mut st = State::default();
+    let only = candidate(0, "codex", "a");
+    let (_, token, _) = chosen(&st.select(&request(vec![only.clone()]), T0));
+    st.record(&token, Outcome::InstanceRateLimited, None, T0)
+        .unwrap();
+
+    // The chain that hit the rate limit pauses on the cooldown.
+    let Selection::CoolingDown { retry_at, .. } =
+        st.select(&attempted_request(only.clone()), T0 + 1)
+    else {
+        panic!("the only candidate is attempted and cooling down");
+    };
+    assert_eq!(retry_at, T0 + 300);
+
+    // A resumed run starts a new chain with an empty `attempted`: the cooled
+    // candidate is selectable again, as the probe.
+    let (index, _, probe) = chosen(&st.select(&request(vec![only]), retry_at));
+    assert_eq!(index, 0);
+    assert!(probe, "the first try after the cooldown is the probe");
+}
