@@ -18,7 +18,7 @@ use crate::store::feature::workflow_override::RunOverride;
 use crate::store::layout::Layout;
 use crate::store::local_overlay;
 
-use super::{Ctx, discover_hall, read_manifest};
+use super::{Ctx, discover_hall, execute, read_manifest};
 
 /// The `schema` a resolved policy carries, so a reader can tell the shape.
 const RESOLVE_SCHEMA: &str = "ivar.workflow.resolve/1";
@@ -109,11 +109,22 @@ fn parse_override(raw: &str) -> Result<WorkflowPolicy, Failure> {
     })
 }
 
-/// The feature's run that has not ended, when a feature is named.
-fn active_run(
-    layout: &Layout,
-    feature: Option<&str>,
-) -> Result<Option<(FeatureName, RunId)>, Failure> {
+/// A feature's live run, with the lock that keeps it the live run.
+struct ActiveRun {
+    feature: FeatureName,
+    run: RunId,
+    _lock: Option<std::fs::File>,
+}
+
+/// The feature's run that has not ended, when a feature is named, and the
+/// run lock that keeps it that run.
+///
+/// The lock is the one `execute start`, `pause` and `finish` take to replace
+/// the receipt. Holding it from the lookup to the end of the override read
+/// and write keeps a concurrent restart from slipping a new run in between,
+/// so the override on disk is always keyed to the run current when it was
+/// written. A feature with no execution directory has no run to lock.
+fn active_run(layout: &Layout, feature: Option<&str>) -> Result<Option<ActiveRun>, Failure> {
     let Some(raw) = feature else {
         return Ok(None);
     };
@@ -129,8 +140,17 @@ fn active_run(
             "Pass the feature the run executes.",
         ))
     })?;
+    let lock = if crate::infra::fs::is_dir(&layout.execution_dir(&name))? {
+        Some(execute::lock_run(layout, &name)?)
+    } else {
+        None
+    };
     let receipt = RunReceipt::read(layout, &name)?.filter(|r| r.status.holds_lock());
-    Ok(receipt.map(|r| (name, r.id)))
+    Ok(receipt.map(|r| ActiveRun {
+        feature: name,
+        run: r.id,
+        _lock: lock,
+    }))
 }
 
 /// Resolve the hall's, the user's and this run's workflow policy.
@@ -145,8 +165,8 @@ pub fn resolve(ctx: &Ctx, input: &ResolveInput) -> Outcome<ResolveOutcome> {
         .transpose()?;
     let active = active_run(&layout, input.feature.as_deref())?;
     let kept = match (&explicit, &active) {
-        (None, Some((feature, run))) => RunOverride::read(&layout, feature)?
-            .filter(|kept| &kept.run_id == run)
+        (None, Some(active)) => RunOverride::read(&layout, &active.feature)?
+            .filter(|kept| kept.run_id == active.run)
             .map(|kept| kept.policy),
         _ => None,
     };
@@ -166,11 +186,11 @@ pub fn resolve(ctx: &Ctx, input: &ResolveInput) -> Outcome<ResolveOutcome> {
     let resolved = resolve_workflow(manifest.workflow(), local.as_ref(), run.as_ref())
         .map_err(|e| invalid("workflow", &e))?;
     let mut override_run_id = None;
-    if let (Some(policy), Some((feature, run))) = (&run, &active) {
+    if let (Some(policy), Some(active)) = (&run, &active) {
         if explicit.is_some() {
-            RunOverride::new(run.clone(), policy.clone()).write(&layout, feature)?;
+            RunOverride::new(active.run.clone(), policy.clone()).write(&layout, &active.feature)?;
         }
-        override_run_id = Some(run.to_string());
+        override_run_id = Some(active.run.to_string());
     }
     Ok(Report::new(ResolveOutcome {
         schema: RESOLVE_SCHEMA,
