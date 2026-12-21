@@ -59,7 +59,15 @@ models a feature runs on.
 ## Cooldown state
 
 Fallback keeps one local file, `.ivar/workflow/state.json`, guarded by
-`.ivar/workflow/state.lock`. It holds the open attempts and the cooldowns that
-`ivar workflow select` and `ivar workflow record` share between every run on this machine. It is
-not part of `ivar.json`, never enters a feature snapshot and is not committed. Deleting it forgets
-the cooldowns and nothing else.
+`.ivar/workflow/state.lock`, in the hall's own `.ivar/`. It holds the open attempts, the writer
+reservations and the cooldowns that `ivar workflow select` and `ivar workflow record` share
+between every run in this hall on this machine; another hall on the same machine keeps its own. A
+cooldown covers one provider instance, or one model on it, never the whole provider. The file is
+not part of `ivar.json`, never enters a feature snapshot and is not committed.
+
+Deleting it forgets the cooldowns, **and also the open attempts and the writer reservations**: a
+packet whose writer child is still running could then be reserved a second time. Before deleting
+it, confirm that no writer child is live. To release one stuck reservation instead, `select`
+answers `writer_busy` with `holder_attempt_token` and `holder_run_id`; once no child is writing
+for that token, `ivar workflow record <token> --outcome cancelled` releases it and keeps the rest
+of the state.

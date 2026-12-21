@@ -59,7 +59,9 @@ ivar workflow resolve --json
 - **Matching configuration.** The agent reads the harness catalog and keeps a target only when
   exactly one enabled instance offers its exact model and effort. A target with none or several is
   reported and skipped, and when no target is left the agent stops and asks you instead of
-  dispatching.
+  dispatching. A `codex-cli` target is not in that catalog: it is eligible when the `codex`
+  binary on `PATH` is new enough and its sessions directory is writable from the agent's process
+  (see below).
 - **Writers.** A writer is dispatched only on a verified pair of coordinator and writer. Claude Code
   to Claude Code and Claude Code to Codex passed the smoke in T3 Code. OpenCode as a writer is
   refused: the T3 OpenCode child does not load the hall's guard, and `ivar workflow select`
@@ -70,14 +72,27 @@ ivar workflow resolve --json
   model, the attempt is recorded (`ivar workflow record`) and the next candidate is selected
   (`ivar workflow select`). A task that fails on its own merits never falls back and starts no
   cooldown.
-- **Cooldown.** A failed instance or model is skipped by every run on this machine until the later
-  of `now + fallback_cooldown_seconds` and the retry time the provider reported. When nothing is
-  eligible, `select` answers `cooling_down` with `retry_at` in Unix seconds. The run pauses, and
+- **Cooldown.** A failure cools one provider instance, or one model on it, never the whole
+  provider: an instance-wide failure (a spent quota) skips every model of that instance, a model
+  failure skips only that model. The cooldown is shared by every run in this hall, not by other
+  halls on the machine, and lasts until the later of `now + fallback_cooldown_seconds` and the
+  retry time the provider reported. When nothing is eligible, including when the only candidates
+  left were already tried, `select` answers `cooling_down` with `retry_at` in Unix seconds. The run pauses, and
   asking the agent to continue after that time resumes it: the first try after a cooldown is a
   single probe.
 - **`codex-cli` reviewers.** A `code_review` target with `runner: "codex-cli"` runs the local
   `codex -s read-only -m <model> -c review_model=<model> review "<axis>"`. The command-line
   `review_model` beats the one in your `config.toml`, and the evidence is the review subagent's
-  rollout, not the header on stderr.
+  rollout, not the header on stderr. The `codex-cli` runner has its own cooldown, independent of
+  the T3 `codex` instance. It is skipped, and the agent says why, when `codex` is older than
+  0.179.0 or when `${CODEX_HOME:-~/.codex}/sessions` is not writable from the agent's process:
+  an agent started by `ivar session start` on Linux runs under Landlock, which does not grant that
+  directory, and the sandbox is not widened for it.
+- **Writer reservations.** `select` with a `writer` reserves the packet; the agent records the
+  reservation in `workflow-writers.json` before dispatching. If an agent stops between the two,
+  `select` answers `writer_busy` with the holder's `holder_attempt_token` and `holder_run_id`.
+  When no child is writing for that token, recording it as `cancelled` releases the packet.
 
-The cooldown state is `.ivar/workflow/state.json`: local to the machine, outside feature snapshots.
+The routing state is `.ivar/workflow/state.json`: local to this hall on this machine, outside
+feature snapshots. Deleting it also drops open attempts and writer reservations, so confirm that no
+writer child is live first.
