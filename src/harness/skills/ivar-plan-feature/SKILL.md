@@ -29,7 +29,11 @@ below is that resolved name.
   (a plan revised during a run, as `ivar feature execute status <feature>`
   shows), run `ivar workflow resolve --feature <feature> --json` instead, so
   the run's persisted override applies; resolving without `--feature` is only
-  for a feature without a run. When `plan` is configured (its `source` is not
+  for a feature without a run. When the human names models for this plan or
+  run, pass them to that command as `--override-json '<policy>'`, even when no
+  stage is configured. With `--feature` it replaces the run's whole override:
+  resolve without it first, and copy into the policy the other stages and the
+  cooldown whose source is `override`. When `plan` is configured (its `source` is not
   `inherit`), each draft is written by a read-only **plan author** dispatched
   as `references/model-routing.md` describes (this skill ships its own copy),
   with `role: "design"`. You write the artifact from what the author returns,

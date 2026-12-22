@@ -14,6 +14,10 @@ Each stage lists candidates in the order they are tried. The hall's `ivar.json` 
 list, and `.ivar/local.json` overrides a stage for you alone. A stage takes its whole list from the
 first layer that declares it: a run's `--override-json`, then `.ivar/local.json`, then `ivar.json`.
 
+To set it up, ask your agent ("choose the models for this hall"). The `ivar-configure-models` skill
+shows what runs today, offers the models your harness can run and writes the setting after you agree.
+To write it by hand:
+
 ```json
 {
   "version": 8,
