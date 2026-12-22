@@ -24,18 +24,33 @@ fn cleanup_command_shows_the_fingerprint_as_the_preview_prints_it() {
 #[test]
 fn cleanup_command_ends_with_a_non_blocking_automation_checkpoint() {
     let cleanup = shipped("commands/feature-cleanup.md");
-    let step = cleanup
+    let workflow = cleanup
+        .split_once("## Workflow Steps")
+        .expect("the workflow steps section")
+        .1;
+    let step = workflow
         .find("### Step 6: Automation Checkpoint")
         .expect("the checkpoint step");
-    for gate in ["### Step 2: Delivery Gate", "### Step 4: Teardown Gate"] {
-        assert!(cleanup.find(gate).expect(gate) < step, "after {gate}");
-    }
-    let body = &cleanup[step..];
-    assert!(body.contains("ivar automation scan --feature <feature> --json"));
+    let teardown = workflow
+        .find("### Step 4: Teardown Gate")
+        .expect("the teardown gate");
+    let scan = workflow
+        .find("ivar automation scan --feature <feature> --json")
+        .expect("the automation scan");
+    let apply = workflow
+        .find("ivar feature cleanup <feature> --record")
+        .expect("the teardown apply");
+    assert!(teardown < scan, "the scan follows the Teardown Gate");
+    assert!(scan < apply, "the scan precedes the teardown apply");
+    assert!(apply < step, "the apply precedes the final checkpoint");
+    let body = &workflow[step..];
+    assert!(body.contains("scan result kept before the apply"));
+    assert!(body.contains("do not run the scan again"));
     assert!(body.contains("`ivar-review-automations` skill"));
     assert!(body.contains("never blocks cleanup"));
     assert!(body.contains("never produces a warning"));
     assert!(body.contains("Retirable automations never appear here"));
+    assert!(body.contains("failed command and its exit `code`"));
 }
 
 const FINGERPRINT_PLACEHOLDER: &str = "<hex from --preview --json>";
