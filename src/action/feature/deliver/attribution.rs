@@ -1,8 +1,9 @@
 //! Refuses delivery of commits or PR text that carry AI attribution.
 
+use crate::action::feature::base;
 use crate::domain::feature::DeliveryPreview;
 use crate::error::{Failure, FixAction};
-use crate::git::exec;
+use crate::git::{self, exec};
 use crate::store::layout::Layout;
 
 pub(crate) fn is_attribution(line: &str) -> bool {
@@ -14,7 +15,11 @@ pub(crate) fn is_attribution(line: &str) -> bool {
             && (line.contains("noreply@anthropic.com") || line.contains("claude")))
 }
 
-pub(super) fn check(layout: &Layout, preview: &DeliveryPreview) -> Result<(), Failure> {
+pub(super) fn check(
+    git: &impl git::Git,
+    layout: &Layout,
+    preview: &DeliveryPreview,
+) -> Result<(), Failure> {
     let mut findings = Vec::new();
     for repo in &preview.repos {
         let metadata = [repo.pr_title.as_deref(), repo.pr_body.as_deref()];
@@ -23,11 +28,9 @@ pub(super) fn check(layout: &Layout, preview: &DeliveryPreview) -> Result<(), Fa
                 findings.push(format!("`{}` PR metadata: {}", repo.repo, line.trim()));
             }
         }
-        let commits = exec::commit_messages(
-            &layout.repo_bare(&repo.repo),
-            repo.base_branch.as_str(),
-            repo.local_branch.as_str(),
-        )?;
+        let bare = layout.repo_bare(&repo.repo);
+        let base = base::fresh_base_ref(git, &bare, repo.base_branch.as_str());
+        let commits = exec::commit_messages(&bare, &base, repo.local_branch.as_str())?;
         for (sha, message) in commits {
             for line in message.lines().filter(|line| is_attribution(line)) {
                 findings.push(format!("`{}` commit {sha}: {}", repo.repo, line.trim()));

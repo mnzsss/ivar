@@ -477,10 +477,19 @@ pub(super) fn rebase_onto_newer_remote_tip(
     layout_bare: &Utf8Path,
     worktree: &Utf8Path,
 ) {
+    rebase_onto_newer_remote_tip_with_message(root, layout_bare, worktree, "upstream");
+}
+
+pub(super) fn rebase_onto_newer_remote_tip_with_message(
+    root: &Utf8Path,
+    layout_bare: &Utf8Path,
+    worktree: &Utf8Path,
+    message: &str,
+) {
     let origin = Utf8PathBuf::from(origin_of(root, "api"));
     std::fs::write(origin.join("upstream.txt"), "up\n").unwrap();
     git(&origin, &["add", "upstream.txt"]);
-    git(&origin, &["commit", "-m", "upstream"]);
+    git(&origin, &["commit", "-m", message]);
     git(
         layout_bare,
         &["fetch", origin.as_str(), "+main:refs/remotes/origin/main"],
