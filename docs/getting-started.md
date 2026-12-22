@@ -198,6 +198,10 @@ Tokens and confidential clients are never committed or shared: a teammate who
 clones the hall runs `ivar mcp auth <server>` once for each server that needs a
 login, and gets a client of their own where the server issues one.
 
+Every stage of a feature runs on the model of your session. To plan, implement or review with another
+one, ask your agent to choose the models for this hall: see
+[Choosing a model for each stage](guides/model-routing.md). It is optional, and you can do it later.
+
 Then commit and push the hall:
 
 ```sh

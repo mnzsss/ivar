@@ -324,6 +324,8 @@ Use `ivar-schedule-agent` to schedule an agent or an Agent Task. It can also sug
 
 `ivar-review-automations` drives the recurring-request flow in an interactive session, and only when you ask: for automation proposals, for what you keep repeating, or to review, retire or keep the automations you already have. `/ivar-feature-cleanup` can hand its checkpoint to it. It runs `ivar automation scan`, proposes one automation at a time (a script, a skill, a scheduled agent or a procedure) and records your answer with `ivar automation decide`. A script it writes is approved with `ivar script approve` only after you say yes to the exact file. It ships a reference agent, `references/continuous-detection-agent.md`, that it offers once per session so the scan runs weekly; the agent only reports counts and ids, and creates nothing. See [Day to day](day-to-day.md#automation).
 
+`ivar-configure-models` helps you choose the model for each stage of a feature: planning, implementation and code review. Ask for it during setup or at any time ("use another model to review"). It shows what runs today, offers the models your harness can run, and writes the `workflow` setting only after you agree. See [Choosing a model for each stage](model-routing.md).
+
 `ivar-execute-approved-plan` is distributed as an official shipped skill rather than a prompt command because complex wave execution, subagent dispatch, review barriers, and delivery gates require rich skill instructions and isolation.
 
 `ivar-investigate-problems-and-scope-changes` opens a Discovery Session for a problem, idea, decision or change whose scope is still unclear. A plain question about existing code is answered directly, and the skill does nothing inside a Feature Session.
