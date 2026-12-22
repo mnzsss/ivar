@@ -101,6 +101,11 @@ const SKILLS: &[ShippedSkill] = &[
         legacy_sha256: None,
     },
     ShippedSkill {
+        id: "configure-models",
+        files: &[skill_file!("ivar-configure-models", "SKILL.md")],
+        legacy_sha256: None,
+    },
+    ShippedSkill {
         id: "deliver-feature",
         files: &[skill_file!("ivar-deliver-feature", "SKILL.md")],
         legacy_sha256: None,
