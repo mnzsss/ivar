@@ -51,6 +51,9 @@ const BUILTIN_PATTERNS: &[(&str, &str)] = &[
         r"[a-zA-Z][a-zA-Z0-9+\-.]*://[^:/\s]+:[^@\s]+@[^\s]+",
         "url_credentials",
     ),
+    // Not upstream: a token with no user name before it. The length keeps a
+    // plain user name (`https://deploy@host`) out.
+    (r"(?i)https?://[^:/@\s]{20,}@[^\s]+", "url_credentials"),
     (
         r#"(?i)\b[A-Za-z0-9_-]*(?:authentication|authorization|credentials?|password|passwd|apikey|accountkey|authtoken|[a-z0-9]*(?:api|auth|access|secret|security|private|session|refresh|client|consumer|subscription|app|bearer)-(?:key|token))(?:\\*")?\s*[=:]\s*(?:\\*")?(?:(?:basic|bearer|digest|token|apikey)\s+)?"?[A-Za-z0-9._~+/=-]{8,}"#,
         "auth_header",

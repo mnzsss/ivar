@@ -56,6 +56,22 @@ fn captured_output_has_its_trailing_newline_trimmed() {
 }
 
 #[test]
+fn a_failure_never_repeats_the_credential_of_an_address() {
+    let address = "https://me:s3cr3t@example.invalid/hall.git";
+    let command = Command::new("sh").arg("-c");
+    for stream in ["", " >&2"] {
+        let command = command
+            .clone()
+            .arg(format!("echo {address}{stream}; exit 1"));
+
+        let said = capture(&command).unwrap().diagnostic();
+
+        assert_eq!(said, "https://***@example.invalid/hall.git");
+        assert!(!command.display().contains("s3cr3t"));
+    }
+}
+
+#[test]
 fn invalid_utf8_is_decoded_lossily_rather_than_failing() {
     let output = capture(&Command::new("sh").arg("-c").arg("printf 'a\\377b'")).unwrap();
 

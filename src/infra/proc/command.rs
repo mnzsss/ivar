@@ -6,6 +6,8 @@ use std::process::Command as StdCommand;
 
 use camino::Utf8PathBuf;
 
+use crate::infra::git_url::hide_credentials;
+
 /// A program to run: what, with which arguments, from where, with which
 /// environment overrides.
 ///
@@ -132,7 +134,8 @@ impl Command {
     ///
     /// Deliberately not shell-quoted: it names the program and its arguments
     /// for someone reading a failure, and quoting would suggest it is safe to
-    /// paste into a shell verbatim when an argument contains a space.
+    /// paste into a shell verbatim when an argument contains a space. An
+    /// address among them loses its credential.
     #[must_use]
     pub fn display(&self) -> String {
         let mut rendered = self.program.clone();
@@ -140,7 +143,7 @@ impl Command {
             rendered.push(' ');
             rendered.push_str(arg);
         }
-        rendered
+        hide_credentials(&rendered)
     }
 
     /// The program to run. Exposed so a consumer that spawns through its own

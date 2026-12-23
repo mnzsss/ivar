@@ -278,3 +278,18 @@ fn free_text_that_is_not_a_json_object_keeps_the_text_path() {
 
     assert_eq!(clean.as_observation().body, "[1, 2] and <outside-hall>");
 }
+
+#[test]
+fn a_token_alone_in_an_address_is_a_secret_and_a_user_name_is_not() {
+    let token = "https://glpat-0123456789abcdefghij@git.example.com/acme/skills.git";
+    let name = "https://deploy@git.example.com/acme/skills.git";
+
+    let clean = redact_text(&format!("clone {token} and {name}"), &ctx(), 4096).unwrap();
+
+    assert_eq!(
+        clean,
+        format!("clone [REDACTED:url_credentials] and {name}")
+    );
+    assert_eq!(find_secrets(token).len(), 1);
+    assert!(find_secrets(name).is_empty());
+}

@@ -53,6 +53,7 @@ use std::process::Stdio;
 use std::os::unix::process::CommandExt;
 
 use crate::error::{Failure, FixAction};
+use crate::infra::git_url::hide_credentials;
 
 mod alive;
 mod command;
@@ -91,14 +92,14 @@ impl Output {
     /// The most useful sentence this program produced, for an error message:
     /// its stderr, or its stdout when stderr is empty (plenty of programs
     /// report on the wrong stream), or a description of the exit itself when
-    /// both are.
+    /// both are. An address in it loses its credential.
     #[must_use]
     pub fn diagnostic(&self) -> String {
         if !self.stderr.is_empty() {
-            return self.stderr.clone();
+            return hide_credentials(&self.stderr);
         }
         if !self.stdout.is_empty() {
-            return self.stdout.clone();
+            return hide_credentials(&self.stdout);
         }
         match self.code {
             Some(code) => format!("exited {code} with no output"),

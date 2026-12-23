@@ -64,6 +64,7 @@ pub(crate) use self::worktree::{
 #[cfg(test)]
 pub(crate) use self::{clone::REF_PREFIX_KEY, worktree::parse_worktree_list};
 
+use crate::infra::git_url::hide_credentials;
 use crate::infra::proc;
 
 use super::Error;
@@ -118,7 +119,7 @@ pub(super) fn run_with_deadline(
 ) -> Result<String, Error> {
     let refused = |detail: String| Error::Refused {
         command: command.display(),
-        detail,
+        detail: hide_credentials(&detail),
     };
     let log = tempfile::NamedTempFile::new()
         .map_err(|source| refused(format!("could not create a scratch log: {source}")))?;
@@ -153,3 +154,7 @@ pub(super) fn run_with_deadline(
 #[cfg(test)]
 #[path = "../../../tests/unit/git/exec.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/git/exec_refused.rs"]
+mod refused_tests;
