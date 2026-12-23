@@ -68,8 +68,14 @@ fn is_github_https_only_matches_github_com() {
 
 #[test]
 fn a_ref_keeps_its_slashes_and_nothing_else_that_means_something_in_an_address() {
+    let git_ref = "fix/a#1?/%2e%2e";
+
     assert_eq!(
-        commit_url("acme/toolkit", "fix/a#1?"),
-        "https://api.github.com/repos/acme/toolkit/commits/fix/a%231%3F"
+        commit_url("acme/toolkit", git_ref),
+        "https://api.github.com/repos/acme/toolkit/commits/fix/a%231%3F/%252e%252e"
+    );
+    assert_eq!(
+        tarball_url("acme/toolkit", git_ref),
+        "https://api.github.com/repos/acme/toolkit/tarball/fix/a%231%3F/%252e%252e"
     );
 }

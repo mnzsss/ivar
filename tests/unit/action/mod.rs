@@ -41,6 +41,34 @@ fn an_answer_that_is_not_a_commit_is_refused() {
     assert_eq!(error.code, "github.commit_invalid");
 }
 
+#[rstest]
+#[case::a_repository("acme/toolkit/../../user", "main", "github.invalid_repo")]
+#[case::an_address("https://me:s3cr3t@host/kit", "main", "github.invalid_repo")]
+#[case::a_ref("acme/toolkit", "../../../user", "github.invalid_ref")]
+fn github_is_never_asked_for_what_leads_to_another_address(
+    #[case] repo: &str,
+    #[case] git_ref: &str,
+    #[case] code: &str,
+) {
+    fn no_download(_: &str, _: &str) -> Result<Vec<u8>, Failure> {
+        panic!("a download was asked for")
+    }
+    fn no_lookup(_: &str, _: &str) -> Result<String, Failure> {
+        panic!("a commit was asked for")
+    }
+    let ctx = Ctx::new("/somewhere")
+        .with_tarball_fetcher(no_download)
+        .with_commit_resolver(no_lookup);
+
+    for refused in [
+        ctx.fetch_tarball(repo, git_ref).unwrap_err(),
+        ctx.resolve_commit(repo, git_ref).unwrap_err(),
+    ] {
+        assert_eq!(refused.code, code);
+        assert!(!refused.what.contains("s3cr3t"), "{}", refused.what);
+    }
+}
+
 #[test]
 fn a_context_knows_no_home_until_it_is_told_one() {
     assert_eq!(Ctx::new("/somewhere").home(), None);

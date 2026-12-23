@@ -166,9 +166,7 @@ pub fn is_github_https(url: &str) -> bool {
 /// non-200 status.
 pub fn fetch_tarball(repo: &str, r#ref: &str) -> Result<Vec<u8>, Failure> {
     let token = get_token()?;
-    let url = format!("https://api.github.com/repos/{repo}/tarball/{ref}");
-
-    let response = ureq::get(&url)
+    let response = ureq::get(tarball_url(repo, r#ref))
         .header("Authorization", &format!("Bearer {token}"))
         .call()
         .map_err(|e| {
@@ -206,6 +204,13 @@ pub fn fetch_tarball(repo: &str, r#ref: &str) -> Result<Vec<u8>, Failure> {
     Ok(bytes)
 }
 
+fn tarball_url(repo: &str, r#ref: &str) -> String {
+    format!(
+        "https://api.github.com/repos/{repo}/tarball/{}",
+        encode_ref(r#ref)
+    )
+}
+
 /// The id of the commit `ref` names in a GitHub repository right now.
 ///
 /// # Errors
@@ -233,17 +238,22 @@ pub fn resolve_commit(repo: &str, r#ref: &str) -> Result<String, Failure> {
         })
 }
 
-/// The address that answers with a ref's commit. A ref may hold characters
-/// that mean something in an address (`fix#1`); its slashes stay.
+/// The address that answers with a ref's commit.
 fn commit_url(repo: &str, r#ref: &str) -> String {
+    format!(
+        "https://api.github.com/repos/{repo}/commits/{}",
+        encode_ref(r#ref)
+    )
+}
+
+/// `ref` as part of an address, where some of its characters mean something
+/// else (`fix#1`). Its slashes stay.
+fn encode_ref(r#ref: &str) -> String {
     let parts: Vec<String> = r#ref
         .split('/')
         .map(|part| url::encode_component(part, false))
         .collect();
-    format!(
-        "https://api.github.com/repos/{repo}/commits/{}",
-        parts.join("/")
-    )
+    parts.join("/")
 }
 
 /// Capture stdout from a `gh` subcommand.

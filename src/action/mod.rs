@@ -46,8 +46,10 @@ use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
+use crate::domain::global::is_github_repo;
 use crate::domain::skill::is_commit;
 use crate::error::{Failure, FixAction};
+use crate::infra::git_url::hide_credentials;
 use crate::infra::proc;
 use crate::infra::progress::{self, Progress};
 
@@ -181,6 +183,7 @@ impl Ctx {
     }
 
     pub(crate) fn fetch_tarball(&self, repo: &str, r#ref: &str) -> Result<Vec<u8>, Failure> {
+        ensure_github_names(repo, r#ref)?;
         (self.tarball_fetcher)(repo, r#ref)
     }
 
@@ -194,6 +197,7 @@ impl Ctx {
     /// The commit `ref` names in `repo` right now; an empty `ref` is the
     /// default branch. Always a whole commit id, so it can name a directory.
     pub fn resolve_commit(&self, repo: &str, r#ref: &str) -> Result<String, Failure> {
+        ensure_github_names(repo, r#ref)?;
         let named = if r#ref.is_empty() { "HEAD" } else { r#ref };
         let commit = (self.commit_resolver)(repo, named)?;
         if is_commit(&commit) {
@@ -243,6 +247,29 @@ impl Ctx {
             self.cwd.join(path)
         }
     }
+}
+
+/// Refuse what would lead to another address of GitHub. A `SKILL.md` somebody
+/// else wrote can name both the repository and the ref.
+fn ensure_github_names(repo: &str, r#ref: &str) -> Result<(), Failure> {
+    if !is_github_repo(repo) {
+        return Err(Failure::blocked(
+            "github.invalid_repo",
+            format!(
+                "`{}` is not the name of a GitHub repository",
+                hide_credentials(repo)
+            ),
+        )
+        .expected("`owner/name`, with letters, digits, `-`, `_` and `.`"));
+    }
+    // Git allows `..` in no name.
+    if r#ref.contains("..") {
+        return Err(Failure::blocked(
+            "github.invalid_ref",
+            format!("`{ref}` is not a branch, a tag or a commit"),
+        ));
+    }
+    Ok(())
 }
 
 /// Discover the hall containing [`Ctx::cwd`], or a [`Failure`] saying there
