@@ -185,7 +185,8 @@ pub(super) fn discover_candidates(
 
 /// The id of a skill at the root of `repo`: the name in its header when that
 /// can be a folder name, otherwise the name of the repository, written like
-/// one. The folder it was extracted to is named after a commit.
+/// one. The folder it was extracted to is named after a commit. Empty when
+/// neither gives a name, as for a repository called `_`.
 fn root_skill_id(header_name: Option<&str>, repo: &str) -> String {
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
     if let Some(name) = header_name
@@ -523,6 +524,14 @@ fn split_installed(
     let mut installable = Vec::new();
     let mut skipped = Vec::new();
     for candidate in candidates {
+        // Looked up, an empty id is the skills folder itself, which exists.
+        if candidate.id.is_empty() {
+            return Err(Failure::blocked(
+                "skill.add.no_name",
+                "the skill at the root of the repository has no usable name; `name:` in the header of its SKILL.md would give it one",
+            )
+            .expected("a name in lowercase letters, digits and `-`"));
+        }
         match existing_dir(&candidate.id)? {
             Some(path) => skipped.push(SkippedSkill {
                 id: candidate.id,

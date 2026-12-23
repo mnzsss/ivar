@@ -502,3 +502,23 @@ fn an_unknown_repo_is_refused_and_nothing_is_installed() {
     assert!(!fs::exists(&layout.hall_skills_local().join("lint")).unwrap());
     assert!(!fs::exists(&layout.hall_skills().join("lint")).unwrap());
 }
+
+#[test]
+fn a_skill_that_neither_its_header_nor_its_repository_names_is_refused() {
+    let (_guard, root) = hall_with_repos(&[]);
+    // A hall that has a skill already.
+    fs::ensure_dir(&root.join(".ivar/skills-local/other")).unwrap();
+    // `skills/..` is the root of the repository, and `..` names no folder.
+    let ctx = Ctx::new(root).with_tarball_fetcher(|_, _| Ok(tarball_of(&[".."])));
+    let input = AddInput {
+        repo: "owner/_".to_owned(),
+        ..add_input(None, &[])
+    };
+
+    let err = add(&ctx, &input).unwrap_err();
+
+    assert_eq!(err.code, "skill.add.no_name");
+    for part in ["no usable name", "`name:`", "SKILL.md"] {
+        assert!(err.what.contains(part), "{}", err.what);
+    }
+}
