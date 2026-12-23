@@ -8,20 +8,20 @@
 
 use camino::{Utf8Path, Utf8PathBuf};
 
-/// Commands that only read, whatever their arguments.
+/// Commands that only read, whatever their arguments. `ivar` may write, but the
+/// default checkouts are its to manage.
 #[rustfmt::skip]
-const READ_ONLY: [&str; 37] = [
-    "cd", "pwd", "ls", "cat", "head", "tail", "wc", "rg", "grep", "echo", "printf", "true", "test",
-    "stat", "file", "tree", "which", "ivar", "sort", "uniq", "cut", "tr", "jq", "nl", "column",
-    "basename", "dirname", "realpath", "readlink", "cmp", "diff", "comm", "md5sum", "sha1sum",
-    "sha256sum", "od", "du",
+const READ_ONLY: [&str; 32] = [
+    "cd", "pwd", "ls", "cat", "head", "tail", "wc", "grep", "echo", "printf", "true", "test",
+    "stat", "which", "ivar", "cut", "tr", "jq", "nl", "column", "basename", "dirname", "realpath",
+    "readlink", "cmp", "diff", "comm", "md5sum", "sha1sum", "sha256sum", "od", "du",
 ];
-/// `git` subcommands that only read.
+/// `git` subcommands that only read, unless they get `--output`.
 #[rustfmt::skip]
-const GIT_READ: [&str; 21] = [
-    "log", "status", "diff", "show", "blame", "rev-parse", "ls-files", "ls-tree", "grep",
-    "describe", "shortlog", "cat-file", "merge-base", "rev-list", "for-each-ref", "show-ref",
-    "ls-remote", "check-ignore", "count-objects", "help", "version",
+const GIT_READ: [&str; 19] = [
+    "log", "status", "diff", "show", "blame", "rev-parse", "ls-files", "ls-tree", "describe",
+    "shortlog", "cat-file", "merge-base", "rev-list", "for-each-ref", "show-ref", "check-ignore",
+    "count-objects", "help", "version",
 ];
 /// `cargo` subcommands that write only to the ignored `target/`.
 const CARGO_READ: [&str; 6] = ["test", "check", "build", "clippy", "tree", "metadata"];
@@ -39,12 +39,20 @@ pub(super) fn segment_reads(words: &[&str]) -> bool {
         return true;
     };
     // A script of the repository may ignore the flag and do its work, so only
-    // a program found on the PATH gets this.
-    if !command.contains('/') && matches!(args, ["--help" | "--version"]) {
+    // the plain name of a program on the PATH gets this: not a path, and not a
+    // `$VAR` or a `{}` that may stand for one.
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
+    if command.chars().all(plain) && matches!(args, ["--help" | "--version"]) {
         return true;
     }
     let program = command.rsplit('/').next().unwrap_or(command);
     match program {
+        "sort" => !has_option(args, "o", &["output", "compress-program"], "kStT"),
+        "uniq" => uniq_reads(args),
+        "tree" => !has_option(args, "oR", &[], ""),
+        "file" => !has_option(args, "C", &["compile"], "eFfmP"),
+        "rg" => !has_option(args, "", &["pre", "hostname-bin"], "e"),
+        "sed" => args.contains(&"-n") && !has_option(args, "iI", &["in-place"], "ef"),
         "git" => git_reads(args),
         "gh" => matches!(args, [_, verb, ..] if GH_READ.contains(verb) || *verb == "--help"),
         "cargo" => match args {
@@ -52,11 +60,58 @@ pub(super) fn segment_reads(words: &[&str]) -> bool {
             [sub, ..] => CARGO_READ.contains(sub) && !args.contains(&"--fix"),
             [] => false,
         },
-        "sed" => args.contains(&"-n") && !args.iter().any(|a| a.starts_with("-i")),
         "find" => find_reads(args),
         "rtk" => segment_reads(args),
         other => READ_ONLY.contains(&other),
     }
+}
+
+/// Whether `args` holds an option that makes a reading command write a file or
+/// run a program: a letter of `short`, alone or in a cluster, or a name of
+/// `long`, which most programs also take cut short.
+///
+/// A letter of `valued` takes the rest of its cluster, or else the next word,
+/// as its value, whatever that looks like.
+fn has_option(args: &[&str], short: &str, long: &[&str], valued: &str) -> bool {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if *arg == "--" {
+            return false;
+        }
+        if let Some(option) = arg.strip_prefix("--") {
+            let name = option.split('=').next().unwrap_or(option);
+            if long.iter().any(|full| full.starts_with(name)) {
+                return true;
+            }
+        } else if let Some(cluster) = arg.strip_prefix('-') {
+            let (letters, value) = match cluster.split_once(|c| valued.contains(c)) {
+                Some((letters, value)) => (letters, Some(value)),
+                None => (cluster, None),
+            };
+            if letters.contains(|c| short.contains(c)) {
+                return true;
+            }
+            if value == Some("") {
+                args.next();
+            }
+        }
+    }
+    false
+}
+
+/// `uniq` writes to the second file it is given.
+fn uniq_reads(args: &[&str]) -> bool {
+    let mut files = 0;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if *arg == "-" || !arg.starts_with('-') {
+            files += 1;
+        } else if !arg.starts_with("--") && arg.ends_with(['f', 's', 'w']) {
+            // The number is the next word.
+            args.next();
+        }
+    }
+    files < 2
 }
 
 /// `find` reads unless an action writes, and `-exec` is as good as the command
@@ -100,17 +155,29 @@ fn git_reads(args: &[&str]) -> bool {
             "config" => return git_config_reads(args.as_slice()),
             "worktree" => return args.next() == Some(&"list"),
             "stash" => {
-                return args
-                    .next()
-                    .is_some_and(|sub| matches!(*sub, "list" | "show"));
+                return matches!(args.next(), Some(&("list" | "show")))
+                    && !writes_output(args.as_slice());
             }
-            sub => return GIT_READ.contains(&sub),
+            "ls-remote" => {
+                return !has_option(args.as_slice(), "", &["upload-pack", "exec"], "");
+            }
+            "grep" => {
+                return !has_option(args.as_slice(), "O", &["open-files-in-pager"], "eABCfm");
+            }
+            sub => return GIT_READ.contains(&sub) && !writes_output(args.as_slice()),
         }
     }
     true
 }
 
-/// `git config <key>` prints the value; a second word would set it.
+/// A `git` subcommand that shows a diff or a log writes it to the file
+/// `--output` names. `-G` and `-S` take a text to look for.
+fn writes_output(args: &[&str]) -> bool {
+    has_option(args, "", &["output"], "GS")
+}
+
+/// `git config <key>` prints the value; a second word would set it. A key has
+/// a `.` in it, which tells it from a subcommand such as `edit`.
 fn git_config_reads(args: &[&str]) -> bool {
     let asks = |a: &&str| matches!(*a, "--get" | "--get-all" | "--get-regexp" | "--list" | "-l");
     let says_where = |a: &&str| {
@@ -122,7 +189,8 @@ fn git_config_reads(args: &[&str]) -> bool {
     let (options, names): (Vec<&str>, Vec<&str>) = args.iter().partition(|a| a.starts_with('-'));
     args.iter().any(asks)
         || matches!(names.first(), Some(&"get" | &"list"))
-        || (names.len() == 1 && options.iter().all(says_where))
+        || (matches!(names.as_slice(), [key] if key.contains('.'))
+            && options.iter().all(says_where))
 }
 
 /// Clone options that take their value as the next word.

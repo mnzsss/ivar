@@ -107,7 +107,8 @@ checkout, `gh <noun> list`/`view`/`status`/`diff`/`checks`, `rg`, `cat`, `ls`, `
 `cmp`, `diff`, `comm`, `md5sum`/`sha1sum`/`sha256sum`, `od`, `sed -n`, `find` without
 an action that writes (`-exec` counts as the command it runs),
 `cargo test`/`check`/`build`/`clippy` without `--fix`, and `<program> --help` or
-`--version`). Loops are not on it: the path is in a variable the hook cannot
+`--version`) and has no option that writes a file or runs a program, such as
+`sort -o <file>`. Loops are not on the list: the path is in a variable the hook cannot
 follow. A `>` redirection other than to `/dev/null`, `$(...)` or a backtick counts as a
 write. The parse is a whitespace split, so a quoted path with spaces can slip
 past it. It catches an agent editing `main` by mistake and will not stop a
