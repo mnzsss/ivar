@@ -66,7 +66,9 @@ impl GlobalSkills {
 /// error: it is in [`GlobalSkills::unreadable`].
 pub fn read_skills(dir: &Utf8Path) -> Result<GlobalSkills, Failure> {
     let mut found = GlobalSkills::default();
-    if !fs::exists(dir)? {
+    // A link to nowhere is not "no skills": whoever plans from that answer
+    // would remove every installed one.
+    if fs::read_symlink(dir)? == fs::SymlinkTarget::Absent {
         return Ok(found);
     }
     if !fs::is_real_dir(dir)? {

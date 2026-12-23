@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use rstest::rstest;
+
 use super::*;
 use crate::domain::provider::Provider;
 use crate::test_support::utf8_temp_dir;
@@ -141,12 +143,23 @@ fn a_folder_no_command_can_use_is_named_and_the_others_are_read() {
 }
 
 #[test]
-fn a_repository_whose_skills_folder_is_a_link_is_refused() {
+fn a_repository_without_a_skills_folder_has_no_skills() {
+    let (_guard, home) = utf8_temp_dir();
+
+    let found = read_skills(&GlobalLayout::at(&home).skills()).unwrap();
+
+    assert_eq!(found, GlobalSkills::default());
+}
+
+#[rstest]
+#[case::to_a_folder("elsewhere")]
+#[case::to_nothing("nowhere")]
+fn a_repository_whose_skills_folder_is_a_link_is_refused(#[case] target: &str) {
     let (_guard, home) = utf8_temp_dir();
     let layout = GlobalLayout::at(&home);
     fs::ensure_dir(&layout.repo()).unwrap();
     fs::ensure_dir(&home.join("elsewhere")).unwrap();
-    fs::create_symlink(&home.join("elsewhere"), &layout.skills()).unwrap();
+    fs::create_symlink(&home.join(target), &layout.skills()).unwrap();
 
     let error = read_skills(&layout.skills()).unwrap_err();
 
