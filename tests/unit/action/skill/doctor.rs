@@ -508,3 +508,22 @@ fn doctor_reports_every_directory_no_command_can_read_as_a_skill() {
         ]
     );
 }
+
+#[test]
+fn a_link_loop_is_reported_with_its_reason_and_does_not_stop_the_doctor() {
+    let (_guard, root) = seeded_hall();
+    let skills = Layout::at(root.clone()).hall_skills();
+    fs::ensure_dir(&skills).unwrap();
+    fs::create_symlink(Utf8Path::new("round"), &skills.join("round")).unwrap();
+
+    let problems = doctor(&Ctx::new(root)).unwrap().value.problems;
+
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].code, "skill.unreadable");
+    assert_eq!(problems[0].subject, "round");
+    assert!(
+        problems[0].message.contains("symbolic links"),
+        "{}",
+        problems[0].message
+    );
+}

@@ -66,11 +66,16 @@ pub fn unreadable(dir: &Utf8Path, root: SkillRoot) -> Result<Vec<(Utf8PathBuf, S
         return Ok(broken);
     }
     for entry in fs::read_dir(dir)? {
-        let hidden = entry.file_name().is_some_and(|name| name.starts_with('.'));
-        if hidden || fs::is_file(&entry)? {
+        if entry.file_name().is_some_and(|name| name.starts_with('.')) {
             continue;
         }
-        match skill::parse_skill(entry.clone(), root) {
+        let parsed = match fs::is_file(&entry) {
+            Ok(true) => continue,
+            Ok(false) => skill::parse_skill(entry.clone(), root),
+            // A link loop, for one, cannot even be looked at.
+            Err(error) => Err(error.into()),
+        };
+        match parsed {
             Ok(Some(_)) => {}
             Ok(None) => broken.push((entry, "its SKILL.md has no header".to_owned())),
             Err(failure) => broken.push((entry, failure.what)),

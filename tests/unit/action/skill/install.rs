@@ -59,6 +59,17 @@ fn with_escaping_link(_repo: &str, _ref: &str) -> Result<Vec<u8>, Failure> {
     }))
 }
 
+/// `skills/lint` holds a link to the folder around it, so a copy would never end.
+fn with_endless_link(_repo: &str, _ref: &str) -> Result<Vec<u8>, Failure> {
+    Ok(tarball(|repo| {
+        write(
+            &repo.join("skills/lint/SKILL.md"),
+            "---\nname: lint\n---\nnew body\n",
+        );
+        create_symlink(Utf8Path::new(".."), &repo.join("skills/lint/up")).unwrap();
+    }))
+}
+
 fn without_skill_file(_repo: &str, _ref: &str) -> Result<Vec<u8>, Failure> {
     Ok(tarball(|repo| {
         write(&repo.join("skills/lint/README.md"), "moved away");
@@ -202,6 +213,7 @@ fn an_update_that_fails_leaves_the_installed_skill_as_it_was() {
             with_escaping_link as crate::action::TarballFetcher,
             "notes.md",
         ),
+        (with_endless_link, "ancestor of the copied tree"),
         (without_skill_file, "SKILL.md"),
     ] {
         let (_guard, root) = seeded_hall();

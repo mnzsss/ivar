@@ -49,9 +49,10 @@ pub(super) fn install(
     let staging = fs::TempDir::new_in(&layout.skills_staging())?;
     let staged = staging.path().join(downloaded.id.as_str());
     fs::copy_dir_within(downloaded.dir, &staged, downloaded.repo_root).map_err(|e| {
+        let reason = Failure::from(e).what;
         Failure::failed(
             "skill.add.copy_failed",
-            format!("could not copy skill `{}`: {e}", downloaded.id),
+            format!("could not copy skill `{}`: {reason}", downloaded.id),
         )
     })?;
 
