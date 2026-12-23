@@ -34,14 +34,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::name::RepoName;
 
-/// Whether a skill is materialised as a symlink (authored) or copied (external).
+/// How a skill was materialised at a target, as the installation state records it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RenderMode {
-    /// Symlink to the source directory. Used for authored skills.
+    /// Symlink to the source directory: what every install does.
     #[default]
     Symlink,
-    /// Copy the source directory contents. Used for external skills.
+    /// A copy of the source directory. Earlier versions copied external
+    /// skills; the state may still record one, and none is made any more.
     Copy,
 }
 
@@ -176,15 +177,6 @@ impl Skill {
     #[must_use]
     pub fn is_repo_scoped(&self) -> bool {
         !self.repos.is_empty()
-    }
-
-    /// How this skill should be materialised at targets.
-    #[must_use]
-    pub fn render_mode(&self) -> RenderMode {
-        match &self.source {
-            Source::Authored => RenderMode::Symlink,
-            Source::External(_) => RenderMode::Copy,
-        }
     }
 }
 

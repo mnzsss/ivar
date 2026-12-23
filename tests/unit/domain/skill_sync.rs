@@ -143,7 +143,7 @@ fn update_when_untracked_obstruction_exists() {
 }
 
 #[test]
-fn update_when_render_mode_changed() {
+fn a_recorded_copy_is_updated_to_a_link() {
     let skill = external_skill("ext", "/source/ext");
     let target = target(
         TargetId::Claude,
@@ -157,7 +157,7 @@ fn update_when_render_mode_changed() {
             let mut map = HashMap::new();
             map.insert(
                 "ext".to_owned(),
-                entry("sha256:stale", provider(RenderMode::Symlink)),
+                entry("sha256:any", provider(RenderMode::Copy)),
             );
             map
         },
@@ -167,6 +167,7 @@ fn update_when_render_mode_changed() {
 
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0].action, Action::Update);
+    assert_eq!(steps[0].mode, RenderMode::Symlink);
     assert_eq!(steps[0].reason.as_deref(), Some("render mode changed"));
 }
 

@@ -297,6 +297,8 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     // link is the user's.
     ("skill.root_link_unmanaged", Severity::Warning),
     ("skill.root_link_missing", Severity::Warning),
+    // A copy an older ivar made at the hall root, which may hold an edit.
+    ("skill.root_copy_outdated", Severity::Warning),
     // User edits ivar will not overwrite.
     ("provider.skill_modified", Severity::Warning),
     ("provider.command_modified", Severity::Warning),

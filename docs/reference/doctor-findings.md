@@ -28,6 +28,8 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
     `agent.docker_rootful`.
   * `skill.root_link_unmanaged` (a hand-made hall-root skill link) and `skill.root_link_missing` (with
     `skills.expose_at_root` on, an enabled skill whose root link is gone; fixed by `ivar skill sync`).
+  * `skill.root_copy_outdated`: the hall root holds a copy an older ivar made of a GitHub skill, and it
+    differs from the skill. ivar cannot tell an old copy from an edited one, so it leaves it there.
   * User edits ivar will not overwrite: `provider.skill_modified`, `provider.command_modified`.
   * Pending work: `hall.sync_unpushed`, `hall.sync_in_progress`, `memory.page_uncommitted`,
     `memory.retention_overdue`.

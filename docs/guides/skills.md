@@ -81,6 +81,10 @@ option off and running `ivar skill sync` removes the ones ivar recorded.
 - ivar never overwrites a path it did not create. A link that already points at
   the skill, even a relative one made by hand, is adopted: it is recorded, not
   rewritten. Anything else stays and is reported as `skill.sync.root_conflict`.
+- Earlier versions copied a GitHub skill there instead of linking it. A copy that
+  equals the skill becomes a link; one that differs stays, reported as
+  `skill.sync.root_copy_outdated`, because ivar cannot tell an old copy from one
+  you edited. `ivar skill remove` still deletes the copy with the skill.
 - The links are absolute and personal to a clone, so they are listed in the
   hall's `.git/info/exclude` and never committed. Each machine makes its own with
   `ivar sync`, because the option is committed.

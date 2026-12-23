@@ -19,6 +19,7 @@ use crate::store::manifest::Manifest;
 use crate::store::skill;
 
 use super::super::discover_hall;
+use super::root_links::{RootLink, classify_root_link, old_copy_message, recorded};
 
 /// What `ivar skill doctor` found.
 #[derive(Debug, Clone, Serialize)]
@@ -188,7 +189,7 @@ fn root_link_problems(
                 crate::store::render::verify_status(&path, &entry.source_path, mode),
                 MaterialStatus::Ok | MaterialStatus::BrokenSymlink
             ) || (fs::exists(&path).unwrap_or(false)
-                && super::sync::is_ours(&path, &entry.source_path, mode));
+                && super::root_links::is_ours(&path, &entry.source_path, mode));
             if !ours {
                 continue;
             }
@@ -252,8 +253,7 @@ fn unmanaged_root_link_problems(
             // What `ivar skill sync` would adopt is not a stray link.
             if exposed.iter().any(|link| {
                 link.path == entry
-                    && super::sync::classify_root_link(&link.path, &link.skill, false)
-                        == super::sync::RootLink::Adoptable
+                    && classify_root_link(&link.path, &link.skill, None) == RootLink::Adoptable
             }) {
                 continue;
             }
@@ -295,9 +295,9 @@ fn exposed_links(
     if !manifest.expose_skills_at_root() {
         return Vec::new();
     }
-    let targets = super::sync::exposed_targets(&super::available_targets(manifest));
+    let targets = super::root_links::exposed_targets(&super::available_targets(manifest));
     let mut links = Vec::new();
-    for skill in super::sync::exposed_skills(skills) {
+    for skill in super::root_links::exposed_skills(skills) {
         for &target in &targets {
             let path = layout
                 .root()
@@ -312,7 +312,8 @@ fn exposed_links(
     links
 }
 
-/// An enabled skill the hall exposes at the root whose link is not there.
+/// An enabled skill the hall exposes at the root whose link is not there, or
+/// where a copy an earlier ivar made shows an old version of the skill.
 /// A path holding something ivar did not create is a conflict `ivar skill
 /// sync` reports as it runs, not a missing link.
 fn missing_root_link_problems(
@@ -322,30 +323,33 @@ fn missing_root_link_problems(
 ) -> Vec<Finding> {
     let mut problems = Vec::new();
     for link in exposed {
-        let registered = state
-            .installations
-            .get(link.skill.id.as_str())
-            .is_some_and(|entry| entry.providers.contains_key(&link.target));
-        let class = super::sync::classify_root_link(&link.path, &link.skill, registered);
-        if !matches!(
-            class,
-            super::sync::RootLink::Missing | super::sync::RootLink::Broken
-        ) {
-            continue;
-        }
         let id = &link.skill.id;
-        problems.push(
-            Finding::new(
-                "skill.root_link_missing",
-                format!("{id}@{}", link.target.as_str()),
+        let subject = format!("{id}@{}", link.target.as_str());
+        let recorded = recorded(state, id.as_str(), link.target);
+        match classify_root_link(&link.path, &link.skill, recorded) {
+            RootLink::Missing | RootLink::Broken => problems.push(
+                Finding::new(
+                    "skill.root_link_missing",
+                    subject,
+                    format!(
+                        "`{id}` is not linked at `{}`, but `skills.expose_at_root` is on",
+                        link.path.strip_prefix(layout.root()).unwrap_or(&link.path)
+                    ),
+                    "Run `ivar skill sync` to create it.",
+                )
+                .with_command("ivar skill sync"),
+            ),
+            RootLink::OldCopy => problems.push(Finding::new(
+                "skill.root_copy_outdated",
+                subject,
+                old_copy_message(&link.path, &link.skill),
                 format!(
-                    "`{id}` is not linked at `{}`, but `skills.expose_at_root` is on",
-                    link.path.strip_prefix(layout.root()).unwrap_or(&link.path)
+                    "Delete `{}`, then run `ivar skill sync` to link the skill there.",
+                    link.path
                 ),
-                "Run `ivar skill sync` to create it.",
-            )
-            .with_command("ivar skill sync"),
-        );
+            )),
+            RootLink::Linked | RootLink::Adoptable | RootLink::Copied | RootLink::Conflict => {}
+        }
     }
     problems.sort_by(|a, b| a.subject.cmp(&b.subject));
     problems

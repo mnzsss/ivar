@@ -127,3 +127,27 @@ fn tree_of_empty_directory_is_the_hash_of_the_empty_string() {
 
     assert_eq!(tree(&root).unwrap(), format!("sha256:{}", text("")));
 }
+
+#[cfg(unix)]
+#[test]
+fn contents_sees_hidden_files_and_through_links_but_not_what_programs_leave() {
+    let (_guard, root) = crate::test_support::utf8_temp_dir();
+    let dir = root.join("skill");
+    fs::ensure_dir(&dir).unwrap();
+    fs::write_text(&dir.join("a.md"), "a").unwrap();
+    fs::write_text(&root.join("shared.md"), "one").unwrap();
+    fs::create_symlink(Utf8Path::new("../shared.md"), &dir.join("shared.md")).unwrap();
+    let before = contents(&dir).unwrap();
+
+    fs::write_text(&dir.join(".DS_Store"), "x").unwrap();
+    fs::ensure_dir(&dir.join("scripts/__pycache__")).unwrap();
+    fs::write_text(&dir.join("scripts/__pycache__/run.pyc"), "x").unwrap();
+    assert_eq!(contents(&dir).unwrap(), before);
+
+    fs::write_text(&root.join("shared.md"), "two").unwrap();
+    let through_the_link = contents(&dir).unwrap();
+    assert_ne!(through_the_link, before);
+
+    fs::write_text(&dir.join(".hidden"), "x").unwrap();
+    assert_ne!(contents(&dir).unwrap(), through_the_link);
+}

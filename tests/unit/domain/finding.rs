@@ -117,6 +117,7 @@ const TABLE: &[(&str, Severity)] = &[
     ("skill.root_link_stale", Severity::Error),
     ("skill.root_link_unmanaged", Severity::Warning),
     ("skill.root_link_missing", Severity::Warning),
+    ("skill.root_copy_outdated", Severity::Warning),
     ("skill.unknown_repo", Severity::Error),
     ("context.budget", Severity::Warning),
     ("context.conflict", Severity::Warning),

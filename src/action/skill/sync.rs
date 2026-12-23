@@ -23,19 +23,18 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use crate::action::Ctx;
 use crate::action::hall::{OperationCommit, SyncRequest, Trigger, sync_hall};
-use crate::domain::skill::{RenderMode, Skill, SkillRoot};
+use crate::domain::skill::SkillRoot;
 use crate::domain::skill_sync::{
-    Action, InstallationEntry, MaterialStatus, PlanOptions, ProviderEntry, State, Step, Target,
-    TargetId,
+    Action, InstallationEntry, PlanOptions, ProviderEntry, State, Step, Target, TargetId,
 };
 use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::git;
-use crate::infra::{fs, proc};
+use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::render::{self, Error as RenderError};
@@ -43,6 +42,8 @@ use crate::store::skill;
 
 use super::super::{discover_hall, read_manifest};
 use super::enumerate;
+use super::exclude::{exclude_before_linking, exclude_file, recorded_paths, write_exclude};
+use super::root_links::{build_root_targets, exposed_skills, exposed_targets, is_ours};
 
 /// What `ivar skill sync` did.
 #[derive(Debug, Clone, Serialize)]
@@ -235,301 +236,6 @@ pub(crate) fn reconcile_with_paths(
     ))
 }
 
-// -- root links ---------------------------------------------------------------
-
-/// The providers whose root skill dir `skills.expose_at_root` fills: the
-/// available ones that read skills at the hall root. OpenCode and Omp follow
-/// the rules without the option.
-pub(crate) fn exposed_targets(available: &[TargetId]) -> Vec<TargetId> {
-    available
-        .iter()
-        .copied()
-        .filter(|target| matches!(target, TargetId::Claude | TargetId::Codex))
-        .collect()
-}
-
-/// The enabled skills `skills.expose_at_root` links: the hall-wide ones. A
-/// skill scoped to repos by `repos:` has no scope at the root, so it stays in
-/// the view dirs of the sessions that carry those repos.
-pub(crate) fn exposed_skills(skills: Vec<Skill>) -> Vec<Skill> {
-    skills
-        .into_iter()
-        .filter(|skill| !skill.is_repo_scoped())
-        .collect()
-}
-
-/// What is at a root link's path, as far as ivar may touch it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RootLink {
-    /// Nothing is there.
-    Missing,
-    /// It is the link (or copy) ivar made, or one equivalent to it.
-    Linked,
-    /// A symlink ivar did not record that already reaches the skill.
-    Adoptable,
-    /// A recorded link whose destination is gone.
-    Broken,
-    /// Something ivar did not create, or no longer owns.
-    Conflict,
-}
-
-/// Classify the path of `skill`'s link at one root target. `registered` is
-/// whether ivar recorded a link there.
-pub(crate) fn classify_root_link(path: &Utf8Path, skill: &Skill, registered: bool) -> RootLink {
-    let Ok(found) = fs::read_symlink(path) else {
-        return RootLink::Conflict;
-    };
-    match found {
-        fs::SymlinkTarget::Absent => RootLink::Missing,
-        fs::SymlinkTarget::NotASymlink => {
-            if registered && skill.render_mode() == RenderMode::Copy {
-                RootLink::Linked
-            } else {
-                RootLink::Conflict
-            }
-        }
-        fs::SymlinkTarget::Target(_) if skill.render_mode() == RenderMode::Copy => {
-            RootLink::Conflict
-        }
-        fs::SymlinkTarget::Target(_) => {
-            if same_dir(path, &skill.dir) {
-                if registered {
-                    RootLink::Linked
-                } else {
-                    RootLink::Adoptable
-                }
-            } else if registered && !fs::exists(path).unwrap_or(true) {
-                RootLink::Broken
-            } else {
-                RootLink::Conflict
-            }
-        }
-    }
-}
-
-/// Whether `a` and `b` resolve to the same directory, whatever the spelling of
-/// the link (relative, absolute, through a symlinked parent).
-fn same_dir(a: &Utf8Path, b: &Utf8Path) -> bool {
-    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
-}
-
-/// Whether what is at `path` is still what ivar made for `source`: absent,
-/// a dangling link, a link that reaches `source` (however it is spelled), or
-/// for a copy a real directory.
-pub(crate) fn is_ours(path: &Utf8Path, source: &Utf8Path, mode: RenderMode) -> bool {
-    matches!(
-        render::verify_status(path, source, mode),
-        MaterialStatus::Ok | MaterialStatus::Missing | MaterialStatus::BrokenSymlink
-    ) || (mode == RenderMode::Symlink
-        && matches!(fs::read_symlink(path), Ok(fs::SymlinkTarget::Target(_)))
-        && same_dir(path, source))
-}
-
-/// The planner targets of every exposed skill at every root target, with the
-/// paths ivar must not touch left out (`skill.sync.root_conflict`). A link
-/// that already reaches the skill and that ivar did not record is adopted:
-/// only its record is written, into `state`. Whether any was.
-fn build_root_targets(
-    layout: &Layout,
-    skills: &[Skill],
-    exposed: &[TargetId],
-    state: &mut State,
-    may_adopt: bool,
-    warnings: &mut Vec<Warning>,
-) -> (Vec<Target>, bool) {
-    let mut targets = Vec::new();
-    let mut adopted = false;
-    for skill in skills {
-        for &target_id in exposed {
-            let relative = skill::target_path(target_id, skill.id.as_str());
-            let path = layout.root().join(&relative);
-            let registered = state
-                .installations
-                .get(skill.id.as_str())
-                .is_some_and(|entry| entry.providers.contains_key(&target_id));
-            let status = match classify_root_link(&path, skill, registered) {
-                RootLink::Missing => MaterialStatus::Missing,
-                RootLink::Linked => MaterialStatus::Ok,
-                RootLink::Broken => MaterialStatus::BrokenSymlink,
-                RootLink::Adoptable if !may_adopt => continue,
-                RootLink::Adoptable => {
-                    let step = Step {
-                        skill: skill.id.clone(),
-                        target_id,
-                        target: path,
-                        source: skill.dir.clone(),
-                        action: Action::Create,
-                        mode: skill.render_mode(),
-                        reason: Some("adopt existing target".to_owned()),
-                    };
-                    update_state_entry(state, &step, &compute_source_hash(&skill.dir));
-                    adopted = true;
-                    continue;
-                }
-                RootLink::Conflict => {
-                    warnings.push(Warning::new(
-                        "skill.sync.root_conflict",
-                        format!("{}@{}", skill.id, target_id.as_str()),
-                        format!(
-                            "`{path}` exists and ivar did not create it, so `{}` is not linked there; move it away and run `ivar skill sync`",
-                            skill.id
-                        ),
-                    ));
-                    continue;
-                }
-            };
-            targets.push(Target {
-                id: target_id,
-                skill: skill.id.clone(),
-                path,
-                source_path: skill.dir.clone(),
-                source_hash: compute_source_hash(&skill.dir),
-                status,
-            });
-        }
-    }
-    (targets, adopted)
-}
-
-fn compute_source_hash(dir: &Utf8Path) -> String {
-    let mtime = fs::stat(dir)
-        .ok()
-        .flatten()
-        .and_then(|meta| meta.modified().ok())
-        .map_or(0, |time| {
-            time.duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        });
-    format!("mtime:{mtime}")
-}
-
-const EXCLUDE_BEGIN: &str =
-    "# >>> ivar: skill links at the hall root (managed, local to this clone)";
-const EXCLUDE_END: &str = "# <<< ivar";
-
-/// Exclude every link before it exists, so no moment has one git would pick
-/// up. Without the exclude (`file` is an error or cannot be written), only the
-/// removals stay in `steps`: no link is created that could be committed.
-fn exclude_before_linking(
-    layout: &Layout,
-    file: Result<Option<&Utf8PathBuf>, &String>,
-    state: &State,
-    steps: &mut Vec<Step>,
-    warnings: &mut Vec<Warning>,
-) {
-    let written = file.is_ok_and(|file| {
-        let Some(file) = file else { return true };
-        let mut paths = recorded_paths(state);
-        paths.extend(
-            steps
-                .iter()
-                .filter(|step| step.action != Action::Remove)
-                .filter_map(|step| step.target.strip_prefix(layout.root()).ok())
-                .map(|path| format!("/{path}")),
-        );
-        write_exclude(file, paths, warnings)
-    });
-    if !written {
-        steps.retain(|step| step.action == Action::Remove);
-    }
-}
-
-/// The local exclude file git reads for this hall, wherever the git dir is:
-/// a worktree or submodule hall has a `.git` file, not a directory.
-fn exclude_file(layout: &Layout) -> Result<Option<Utf8PathBuf>, String> {
-    // No `.git` at all: not a repository, so nothing to keep out of a commit.
-    if !fs::exists(&layout.root().join(".git")).map_err(|e| e.to_string())? {
-        return Ok(None);
-    }
-    let command = proc::Command::new("git")
-        .args(["rev-parse", "--git-path", "info/exclude"])
-        .cwd(layout.root());
-    let output = proc::capture(&command).map_err(|e| e.to_string())?;
-    if !output.success() {
-        return Err(format!(
-            "could not find the git exclude file ({})",
-            output.diagnostic()
-        ));
-    }
-    let path = Utf8PathBuf::from(output.stdout.trim());
-    Ok(Some(if path.is_absolute() {
-        path
-    } else {
-        layout.root().join(path)
-    }))
-}
-
-/// The `/`-rooted exclude line of every link `state` records.
-fn recorded_paths(state: &State) -> Vec<String> {
-    state
-        .installations
-        .values()
-        .flat_map(|entry| entry.providers.values())
-        .map(|provider| format!("/{}", provider.target_path))
-        .collect()
-}
-
-/// Keep the exclude file listing exactly `paths`, the root links ivar has
-/// recorded.
-///
-/// The file is local and never committed, which is the point: a link is
-/// absolute, so committing it would break every other clone, and a personal
-/// skill's link must not publish its name. `.gitignore` would also hide
-/// skills a user committed under the same dirs. Only the block between the
-/// markers is rewritten. Nothing is written when it already says so. Whether
-/// the file says so now.
-fn write_exclude(file: &Utf8Path, mut paths: Vec<String>, warnings: &mut Vec<Warning>) -> bool {
-    paths.sort();
-    paths.dedup();
-
-    let current = fs::read_text(file).ok().flatten().unwrap_or_default();
-    let mut kept = Vec::new();
-    let mut inside = false;
-    for line in current.lines() {
-        if line == EXCLUDE_BEGIN {
-            inside = true;
-        } else if inside && line == EXCLUDE_END {
-            inside = false;
-        } else if !inside {
-            kept.push(line);
-        }
-    }
-    let mut text = kept.join("\n");
-    if !paths.is_empty() {
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(EXCLUDE_BEGIN);
-        for path in &paths {
-            text.push('\n');
-            text.push_str(path);
-        }
-        text.push('\n');
-        text.push_str(EXCLUDE_END);
-    }
-    if !text.is_empty() {
-        text.push('\n');
-    }
-    if text == current {
-        return true;
-    }
-    let written = match file.parent() {
-        Some(parent) => fs::ensure_dir(parent),
-        None => Ok(()),
-    }
-    .and_then(|()| fs::write_text(file, &text));
-    if let Err(e) = written {
-        warnings.push(Warning::new(
-            "skill.sync.exclude_failed",
-            file.to_string(),
-            e.to_string(),
-        ));
-        return false;
-    }
-    true
-}
-
 // -- helpers ------------------------------------------------------------------
 
 /// Take out of `steps` every removal whose target is no longer what ivar
@@ -691,14 +397,22 @@ fn split_state(
 /// Execute a single sync step.
 fn execute_step(step: &Step) -> Result<(), RenderError> {
     match step.action {
-        Action::Create | Action::Update => render::render(step),
+        Action::Create => render::render(step),
+        Action::Update => {
+            // The planner only updates a real directory when it is the copy an
+            // earlier ivar made, still the same as the skill.
+            if let Ok(fs::SymlinkTarget::NotASymlink) = fs::read_symlink(&step.target) {
+                render::remove(step)?;
+            }
+            render::render(step)
+        }
         Action::Remove => render::remove(step),
         Action::Unchanged => Ok(()),
     }
 }
 
 /// Update the installation state for a skill after a Create or Update step.
-fn update_state_entry(state: &mut State, step: &Step, source_hash: &str) {
+pub(super) fn update_state_entry(state: &mut State, step: &Step, source_hash: &str) {
     let iso = format!(
         "{}Z",
         SystemTime::now()

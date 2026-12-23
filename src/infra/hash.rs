@@ -9,6 +9,8 @@
 //! - `file(path)` — SHA-256 of a file's bytes, lowercase hex.
 //! - `bytes(&[u8])` / `text(&str)` — the same, in memory.
 //! - `tree(root)` — a single digest over a directory tree.
+//! - `contents(root)` — the same idea without the compatibility framing, for
+//!   telling whether anybody changed a directory.
 //!
 //! # `tree` is a compatibility surface, not a free choice
 //!
@@ -189,6 +191,49 @@ pub fn tree(root: &Utf8Path) -> Result<String, Error> {
         relative_paths.push(relative);
     }
 
+    digest_of(root, relative_paths)
+}
+
+/// What programs leave in a folder that is only read or run. Nobody wrote it.
+pub const LEFT_BY_PROGRAMS: [&str; 2] = [".DS_Store", "__pycache__"];
+
+/// A digest of everything somebody wrote in `root`: hidden files count and
+/// links are followed. Modes and times do not count, nor does
+/// [`LEFT_BY_PROGRAMS`].
+/// # Errors
+///
+/// Returns [`Error`] if the tree cannot be walked, a link leads nowhere, or a
+/// path is not UTF-8.
+pub fn contents(root: &Utf8Path) -> Result<String, Error> {
+    digest_of(root, written(root)?)
+}
+
+/// The files somebody wrote in `root`, relative to it.
+fn written(root: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Error> {
+    let mut relative_paths = Vec::new();
+    let entries = WalkDir::new(root.as_std_path())
+        .follow_links(true)
+        .into_iter()
+        .filter_entry(|entry| {
+            !LEFT_BY_PROGRAMS
+                .iter()
+                .any(|name| entry.file_name() == *name)
+        });
+    for entry in entries {
+        let entry = entry.map_err(|source| Error::Walk {
+            root: root.to_owned(),
+            source,
+        })?;
+        if entry.file_type().is_file() {
+            let absolute =
+                Utf8PathBuf::from_path_buf(entry.into_path()).map_err(|p| not_utf8(&p))?;
+            relative_paths.push(absolute.strip_prefix(root).unwrap_or(&absolute).to_owned());
+        }
+    }
+    Ok(relative_paths)
+}
+
+fn digest_of(root: &Utf8Path, mut relative_paths: Vec<Utf8PathBuf>) -> Result<String, Error> {
     relative_paths.sort();
 
     let mut lines = Vec::with_capacity(relative_paths.len());

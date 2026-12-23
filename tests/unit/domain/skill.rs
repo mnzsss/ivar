@@ -22,7 +22,7 @@ fn authored_skill_has_no_source() {
         },
         SkillRoot::Hall,
     );
-    assert_eq!(skill.render_mode(), RenderMode::Symlink);
+    assert_eq!(skill.source, Source::Authored);
 }
 
 #[test]
@@ -43,7 +43,7 @@ fn external_skill_has_an_external_source() {
         },
         SkillRoot::Hall,
     );
-    assert_eq!(skill.render_mode(), RenderMode::Copy);
+    assert!(matches!(skill.source, Source::External(ref ext) if ext.repo == "org/toolkit"));
 }
 
 #[test]
@@ -101,32 +101,4 @@ fn serialize_and_deserialize_external_skill() {
     let restored: Skill = serde_json::from_str(&json).unwrap();
 
     assert_eq!(restored, original);
-}
-
-#[test]
-fn render_mode_matches_source_type() {
-    let authored = Skill {
-        id: RepoName::new("a").unwrap(),
-        description: "a".to_owned(),
-        source: Source::Authored,
-        root: SkillRoot::Hall,
-        dir: camino::Utf8PathBuf::from("/a"),
-        repos: Vec::new(),
-    };
-    assert_eq!(authored.render_mode(), RenderMode::Symlink);
-
-    let external = Skill {
-        id: RepoName::new("b").unwrap(),
-        description: "b".to_owned(),
-        source: Source::External(ExternalRef {
-            repo: "x/y".to_owned(),
-            path: "p".to_owned(),
-            git_ref: "z".to_owned(),
-            categories: Vec::new(),
-        }),
-        root: SkillRoot::Hall,
-        dir: camino::Utf8PathBuf::from("/b"),
-        repos: Vec::new(),
-    };
-    assert_eq!(external.render_mode(), RenderMode::Copy);
 }

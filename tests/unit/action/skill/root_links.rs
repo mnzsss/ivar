@@ -1,0 +1,139 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use camino::Utf8PathBuf;
+
+use super::*;
+use crate::action::Ctx;
+use crate::action::skill::doctor::doctor;
+use crate::action::skill::remove::{RemoveInput, remove};
+use crate::action::skill::sync::sync;
+use crate::domain::skill::SkillRoot;
+use crate::domain::skill_sync::{InstallationEntry, ProviderEntry};
+use crate::test_support::seeded_hall;
+
+const EXTERNAL: &str =
+    "---\nname: ext\nsource:\n  repo: owner/repo\n  path: skills/ext\n  ref: main\n---\nv2\n";
+
+/// A hall that shows its skills at the root, with one skill from GitHub.
+fn hall() -> (tempfile::TempDir, Utf8PathBuf) {
+    let (guard, root) = seeded_hall();
+    let manifest = Layout::at(root.clone()).manifest();
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&fs::read_text(&manifest).unwrap().unwrap()).unwrap();
+    raw["skills"] = serde_json::json!({ "expose_at_root": true });
+    fs::write_text(&manifest, &raw.to_string()).unwrap();
+    let skill = root.join(".ivar/skills/ext");
+    fs::ensure_dir(&skill).unwrap();
+    fs::write_text(&skill.join("SKILL.md"), EXTERNAL).unwrap();
+    (guard, root)
+}
+
+/// What an earlier ivar left at the root for `ext`: a copy holding `text`,
+/// recorded as one.
+fn earlier_copy(root: &Utf8Path, text: &str) -> Utf8PathBuf {
+    let copy = root.join(".claude/skills/ext");
+    fs::ensure_dir(&copy).unwrap();
+    fs::write_text(&copy.join("SKILL.md"), text).unwrap();
+    let mut state = State::default();
+    state.installations.insert(
+        "ext".to_owned(),
+        InstallationEntry {
+            source_path: root.join(".ivar/skills/ext"),
+            source_hash: "mtime:1".to_owned(),
+            installed_at: "1Z".to_owned(),
+            commit_sha: None,
+            providers: [(
+                TargetId::Claude,
+                ProviderEntry {
+                    target_path: ".claude/skills/ext".into(),
+                    rendered_hash: "mtime:1".to_owned(),
+                    linked_at: "1Z".to_owned(),
+                    mode: Some(RenderMode::Copy),
+                },
+            )]
+            .into(),
+        },
+    );
+    skill::write(root, SkillRoot::Hall, &state).unwrap();
+    copy
+}
+
+fn link_target(path: &Utf8Path) -> Option<Utf8PathBuf> {
+    match fs::read_symlink(path).unwrap() {
+        fs::SymlinkTarget::Target(target) => Some(target),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_skill_from_github_is_linked_at_the_root_so_an_update_reaches_it() {
+    let (_guard, root) = hall();
+
+    let report = sync(&Ctx::new(root.clone())).unwrap();
+
+    assert!(report.is_clean(), "{:?}", report.warnings);
+    assert_eq!(
+        link_target(&root.join(".claude/skills/ext")),
+        Some(root.join(".ivar/skills/ext"))
+    );
+}
+
+#[test]
+fn a_copy_that_is_the_same_as_the_skill_becomes_a_link() {
+    let (_guard, root) = hall();
+    let copy = earlier_copy(&root, EXTERNAL);
+    fs::write_text(&copy.join(".DS_Store"), "left by Finder").unwrap();
+
+    let report = sync(&Ctx::new(root.clone())).unwrap();
+
+    assert!(report.is_clean(), "{:?}", report.warnings);
+    assert_eq!(report.value.steps, 1);
+    assert_eq!(link_target(&copy), Some(root.join(".ivar/skills/ext")));
+    let again = sync(&Ctx::new(root)).unwrap();
+    assert_eq!(again.value.steps, 0);
+}
+
+#[test]
+fn a_copy_that_is_not_the_same_stays_and_sync_and_doctor_say_what_to_do() {
+    let (_guard, root) = hall();
+    let copy = earlier_copy(&root, "v1, or an edit");
+    let ctx = Ctx::new(root);
+
+    let report = sync(&ctx).unwrap();
+
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert_eq!(report.warnings[0].code, "skill.sync.root_copy_outdated");
+    assert_eq!(
+        fs::read_text(&copy.join("SKILL.md")).unwrap().as_deref(),
+        Some("v1, or an edit")
+    );
+    let found = doctor(&ctx).unwrap().value.problems;
+    let codes: Vec<&str> = found.iter().map(|problem| problem.code).collect();
+    assert_eq!(codes, ["skill.root_copy_outdated"]);
+
+    fs::remove_path(&copy).unwrap();
+    assert!(sync(&ctx).unwrap().is_clean());
+    assert!(link_target(&copy).is_some());
+    assert!(doctor(&ctx).unwrap().value.problems.is_empty());
+}
+
+#[test]
+fn removing_a_skill_takes_the_copy_an_earlier_ivar_made_with_it() {
+    let (_guard, root) = hall();
+    let copy = earlier_copy(&root, "v1");
+
+    remove(
+        &Ctx::new(root),
+        &RemoveInput {
+            skill: "ext".to_owned(),
+        },
+    )
+    .unwrap();
+
+    assert!(!fs::exists(&copy).unwrap());
+}
