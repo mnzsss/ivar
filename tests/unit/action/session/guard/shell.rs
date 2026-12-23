@@ -453,3 +453,27 @@ fn a_command_that_may_write_stays_denied_whatever_it_looks_like() {
         assert!(denied(&decision_for(command, &main)), "{command}");
     }
 }
+
+#[test]
+fn a_program_run_by_its_path_reads_only_where_no_repository_can_have_put_it() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let main = root.join(".ivar/repos/api/main");
+    for command in [
+        "/usr/bin/git log",
+        "~/.local/bin/ivar status",
+        "$HOME/.cargo/bin/cargo test",
+    ] {
+        assert!(!denied(&decision_for(command, &main)), "{command}");
+    }
+    let by_full_path = format!("{main}/bin/echo x");
+    for command in [
+        "./ls",
+        "script/test",
+        &by_full_path,
+        "~/hall/.ivar/repos/api/main/bin/echo x",
+        r"find . -exec ./wc {} \;",
+        "script/git clone . /tmp/x",
+    ] {
+        assert!(denied(&decision_for(command, &main)), "{command}");
+    }
+}

@@ -45,7 +45,9 @@ pub(super) fn segment_reads(words: &[&str]) -> bool {
     if command.chars().all(plain) && matches!(args, ["--help" | "--version"]) {
         return true;
     }
-    let program = command.rsplit('/').next().unwrap_or(command);
+    let Some(program) = program_name(command) else {
+        return false;
+    };
     match program {
         "sort" => !has_option(args, "o", &["output", "compress-program"], "kStT"),
         "uniq" => uniq_reads(args),
@@ -64,6 +66,19 @@ pub(super) fn segment_reads(words: &[&str]) -> bool {
         "rtk" => segment_reads(args),
         other => READ_ONLY.contains(&other),
     }
+}
+
+/// The program `command` runs, or `None` for a path that may lead to a script
+/// of a repository: a relative one, or one through `.ivar/`, where the default
+/// checkouts and a session's links to them are.
+fn program_name(command: &str) -> Option<&str> {
+    let Some((_, name)) = command.rsplit_once('/') else {
+        return Some(command);
+    };
+    let absolute = ["/", "~/", "$HOME/"]
+        .iter()
+        .any(|start| command.starts_with(start));
+    (absolute && !command.contains("/.ivar/")).then_some(name)
 }
 
 /// Whether `args` holds an option that makes a reading command write a file or
@@ -251,8 +266,7 @@ pub(super) fn clone_targets(words: &[&str], dir: &Utf8Path) -> Option<Vec<Utf8Pa
         .iter()
         .copied()
         .skip_while(|w| w.contains('=') && !w.starts_with('-'));
-    let program = words.next()?;
-    if program.rsplit('/').next()? != "git" {
+    if program_name(words.next()?)? != "git" {
         return None;
     }
     let unresolvable = |w: &str| w.contains(['$', '~', '*', '?', '[', '{']);

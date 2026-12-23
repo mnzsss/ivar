@@ -108,7 +108,9 @@ checkout, `gh <noun> list`/`view`/`status`/`diff`/`checks`, `rg`, `cat`, `ls`, `
 an action that writes (`-exec` counts as the command it runs),
 `cargo test`/`check`/`build`/`clippy` without `--fix`, and `<program> --help` or
 `--version`) and has no option that writes a file or runs a program, such as
-`sort -o <file>`. Loops are not on the list: the path is in a variable the hook cannot
+`sort -o <file>`. A program written as a path counts only when the path starts with
+`/`, `~/` or `$HOME/` and does not go through `.ivar/`: anything else, such as `./ls`,
+may be a script of the repository. Loops are not on the list: the path is in a variable the hook cannot
 follow. A `>` redirection other than to `/dev/null`, `$(...)` or a backtick counts as a
 write. The parse is a whitespace split, so a quoted path with spaces can slip
 past it. It catches an agent editing `main` by mistake and will not stop a
