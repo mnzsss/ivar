@@ -303,6 +303,8 @@ fn install_new_in_categories(
                     description: candidate.description.as_deref(),
                     source: &ExternalRef {
                         path: candidate.path.clone(),
+                        // The commit of an installed skill names no version of this one.
+                        sha: None,
                         ..ext.clone()
                     },
                     repos: None,

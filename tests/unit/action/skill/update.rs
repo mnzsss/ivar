@@ -169,7 +169,7 @@ fn a_hall_skill_records_no_commit_even_when_it_came_with_one() {
     fs::ensure_dir(&dir).unwrap();
     fs::write_text(
         &dir.join("SKILL.md"),
-        "---\nname: lint\nsource:\n  repo: owner/toolkit\n  path: skills/rust/lint\n  ref: main\n  sha: \"0123456789abcdef0123456789abcdef01234567\"\n---\n",
+        "---\nname: lint\nsource:\n  repo: owner/toolkit\n  path: skills/rust/lint\n  ref: main\n  sha: \"0123456789abcdef0123456789abcdef01234567\"\n  categories: [rust]\n---\n",
     )
     .unwrap();
 
@@ -179,11 +179,14 @@ fn a_hall_skill_records_no_commit_even_when_it_came_with_one() {
     )
     .unwrap();
 
-    let text = local_skill(&root, "lint");
-    assert!(
-        text.contains("upstream lint") && !text.contains("sha:"),
-        "{text}"
-    );
+    // `fmt` is new in the category, and takes its source from `lint`.
+    for id in ["lint", "fmt"] {
+        let text = local_skill(&root, id);
+        assert!(
+            text.contains(&format!("upstream {id}")) && !text.contains("sha:"),
+            "{text}"
+        );
+    }
 }
 
 #[test]
