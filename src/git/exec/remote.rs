@@ -6,13 +6,13 @@ use crate::infra::proc;
 
 use super::super::{Error, PushOutcome, Upstream};
 use super::clone::remote_branch_ref;
-use super::{git, run, run_with_deadline};
+use super::{git, run, run_with_deadline, run_with_deadline_group};
 
 /// How long a push or a pull of the worktree's own upstream may run before it
 /// is given up on. Unattended runs (cron, an agent's last step) have nobody to
 /// notice a hung connection, and the hall sync holds a lock for as long as it
 /// lasts.
-pub(super) const NETWORK_DEADLINE: Duration = Duration::from_secs(120);
+pub(crate) const NETWORK_DEADLINE: Duration = Duration::from_secs(120);
 
 /// `git -C <worktree> push --porcelain <remote> HEAD:<branch_ref>` — the
 /// current branch to its upstream, fast-forward only.
@@ -80,12 +80,15 @@ pub(crate) fn pull_rebase(worktree: &Utf8Path) -> Result<(), Error> {
 /// No branch a worktree has checked out is touched, and `--prune` drops
 /// tracking refs for branches the remote deleted — never a local branch.
 pub(crate) fn fetch(git_dir: &Utf8Path) -> Result<(), Error> {
-    run(&git()
-        .arg("--git-dir")
-        .arg(git_dir.as_str())
-        .arg("fetch")
-        .arg("--prune")
-        .arg("--quiet"))?;
+    run_with_deadline_group(
+        &git()
+            .arg("--git-dir")
+            .arg(git_dir.as_str())
+            .arg("fetch")
+            .arg("--prune")
+            .arg("--quiet"),
+        NETWORK_DEADLINE,
+    )?;
     Ok(())
 }
 

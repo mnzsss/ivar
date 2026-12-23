@@ -20,7 +20,8 @@ One dotdir, one manifest, one name everywhere.
     hall-sync.lock        held while `ivar hall sync` commits and pushes (gitignored)
     hall-sync.log         output of the sync a SessionEnd hook starts (gitignored)
     locks/repos/<name>.lock  held around every fetch into a repo's bare clone and
-                          the default branch's fast-forward (gitignored)
+                          the default branch's fast-forward; records holder pid,
+                          process start, subcommand and timestamp (gitignored)
     repos/<name>/.bare/   the bare clone; every checkout is a worktree off it
     repos/<name>/<branch>/
     features/<name>/      promotion records, execution/run.json, the run's model
