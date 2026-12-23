@@ -14,6 +14,7 @@ pub mod add;
 pub mod create;
 pub mod detach;
 pub mod doctor;
+pub(crate) mod download;
 pub mod enumerate;
 mod install;
 pub mod list;

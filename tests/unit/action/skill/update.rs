@@ -99,20 +99,90 @@ fn one_failing_skill_does_not_abort_the_batch() {
 }
 
 #[test]
-fn update_of_nonexistent_skill_is_clean() {
+fn a_name_no_skill_has_is_a_warning_and_the_others_go_on() {
     let (_guard, root) = seeded_hall();
-    let ctx = Ctx::new(root);
+    write_categorized(&root, "lint", "[]");
+    let ctx = Ctx::new(root.clone()).with_tarball_fetcher(upstream);
 
     let report = update(
         &ctx,
         &UpdateInput {
-            skills: vec!["nonexistent".to_owned()],
+            skills: ["lnit", "../lint", "lint"].map(str::to_owned).to_vec(),
         },
     )
     .unwrap();
 
-    assert!(report.is_clean());
-    assert_eq!(report.value.processed, 0);
+    let warned: Vec<(&str, &str)> = report
+        .warnings
+        .iter()
+        .map(|w| (w.code, w.subject.as_str()))
+        .collect();
+    assert_eq!(
+        warned,
+        [
+            ("skill.update.not_found", "lnit"),
+            ("skill.update.not_found", "../lint")
+        ]
+    );
+    assert_eq!(report.value.processed, 1);
+    assert!(local_skill(&root, "lint").contains("upstream lint"));
+}
+
+fn local_skill(root: &camino::Utf8Path, id: &str) -> String {
+    fs::read_text(
+        &Layout::at(root.to_path_buf())
+            .hall_skills_local()
+            .join(id)
+            .join("SKILL.md"),
+    )
+    .unwrap()
+    .unwrap()
+}
+
+#[test]
+fn without_names_every_external_skill_of_both_roots_is_updated() {
+    let (_guard, root) = seeded_hall();
+    write_categorized(&root, "lint", "[]");
+    write_skill(&root, "refactor", None);
+    let shared = Layout::at(root.clone()).hall_skills().join("ads");
+    fs::ensure_dir(&shared).unwrap();
+    fs::write_text(
+        &shared.join("SKILL.md"),
+        "---\nname: ads\nsource:\n  repo: owner/toolkit\n  path: skills/marketing/ads\n  ref: main\n---\nold\n",
+    )
+    .unwrap();
+    let ctx = Ctx::new(root.clone()).with_tarball_fetcher(upstream);
+
+    let report = update(&ctx, &UpdateInput { skills: Vec::new() }).unwrap();
+
+    assert!(report.is_clean(), "{:?}", report.warnings);
+    assert_eq!(report.value.processed, 2);
+    assert!(local_skill(&root, "lint").contains("upstream lint"));
+    let ads = fs::read_text(&shared.join("SKILL.md")).unwrap().unwrap();
+    assert!(ads.contains("upstream ads"), "{ads}");
+}
+
+#[test]
+fn a_repository_is_downloaded_once_even_when_it_fails() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static DOWNLOADS: AtomicUsize = AtomicUsize::new(0);
+    fn unreachable(_repo: &str, _ref: &str) -> Result<Vec<u8>, Failure> {
+        DOWNLOADS.fetch_add(1, Ordering::SeqCst);
+        Err(Failure::failed("test.offline", "no network"))
+    }
+    let (_guard, root) = seeded_hall();
+    write_categorized(&root, "lint", "[rust]");
+    write_categorized(&root, "fmt", "[rust]");
+
+    let report = update(
+        &Ctx::new(root).with_tarball_fetcher(unreachable),
+        &UpdateInput { skills: Vec::new() },
+    )
+    .unwrap();
+
+    let failed: Vec<&str> = report.warnings.iter().map(|w| w.subject.as_str()).collect();
+    assert_eq!(failed, ["fmt", "lint", "owner/toolkit"]);
+    assert_eq!(DOWNLOADS.load(Ordering::SeqCst), 1);
 }
 
 /// An upstream repo whose `rust` category holds `lint` and a newly added

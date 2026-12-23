@@ -215,7 +215,7 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
     }
 
     let mut ext = parse_source(&input.repo, input.path.as_deref(), input.ref_.as_deref())?;
-    let temp_dir = fetch_and_extract(ctx, &ext)?;
+    let temp_dir = super::download::fetch(ctx, &ext.repo, &ext.git_ref)?;
     let candidates = discover_candidates(temp_dir.path(), &ext.repo)?;
     let filtered = select_candidates(&ext, candidates)?;
     let (filtered, categories) = choose_categories(ctx, &ext, &input.categories, filtered)?;
@@ -295,26 +295,6 @@ fn check_repos(manifest: &Manifest, repos: &[String]) -> Result<(), Failure> {
         "skill.add.specify_repos",
         format!("Pass --repos with one of: {list}"),
     )))
-}
-
-fn fetch_and_extract(ctx: &Ctx, ext: &ExternalRef) -> Result<fs::TempDir, Failure> {
-    let tarball_bytes = ctx.fetch_tarball(&ext.repo, &ext.git_ref)?;
-
-    let temp_dir = fs::TempDir::new().map_err(|e| {
-        Failure::failed(
-            "skill.add.temp_dir",
-            format!("could not create temporary directory: {e}"),
-        )
-    })?;
-
-    super::extract_tarball_into(&tarball_bytes, temp_dir.path()).map_err(|e| {
-        Failure::failed(
-            "skill.add.extract_failed",
-            format!("could not extract tarball: {e}"),
-        )
-    })?;
-
-    Ok(temp_dir)
 }
 
 fn select_candidates(
