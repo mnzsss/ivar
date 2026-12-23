@@ -8,6 +8,7 @@ use crate::domain::name::RepoName;
 use crate::domain::skill::{ExternalRef, Source};
 use crate::error::Failure;
 use crate::infra::fs;
+use crate::infra::git_url::hide_credentials;
 
 use super::layout::GlobalLayout;
 use super::skill::parse_frontmatter;
@@ -130,7 +131,7 @@ fn address_problem(source: &ExternalRef) -> Option<String> {
         ..
     } = source;
     if !is_github_repo(repo) {
-        return Some(format!("`{repo}` is not `owner/repo`"));
+        return Some(format!("`{}` is not `owner/repo`", hide_credentials(repo)));
     }
     let goes_down = |part| matches!(part, Utf8Component::Normal(_) | Utf8Component::CurDir);
     if !Utf8Path::new(path).components().all(goes_down) {

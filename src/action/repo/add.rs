@@ -25,6 +25,7 @@ use crate::domain::name::{BranchName, RepoName};
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
 use crate::git::{self, TargetState};
 use crate::infra::fs;
+use crate::infra::git_url::hide_credentials;
 use crate::store::manifest::{Manifest, Repo};
 
 use super::super::{discover_hall, read_manifest};
@@ -54,7 +55,7 @@ pub struct AddOutcome {
     pub root: Utf8PathBuf,
     /// The repo, as now recorded in `ivar.json`.
     pub name: RepoName,
-    /// The git remote URL.
+    /// The git remote URL, with any credential in it hidden.
     pub url: String,
     /// The branch a fresh worktree defaults to.
     pub default_branch: BranchName,
@@ -130,7 +131,7 @@ pub fn add(ctx: &Ctx, input: AddInput) -> Outcome<AddOutcome> {
     Ok(Report::new(AddOutcome {
         root: layout.root().to_path_buf(),
         name: name.clone(),
-        url: input.url,
+        url: hide_credentials(&input.url),
         default_branch,
         bare_clone_reused,
         next_action: format!("/ivar-relations {name}"),
@@ -167,7 +168,11 @@ fn ensure_url_free(
     {
         return Err(Failure::blocked(
             "repo.url_exists",
-            format!("`{url}` is already tracked as `{}`", existing.name()),
+            format!(
+                "`{}` is already tracked as `{}`",
+                hide_credentials(url),
+                existing.name()
+            ),
         )
         .expected("a URL not already in the manifest")
         .actual(format!("`{}` already points at this URL", existing.name()))

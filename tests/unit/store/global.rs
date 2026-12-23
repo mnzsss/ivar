@@ -106,6 +106,7 @@ fn a_folder_no_command_can_use_is_named_and_the_others_are_read() {
     write_skill(&layout, "broken", "---\ndescription: Use when: x\n---\n");
     write_skill(&layout, "bare", "just text\n");
     for (id, repo, path, git_ref) in [
+        ("address", "https://me:s3cr3t@host/kit", "a", "HEAD"),
         ("elsewhere", "../../user", "a", "HEAD"),
         ("outside", "acme/kit", "../../a", "HEAD"),
         ("sideways", "acme/kit", "a", "../../../user"),
@@ -131,8 +132,10 @@ fn a_folder_no_command_can_use_is_named_and_the_others_are_read() {
     let read: Vec<&str> = found.skills.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(read, ["notes", "own-link"]);
     let named: Vec<&str> = found.unreadable.iter().map(|(n, _)| n.as_str()).collect();
-    let refused = "bare borrowed broken elsewhere empty linked outside sideways";
+    let refused = "address bare borrowed broken elsewhere empty linked outside sideways";
     assert_eq!(named, refused.split(' ').collect::<Vec<_>>());
+    let reasons = format!("{:?}", found.unreadable);
+    assert!(!reasons.contains("s3cr3t"), "{reasons}");
 }
 
 #[test]

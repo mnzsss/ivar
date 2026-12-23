@@ -68,6 +68,14 @@ fn path_flag_conflicts_with_tree_url_subpath() {
 }
 
 #[test]
+fn a_refused_address_never_shows_the_credential_in_it() {
+    let failure = parse_source("https://me:s3cr3t@github.com/owner/repo", None, None).unwrap_err();
+
+    assert_eq!(failure.code, "skill.add.invalid_source");
+    assert!(!format!("{failure:?}").contains("s3cr3t"), "{failure:?}");
+}
+
+#[test]
 fn rejects_non_github_hosts_and_bad_formats() {
     assert_eq!(
         parse_source("https://gitlab.com/owner/repo", None, None)

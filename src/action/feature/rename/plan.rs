@@ -7,8 +7,9 @@ use crate::domain::name::{BranchName, FeatureName, RepoName};
 use crate::error::Failure;
 use crate::git::Git;
 use crate::infra::fs;
+use crate::infra::git_url::hide_credentials;
 use crate::store::layout::Layout;
-use crate::store::manifest::Manifest;
+use crate::store::manifest::{Manifest, Repo};
 use crate::store::workflow_state::Held;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -18,8 +19,25 @@ pub(super) struct RepoRenamePlan {
     pub(super) new_worktree: Utf8PathBuf,
     pub(super) old_branch: BranchName,
     pub(super) new_branch: BranchName,
+    /// The declared address with its credential hidden, since a plan is written
+    /// to the marker. Git takes [`Self::remote`].
     pub(super) old_remote: Option<String>,
     pub(super) old_remote_tip: Option<String>,
+}
+
+impl RepoRenamePlan {
+    /// The address git reaches this repo's remote at: the one `ivar.json`
+    /// declares while the plan still names it, else what the plan holds.
+    pub(super) fn remote<'a>(&'a self, manifest: &'a Manifest) -> Option<&'a str> {
+        let planned = self.old_remote.as_deref()?;
+        let declared = manifest
+            .repos()
+            .iter()
+            .find(|declared| declared.name() == &self.repo)
+            .map(Repo::url)
+            .filter(|url| hide_credentials(url) == planned);
+        Some(declared.unwrap_or(planned))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,7 +191,7 @@ pub(super) fn build(
             new_worktree,
             old_branch: source.branch.clone(),
             new_branch: new_branch.clone(),
-            old_remote: Some(remote.to_owned()),
+            old_remote: Some(hide_credentials(remote)),
             old_remote_tip,
         });
     }

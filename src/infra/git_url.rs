@@ -17,10 +17,14 @@ static USER_INFO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*)://([^/\s@]+(?:@[^/\s@]+)*)@").expect("a valid pattern")
 });
 
+fn is_http(scheme: &str) -> bool {
+    scheme.to_ascii_lowercase().starts_with("http")
+}
+
 /// Whether `user_info` can hold a secret: always over HTTP, where a token may
 /// stand alone, and elsewhere only with a password (`ssh://git@host` is a name).
 fn is_secret(scheme: &str, user_info: &str) -> bool {
-    scheme.to_ascii_lowercase().starts_with("http") || user_info.contains(':')
+    is_http(scheme) || user_info.contains(':')
 }
 
 /// `text` with the credential of every address in it replaced by `***`.
@@ -34,6 +38,22 @@ pub fn hide_credentials(text: &str) -> String {
             } else {
                 found[0].to_owned()
             }
+        })
+        .into_owned()
+}
+
+/// `url` as a file others read may hold it. Over HTTP the whole user info goes;
+/// elsewhere only the password, since `ssh://git@host` needs its user name.
+#[must_use]
+pub fn drop_credentials(url: &str) -> String {
+    USER_INFO
+        .replace(url, |found: &Captures<'_>| {
+            let (scheme, user_info) = (&found[1], &found[2]);
+            if is_http(scheme) {
+                return format!("{scheme}://");
+            }
+            let user = user_info.split(':').next().unwrap_or_default();
+            format!("{scheme}://{user}@")
         })
         .into_owned()
 }

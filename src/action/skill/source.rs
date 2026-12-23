@@ -13,6 +13,7 @@
 
 use crate::domain::skill::ExternalRef;
 use crate::error::{Failure, FixAction};
+use crate::infra::git_url::hide_credentials;
 
 /// Parse a source argument and optional `--path` / `--ref` flags into an [`ExternalRef`].
 pub fn parse_source(
@@ -96,6 +97,7 @@ pub fn parse_source(
 }
 
 fn invalid_source_failure(source: &str) -> Failure {
+    let source = hide_credentials(source);
     Failure::blocked(
         "skill.add.invalid_source",
         format!("unsupported source format: `{source}`"),

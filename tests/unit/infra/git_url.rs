@@ -34,3 +34,14 @@ fn an_address_without_a_credential_is_left_alone(#[case] url: &str) {
     assert_eq!(hide_credentials(url), url);
     assert!(!carries_credentials(url));
 }
+
+/// What git still needs stays: the user name of an SSH address is no secret.
+#[rstest]
+#[case::token("https://s3cr3t@github.com/a/b.git", "https://github.com/a/b.git")]
+#[case::user_and_password("https://me:s3cr3t@host/a.git", "https://host/a.git")]
+#[case::ssh_password("ssh://git:s3cr3t@host/a.git", "ssh://git@host/a.git")]
+#[case::ssh("ssh://git@host/a.git", "ssh://git@host/a.git")]
+#[case::scp("git@github.com:a/b.git", "git@github.com:a/b.git")]
+fn a_credential_is_dropped_from_an_address(#[case] url: &str, #[case] expected: &str) {
+    assert_eq!(drop_credentials(url), expected);
+}

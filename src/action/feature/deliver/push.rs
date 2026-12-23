@@ -12,6 +12,7 @@ use crate::domain::feature::{DeliveryAction, DeliveryPreview, DraftAction, Featu
 use crate::domain::name::{FeatureName, RepoName};
 use crate::error::{Failure, FixAction, Report, Warning};
 use crate::git::Git;
+use crate::infra::git_url::{carries_credentials, hide_credentials};
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
@@ -576,15 +577,21 @@ fn force_with_lease_fix(
             || format!("--force-with-lease={lease_ref}"),
             |tip| format!("--force-with-lease={lease_ref}:{tip}"),
         );
+    // The clone's `origin` is the same address, so a command that must not show
+    // the credential can still run.
+    let remote = if carries_credentials(&repo.remote) {
+        "origin"
+    } else {
+        &repo.remote
+    };
     FixAction::unsafe_(
         "deliver.force_with_lease",
         format!(
             "Review what `{}` already holds on `{remote_branch}` — this replaces it. Then push it by hand.",
-            repo.remote
+            hide_credentials(&repo.remote)
         ),
     )
     .command(format!(
-        "git --git-dir {bare} push {lease} {} {branch}:refs/heads/{remote_branch}",
-        repo.remote
+        "git --git-dir {bare} push {lease} {remote} {branch}:refs/heads/{remote_branch}",
     ))
 }

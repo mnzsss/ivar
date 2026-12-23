@@ -156,3 +156,53 @@ fn create_local_refuses_a_name_already_in_the_manifest_without_pushing() {
     assert_eq!(error.status, Status::Blocked);
     assert_eq!(remote_refs(&origin), before);
 }
+
+/// The credential is in the hall's own git config, which nobody commits;
+/// `ivar.json` is committed.
+#[test]
+fn create_local_never_declares_the_credential_of_the_hall_origin() {
+    let (_guard, root, origin) = hall_with_origin();
+    let with_credential = format!("file://me:s3cr3t@localhost{origin}");
+    git(&root, &["remote", "set-url", "origin", &with_credential]);
+
+    let report = create(&Ctx::new(root.clone()), local("notes")).unwrap();
+
+    let without = format!("file://me@localhost{origin}");
+    let manifest = crate::action::read_manifest(&Layout::at(root.clone())).unwrap();
+    assert_eq!(manifest.repos()[0].url(), without);
+    assert_eq!(report.value.url, without);
+    assert_eq!(remote_refs(&origin).trim(), "refs/heads/repos/notes/main");
+}
+
+#[test]
+fn a_first_push_refused_without_the_origin_credential_says_why_and_leaves_nothing() {
+    let (_guard, root, origin) = hall_with_origin();
+    let gone = format!("file://me:s3cr3t@localhost{origin}/gone");
+    git(&root, &["remote", "set-url", "origin", &gone]);
+
+    let error = create(&Ctx::new(root.clone()), local("notes")).unwrap_err();
+
+    assert_eq!(error.code, "repo.seed_push_failed");
+    let shown = serde_json::to_string(&error).unwrap();
+    assert!(!shown.contains("s3cr3t"), "{shown}");
+    assert!(shown.contains("`ivar.json` is committed"), "{shown}");
+    assert!(shown.contains("gh auth setup-git"), "{shown}");
+    let manifest = crate::action::read_manifest(&Layout::at(root.clone())).unwrap();
+    assert!(manifest.repos().is_empty());
+    assert!(!root.join(".ivar/repos/notes").exists());
+}
+
+/// Without a credential to leave out, the hint would name the wrong cause.
+#[test]
+fn a_first_push_refused_for_another_reason_names_no_credential() {
+    let (_guard, root, origin) = hall_with_origin();
+    git(
+        &root,
+        &["remote", "set-url", "origin", &format!("{origin}/gone")],
+    );
+
+    let error = create(&Ctx::new(root), local("notes")).unwrap_err();
+
+    assert_eq!(error.code, "repo.seed_push_failed");
+    assert!(error.fix_actions.is_empty(), "{error:?}");
+}
