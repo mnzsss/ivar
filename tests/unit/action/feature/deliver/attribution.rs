@@ -74,3 +74,57 @@ fn preview_accepts_a_feature_without_attribution() {
 
     assert!(deliver(&Ctx::new(root), preview_input("checkout")).is_ok());
 }
+
+#[test]
+fn preview_ignores_attribution_on_a_commit_already_in_the_newer_remote_base() {
+    let (_guard, root) = hall_with_promoted(&["api"]);
+    let layout = Layout::at(root.clone());
+    let worktree = layout.repo_worktree(
+        &RepoName::new("api").unwrap(),
+        &BranchName::new("checkout").unwrap(),
+    );
+    rebase_onto_newer_remote_tip_with_message(
+        &root,
+        &layout.repo_bare(&RepoName::new("api").unwrap()),
+        &worktree,
+        "upstream\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+    );
+
+    assert!(deliver(&Ctx::new(root), preview_input("checkout")).is_ok());
+}
+
+#[test]
+fn preview_refuses_attribution_on_its_commit_but_ignores_upstream_attribution() {
+    let (_guard, root) = hall_with_promoted(&["api"]);
+    let layout = Layout::at(root.clone());
+    let worktree = layout.repo_worktree(
+        &RepoName::new("api").unwrap(),
+        &BranchName::new("checkout").unwrap(),
+    );
+    rebase_onto_newer_remote_tip_with_message(
+        &root,
+        &layout.repo_bare(&RepoName::new("api").unwrap()),
+        &worktree,
+        "upstream\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+    );
+    commit_on_checkout(
+        &root,
+        "feat: owned\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+    );
+    let feature_sha = git_stdout(&worktree, &["rev-parse", "HEAD"])
+        .trim()
+        .to_owned();
+    let upstream_sha = git_stdout(
+        &layout.repo_bare(&RepoName::new("api").unwrap()),
+        &["rev-parse", "refs/remotes/origin/main"],
+    )
+    .trim()
+    .to_owned();
+
+    let failure = deliver(&Ctx::new(root), preview_input("checkout")).unwrap_err();
+
+    assert_eq!(failure.code, "deliver.ai_attribution");
+    let actual = failure.actual.unwrap_or_default();
+    assert!(actual.contains(&feature_sha[..7]), "{actual}");
+    assert!(!actual.contains(&upstream_sha[..7]), "{actual}");
+}

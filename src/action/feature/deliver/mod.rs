@@ -141,7 +141,7 @@ fn preflight_and_resolve(
         fingerprint: String::new(),
     };
     preview.fingerprint = preview::composite_fingerprint(&fingerprint_for(&preview)?, input);
-    attribution::check(layout, &preview)?;
+    attribution::check(git, layout, &preview)?;
 
     let mut warnings = memory_warnings;
     for reason in &preview.run.reasons {
