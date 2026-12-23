@@ -244,11 +244,13 @@ fn test_ceiling() -> Option<Utf8PathBuf> {
 }
 
 mod features;
+mod global;
 mod hall;
 mod secrets;
 mod skills;
 
 pub use self::features::PORTABLE_PATHS;
+pub use self::global::GlobalLayout;
 
 /// Why [`Layout::discover`] could not even start walking. This is the only
 /// fallible operation in this module — everything else is pure path

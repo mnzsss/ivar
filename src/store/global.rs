@@ -1,0 +1,147 @@
+//! What the global skills keep on disk: the choices of this machine, and the
+//! skills of the global repository. [`GlobalLayout`] says where.
+
+use camino::{Utf8Component, Utf8Path};
+
+use crate::domain::global::{GlobalConfig, GlobalSkill, is_github_repo};
+use crate::domain::name::RepoName;
+use crate::domain::skill::{ExternalRef, Source};
+use crate::error::Failure;
+use crate::infra::fs;
+
+use super::layout::GlobalLayout;
+use super::skill::parse_frontmatter;
+use super::versioned::{self, Policy, Store};
+
+const CONFIG_VERSION: u32 = 1;
+
+fn config(layout: &GlobalLayout) -> Store<GlobalConfig> {
+    Store::new(layout.config(), Vec::new(), CONFIG_VERSION, Policy::Local)
+}
+
+/// The choices of this machine; `None` when global skills were never used on it.
+///
+/// # Errors
+///
+/// Returns [`versioned::Error`] if the file cannot be read or a newer ivar
+/// wrote it.
+pub fn read_config(layout: &GlobalLayout) -> Result<Option<GlobalConfig>, versioned::Error> {
+    config(layout).read()
+}
+
+/// Record the choices of this machine.
+///
+/// # Errors
+///
+/// Returns [`versioned::Error`] if the file cannot be written or a newer ivar
+/// wrote the one that is there.
+pub fn write_config(layout: &GlobalLayout, value: &GlobalConfig) -> Result<(), versioned::Error> {
+    config(layout).write(value)
+}
+
+/// What `skills/` of the global repository holds.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct GlobalSkills {
+    pub skills: Vec<GlobalSkill>,
+    /// The folders that are not a skill any command can use, with the reason.
+    pub unreadable: Vec<(String, String)>,
+}
+
+impl GlobalSkills {
+    #[must_use]
+    pub fn get(&self, id: &str) -> Option<&GlobalSkill> {
+        self.skills.iter().find(|skill| skill.id.as_str() == id)
+    }
+}
+
+/// Read every skill in `dir`, sorted by id.
+///
+/// Files, and folders whose name starts with `.`, are not meant as skills and
+/// are passed over.
+///
+/// # Errors
+///
+/// Returns [`Failure`] if `dir` cannot be listed. One bad skill is not an
+/// error: it is in [`GlobalSkills::unreadable`].
+pub fn read_skills(dir: &Utf8Path) -> Result<GlobalSkills, Failure> {
+    let mut found = GlobalSkills::default();
+    if !fs::exists(dir)? {
+        return Ok(found);
+    }
+    if !fs::is_real_dir(dir)? {
+        // A repository can hold a link, and this one would let it name any
+        // folder of the machine as its skills.
+        return Err(Failure::blocked(
+            "skill.global.not_a_folder",
+            format!("`{dir}` is not a real folder"),
+        ));
+    }
+    let mut entries = fs::read_dir(dir)?;
+    entries.sort();
+    for entry in entries {
+        let name = entry.file_name().unwrap_or_default();
+        if name.starts_with('.') || fs::is_file(&entry)? {
+            continue;
+        }
+        match read_skill(&entry) {
+            Ok(skill) => found.skills.push(skill),
+            Err(reason) => found.unreadable.push((name.to_owned(), reason)),
+        }
+    }
+    Ok(found)
+}
+
+/// The skill in `dir`, or why there is none.
+fn read_skill(dir: &Utf8Path) -> Result<GlobalSkill, String> {
+    if !fs::is_real_dir(dir).map_err(|e| e.to_string())? {
+        return Err("it is a link, not a folder".to_owned());
+    }
+    let id = RepoName::new(dir.file_name().unwrap_or_default()).map_err(|e| e.to_string())?;
+    let file = dir.join("SKILL.md");
+    // A link could name any file of the machine, also one that never ends.
+    if let (Ok(real), Ok(dir)) = (fs::canonicalize(&file), fs::canonicalize(dir))
+        && !real.starts_with(dir)
+    {
+        return Err("its SKILL.md is a link to a file outside the skill".to_owned());
+    }
+    let text = fs::read_text(&file)
+        .map_err(|e| e.to_string())?
+        .ok_or("it has no SKILL.md")?;
+    let header = parse_frontmatter(&text)
+        .map_err(|failure| failure.what)?
+        .ok_or("its SKILL.md has no header")?;
+    if let Some(problem) = header.source.as_ref().and_then(address_problem) {
+        return Err(problem);
+    }
+    Ok(GlobalSkill {
+        id,
+        description: header.description,
+        source: header.source.map_or(Source::Authored, Source::External),
+    })
+}
+
+/// Why no skill can come from `source`, if so. Whoever can push to the
+/// repository writes it, and it becomes part of an address on GitHub.
+fn address_problem(source: &ExternalRef) -> Option<String> {
+    let ExternalRef {
+        repo,
+        path,
+        git_ref,
+        ..
+    } = source;
+    if !is_github_repo(repo) {
+        return Some(format!("`{repo}` is not `owner/repo`"));
+    }
+    let goes_down = |part| matches!(part, Utf8Component::Normal(_) | Utf8Component::CurDir);
+    if !Utf8Path::new(path).components().all(goes_down) {
+        return Some(format!("`{path}` is not a folder of `{repo}`"));
+    }
+    // Git allows `..` in no name, and in an address it leads to another one.
+    git_ref
+        .contains("..")
+        .then(|| format!("`{git_ref}` is not a branch, a tag or a commit"))
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/store/global.rs"]
+mod tests;

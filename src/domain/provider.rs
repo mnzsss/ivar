@@ -220,6 +220,18 @@ impl Provider {
         }
     }
 
+    /// Where this harness reads the user's own skills in every project,
+    /// relative to the home directory.
+    #[must_use]
+    pub const fn user_skills_dir(&self) -> &'static str {
+        match self {
+            Self::ClaudeCode | Self::T3 => ".claude/skills",
+            Self::OpenCode => ".config/opencode/skills",
+            Self::Omp => ".omp/agent/skills",
+            Self::Codex => Self::CODEX_SKILLS_DIR,
+        }
+    }
+
     /// The provider-native directory holding plugins. Only OpenCode uses this
     /// today; Claude Code has no plugin system, so this returns `None`.
     #[must_use]

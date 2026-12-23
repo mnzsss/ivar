@@ -1,0 +1,149 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::BTreeSet;
+
+use super::*;
+use crate::domain::provider::Provider;
+use crate::test_support::utf8_temp_dir;
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn write_skill(layout: &GlobalLayout, id: &str, text: &str) {
+    let dir = layout.skill(id);
+    fs::ensure_dir(&dir).unwrap();
+    fs::write_text(&dir.join("SKILL.md"), text).unwrap();
+}
+
+#[test]
+fn everything_is_under_one_folder_a_hall_at_home_does_not_use() {
+    let layout = GlobalLayout::at(Utf8Path::new("/home/me"));
+
+    for path in [
+        layout.repo(),
+        layout.skill("notes"),
+        layout.download_hash("lint", COMMIT),
+        layout.config(),
+        layout.staging(),
+        layout.lock(),
+    ] {
+        assert!(path.starts_with("/home/me/.ivar/global/"), "{path}");
+    }
+}
+
+#[test]
+fn the_choices_of_a_machine_survive_a_round_trip() {
+    let (_guard, home) = utf8_temp_dir();
+    let layout = GlobalLayout::at(&home);
+    assert_eq!(read_config(&layout).unwrap(), None);
+
+    let config = GlobalConfig {
+        providers: BTreeSet::from([Provider::Codex, Provider::ClaudeCode]),
+        disabled: BTreeSet::from(["notes".to_owned()]),
+    };
+    write_config(&layout, &config).unwrap();
+
+    assert_eq!(read_config(&layout).unwrap(), Some(config));
+}
+
+#[test]
+fn a_choice_a_newer_ivar_wrote_is_not_replaced() {
+    let (_guard, home) = utf8_temp_dir();
+    let layout = GlobalLayout::at(&home);
+    fs::ensure_dir(layout.root()).unwrap();
+    let newer = "{\"version\": 9, \"providers\": [\"claude-code\"]}";
+    fs::write_text(&layout.config(), newer).unwrap();
+
+    assert!(write_config(&layout, &GlobalConfig::default()).is_err());
+
+    assert_eq!(fs::read_text(&layout.config()).unwrap().unwrap(), newer);
+}
+
+#[test]
+fn a_skill_is_read_from_the_folder_its_kind_keeps_it_in() {
+    let (_guard, home) = utf8_temp_dir();
+    let layout = GlobalLayout::at(&home);
+    write_skill(
+        &layout,
+        "notes",
+        "---\nname: notes\ndescription: mine\n---\n",
+    );
+    write_skill(
+        &layout,
+        "lint",
+        &format!(
+            "---\nname: lint\nsource:\n  repo: acme/toolkit\n  path: skills/lint\n  ref: HEAD\n  sha: \"{COMMIT}\"\n---\n"
+        ),
+    );
+    write_skill(
+        &layout,
+        "old",
+        "---\nname: old\nsource:\n  repo: acme/toolkit\n  path: .\n  ref: HEAD\n---\n",
+    );
+
+    let found = read_skills(&layout.skills()).unwrap();
+
+    let content: Vec<_> = found
+        .skills
+        .iter()
+        .map(|skill| (skill.id.as_str(), layout.content(skill)))
+        .collect();
+    assert_eq!(
+        content,
+        [
+            ("lint", Some(layout.download("lint", COMMIT))),
+            ("notes", Some(layout.skill("notes"))),
+            ("old", None),
+        ]
+    );
+    assert_eq!(found.unreadable, []);
+}
+
+#[test]
+fn a_folder_no_command_can_use_is_named_and_the_others_are_read() {
+    let (_guard, home) = utf8_temp_dir();
+    let layout = GlobalLayout::at(&home);
+    write_skill(&layout, "notes", "---\nname: notes\n---\n");
+    write_skill(&layout, "broken", "---\ndescription: Use when: x\n---\n");
+    write_skill(&layout, "bare", "just text\n");
+    for (id, repo, path, git_ref) in [
+        ("elsewhere", "../../user", "a", "HEAD"),
+        ("outside", "acme/kit", "../../a", "HEAD"),
+        ("sideways", "acme/kit", "a", "../../../user"),
+    ] {
+        let source = format!("source:\n  repo: {repo}\n  path: {path}\n  ref: {git_ref}");
+        write_skill(&layout, id, &format!("---\nname: {id}\n{source}\n---\n"));
+    }
+    for (id, text) in [
+        ("borrowed", home.join("text.md")),
+        ("own-link", layout.skill("own-link").join("text.md")),
+    ] {
+        fs::ensure_dir(&layout.skill(id)).unwrap();
+        fs::write_text(&text, &format!("---\nname: {id}\n---\n")).unwrap();
+        fs::create_symlink(&text, &layout.skill(id).join("SKILL.md")).unwrap();
+    }
+    fs::ensure_dir(&layout.skill("empty")).unwrap();
+    fs::ensure_dir(&layout.skill(".trash")).unwrap();
+    fs::write_text(&layout.skills().join("README.md"), "about").unwrap();
+    fs::create_symlink(&layout.skill("notes"), &layout.skill("linked")).unwrap();
+
+    let found = read_skills(&layout.skills()).unwrap();
+
+    let read: Vec<&str> = found.skills.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(read, ["notes", "own-link"]);
+    let named: Vec<&str> = found.unreadable.iter().map(|(n, _)| n.as_str()).collect();
+    let refused = "bare borrowed broken elsewhere empty linked outside sideways";
+    assert_eq!(named, refused.split(' ').collect::<Vec<_>>());
+}
+
+#[test]
+fn a_repository_whose_skills_folder_is_a_link_is_refused() {
+    let (_guard, home) = utf8_temp_dir();
+    let layout = GlobalLayout::at(&home);
+    fs::ensure_dir(&layout.repo()).unwrap();
+    fs::ensure_dir(&home.join("elsewhere")).unwrap();
+    fs::create_symlink(&home.join("elsewhere"), &layout.skills()).unwrap();
+
+    let error = read_skills(&layout.skills()).unwrap_err();
+
+    assert_eq!(error.code, "skill.global.not_a_folder");
+}
