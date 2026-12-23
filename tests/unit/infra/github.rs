@@ -65,3 +65,11 @@ fn is_github_https_only_matches_github_com() {
     assert!(!is_github_https("git@github.com:owner/repo.git"));
     assert!(!is_github_https("/local/path/repo"));
 }
+
+#[test]
+fn a_ref_keeps_its_slashes_and_nothing_else_that_means_something_in_an_address() {
+    assert_eq!(
+        commit_url("acme/toolkit", "fix/a#1?"),
+        "https://api.github.com/repos/acme/toolkit/commits/fix/a%231%3F"
+    );
+}

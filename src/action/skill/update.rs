@@ -353,7 +353,12 @@ fn refresh(
             repo_root: &repo_root,
             dir: &source_dir,
             description: fm.description.as_deref(),
-            source: ext,
+            // A hall follows the ref; a commit from a copied global skill would
+            // name another version than the one installed here.
+            source: &ExternalRef {
+                sha: None,
+                ..ext.clone()
+            },
             // The scope is the hall's choice: the local value wins, even when empty.
             repos: Some(&fm.repos),
         },

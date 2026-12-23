@@ -90,6 +90,7 @@ pub fn parse_source(
         repo,
         path: final_path,
         git_ref: final_ref,
+        sha: None,
         categories: Vec::new(),
     })
 }

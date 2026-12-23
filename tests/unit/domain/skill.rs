@@ -37,6 +37,7 @@ fn external_skill_has_an_external_source() {
                 repo: "org/toolkit".to_owned(),
                 path: "skills/beta".to_owned(),
                 git_ref: "main".to_owned(),
+                sha: None,
                 categories: Vec::new(),
             }),
             repos: Vec::new(),
@@ -90,6 +91,7 @@ fn serialize_and_deserialize_external_skill() {
             repo: "owner/repo".to_owned(),
             path: "skills/ext".to_owned(),
             git_ref: "abc123".to_owned(),
+            sha: None,
             categories: Vec::new(),
         }),
         root: SkillRoot::Hall,
@@ -101,4 +103,14 @@ fn serialize_and_deserialize_external_skill() {
     let restored: Skill = serde_json::from_str(&json).unwrap();
 
     assert_eq!(restored, original);
+}
+
+#[rstest::rstest]
+#[case::whole("0123456789abcdef0123456789abcdef01234567", true)]
+#[case::short("0123456", false)]
+#[case::upper_case("0123456789ABCDEF0123456789ABCDEF01234567", false)]
+#[case::a_path_of_the_same_length("../../../../../../../../../../../../aaaa", false)]
+#[case::empty("", false)]
+fn only_a_whole_lower_case_commit_id_is_a_commit(#[case] text: &str, #[case] expected: bool) {
+    assert_eq!(is_commit(text), expected);
 }

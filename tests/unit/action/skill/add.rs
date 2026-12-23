@@ -144,6 +144,7 @@ fn ext_at(path: &str) -> ExternalRef {
         repo: "owner/repo".to_owned(),
         path: path.to_owned(),
         git_ref: String::new(),
+        sha: None,
         categories: Vec::new(),
     }
 }

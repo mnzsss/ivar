@@ -64,11 +64,24 @@ pub struct ExternalRef {
     /// The git reference (branch, tag, or commit SHA).
     #[serde(rename = "ref")]
     pub git_ref: String,
+    /// The commit `git_ref` named when the skill was installed. Global skills
+    /// record it, so every machine gets the same content; a hall does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha: Option<String>,
     /// The categories chosen at `ivar skill add --category`, empty when the
     /// skill was installed without choosing any. `ivar skill update` installs
     /// the skills that joined these categories upstream.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub categories: Vec<String>,
+}
+
+/// Whether `text` is a whole commit id, the way GitHub writes one.
+#[must_use]
+pub fn is_commit(text: &str) -> bool {
+    text.len() == 40
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Where a skill comes from.

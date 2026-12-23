@@ -7,6 +7,7 @@ fn source() -> ExternalRef {
         repo: "owner/toolkit".to_owned(),
         path: "skills/pdf".to_owned(),
         git_ref: "main".to_owned(),
+        sha: None,
         categories: Vec::new(),
     }
 }
