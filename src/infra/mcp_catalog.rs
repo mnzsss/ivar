@@ -33,6 +33,10 @@ pub(crate) fn local(
 ) -> Result<Vec<Value>> {
     let deadline = Instant::now() + timeout;
     let mut spawn = Command::new(command);
+    // The server works in the hall, not in the repository of a git hook.
+    for name in crate::infra::proc::Command::HOOK_REPOSITORY {
+        spawn.env_remove(name);
+    }
     spawn
         .args(args)
         .envs(env.iter().map(|(key, value)| (key, value)))

@@ -6,18 +6,6 @@ use std::process::Command as StdCommand;
 
 use camino::Utf8PathBuf;
 
-/// What git exports for the programs its hooks run, so that their git commands
-/// find the repository of the hook. See [`Command::to_std`].
-const HOOK_REPOSITORY: [&str; 7] = [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_PREFIX",
-];
-
 /// A program to run: what, with which arguments, from where, with which
 /// environment overrides.
 ///
@@ -39,6 +27,19 @@ pub struct Command {
 }
 
 impl Command {
+    /// What git exports for the programs its hooks run, so that their git
+    /// commands find the repository of the hook. See [`Self::to_std`]; a caller
+    /// that spawns through its own mechanism drops these itself.
+    pub(crate) const HOOK_REPOSITORY: [&'static str; 7] = [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_PREFIX",
+    ];
+
     /// A command that runs `program`, inheriting the parent environment.
     #[must_use]
     pub fn new(program: impl Into<String>) -> Self {
@@ -192,10 +193,10 @@ impl Command {
     /// explicit overrides, so a caller that really means to set `PWD` itself
     /// still wins.
     ///
-    /// [`HOOK_REPOSITORY`] is dropped for the same reason. When a git hook runs
-    /// ivar, those variables name the repository of the hook, and git follows
-    /// them before it looks at the directory it runs in: `ivar hall sync` in a
-    /// hook of another repository committed the hall's files there.
+    /// [`Self::HOOK_REPOSITORY`] is dropped for the same reason. When a git hook
+    /// runs ivar, those variables name the repository of the hook, and git
+    /// follows them before it looks at the directory it runs in: `ivar hall
+    /// sync` in a hook of another repository committed the hall's files there.
     pub(super) fn to_std(&self) -> StdCommand {
         let redirect = redirected(&self.program);
         let target = redirect.as_ref().unwrap_or(self);
@@ -204,7 +205,7 @@ impl Command {
             command.args(redirect.args.iter().map(OsStr::new));
         }
         command.args(self.args.iter().map(OsStr::new));
-        for name in HOOK_REPOSITORY {
+        for name in Self::HOOK_REPOSITORY {
             command.env_remove(name);
         }
         if let Some(dir) = &self.cwd {
