@@ -11,7 +11,6 @@ use serde::Serialize;
 use crate::action::Ctx;
 use crate::action::session::repo_skills;
 use crate::domain::finding::Finding;
-use crate::domain::skill_sync::MaterialStatus;
 use crate::error::{Outcome, Report, WriteHuman};
 use crate::infra::fs;
 use crate::store::layout::Layout;
@@ -19,7 +18,7 @@ use crate::store::manifest::Manifest;
 use crate::store::skill;
 
 use super::super::discover_hall;
-use super::root_links::{RootLink, classify_root_link, old_copy_message, recorded};
+use super::root_links::{RootLink, classify_root_link, is_ours, old_copy_message, recorded};
 
 /// What `ivar skill doctor` found.
 #[derive(Debug, Clone, Serialize)]
@@ -208,16 +207,14 @@ fn root_link_problems(
                 continue;
             }
             let path = layout.root().join(&provider.target_path);
-            // The same test sync applies before it removes a recorded path:
-            // only what ivar made (a link to the recorded source, or for a
-            // copy a real directory) is ours.
+            // The same test sync applies before it removes a recorded path. One
+            // that is gone passes it too, which only clears its record.
             let mode = provider.mode.unwrap_or_default();
-            let ours = matches!(
-                crate::store::render::verify_status(&path, &entry.source_path, mode),
-                MaterialStatus::Ok | MaterialStatus::BrokenSymlink
-            ) || (fs::exists(&path).unwrap_or(false)
-                && super::root_links::is_ours(&path, &entry.source_path, mode));
-            if !ours {
+            let gone = matches!(
+                fs::read_symlink(&path),
+                Ok(fs::SymlinkTarget::Absent) | Err(_)
+            );
+            if gone || !is_ours(&path, &entry.source_path, mode) {
                 continue;
             }
             problems.push(

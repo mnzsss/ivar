@@ -195,3 +195,30 @@ fn a_skill_that_is_a_link_is_never_removed_as_the_link_to_it() {
 
     assert_eq!(link_target(&skill), Some(elsewhere));
 }
+
+#[test]
+fn doctor_does_not_report_the_skill_itself_as_a_leftover_copy() {
+    let (_guard, root) = hall();
+    earlier_copy(&root, EXTERNAL);
+    link_the_skill_dir(&root);
+    expose_at_root(&root, false);
+
+    let found = doctor(&Ctx::new(root)).unwrap().value.problems;
+
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn doctor_reports_a_link_whose_skill_is_gone_because_sync_removes_it() {
+    let (_guard, root) = hall();
+    let ctx = Ctx::new(root.clone());
+    sync(&ctx).unwrap();
+    fs::remove_path(&root.join(".ivar/skills/ext")).unwrap();
+
+    let found = doctor(&ctx).unwrap().value.problems;
+
+    let codes: Vec<&str> = found.iter().map(|problem| problem.code).collect();
+    assert_eq!(codes, ["skill.root_link_stale"]);
+    sync(&ctx).unwrap();
+    assert_eq!(link_target(&root.join(".claude/skills/ext")), None);
+}
