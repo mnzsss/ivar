@@ -175,12 +175,8 @@ pub fn parse_skill(dir: camino::Utf8PathBuf, root: SkillRoot) -> Result<Option<S
         ))
     })?;
 
-    let Some(raw) = crate::infra::fs::read_text(&dir.join("SKILL.md")).map_err(|e| {
-        Failure::failed(
-            "skill.read_error",
-            format!("could not read SKILL.md in {dir}: {e}"),
-        )
-    })?
+    let Some(raw) = crate::infra::fs::read_text(&dir.join("SKILL.md"))
+        .map_err(|e| Failure::failed("skill.read_error", Failure::from(e).what))?
     else {
         return Err(Failure::failed(
             "skill.missing_file",

@@ -70,7 +70,7 @@ pub fn detach(ctx: &Ctx, input: &DetachInput) -> Outcome<DetachOutcome> {
 
     // Read the current SKILL.md.
     let raw = fs::read_text(&skill_dir.join("SKILL.md"))
-        .map_err(|e| Failure::failed("skill.read_error", format!("could not read SKILL.md: {e}")))?
+        .map_err(|e| Failure::failed("skill.read_error", Failure::from(e).what))?
         .ok_or_else(|| {
             Failure::failed(
                 "skill.missing_file",

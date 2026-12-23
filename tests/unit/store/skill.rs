@@ -73,6 +73,21 @@ fn malformed_yaml_returns_failed_error() {
     assert_eq!(error.status, crate::error::Status::Failed);
 }
 
+// -- parse_skill ---------------------------------------------------------
+
+#[test]
+fn a_skill_file_that_cannot_be_read_is_reported_with_the_cause() {
+    let (_dir, root) = utf8_temp_dir();
+    let skill = root.join("audit");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::os::unix::fs::symlink("SKILL.md", skill.join("SKILL.md")).unwrap();
+
+    let error = parse_skill(skill, SkillRoot::Hall).unwrap_err();
+
+    assert_eq!(error.code, "skill.read_error");
+    assert!(error.what.contains("symbolic links"), "{}", error.what);
+}
+
 // -- round-trip: write, read back, exact bytes ---------------------------
 
 #[test]
