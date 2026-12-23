@@ -6,6 +6,7 @@
 )]
 
 use camino::Utf8PathBuf;
+use rstest::rstest;
 
 use super::*;
 use crate::action::Ctx;
@@ -22,15 +23,19 @@ const EXTERNAL: &str =
 /// A hall that shows its skills at the root, with one skill from GitHub.
 fn hall() -> (tempfile::TempDir, Utf8PathBuf) {
     let (guard, root) = seeded_hall();
-    let manifest = Layout::at(root.clone()).manifest();
-    let mut raw: serde_json::Value =
-        serde_json::from_str(&fs::read_text(&manifest).unwrap().unwrap()).unwrap();
-    raw["skills"] = serde_json::json!({ "expose_at_root": true });
-    fs::write_text(&manifest, &raw.to_string()).unwrap();
+    expose_at_root(&root, true);
     let skill = root.join(".ivar/skills/ext");
     fs::ensure_dir(&skill).unwrap();
     fs::write_text(&skill.join("SKILL.md"), EXTERNAL).unwrap();
     (guard, root)
+}
+
+fn expose_at_root(root: &Utf8Path, on: bool) {
+    let manifest = Layout::at(root.to_owned()).manifest();
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&fs::read_text(&manifest).unwrap().unwrap()).unwrap();
+    raw["skills"] = serde_json::json!({ "expose_at_root": on });
+    fs::write_text(&manifest, &raw.to_string()).unwrap();
 }
 
 /// What an earlier ivar left at the root for `ext`: a copy holding `text`,
@@ -136,4 +141,57 @@ fn removing_a_skill_takes_the_copy_an_earlier_ivar_made_with_it() {
     .unwrap();
 
     assert!(!fs::exists(&copy).unwrap());
+}
+
+/// What a person may do so that Claude reads ivar's skills: `.claude/skills`
+/// becomes a link to `.ivar/skills`, and the skill itself is at the path where
+/// ivar recorded something it made.
+fn link_the_skill_dir(root: &Utf8Path) {
+    let dir = root.join(".claude/skills");
+    fs::ensure_dir(dir.parent().unwrap()).unwrap();
+    fs::remove_path(&dir).unwrap();
+    fs::create_symlink(&root.join(".ivar/skills"), &dir).unwrap();
+}
+
+#[rstest]
+#[case::while_the_root_shows_the_skills(true)]
+#[case::after_the_option_is_turned_off(false)]
+fn a_skill_is_never_removed_as_a_copy_of_itself(#[case] exposed: bool) {
+    let (_guard, root) = hall();
+    earlier_copy(&root, EXTERNAL);
+    link_the_skill_dir(&root);
+    let skills = root.join(".ivar/skills");
+    fs::ensure_dir(&skills.join("other")).unwrap();
+    fs::write_text(&skills.join("other/SKILL.md"), "---\nname: other\n---\n").unwrap();
+    expose_at_root(&root, exposed);
+    let ctx = Ctx::new(root);
+    let ext = || fs::read_text(&skills.join("ext/SKILL.md")).unwrap();
+
+    for _ in 0..2 {
+        let report = sync(&ctx).unwrap();
+        assert_eq!(ext().as_deref(), Some(EXTERNAL));
+        assert!(report.is_clean(), "{:?}", report.warnings);
+    }
+    let other = RemoveInput {
+        skill: "other".to_owned(),
+    };
+    remove(&ctx, &other).unwrap();
+    assert_eq!(ext().as_deref(), Some(EXTERNAL));
+}
+
+#[test]
+fn a_skill_that_is_a_link_is_never_removed_as_the_link_to_it() {
+    let (_guard, root) = hall();
+    let skill = root.join(".ivar/skills/ext");
+    let elsewhere = root.join("ext");
+    fs::rename(&skill, &elsewhere).unwrap();
+    fs::create_symlink(&elsewhere, &skill).unwrap();
+    link_the_skill_dir(&root);
+    let ctx = Ctx::new(root.clone());
+    sync(&ctx).unwrap();
+
+    expose_at_root(&root, false);
+    sync(&ctx).unwrap();
+
+    assert_eq!(link_target(&skill), Some(elsewhere));
 }

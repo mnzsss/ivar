@@ -44,7 +44,9 @@ pub(crate) enum RootLink {
     Missing,
     /// It is the link ivar made, or one equivalent to it.
     Linked,
-    /// A symlink ivar did not record that already reaches the skill.
+    /// The skill is already there, and ivar did not record it as linked: a
+    /// symlink reaches it, or the root's skill dir is a link to ivar's own, so
+    /// what is there is the skill itself.
     Adoptable,
     /// A recorded link whose destination is gone.
     Broken,
@@ -69,6 +71,10 @@ pub(crate) fn classify_root_link(
     };
     match found {
         fs::SymlinkTarget::Absent => RootLink::Missing,
+        fs::SymlinkTarget::NotASymlink if is_the_skill(path, &skill.dir) => match recorded {
+            Some(RenderMode::Symlink) => RootLink::Linked,
+            _ => RootLink::Adoptable,
+        },
         fs::SymlinkTarget::NotASymlink => match recorded {
             Some(RenderMode::Copy) if same_contents(path, &skill.dir) => RootLink::Copied,
             Some(RenderMode::Copy) => RootLink::OldCopy,
@@ -106,10 +112,25 @@ fn same_dir(a: &Utf8Path, b: &Utf8Path) -> bool {
     matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
+/// Whether `path` is the skill `source` itself and not something made for it:
+/// with the links among its parents followed, it is the skill's place in ivar's
+/// folder, or the folder a link in that place leads to.
+fn is_the_skill(path: &Utf8Path, source: &Utf8Path) -> bool {
+    let place = |path: &Utf8Path| {
+        let parent = fs::canonicalize(path.parent()?).ok()?;
+        Some(parent.join(path.file_name()?))
+    };
+    let at = place(path);
+    at.is_some() && (at == place(source) || at == fs::canonicalize(source).ok())
+}
+
 /// Whether what is at `path` is still what ivar made for `source`: absent,
 /// a dangling link, a link that reaches `source` (however it is spelled), or
-/// for a copy a real directory.
+/// for a copy a real directory. Never `source` itself.
 pub(crate) fn is_ours(path: &Utf8Path, source: &Utf8Path, mode: RenderMode) -> bool {
+    if is_the_skill(path, source) {
+        return false;
+    }
     matches!(
         render::verify_status(path, source, mode),
         MaterialStatus::Ok | MaterialStatus::Missing | MaterialStatus::BrokenSymlink
