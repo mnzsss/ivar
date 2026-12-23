@@ -26,9 +26,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::name::RepoName;
 use crate::domain::provider::Provider;
-use crate::domain::skill::{Skill, SkillFrontmatter, SkillRoot};
+use crate::domain::skill::{ExternalRef, Skill, SkillFrontmatter, SkillRoot};
 use crate::domain::skill_sync::{State, TargetId};
 use crate::error::{Failure, FixAction};
+use crate::infra::frontmatter::{self, FrontmatterError};
 use crate::infra::json;
 
 /// Everything that can go wrong reading or writing the skill lockfile.
@@ -63,7 +64,7 @@ impl From<Error> for Failure {
 /// Returns [`Failure`] if the frontmatter fence is unterminated, the
 /// YAML is malformed, or `name` is missing or empty.
 pub fn parse_frontmatter(content: &str) -> Result<Option<SkillFrontmatter>, Failure> {
-    let split = crate::infra::frontmatter::split(content)?;
+    let split = frontmatter::split(content)?;
     let block = split.frontmatter.unwrap_or_default();
 
     if block.is_empty() {
@@ -84,6 +85,68 @@ pub fn parse_frontmatter(content: &str) -> Result<Option<SkillFrontmatter>, Fail
     }
 
     Ok(Some(fm))
+}
+
+/// What an install writes into the header of a skill somebody else wrote.
+#[derive(Debug, Clone, Copy)]
+pub struct Stamp<'a> {
+    /// The name and description for a header that lacks them, or that cannot
+    /// be read.
+    pub name: &'a str,
+    pub description: Option<&'a str>,
+    /// Where the skill comes from.
+    pub source: &'a ExternalRef,
+    /// The repos it is scoped to; `None` keeps what the header says.
+    pub repos: Option<&'a [String]>,
+}
+
+/// Write `stamp` into the header of `raw`, the text of a `SKILL.md`.
+///
+/// Only `source` and `repos` change: `license`, `allowed-tools` and any other
+/// field stay as the author wrote them, in quotes when they are not YAML
+/// without.
+///
+/// # Errors
+///
+/// Returns [`FrontmatterError`] if the new header cannot be written.
+pub fn stamp(raw: &str, stamp: &Stamp<'_>) -> Result<String, FrontmatterError> {
+    let raw = &frontmatter::repaired(raw);
+    let readable = |text: &String| matches!(parse_frontmatter(text), Ok(Some(_)));
+    let kept = with_origin(raw, stamp).ok();
+    let named = kept.as_ref().and_then(|text| with_name(text, stamp).ok());
+    if let Some(text) = [kept, named].into_iter().flatten().find(readable) {
+        return Ok(text);
+    }
+    frontmatter::replace(
+        raw,
+        &SkillFrontmatter {
+            name: stamp.name.to_owned(),
+            description: stamp.description.map(str::to_owned),
+            source: Some(stamp.source.clone()),
+            repos: stamp.repos.unwrap_or_default().to_vec(),
+        },
+    )
+}
+
+/// `raw` with the name of `stamp`, and its description when `raw` has none.
+fn with_name(raw: &str, stamp: &Stamp<'_>) -> Result<String, FrontmatterError> {
+    let text = frontmatter::set_key(raw, "name", &stamp.name)?;
+    match (stamp.description, parse_frontmatter(&text)) {
+        (Some(description), Ok(Some(header))) if header.description.is_none() => {
+            frontmatter::set_key(&text, "description", &description)
+        }
+        _ => Ok(text),
+    }
+}
+
+/// `raw` with the `source` and `repos` of `stamp`.
+fn with_origin(raw: &str, stamp: &Stamp<'_>) -> Result<String, FrontmatterError> {
+    let text = frontmatter::set_key(raw, "source", stamp.source)?;
+    match stamp.repos {
+        None => Ok(text),
+        Some([]) => frontmatter::remove_key(&text, "repos"),
+        Some(repos) => frontmatter::set_key(&text, "repos", &repos),
+    }
 }
 
 /// Parse a single SKILL.md and return a [`Skill`] if it is well-formed.
@@ -251,3 +314,7 @@ fn provider_skills_dir(provider: TargetId) -> &'static str {
 #[cfg(test)]
 #[path = "../../tests/unit/store/skill.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/store/skill_stamp.rs"]
+mod stamp_tests;

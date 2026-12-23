@@ -38,7 +38,7 @@ fn good(_repo: &str, _ref: &str) -> Result<Vec<u8>, Failure> {
     Ok(tarball(|repo| {
         write(
             &repo.join("skills/lint/SKILL.md"),
-            "---\nname: lint\ndescription: new\n---\nnew body\n",
+            "---\nname: lint\ndescription: new\nlicense: MIT\n---\nnew body\n",
         );
         write(&repo.join("skills/lint/added.md"), "added");
     }))
@@ -229,8 +229,9 @@ fn an_update_replaces_the_whole_folder_and_keeps_the_source() {
     let names: Vec<String> = files(&lint).into_iter().map(|(name, _)| name).collect();
     assert_eq!(names, ["SKILL.md", "added.md"]);
     let raw = fs::read_text(&lint.join("SKILL.md")).unwrap().unwrap();
-    let header = parse_frontmatter(&raw).unwrap().unwrap();
+    let header = skill::parse_frontmatter(&raw).unwrap().unwrap();
     assert_eq!(header.description.as_deref(), Some("new"));
     assert_eq!(header.source.unwrap().path, "skills/lint");
+    assert!(raw.contains("license: MIT\n"), "{raw}");
     assert!(staging_is_empty(&root));
 }

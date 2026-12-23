@@ -8,11 +8,11 @@
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::domain::name::RepoName;
-use crate::domain::skill::{ExternalRef, SkillFrontmatter};
+use crate::domain::skill::ExternalRef;
 use crate::error::Failure;
-use crate::infra::{frontmatter, fs};
+use crate::infra::fs;
 use crate::store::layout::Layout;
-use crate::store::skill::parse_frontmatter;
+use crate::store::skill;
 
 /// A skill inside a downloaded repository, and what its header becomes.
 #[derive(Debug, Clone, Copy)]
@@ -39,19 +39,19 @@ pub(super) fn valid_id(id: &str) -> Result<RepoName, Failure> {
     })
 }
 
-/// Install `skill` into `root`, replacing the version that is there, and
+/// Install `downloaded` into `root`, replacing the version that is there, and
 /// return the path of its `SKILL.md`.
 pub(super) fn install(
     layout: &Layout,
     root: &Utf8Path,
-    skill: &Downloaded<'_>,
+    downloaded: &Downloaded<'_>,
 ) -> Result<Utf8PathBuf, Failure> {
     let staging = fs::TempDir::new_in(&layout.skills_staging())?;
-    let staged = staging.path().join(skill.id.as_str());
-    fs::copy_dir_within(skill.dir, &staged, skill.repo_root).map_err(|e| {
+    let staged = staging.path().join(downloaded.id.as_str());
+    fs::copy_dir_within(downloaded.dir, &staged, downloaded.repo_root).map_err(|e| {
         Failure::failed(
             "skill.add.copy_failed",
-            format!("could not copy skill `{}`: {e}", skill.id),
+            format!("could not copy skill `{}`: {e}", downloaded.id),
         )
     })?;
 
@@ -59,22 +59,19 @@ pub(super) fn install(
     let raw = fs::read_text(&skill_file)?.ok_or_else(|| {
         Failure::failed(
             "skill.missing_file",
-            format!("the folder of skill `{}` has no SKILL.md", skill.id),
+            format!("the folder of skill `{}` has no SKILL.md", downloaded.id),
         )
     })?;
-    let mut header = parse_frontmatter(&raw)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| SkillFrontmatter {
-            name: skill.id.to_string(),
-            description: skill.description.map(str::to_owned),
-            ..SkillFrontmatter::default()
-        });
-    header.source = Some(skill.source.clone());
-    if let Some(repos) = skill.repos {
-        header.repos = repos.to_vec();
-    }
-    let text = frontmatter::replace(&raw, &header).map_err(|e| {
+    let text = skill::stamp(
+        &raw,
+        &skill::Stamp {
+            name: downloaded.id.as_str(),
+            description: downloaded.description,
+            source: downloaded.source,
+            repos: downloaded.repos,
+        },
+    )
+    .map_err(|e| {
         Failure::failed(
             "skill.add.frontmatter_error",
             format!("could not serialize frontmatter: {e}"),
@@ -82,7 +79,7 @@ pub(super) fn install(
     })?;
     fs::write_text(&skill_file, &text)?;
 
-    let target = root.join(skill.id.as_str());
+    let target = root.join(downloaded.id.as_str());
     fs::swap_into_place(&staged, &target)?;
     Ok(target.join("SKILL.md"))
 }

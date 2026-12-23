@@ -1,7 +1,7 @@
 //! `ivar skill detach <skill>` — convert an external skill to an authored one.
 //!
-//! Drops the `source` field from the SKILL.md frontmatter while preserving the
-//! body text, byte-for-byte. An already-authored skill is a no-op (explained).
+//! Drops the `source` field from the SKILL.md frontmatter and leaves every
+//! other line as it is. An already-authored skill is a no-op (explained).
 //! No network access.
 
 use std::io;
@@ -78,24 +78,7 @@ pub fn detach(ctx: &Ctx, input: &DetachInput) -> Outcome<DetachOutcome> {
             )
         })?;
 
-    // Parse frontmatter, strip the source field, re-emit with body untouched.
-    let fm = skill::parse_frontmatter(&raw)?.ok_or_else(|| {
-        Failure::failed(
-            "skill.no_frontmatter",
-            "SKILL.md has no parseable frontmatter".to_owned(),
-        )
-    })?;
-
-    // Detached frontmatter: same name and description, but no source.
-    let detached_fm = crate::domain::skill::SkillFrontmatter {
-        name: fm.name,
-        description: fm.description,
-        source: None, // Drop the source — this is the detach.
-        repos: fm.repos,
-    };
-
-    // Re-emit with frontmatter replaced, body byte-for-byte identical.
-    let new_content = frontmatter::replace(&raw, &detached_fm).map_err(|e| {
+    let new_content = frontmatter::remove_key(&raw, "source").map_err(|e| {
         Failure::failed(
             "skill.serialize_error",
             format!("could not serialize frontmatter: {e}"),

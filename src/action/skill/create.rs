@@ -21,8 +21,9 @@ use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use crate::domain::name::RepoName;
+use crate::domain::skill::SkillFrontmatter;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
-use crate::infra::fs;
+use crate::infra::{frontmatter, fs};
 
 use super::super::discover_hall;
 use crate::action::Ctx;
@@ -109,13 +110,8 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
     let skill_file = skill_dir.join("SKILL.md");
 
     fs::ensure_dir(&skill_dir)?;
-    fs::write_text(
-        &skill_file,
-        &format!(
-            "---\nname: {id}\ndescription: {}\n---\n\n",
-            input.description
-        ),
-    )?;
+    let header = SkillFrontmatter::authored(id.as_str(), input.description);
+    fs::write_text(&skill_file, &frontmatter::replace("\n", &header)?)?;
 
     // An unreadable manifest is reported by the refresh, which reads it again.
     let (sessions_refreshed, warnings, at_root) = match super::super::read_manifest(&layout) {
