@@ -125,14 +125,16 @@ fn a_folder_no_command_can_use_is_named_and_the_others_are_read() {
     fs::ensure_dir(&layout.skill("empty")).unwrap();
     fs::ensure_dir(&layout.skill(".trash")).unwrap();
     fs::write_text(&layout.skills().join("README.md"), "about").unwrap();
-    fs::create_symlink(&layout.skill("notes"), &layout.skill("linked")).unwrap();
+    for (id, target) in [("linked", "notes"), ("loop", "loop")] {
+        fs::create_symlink(&layout.skill(target), &layout.skill(id)).unwrap();
+    }
 
     let found = read_skills(&layout.skills()).unwrap();
 
     let read: Vec<&str> = found.skills.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(read, ["notes", "own-link"]);
     let named: Vec<&str> = found.unreadable.iter().map(|(n, _)| n.as_str()).collect();
-    let refused = "address bare borrowed broken elsewhere empty linked outside sideways";
+    let refused = "address bare borrowed broken elsewhere empty linked loop outside sideways";
     assert_eq!(named, refused.split(' ').collect::<Vec<_>>());
     let reasons = format!("{:?}", found.unreadable);
     assert!(!reasons.contains("s3cr3t"), "{reasons}");

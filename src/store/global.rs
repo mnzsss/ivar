@@ -77,11 +77,11 @@ pub fn read_skills(dir: &Utf8Path) -> Result<GlobalSkills, Failure> {
             format!("`{dir}` is not a real folder"),
         ));
     }
-    let mut entries = fs::read_dir(dir)?;
-    entries.sort();
-    for entry in entries {
+    for entry in fs::read_dir(dir)? {
         let name = entry.file_name().unwrap_or_default();
-        if name.starts_with('.') || fs::is_file(&entry)? {
+        // A link that leads to itself cannot be looked at. It is no file, and
+        // `read_skill` says what is wrong with it.
+        if name.starts_with('.') || fs::is_file(&entry).unwrap_or(false) {
             continue;
         }
         match read_skill(&entry) {
