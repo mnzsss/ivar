@@ -18,10 +18,10 @@ use serde::Serialize;
 
 use crate::action::Ctx;
 use crate::error::{Outcome, Report, Warning, WriteHuman};
-use crate::infra::frontmatter;
 use crate::infra::fs;
 
 use super::super::discover_hall;
+use super::install::{Downloaded, install, valid_id};
 
 /// What `ivar skill update` needs.
 #[derive(Debug, Clone)]
@@ -117,7 +117,7 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
                 }
                 // Attempt to re-download and extract from upstream.
                 // This is best-effort — a failed download produces a warning, not a hard error.
-                match try_download_and_extract(ctx, &skill_dir, &fm) {
+                match refresh(ctx, &layout, &skill_dir, ext, &fm) {
                     Ok(()) => {}
                     Err(e) => {
                         warnings.push(Warning::new(
@@ -261,68 +261,77 @@ fn install_new_in_categories(
                 continue;
             }
         }
-        match super::add::install_skill(target_root, ext, &candidate, &[]) {
+        let installed = valid_id(&candidate.id).and_then(|id| {
+            install(
+                layout,
+                target_root,
+                &Downloaded {
+                    id: &id,
+                    repo_root: &candidate.repo_root,
+                    dir: &candidate.dir,
+                    description: candidate.description.as_deref(),
+                    source: &crate::domain::skill::ExternalRef {
+                        path: candidate.path.clone(),
+                        ..ext.clone()
+                    },
+                    repos: None,
+                },
+            )
+        });
+        match installed {
             Ok(_) => added.push(candidate.id),
             Err(e) => fail(&candidate.id, e.to_string()),
         }
     }
 }
 
-/// Best-effort: fetch the latest from the upstream repo and extract into `skill_dir`.
+/// Best-effort: fetch the latest from the upstream repo and put it in the
+/// place of `skill_dir`.
 ///
 /// Returns `Err` on network or extraction failure — the caller converts this to
 /// a warning so one bad download never aborts the batch.
-fn try_download_and_extract(
+fn refresh(
     ctx: &Ctx,
+    layout: &crate::store::layout::Layout,
     skill_dir: &camino::Utf8Path,
+    ext: &crate::domain::skill::ExternalRef,
     fm: &crate::domain::skill::SkillFrontmatter,
 ) -> Result<(), String> {
-    let Some(ext) = fm.source.as_ref() else {
-        return Err("skill has no external source".to_owned());
+    let (Some(root), Some(name)) = (skill_dir.parent(), skill_dir.file_name()) else {
+        return Err(format!("`{skill_dir}` is not a skill directory"));
     };
+    let id = valid_id(name).map_err(|e| e.to_string())?;
 
     // Fetch tarball from GitHub and extract it into a temp directory.
     let tarball_bytes = ctx
         .fetch_tarball(&ext.repo, &ext.git_ref)
         .map_err(|e| e.to_string())?;
-
     let temp_dir = fs::TempDir::new().map_err(|e| e.to_string())?;
     super::extract_tarball_into(&tarball_bytes, temp_dir.path()).map_err(|e| e.to_string())?;
 
     let repo_root = super::find_repo_root(temp_dir.path());
-    let source_dir = if ext.path.is_empty() {
-        repo_root
-    } else {
-        repo_root.join(&ext.path)
-    };
-
+    let source_dir = repo_root.join(&ext.path);
     if !fs::exists(&source_dir).unwrap_or(false) {
         return Err(format!(
             "recorded path `{}` not found in repository `{}`",
             ext.path, ext.repo
         ));
     }
-
-    // Replace skill_dir contents with source_dir contents.
-    fs::remove_path(skill_dir).map_err(|e| e.to_string())?;
-    fs::copy_dir(&source_dir, skill_dir).map_err(|e| e.to_string())?;
-
-    // Re-inject the frontmatter source field into SKILL.md.
-    let skill_file = skill_dir.join("SKILL.md");
-    if let Ok(Some(raw)) = fs::read_text(&skill_file) {
-        let mut updated_fm = crate::store::skill::parse_frontmatter(&raw)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| fm.clone());
-        updated_fm.source = Some(ext.clone());
-        // The scope is the hall's choice: the local value wins, even when empty.
-        updated_fm.repos.clone_from(&fm.repos);
-        if let Ok(new_raw) = frontmatter::replace(&raw, &updated_fm) {
-            let _ = fs::write_text(&skill_file, &new_raw);
-        }
-    }
-
-    Ok(())
+    install(
+        layout,
+        root,
+        &Downloaded {
+            id: &id,
+            repo_root: &repo_root,
+            dir: &source_dir,
+            description: fm.description.as_deref(),
+            source: ext,
+            // The scope is the hall's choice: the local value wins, even when empty.
+            repos: Some(&fm.repos),
+        },
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

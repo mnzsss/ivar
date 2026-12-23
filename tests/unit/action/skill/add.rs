@@ -88,6 +88,7 @@ fn candidate(id: &str) -> CandidateSkill {
         path: format!("skills/{id}"),
         description: None,
         dir: Utf8PathBuf::from(format!("/tmp/{id}")),
+        repo_root: Utf8PathBuf::from("/tmp"),
         categories: Vec::new(),
     }
 }

@@ -15,6 +15,7 @@ pub mod create;
 pub mod detach;
 pub mod doctor;
 pub mod enumerate;
+mod install;
 pub mod list;
 pub mod remove;
 pub mod source;
@@ -129,7 +130,12 @@ pub(super) fn extract_tarball_into(
         .spawn()?;
 
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(data)?;
+        match stdin.write_all(data) {
+            // `tar` stops at the end of the archive and may leave padding
+            // unread. Its exit status says whether everything came out.
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+            written => written?,
+        }
     }
 
     let status = child.wait()?;

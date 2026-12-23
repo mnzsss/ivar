@@ -23,11 +23,11 @@ use crate::action::confirm::SelectOption;
 use crate::domain::name::RepoName;
 use crate::domain::skill::ExternalRef;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
-use crate::infra::frontmatter;
 use crate::infra::fs;
 use crate::store::manifest::Manifest;
 
 use super::super::{discover_hall, read_manifest};
+use super::install::{Downloaded, install, valid_id};
 use super::source::parse_source;
 
 /// What `ivar skill add` needs.
@@ -105,6 +105,8 @@ pub(super) struct CandidateSkill {
     pub path: String,
     pub description: Option<String>,
     pub dir: Utf8PathBuf,
+    /// The root of the repository `dir` is in.
+    pub repo_root: Utf8PathBuf,
     /// Categories the skill declares; see [`super::enumerate::declared_categories`].
     pub categories: Vec<String>,
 }
@@ -168,6 +170,7 @@ pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSk
                 path: rel_path,
                 description,
                 dir: skill_dir.to_path_buf(),
+                repo_root: repo_root.clone(),
                 categories,
             });
         }
@@ -209,9 +212,29 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
     } else {
         layout.hall_skills_local()
     };
+    // Every id is checked before the first skill is installed.
+    let chosen = chosen
+        .into_iter()
+        .map(|c| Ok((valid_id(&c.id)?, c)))
+        .collect::<Result<Vec<_>, Failure>>()?;
     let mut installed = Vec::new();
-    for c in chosen {
-        installed.push(install_skill(&target_root, &ext, c, &repos)?);
+    for (id, c) in chosen {
+        let skill_file = install(
+            &layout,
+            &target_root,
+            &Downloaded {
+                id: &id,
+                repo_root: &c.repo_root,
+                dir: &c.dir,
+                description: c.description.as_deref(),
+                source: &ExternalRef {
+                    path: c.path.clone(),
+                    ..ext.clone()
+                },
+                repos: (!repos.is_empty()).then_some(repos.as_slice()),
+            },
+        )?;
+        installed.push(InstalledSkill { id, skill_file });
     }
 
     let warnings = if installed.is_empty() {
@@ -507,71 +530,6 @@ fn split_installed(
         }
     }
     Ok((installable, skipped))
-}
-
-pub(super) fn install_skill(
-    target_root: &Utf8Path,
-    ext: &ExternalRef,
-    c: &CandidateSkill,
-    repos: &[String],
-) -> Result<InstalledSkill, Failure> {
-    let target_dir = target_root.join(&c.id);
-    fs::copy_dir(&c.dir, &target_dir).map_err(|e| {
-        Failure::failed(
-            "skill.add.copy_failed",
-            format!("could not copy skill `{}`: {e}", c.id),
-        )
-    })?;
-
-    let skill_file = target_dir.join("SKILL.md");
-    if fs::exists(&skill_file)? {
-        let raw = fs::read_text(&skill_file)?.unwrap_or_default();
-        let mut fm = crate::store::skill::parse_frontmatter(&raw)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| crate::domain::skill::SkillFrontmatter {
-                name: c.id.clone(),
-                description: c.description.clone(),
-                source: None,
-                repos: Vec::new(),
-            });
-
-        fm.source = Some(ExternalRef {
-            repo: ext.repo.clone(),
-            path: c.path.clone(),
-            git_ref: ext.git_ref.clone(),
-            categories: ext.categories.clone(),
-        });
-        if !repos.is_empty() {
-            fm.repos = repos.to_vec();
-        }
-
-        let new_raw = frontmatter::replace(&raw, &fm).map_err(|e| {
-            Failure::failed(
-                "skill.add.frontmatter_error",
-                format!("could not serialize frontmatter: {e}"),
-            )
-        })?;
-
-        fs::write_text(&skill_file, &new_raw).map_err(|e| {
-            Failure::failed(
-                "skill.add.write_error",
-                format!("could not update SKILL.md: {e}"),
-            )
-        })?;
-    }
-
-    let repo_id = RepoName::new(&c.id).map_err(|e| {
-        Failure::failed(
-            "skill.add.invalid_id",
-            format!("invalid skill id `{}`: {e}", c.id),
-        )
-    })?;
-
-    Ok(InstalledSkill {
-        id: repo_id,
-        skill_file,
-    })
 }
 
 #[cfg(test)]

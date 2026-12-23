@@ -35,6 +35,7 @@ One dotdir, one manifest, one name everywhere.
     setups/<repo>.session.sh  per-repo session hooks
     skills/               hall-scoped skills (committed)
     skills-local/         personal skills (gitignored)
+    skills-staging/       where a skill from GitHub is put together (gitignored)
     scripts/              hall scripts the team shares (committed)
     scripts-local/        personal hall scripts (gitignored)
   agents/<name>.md        committed scheduled agents: recurring (`schedule:`) or

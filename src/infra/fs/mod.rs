@@ -30,7 +30,7 @@ pub use lock::{lock_exclusive, try_lock_exclusive};
 pub use symlink::{
     SymlinkTarget, create_symlink, read_symlink, replace_symlink, replace_symlink_if_changed,
 };
-pub use tree::{TempDir, copy_dir};
+pub use tree::{TempDir, copy_dir, copy_dir_within, links_stay_inside, swap_into_place};
 
 /// Everything that can go wrong touching the filesystem.
 ///
@@ -106,6 +106,9 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
+    /// A link in a downloaded repository points outside it.
+    #[error("the symlink {path} leaves the downloaded repository")]
+    EscapingLink { path: Utf8PathBuf },
 }
 
 impl From<Error> for Failure {
@@ -170,6 +173,11 @@ impl From<Error> for Failure {
                 format!("could not change permissions on {path}: {source}"),
             )
             .actual(source.to_string()),
+            Error::EscapingLink { path } => Failure::blocked(
+                "fs.escaping_link",
+                format!("the symlink {path} leaves the downloaded repository"),
+            )
+            .expected("links that stay inside the repository"),
         }
     }
 }

@@ -105,21 +105,6 @@ impl Layout {
         self.agent_state_dir().join("tmp").join(run_id)
     }
 
-    /// `<hall>/.ivar/skills/` — hall-scoped skills. Committed.
-    #[must_use]
-    pub fn hall_skills(&self) -> Utf8PathBuf {
-        self.ivar_dir().join("skills")
-    }
-
-    /// Local skills that never enter the hall's git repo.
-    ///
-    /// The `.gitignore` is `.ivar/*` + `!.ivar/skills/` + `!.ivar/setups/` +
-    /// `!.ivar/scripts/`, so any new directory here is gitignored by default.
-    #[must_use]
-    pub fn hall_skills_local(&self) -> Utf8PathBuf {
-        self.ivar_dir().join("skills-local")
-    }
-
     /// `<hall>/.ivar/scripts/` — the team's hall scripts. Committed.
     /// `ivar` only reads it.
     #[must_use]
