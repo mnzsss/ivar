@@ -278,22 +278,28 @@ pub fn repaired(source: &str) -> Cow<'_, str> {
     if read_keys(block).is_ok() {
         return source.into();
     }
-    let edited: String = block
-        .split_inclusive('\n')
-        .map(|line| quoted(line).unwrap_or_else(|| line.to_owned()))
-        .collect();
+    let mut edited = String::with_capacity(block.len());
+    let mut rest = block;
+    for line in block.split_inclusive('\n') {
+        edited.push_str(quoted(rest).as_deref().unwrap_or(line));
+        rest = rest.get(line.len()..).unwrap_or_default();
+    }
     match read_keys(&edited) {
         Ok(_) => with_block(source, &edited, body).into(),
         Err(_) => source.into(),
     }
 }
 
-/// `line` with its value in quotes, or `None` when it starts no top-level key
-/// or is YAML as it is.
-fn quoted(line: &str) -> Option<String> {
+/// The first line of `block` with its value in quotes, or `None` when it starts
+/// no top-level key, its value goes on in the next lines, or it is YAML as it is.
+fn quoted(block: &str) -> Option<String> {
+    let line = block.split_inclusive('\n').next()?;
     let text = line.trim_end();
     let (key, value) = text.split_once(": ")?;
-    if key.starts_with([' ', '\t', '-', '#']) || read_keys(text).is_ok() {
+    if key.starts_with([' ', '\t', '-', '#'])
+        || key_lines(block, key) != Some((0, line.len()))
+        || read_keys(text).is_ok()
+    {
         return None;
     }
     let value = render(&Quoted(value.trim())).ok()?;

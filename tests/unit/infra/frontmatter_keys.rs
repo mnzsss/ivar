@@ -106,6 +106,14 @@ fn a_header_that_is_not_valid_yaml_is_an_error_not_a_guess() {
     "---\r\ndescription: @me reads [it]\r\n---\r\n",
     "---\r\ndescription: \"@me reads [it]\"\r\n---\r\n"
 )]
+#[case::beside_a_list_that_goes_on_in_the_next_line(
+    "---\ndescription: Use when: asked\nallowed-tools: [Read,\n  Bash]\n---\n",
+    "---\ndescription: \"Use when: asked\"\nallowed-tools: [Read,\n  Bash]\n---\n"
+)]
+#[case::beside_a_quoted_text_that_goes_on_in_the_next_line(
+    "---\nlicense: \"MIT, see\n\n  the file\"\ndescription: Use when: asked\n---\n",
+    "---\nlicense: \"MIT, see\n\n  the file\"\ndescription: \"Use when: asked\"\n---\n"
+)]
 #[case::a_header_that_can_be_read(
     "---\ndescription: 'Use when: asked'\n---\n",
     "---\ndescription: 'Use when: asked'\n---\n"
