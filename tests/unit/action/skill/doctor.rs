@@ -464,3 +464,47 @@ fn doctor_still_reports_the_link_of_a_disabled_skill_as_stale() {
 
     assert_eq!(codes(&root), vec!["skill.root_link_stale"]);
 }
+
+#[test]
+fn doctor_reports_every_directory_no_command_can_read_as_a_skill() {
+    let (_guard, root) = seeded_hall();
+    write_skill(&root, "healthy");
+    let layout = Layout::at(root.clone());
+    for (dir, text) in [
+        (
+            layout.hall_skills().join("broken-yaml"),
+            Some("---\ndescription: Use when: x\n---\n"),
+        ),
+        (layout.hall_skills().join("no-file"), None),
+        (
+            layout.hall_skills_local().join("no-header"),
+            Some("just text\n"),
+        ),
+        (
+            layout.hall_skills_local().join("no-name"),
+            Some("---\ndescription: d\n---\n"),
+        ),
+        (layout.hall_skills_local().join(".archive"), None),
+    ] {
+        fs::ensure_dir(&dir).unwrap();
+        if let Some(text) = text {
+            fs::write_text(&dir.join("SKILL.md"), text).unwrap();
+        }
+    }
+
+    let problems = doctor(&Ctx::new(root)).unwrap().value.problems;
+
+    let found: Vec<(&str, &str)> = problems
+        .iter()
+        .map(|p| (p.code, p.subject.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("skill.unreadable", "broken-yaml"),
+            ("skill.unreadable", "no-file"),
+            ("skill.unreadable", "no-header"),
+            ("skill.unreadable", "no-name"),
+        ]
+    );
+}

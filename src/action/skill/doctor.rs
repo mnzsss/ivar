@@ -77,6 +77,17 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
         .extend(read_state(&layout, crate::domain::skill::SkillRoot::Local).installations);
 
     let mut problems = collision_problems(collisions);
+    for (dir, root) in [
+        (layout.hall_skills(), crate::domain::skill::SkillRoot::Hall),
+        (
+            layout.hall_skills_local(),
+            crate::domain::skill::SkillRoot::Local,
+        ),
+    ] {
+        problems.extend(unreadable_problems(super::enumerate::unreadable(
+            &dir, root,
+        )?));
+    }
     problems.extend(unknown_repo_problems(unknown_repos));
     let home = crate::providers::user_home().ok();
     problems.extend(repo_skill_problems(&layout, home.as_deref()));
@@ -106,6 +117,22 @@ fn collision_problems(collisions: Vec<crate::error::Warning>) -> Vec<Finding> {
         ));
     }
     problems
+}
+
+/// A directory in a skills root that every other command passes over, so its
+/// skill is missing everywhere without a word.
+fn unreadable_problems(broken: Vec<(Utf8PathBuf, String)>) -> Vec<Finding> {
+    broken
+        .into_iter()
+        .map(|(dir, reason)| {
+            Finding::new(
+                "skill.unreadable",
+                dir.file_name().unwrap_or_default(),
+                format!("`{dir}` cannot be used as a skill: {reason}"),
+                "Fix its SKILL.md, or delete the directory.",
+            )
+        })
+        .collect()
 }
 
 fn unknown_repo_problems(warnings: Vec<crate::error::Warning>) -> Vec<Finding> {

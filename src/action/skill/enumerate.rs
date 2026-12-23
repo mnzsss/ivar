@@ -20,7 +20,7 @@
 //! been following the wrong skill. Refusing the pair is the loud option, and
 //! the warning names both paths so the fix — rename one — is obvious.
 
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::domain::name::RepoName;
 use crate::domain::skill::{Skill, SkillRoot};
@@ -55,6 +55,28 @@ pub fn enumerate(dir: &Utf8Path, root: SkillRoot) -> Result<Vec<Skill>, Failure>
     }
     skills.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(skills)
+}
+
+/// The directories of one root that [`enumerate`] leaves out because they
+/// cannot be read as a skill, each with the reason. Hidden ones are not meant
+/// as skills.
+pub fn unreadable(dir: &Utf8Path, root: SkillRoot) -> Result<Vec<(Utf8PathBuf, String)>, Failure> {
+    let mut broken = Vec::new();
+    if !fs::exists(dir)? {
+        return Ok(broken);
+    }
+    for entry in fs::read_dir(dir)? {
+        let hidden = entry.file_name().is_some_and(|name| name.starts_with('.'));
+        if hidden || fs::is_file(&entry)? {
+            continue;
+        }
+        match skill::parse_skill(entry.clone(), root) {
+            Ok(Some(_)) => {}
+            Ok(None) => broken.push((entry, "its SKILL.md has no header".to_owned())),
+            Err(failure) => broken.push((entry, failure.what)),
+        }
+    }
+    Ok(broken)
 }
 
 /// Read both roots and return the skills that can be acted on, plus a warning
