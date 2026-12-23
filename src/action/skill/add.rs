@@ -111,8 +111,12 @@ pub(super) struct CandidateSkill {
     pub categories: Vec<String>,
 }
 
-/// Discover all `SKILL.md` candidate skills inside an extracted repository.
-pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSkill>, Failure> {
+/// Discover all `SKILL.md` candidate skills inside the extracted repository
+/// `repo` (`owner/name`).
+pub(super) fn discover_candidates(
+    temp_dir: &Utf8Path,
+    repo: &str,
+) -> Result<Vec<CandidateSkill>, Failure> {
     let repo_root = super::find_repo_root(temp_dir);
     let mut candidates = Vec::new();
 
@@ -139,8 +143,6 @@ pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSk
                 )
             })?;
 
-            let id = skill_dir.file_name().unwrap_or("skill").to_owned();
-
             let rel_path = if skill_dir == repo_root {
                 String::new()
             } else {
@@ -154,12 +156,14 @@ pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSk
             };
 
             let text = fs::read_text(file_path).ok().flatten();
-            let description = text.as_deref().and_then(|text| {
-                crate::store::skill::parse_frontmatter(text)
-                    .ok()
-                    .flatten()
-                    .and_then(|fm| fm.description)
-            });
+            let text = text.as_deref().map(crate::infra::frontmatter::repaired);
+            let header = text
+                .as_deref()
+                .and_then(|text| crate::store::skill::parse_frontmatter(text).ok().flatten());
+            let id = match skill_dir.file_name() {
+                Some(folder) if !rel_path.is_empty() => folder.to_owned(),
+                _ => root_skill_id(header.as_ref().map(|header| header.name.as_str()), repo),
+            };
             let categories = text
                 .as_deref()
                 .map(|text| super::enumerate::declared_categories(text, &rel_path))
@@ -168,7 +172,7 @@ pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSk
             candidates.push(CandidateSkill {
                 id,
                 path: rel_path,
-                description,
+                description: header.and_then(|header| header.description),
                 dir: skill_dir.to_path_buf(),
                 repo_root: repo_root.clone(),
                 categories,
@@ -177,6 +181,24 @@ pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSk
     }
 
     Ok(candidates)
+}
+
+/// The id of a skill at the root of `repo`: the name in its header when that
+/// can be a folder name, otherwise the name of the repository, written like
+/// one. The folder it was extracted to is named after a commit.
+fn root_skill_id(header_name: Option<&str>, repo: &str) -> String {
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if let Some(name) = header_name
+        && RepoName::new(name).is_ok()
+        && name.chars().all(allowed)
+    {
+        return name.to_owned();
+    }
+    let repository = repo.rsplit('/').next().unwrap_or(repo);
+    let id = repository
+        .to_lowercase()
+        .replace(|c: char| !allowed(c), "-");
+    id.trim_matches('-').to_owned()
 }
 
 /// Install external skill(s) from a GitHub repository or subpath URL.
@@ -194,7 +216,7 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
 
     let mut ext = parse_source(&input.repo, input.path.as_deref(), input.ref_.as_deref())?;
     let temp_dir = fetch_and_extract(ctx, &ext)?;
-    let candidates = discover_candidates(temp_dir.path())?;
+    let candidates = discover_candidates(temp_dir.path(), &ext.repo)?;
     let filtered = select_candidates(&ext, candidates)?;
     let (filtered, categories) = choose_categories(ctx, &ext, &input.categories, filtered)?;
     ext.categories = categories;

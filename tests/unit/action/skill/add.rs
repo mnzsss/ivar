@@ -31,7 +31,7 @@ fn discovery_scans_fixture_directory_for_candidate_skills() {
     )
     .unwrap();
 
-    let candidates = discover_candidates(temp.path()).unwrap();
+    let candidates = discover_candidates(temp.path(), "owner/repo").unwrap();
     assert_eq!(candidates.len(), 2);
 
     let foo_cand = candidates.iter().find(|c| c.id == "foo").unwrap();
@@ -41,6 +41,44 @@ fn discovery_scans_fixture_directory_for_candidate_skills() {
     let bar_cand = candidates.iter().find(|c| c.id == "bar").unwrap();
     assert_eq!(bar_cand.path, "skills/bar");
     assert_eq!(bar_cand.description.as_deref(), Some("Bar skill"));
+}
+
+#[test]
+fn a_skill_at_the_root_is_named_by_its_header_or_its_repository() {
+    for (header, repo, id) in [
+        (
+            "---\nname: humanizer\n---\n",
+            "blader/text-tools",
+            "humanizer",
+        ),
+        (
+            "---\nname: humanizer\ndescription: Use when: asked\n---\n",
+            "blader/text-tools",
+            "humanizer",
+        ),
+        (
+            "---\nname: The Humanizer\n---\n",
+            "blader/text-tools",
+            "text-tools",
+        ),
+        (
+            "---\nname: ../humanizer\n---\n",
+            "blader/text-tools",
+            "text-tools",
+        ),
+        ("no header\n", "blader/Text_Tools.md", "text-tools-md"),
+        ("no header\n", "blader/.text-tools", "text-tools"),
+    ] {
+        let temp = fs::TempDir::new().unwrap();
+        let root = temp.path().join("blader-text-tools-772ddef");
+        fs::ensure_dir(&root).unwrap();
+        fs::write_text(&root.join("SKILL.md"), header).unwrap();
+
+        let found = discover_candidates(temp.path(), repo).unwrap();
+
+        assert_eq!(ids(&found), [id], "{header} {repo}");
+        assert_eq!(found[0].path, "");
+    }
 }
 
 #[test]
@@ -76,7 +114,7 @@ fn in_candidate_duplicate_id_refusal() {
     fs::write_text(&a_foo.join("SKILL.md"), "---\nname: foo\n---\nbody\n").unwrap();
     fs::write_text(&b_foo.join("SKILL.md"), "---\nname: foo\n---\nbody\n").unwrap();
 
-    let candidates = discover_candidates(temp.path()).unwrap();
+    let candidates = discover_candidates(temp.path(), "owner/repo").unwrap();
     assert_eq!(candidates.len(), 2);
     assert_eq!(candidates[0].id, "foo");
     assert_eq!(candidates[1].id, "foo");
@@ -219,7 +257,7 @@ fn discovery_reads_categories_from_frontmatter_and_folder() {
         fs::ensure_dir(&root.join(dir)).unwrap();
         fs::write_text(&root.join(dir).join("SKILL.md"), md).unwrap();
     }
-    let found = discover_candidates(temp.path()).unwrap();
+    let found = discover_candidates(temp.path(), "owner/repo").unwrap();
     let cats = |id: &str| {
         found
             .iter()

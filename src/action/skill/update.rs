@@ -239,7 +239,7 @@ fn install_new_in_categories(
     if let Err(e) = super::extract_tarball_into(&tarball_bytes, temp_dir.path()) {
         return fail(&ext.repo, e.to_string());
     }
-    let candidates = match super::add::discover_candidates(temp_dir.path()) {
+    let candidates = match super::add::discover_candidates(temp_dir.path(), &ext.repo) {
         Ok(c) => c,
         Err(e) => return fail(&ext.repo, e.to_string()),
     };
