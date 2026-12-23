@@ -3,7 +3,8 @@ use camino::{Utf8Path, Utf8PathBuf};
 use crate::infra::fs;
 
 use super::super::{Error, WorktreeEntry};
-use super::{git, run};
+use super::remote::NETWORK_DEADLINE;
+use super::{git, run, run_with_deadline_group};
 
 /// `git --git-dir <git_dir> worktree add <dest> <branch>`.
 ///
@@ -89,13 +90,16 @@ pub(crate) fn fetch_branch(worktree: &Utf8Path, branch: &str) -> Result<(), Erro
     .map(|s| s.trim().to_owned())
     .unwrap_or_default();
 
-    run(&git()
-        .cwd(worktree)
-        .arg("fetch")
-        .arg("--prune")
-        .arg("--quiet")
-        .arg("origin")
-        .arg(format!("{prefix}{branch}")))?;
+    run_with_deadline_group(
+        &git()
+            .cwd(worktree)
+            .arg("fetch")
+            .arg("--prune")
+            .arg("--quiet")
+            .arg("origin")
+            .arg(format!("{prefix}{branch}")),
+        NETWORK_DEADLINE,
+    )?;
     Ok(())
 }
 

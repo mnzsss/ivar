@@ -845,3 +845,28 @@ fn a_command_that_finishes_in_time_returns_its_output() {
 
     assert_eq!(out, "hello");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_group_deadline_stops_fetch_descendants() {
+    let (_guard, dir) = crate::test_support::utf8_temp_dir();
+    let pidfile = dir.join("fetch-child.pid");
+    let started = std::time::Instant::now();
+    let error = run_with_deadline_group(
+        &proc::Command::new("sh").args([
+            "-c",
+            &format!("sleep 60 & echo $! > {pidfile}; exec sleep 60"),
+        ]),
+        std::time::Duration::from_secs(1),
+    )
+    .expect_err("fetch exceeds its deadline");
+    assert!(started.elapsed() < std::time::Duration::from_secs(8));
+    assert!(
+        matches!(error, Error::Refused { detail, .. } if detail.contains("timed out after 1s"))
+    );
+    let pid = std::fs::read_to_string(pidfile).unwrap();
+    assert!(
+        crate::test_support::process_is_gone(pid.trim()),
+        "child {pid} survived"
+    );
+}

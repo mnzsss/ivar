@@ -11,16 +11,88 @@ use super::diagnosis::{diagnose_divergence, remote_ref, safe_to_reset};
 /// under it, so no two processes race on git's ref lock. The lock is released
 /// when the returned file drops.
 ///
-/// The wait has no timeout, and the flock blocks even for the same process:
-/// never call this while already holding the lock (for example, around
-/// [`refresh_default`]).
+/// The wait has no timeout, and the flock blocks even for the same process.
+/// After three seconds a waiter reports the recorded holder once. Never call
+/// this while already holding the lock (for example, around [`refresh_default`]).
 pub(crate) fn lock_repo(layout: &Layout, repo: &RepoName) -> Result<std::fs::File, String> {
     let lock_path = layout.repo_refresh_lock(repo);
     if let Some(parent) = lock_path.parent() {
         std::fs::create_dir_all(parent.as_std_path())
             .map_err(|error| format!("cannot create the refresh lock directory: {error}"))?;
     }
-    fs::lock_exclusive(&lock_path).map_err(|error| format!("cannot take the refresh lock: {error}"))
+    let started = std::time::Instant::now();
+    let mut reported = false;
+    loop {
+        match fs::try_lock_exclusive(&lock_path)
+            .map_err(|error| format!("cannot take the refresh lock: {error}"))?
+        {
+            Some(mut file) => {
+                use std::io::{Seek, SeekFrom, Write};
+                let pid = std::process::id();
+                let start = crate::infra::proc::start_time(pid).unwrap_or_else(|| "-".to_owned());
+                let command = std::iter::once("ivar".to_owned())
+                    .chain(std::env::args().skip(1).take(2))
+                    .collect::<Vec<_>>()
+                    .join("_");
+                let timestamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                file.set_len(0)
+                    .map_err(|error| format!("cannot record refresh lock holder: {error}"))?;
+                file.seek(SeekFrom::Start(0))
+                    .map_err(|error| format!("cannot record refresh lock holder: {error}"))?;
+                writeln!(
+                    file,
+                    "pid={pid} start={start} command={command} timestamp={timestamp}"
+                )
+                .map_err(|error| format!("cannot record refresh lock holder: {error}"))?;
+                return Ok(file);
+            }
+            None => {
+                if !reported && started.elapsed() >= std::time::Duration::from_secs(3) {
+                    reported = true;
+                    let record =
+                        std::fs::read_to_string(lock_path.as_std_path()).unwrap_or_default();
+                    let parts = record.split_whitespace().collect::<Vec<_>>();
+                    let pid = parts
+                        .iter()
+                        .find_map(|part| part.strip_prefix("pid=")?.parse::<u32>().ok());
+                    let start = parts
+                        .iter()
+                        .find_map(|part| part.strip_prefix("start="))
+                        .filter(|start| *start != "-");
+                    let command = parts.iter().find_map(|part| part.strip_prefix("command="));
+                    let timestamp = parts
+                        .iter()
+                        .find_map(|part| part.strip_prefix("timestamp="));
+                    use std::io::Write;
+                    let mut stderr = std::io::stderr().lock();
+                    if let Some(pid) = pid {
+                        if crate::infra::proc::is_alive(pid, start) {
+                            let _ = writeln!(
+                                stderr,
+                                "waiting for {lock_path}: held by pid {pid} ({}) since {}",
+                                command.unwrap_or("unknown_command").replace('_', " "),
+                                timestamp.unwrap_or("unknown time")
+                            );
+                        } else {
+                            let _ = writeln!(
+                                stderr,
+                                "waiting for {lock_path}: stale record for pid {pid} ({}) since {}",
+                                command.unwrap_or("unknown_command").replace('_', " "),
+                                timestamp.unwrap_or("unknown time")
+                            );
+                        }
+                    } else {
+                        let _ =
+                            writeln!(stderr, "waiting for {lock_path}: holder record unavailable");
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
 }
 
 /// Fetch-and-fast-forward one repo's default-branch worktree.
@@ -38,8 +110,8 @@ pub(crate) fn lock_repo(layout: &Layout, repo: &RepoName) -> Result<std::fs::Fil
 /// Refreshes of the same repo are serialised across processes by an
 /// exclusive lock ([`lock_repo`]) held from the guard lift to
 /// the end of setup, so two runs never race on git's ref lock or on the
-/// fast-forward. The wait has no timeout: a fetch stuck on the network holds
-/// the others for as long as it would have held its own run.
+/// fast-forward. A blocked waiter reports the recorded holder after three
+/// seconds; lock acquisition itself continues until the holder releases it.
 ///
 /// `pub(crate)` because [`refresh_all`] — the Smart Fetch sweep — is a loop
 /// around this same operation; the plan's "use the existing pull logic" is
