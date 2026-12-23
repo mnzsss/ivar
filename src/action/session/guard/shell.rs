@@ -14,37 +14,11 @@ use brush_parser::word::{self as shell_word, ParameterExpr, WordPiece, WordPiece
 use brush_parser::{ParserOptions, Token, TokenizerOptions, uncached_tokenize_str};
 use camino::{Utf8Path, Utf8PathBuf};
 
+use super::read_only::{clone_targets, segment_reads};
 use super::set::canonicalize_lenient;
 use crate::domain::guard::ToolRequest;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
-
-/// Commands that only read, whatever their arguments.
-#[rustfmt::skip]
-const READ_ONLY: [&str; 36] = [
-    "cd", "pwd", "ls", "cat", "head", "tail", "wc", "rg", "grep", "echo", "printf", "true", "test",
-    "stat", "file", "tree", "which", "ivar", "sort", "uniq", "cut", "tr", "jq", "nl", "column",
-    "basename", "dirname", "realpath", "readlink", "cmp", "diff", "comm", "md5sum", "sha1sum",
-    "sha256sum", "od",
-];
-/// `git` subcommands that only read.
-const GIT_READ: [&str; 13] = [
-    "log",
-    "status",
-    "diff",
-    "show",
-    "blame",
-    "rev-parse",
-    "ls-files",
-    "ls-tree",
-    "grep",
-    "describe",
-    "shortlog",
-    "cat-file",
-    "merge-base",
-];
-/// `cargo` subcommands that write only to the ignored `target/`.
-const CARGO_READ: [&str; 6] = ["test", "check", "build", "clippy", "tree", "metadata"];
 
 /// The denial reason when this shell call can change a default checkout, or
 /// `None`. Only the parts of the command that reach a checkout must read.
@@ -332,130 +306,6 @@ fn checkout_of(path: &Utf8Path, checkouts: &[(String, Utf8PathBuf)]) -> Option<S
         .map(|(repo, _)| repo.clone())
 }
 
-/// Clone options that take their value as the next word.
-const CLONE_VALUE_OPTIONS: [&str; 20] = [
-    "-b",
-    "--branch",
-    "-o",
-    "--origin",
-    "-u",
-    "--upload-pack",
-    "--reference",
-    "--reference-if-able",
-    "--depth",
-    "--shallow-since",
-    "--shallow-exclude",
-    "-c",
-    "--config",
-    "--template",
-    "-j",
-    "--jobs",
-    "--filter",
-    "--server-option",
-    "--bundle-uri",
-    "--ref-format",
-];
-/// Clone options without a value.
-const CLONE_FLAGS: [&str; 24] = [
-    "--quiet",
-    "--verbose",
-    "--progress",
-    "--no-checkout",
-    "--bare",
-    "--mirror",
-    "--local",
-    "--no-local",
-    "--no-hardlinks",
-    "--shared",
-    "--recursive",
-    "--recurse-submodules",
-    "--shallow-submodules",
-    "--no-shallow-submodules",
-    "--single-branch",
-    "--no-single-branch",
-    "--no-tags",
-    "--tags",
-    "--reject-shallow",
-    "--no-reject-shallow",
-    "--sparse",
-    "--remote-submodules",
-    "--dissociate",
-    "--also-filter-submodules",
-];
-
-/// The paths a `git [global options] clone ...` command writes, or `None` when
-/// the command is not a clone or the analysis is not conclusive.
-fn clone_targets(words: &[&str], dir: &Utf8Path) -> Option<Vec<Utf8PathBuf>> {
-    let mut words = words
-        .iter()
-        .copied()
-        .skip_while(|w| w.contains('=') && !w.starts_with('-'));
-    let program = words.next()?;
-    if program.rsplit('/').next()? != "git" {
-        return None;
-    }
-    let unresolvable = |w: &str| w.contains(['$', '~', '*', '?', '[', '{']);
-    let mut base = dir.to_owned();
-    loop {
-        match words.next()? {
-            "-C" => {
-                let value = words.next()?;
-                if unresolvable(value) {
-                    return None;
-                }
-                base = base.join(value);
-            }
-            "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
-                words.next()?;
-            }
-            "clone" => break,
-            option if option.starts_with('-') => {}
-            _ => return None,
-        }
-    }
-    let mut targets = Vec::new();
-    let mut positional = Vec::new();
-    while let Some(arg) = words.next() {
-        if arg == "--" {
-            positional.extend(words.by_ref());
-        } else if arg == "--separate-git-dir" {
-            targets.push(base.join(words.next()?));
-        } else if let Some(value) = arg.strip_prefix("--separate-git-dir=") {
-            targets.push(base.join(value));
-        } else if CLONE_VALUE_OPTIONS.contains(&arg) {
-            words.next()?;
-        } else if let Some(letters) = arg.strip_prefix('-') {
-            let bare = arg.split_once('=').map_or(arg, |(name, _)| name);
-            let short_flags = !letters.is_empty()
-                && !letters.starts_with('-')
-                && letters.chars().all(|c| "qvnlsf46".contains(c));
-            let long_value = arg.contains('=')
-                && (CLONE_VALUE_OPTIONS.contains(&bare) || CLONE_FLAGS.contains(&bare));
-            if !(short_flags || CLONE_FLAGS.contains(&arg) || long_value) {
-                return None;
-            }
-        } else {
-            positional.push(arg);
-        }
-    }
-    if targets.iter().any(|t| unresolvable(t.as_str()))
-        || positional.iter().any(|p| unresolvable(p))
-    {
-        return None;
-    }
-    match positional.as_slice() {
-        [source] => {
-            // The destination defaults to the source's name in the base directory.
-            let name = source.trim_end_matches('/').rsplit(['/', ':']).next()?;
-            targets.push(base.join(name.strip_suffix(".git").unwrap_or(name)));
-            targets.push(base);
-        }
-        [_, destination] => targets.push(base.join(destination)),
-        _ => return None,
-    }
-    Some(targets)
-}
-
 /// Skip the allowlisted redirects only when the lexer sees redirect syntax.
 fn harmless_redirect_len(tokens: &[Token]) -> usize {
     match tokens {
@@ -582,58 +432,4 @@ fn scan_substitution(word: &str) -> bool {
         }
     }
     false
-}
-
-fn segment_reads(words: &[&str]) -> bool {
-    let words: Vec<&str> = words
-        .iter()
-        .copied()
-        .skip_while(|w| w.contains('=') && !w.starts_with('-'))
-        .collect();
-    let Some((program, args)) = words.split_first() else {
-        return true;
-    };
-    let program = program.rsplit('/').next().unwrap_or(program);
-    match program {
-        "git" => git_reads(args),
-        "cargo" => args
-            .first()
-            .is_some_and(|sub| CARGO_READ.contains(sub) && !args.contains(&"--fix")),
-        "sed" => args.contains(&"-n") && !args.iter().any(|a| a.starts_with("-i")),
-        "find" => !args.iter().any(|a| {
-            matches!(
-                *a,
-                "-delete" | "-exec" | "-execdir" | "-ok" | "-okdir" | "-fprint"
-            )
-        }),
-        "rtk" => segment_reads(args),
-        other => READ_ONLY.contains(&other),
-    }
-}
-
-fn git_reads(args: &[&str]) -> bool {
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        match *arg {
-            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
-                args.next();
-            }
-            option if option.starts_with('-') => {}
-            "branch" => {
-                return args.all(|a| {
-                    matches!(*a, "--show-current" | "-a" | "-r" | "--list" | "-v" | "-vv")
-                });
-            }
-            "remote" => {
-                let mut rest = args.skip_while(|a| matches!(**a, "-v" | "--verbose"));
-                return match rest.next() {
-                    None => true,
-                    Some(sub) => matches!(*sub, "get-url" | "show"),
-                };
-            }
-            "config" => return args.any(|a| matches!(*a, "--get" | "--get-all" | "--list" | "-l")),
-            sub => return GIT_READ.contains(&sub),
-        }
-    }
-    true
 }

@@ -8,6 +8,7 @@ use camino::Utf8PathBuf;
 
 mod decide;
 mod policy;
+mod read_only;
 mod set;
 mod shell;
 mod target;

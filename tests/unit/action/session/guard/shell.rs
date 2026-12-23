@@ -346,3 +346,61 @@ fn remote_writes_and_clones_into_the_default_checkout_are_denied() {
     assert!(denied(&decision_for("git remote add x url", &main)));
     assert!(denied(&decision_for("git remote -v update", &main)));
 }
+
+#[test]
+fn commands_that_only_read_by_nature_are_allowed_in_the_default_checkout() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let main = root.join(".ivar/repos/api/main");
+    for command in [
+        "du -sh src",
+        "node --help",
+        "cargo fmt --help",
+        "make --version",
+        "git config user.name",
+        "git config --global user.name",
+        "git config get user.name",
+        "git config --get-regexp '^remote'",
+        "git worktree list",
+        "git stash list",
+        "git ls-remote --symref origin HEAD",
+        "git rev-list --count HEAD",
+        "gh pr view 12 --json title",
+        "gh run list",
+        "gh auth status",
+        r"find . -name '*.rs' -exec wc -l {} \;",
+        "find . -name '*.rs' -exec wc -l {} +",
+        r"find . -type f -exec grep -l x {} \; -exec cat {} \;",
+    ] {
+        assert!(!denied(&decision_for(command, &main)), "{command}");
+    }
+}
+
+#[test]
+fn a_command_that_may_write_stays_denied_whatever_it_looks_like() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let main = root.join(".ivar/repos/api/main");
+    for command in [
+        "./build.sh --help",
+        "python3 build.py --help",
+        "touch a --version",
+        "git config user.name me",
+        "git config set user.name me",
+        "git config --unset user.name",
+        "git config --edit",
+        "git worktree add ../x",
+        "git stash",
+        "git stash drop",
+        "gh pr checkout 12",
+        "gh repo sync",
+        r"find . -exec rm {} \;",
+        r"find . -exec wc {} \; -exec rm {} \;",
+        r"find . -exec sh -c 'rm x' \;",
+        "find . -execdir touch x +",
+        "find . -exec",
+        "find . -fprintf out '%p'",
+        "for f in *.rs; do wc -l \"$f\"; done",
+        "wc -l $(ls)",
+    ] {
+        assert!(denied(&decision_for(command, &main)), "{command}");
+    }
+}
