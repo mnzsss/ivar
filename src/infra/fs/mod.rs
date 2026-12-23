@@ -109,6 +109,9 @@ pub enum Error {
     /// A link in a downloaded repository points outside it.
     #[error("the symlink {path} leaves the downloaded repository")]
     EscapingLink { path: Utf8PathBuf },
+    /// A downloaded folder needs too much disk space for its copy.
+    #[error("{path} is too large to copy with what its links lead to")]
+    TooLarge { path: Utf8PathBuf },
 }
 
 impl From<Error> for Failure {
@@ -178,6 +181,13 @@ impl From<Error> for Failure {
                 format!("the symlink {path} leaves the downloaded repository"),
             )
             .expected("links that stay inside the repository"),
+            Error::TooLarge { path } => Failure::blocked(
+                "fs.copy_too_large",
+                format!(
+                    "{path} is too large to copy: with what its links lead to, it takes more than {} MiB",
+                    tree::COPY_LIMIT_MIB
+                ),
+            ),
         }
     }
 }

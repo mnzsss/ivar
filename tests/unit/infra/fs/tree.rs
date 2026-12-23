@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::*;
+use crate::error::Failure;
 use crate::infra::fs::{
     SymlinkTarget, canonicalize, create_symlink, read_symlink, read_text, write_text,
 };
@@ -269,4 +270,43 @@ fn folders_that_link_to_each_other_are_refused_instead_of_copied_forever() {
 
     let dst = repo.parent().unwrap().join("dst");
     assert!(copy_dir_within(&skill, &dst, &repo).is_err());
+}
+
+#[test]
+fn links_that_multiply_what_they_lead_to_cannot_take_the_copy_past_its_limit() {
+    let (_guard, repo, skill) = repo_with_skill();
+    create_symlink(Utf8Path::new("SKILL.md"), &skill.join("AGENTS.md")).unwrap();
+    write_text(&repo.join("notes.md"), &"x".repeat(10_000)).unwrap();
+    for (folder, next) in [("one", "../two"), ("two", "../notes.md")] {
+        ensure_dir(&repo.join(folder)).unwrap();
+        for name in ["a", "b"] {
+            create_symlink(Utf8Path::new(next), &repo.join(folder).join(name)).unwrap();
+        }
+    }
+    create_symlink(Utf8Path::new("../../one"), &skill.join("one")).unwrap();
+    let dst = repo.parent().unwrap().join("dst");
+    // 4 KiB each for `SKILL.md`, `AGENTS.md`, `one`, `one/a` and `one/b`, then
+    // `notes.md` four times.
+    let needed = 5 * 4096 + 4 * 10_000;
+
+    copy_within(&skill, &dst, &repo, needed).unwrap();
+    remove_path(&dst).unwrap();
+    let error = copy_within(&skill, &dst, &repo, needed - 1).unwrap_err();
+
+    let failure = Failure::from(error);
+    assert_eq!(failure.code, "fs.copy_too_large");
+    assert!(failure.what.contains(skill.as_str()), "{}", failure.what);
+}
+
+#[test]
+fn a_downloaded_folder_of_more_than_512_mib_is_refused_before_it_is_copied() {
+    let (_guard, repo, skill) = repo_with_skill();
+    // Only its length is set, so the file takes no space.
+    let big = std::fs::File::create(skill.join("big.bin")).unwrap();
+    big.set_len(512 * 1024 * 1024 + 1).unwrap();
+    let dst = repo.parent().unwrap().join("dst");
+
+    let error = copy_dir_within(&skill, &dst, &repo).unwrap_err();
+
+    assert!(matches!(error, Error::TooLarge { .. }), "{error}");
 }

@@ -4,7 +4,14 @@ use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 
 use super::{
     Error, SymlinkTarget, canonicalize, ensure_dir, not_utf8, read_symlink, remove_path, rename,
+    stat,
 };
+
+/// The most disk space [`copy_dir_within`] may use.
+pub(super) const COPY_LIMIT_MIB: u64 = 512;
+
+/// The least disk space a file, a folder or a link counts for.
+const MIN_SIZE: u64 = 4096;
 
 /// A temporary directory created on disk that is recursively deleted on drop.
 #[derive(Debug)]
@@ -109,7 +116,11 @@ fn swap_by_renames(staged: &Utf8Path, target: &Utf8Path) -> Result<(), Error> {
 /// Returns [`Error`] if a directory entry cannot be read, a path is not
 /// UTF-8, or a file/directory/symlink cannot be created or copied.
 pub fn copy_dir(src: &Utf8Path, dst: &Utf8Path) -> Result<(), Error> {
-    copy_tree(src, dst, None, &mut Vec::new())
+    let mut space = Space {
+        src,
+        left: u64::MAX,
+    };
+    copy_tree(src, dst, None, &mut Vec::new(), &mut space)
 }
 
 /// [`copy_dir`] for a folder of a downloaded repository: nothing outside
@@ -120,12 +131,27 @@ pub fn copy_dir(src: &Utf8Path, dst: &Utf8Path) -> Result<(), Error> {
 /// stays a link when its text leads to the same place in `dst`, and becomes a
 /// copy of that place otherwise. A link that leads nowhere is left out: there
 /// is nothing to copy, and it could reach something later.
+///
+/// The copy has a limit, because links can make a few small folders fill the
+/// disk: in a chain where each holds two links to the next, every step doubles
+/// the copy.
 /// # Errors
 ///
 /// Returns [`Error::EscapingLink`] naming the first link that leaves
-/// `boundary`, or what [`copy_dir`] returns. `dst` may then hold part of the
-/// copy: pass a folder the caller discards.
+/// `boundary`, [`Error::TooLarge`] past the limit, or what [`copy_dir`]
+/// returns. `dst` may then hold part of the copy: pass a folder the caller
+/// discards.
 pub fn copy_dir_within(src: &Utf8Path, dst: &Utf8Path, boundary: &Utf8Path) -> Result<(), Error> {
+    copy_within(src, dst, boundary, COPY_LIMIT_MIB * 1024 * 1024)
+}
+
+/// [`copy_dir_within`], using at most `limit` bytes.
+fn copy_within(
+    src: &Utf8Path,
+    dst: &Utf8Path,
+    boundary: &Utf8Path,
+    limit: u64,
+) -> Result<(), Error> {
     let boundary = canonicalize(boundary)?;
     let real_src = canonicalize(src)?;
     if !real_src.starts_with(&boundary) {
@@ -133,10 +159,30 @@ pub fn copy_dir_within(src: &Utf8Path, dst: &Utf8Path, boundary: &Utf8Path) -> R
             path: src.to_owned(),
         });
     }
-    copy_tree(&real_src, dst, Some(&boundary), &mut Vec::new())?;
+    let mut space = Space { src, left: limit };
+    copy_tree(&real_src, dst, Some(&boundary), &mut Vec::new(), &mut space)?;
     // `copy_link` keeps no link that leaves `dst`. Check the result as well, in
     // case it is ever wrong about one.
     links_stay_inside(dst)
+}
+
+/// The disk space a copy may still use.
+struct Space<'a> {
+    /// The folder being copied, to name it when it is too large.
+    src: &'a Utf8Path,
+    left: u64,
+}
+
+impl Space<'_> {
+    fn take(&mut self, bytes: u64) -> Result<(), Error> {
+        let Some(left) = self.left.checked_sub(bytes) else {
+            return Err(Error::TooLarge {
+                path: self.src.to_owned(),
+            });
+        };
+        self.left = left;
+        Ok(())
+    }
 }
 
 /// `sources` are the real paths of the folders being copied right now, so a
@@ -148,6 +194,7 @@ fn copy_tree(
     dst: &Utf8Path,
     boundary: Option<&Utf8Path>,
     sources: &mut Vec<std::path::PathBuf>,
+    space: &mut Space<'_>,
 ) -> Result<(), Error> {
     let real_src = real_path(src.as_std_path())?;
     if sources.iter().any(|open| open.starts_with(&real_src)) {
@@ -173,6 +220,7 @@ fn copy_tree(
         if rel_path.as_os_str().is_empty() {
             continue;
         }
+        space.take(MIN_SIZE)?;
         let rel_utf8 = Utf8Path::from_path(rel_path).ok_or_else(|| not_utf8(entry.path()))?;
         let path = src.join(rel_utf8);
         let target_path = dst.join(rel_utf8);
@@ -192,12 +240,12 @@ fn copy_tree(
             if let Some(parent) = target_path.parent() {
                 ensure_dir(parent)?;
             }
-            copy_file(&path, &target_path)?;
+            copy_file(&path, &target_path, space)?;
         } else if file_type.is_symlink() {
             if let Some(parent) = target_path.parent() {
                 ensure_dir(parent)?;
             }
-            copy_link(&path, &target_path, src, boundary, sources)?;
+            copy_link(&path, &target_path, src, boundary, sources, space)?;
         }
     }
     sources.pop();
@@ -215,6 +263,7 @@ fn copy_link(
     src: &Utf8Path,
     boundary: Option<&Utf8Path>,
     sources: &mut Vec<std::path::PathBuf>,
+    space: &mut Space<'_>,
 ) -> Result<(), Error> {
     let text = fs_err::read_link(link.as_std_path()).map_err(|source| Error::Read {
         path: link.to_owned(),
@@ -252,9 +301,9 @@ fn copy_link(
             source: std::io::Error::other("symlink points at an ancestor of the copied tree"),
         })
     } else if target.is_dir() {
-        copy_tree(&target, dst, boundary, sources)
+        copy_tree(&target, dst, boundary, sources, space)
     } else if target.is_file() {
-        copy_file(&target, dst)
+        copy_file(&target, dst, space)
     } else {
         Ok(())
     }
@@ -275,7 +324,11 @@ fn leads_straight_to(real: &Utf8Path, text: &Utf8Path, folder: &Utf8Path, src: &
     text.is_relative() && folder.starts_with(src) && folder.join(text) == real
 }
 
-fn copy_file(from: &Utf8Path, to: &Utf8Path) -> Result<(), Error> {
+/// The first [`MIN_SIZE`] bytes are already taken from `space`, as for a folder
+/// or a link.
+fn copy_file(from: &Utf8Path, to: &Utf8Path, space: &mut Space<'_>) -> Result<(), Error> {
+    let size = stat(from)?.map_or(0, |meta| meta.len());
+    space.take(size.saturating_sub(MIN_SIZE))?;
     fs_err::copy(from.as_std_path(), to.as_std_path()).map_err(|source| Error::Write {
         path: to.to_owned(),
         source,
