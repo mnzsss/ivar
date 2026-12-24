@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::skill::download::Downloads;
+use crate::domain::global::GlobalSkill;
 use crate::domain::skill::is_commit;
 use crate::domain::skill::{ExternalRef, Source};
 use crate::error::Failure;
@@ -26,7 +27,7 @@ pub(super) struct Version {
     pub(super) changed: bool,
 }
 
-use super::Global;
+use super::{Global, Issue};
 
 /// What `downloads/` holds. Reading it hashes every version, so a command
 /// reads it once and passes it on, and again only after changing what is there.
@@ -61,9 +62,60 @@ impl Scan {
         }
         changed
     }
+
+    /// The version a pointer names: its commit, taken from its folder. `None`
+    /// for a skill of the person's own.
+    pub(super) fn pinned(&self, skill: &GlobalSkill) -> Option<&Version> {
+        let Source::External(source) = &skill.source else {
+            return None;
+        };
+        let sha = source.sha.as_deref()?;
+        self.versions.iter().find(|version| {
+            version.id == skill.id.as_str()
+                && version.commit == sha
+                && version.path.as_deref() == Some(source.path.as_str())
+        })
+    }
+
+    /// Why this machine lacks the version of a skill from GitHub: its pointer
+    /// names none, or the one it names is not here. `changed` is what
+    /// [`Scan::changed`] gave.
+    pub(super) fn missing(
+        &self,
+        skill: &GlobalSkill,
+        changed: &BTreeMap<String, Utf8PathBuf>,
+    ) -> Option<Issue> {
+        let Source::External(source) = &skill.source else {
+            return None;
+        };
+        let id = skill.id.as_str();
+        if source.sha.as_deref().is_none_or(|sha| !is_commit(sha)) {
+            return Some(Issue::unpinned(id, &source.repo));
+        }
+        let absent = !changed.contains_key(id)
+            && !self.unread.contains_key(id)
+            && self.pinned(skill).is_none();
+        absent.then(|| Issue::not_downloaded(id))
+    }
 }
 
 impl Global {
+    /// The folder an agent reads `skill` from: the version the person changed
+    /// here, else the one the pointer names, else their own folder. `None` when
+    /// the version the pointer names is not on this machine.
+    pub(super) fn content(
+        &self,
+        skill: &GlobalSkill,
+        scan: &Scan,
+        changed: &BTreeMap<String, Utf8PathBuf>,
+    ) -> Option<Utf8PathBuf> {
+        let id = skill.id.as_str();
+        changed.get(id).cloned().or_else(|| match skill.source {
+            Source::Authored => Some(self.layout.skill(id)),
+            Source::External(_) => scan.pinned(skill).map(|version| version.dir.clone()),
+        })
+    }
+
     /// The part of [`Scan::unread`] that something on this machine uses: a
     /// skill of the repository, a choice to disable it, or an agent's link.
     pub(super) fn unread_in_use(
@@ -73,10 +125,7 @@ impl Global {
     ) -> BTreeMap<String, Failure> {
         let mut unread = scan.unread.clone();
         unread.retain(|id, _| {
-            skills.skills.iter().any(|skill| skill.id.as_str() == id)
-                || skills.unreadable.iter().any(|(name, _)| name == id)
-                || self.config.disabled.contains(id)
-                || self.links_into_downloads(id)
+            skills.has(id) || self.config.disabled.contains(id) || self.links_into_downloads(id)
         });
         unread
     }

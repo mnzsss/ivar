@@ -37,7 +37,7 @@ pub use detach::detach;
 pub use doctor::{DoctorOutcome as GlobalDoctorOutcome, doctor, problems_beside_hall};
 pub use init::{GlobalInitInput, GlobalInitOutcome, init as initialize};
 pub use issue::Issue;
-pub use manage::{RemoveInput, create, disable, enable, remove};
+pub use manage::{create, disable, enable, remove};
 pub(crate) use scope::global_fix;
 pub use scope::{global_command, hall_to_change, shows_global};
 pub use sync::{GlobalSync, sync};

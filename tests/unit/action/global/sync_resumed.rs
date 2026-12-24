@@ -18,7 +18,7 @@ fn disable(machine: &Machine, id: &str) {
 }
 
 fn remove(machine: &Machine, id: &str) {
-    let input = crate::action::global::RemoveInput {
+    let input = crate::action::skill::remove::RemoveInput {
         skill: id.to_owned(),
     };
     crate::action::global::remove(&machine.ctx, &input).unwrap();

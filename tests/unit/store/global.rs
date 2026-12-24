@@ -61,7 +61,7 @@ fn a_choice_a_newer_ivar_wrote_is_not_replaced() {
 }
 
 #[test]
-fn a_skill_is_read_from_the_folder_its_kind_keeps_it_in() {
+fn only_a_pointer_with_an_exact_version_names_a_commit() {
     let (_guard, home) = utf8_temp_dir();
     let layout = GlobalLayout::at(&home);
     write_skill(
@@ -84,18 +84,14 @@ fn a_skill_is_read_from_the_folder_its_kind_keeps_it_in() {
 
     let found = read_skills(&layout.skills()).unwrap();
 
-    let content: Vec<_> = found
+    let commits: Vec<_> = found
         .skills
         .iter()
-        .map(|skill| (skill.id.as_str(), layout.content(skill)))
+        .map(|skill| (skill.id.as_str(), skill.commit()))
         .collect();
     assert_eq!(
-        content,
-        [
-            ("lint", Some(layout.download("lint", COMMIT))),
-            ("notes", Some(layout.skill("notes"))),
-            ("old", None),
-        ]
+        commits,
+        [("lint", Some(COMMIT)), ("notes", None), ("old", None)]
     );
     assert_eq!(found.unreadable, []);
 }

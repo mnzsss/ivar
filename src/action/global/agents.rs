@@ -66,7 +66,9 @@ impl Global {
     pub(super) fn has_global_agent_link(&self, id: &str) -> bool {
         self.agent_folders().iter().any(|folder| match read_folder(&folder.dir) {
             Ok(found) => matches!(found.get(id), Some(Found::Link(target)) if target.starts_with(self.layout.root())),
-            Err(_) => true,
+            // It proves nothing about the name. A link that is there goes
+            // with the next command that can read the folder.
+            Err(_) => false,
         })
     }
 
@@ -233,26 +235,15 @@ impl Global {
                 continue;
             }
             let altered = changed.get(id);
-            let Some(content) = altered.cloned().or_else(|| self.layout.content(skill)) else {
+            let Some(content) = self.content(skill, scan, &changed) else {
                 wanted.insert(id.to_owned(), Wanted::AsItIs);
                 continue;
             };
             match inside(&content) {
                 Inside::Yes => {
-                    let matching = match &skill.source {
-                        crate::domain::skill::Source::External(source) => {
-                            source
-                                .sha
-                                .as_deref()
-                                .is_some_and(|sha| self.layout.download(id, sha) == content)
-                                && scan.versions.iter().any(|v| {
-                                    v.id == id
-                                        && v.dir == content
-                                        && v.path.as_deref() == Some(source.path.as_str())
-                                })
-                        }
-                        _ => false,
-                    };
+                    let matching = scan
+                        .pinned(skill)
+                        .is_some_and(|version| version.dir == content);
                     if altered.is_some() && !matching {
                         issues.push(Issue::changed(id, &content));
                     }

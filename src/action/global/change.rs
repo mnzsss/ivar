@@ -122,7 +122,13 @@ impl WriteHuman for GlobalChange {
                 self.unchanged.len()
             )?;
         }
-        for id in &self.unchanged {
+        // An update only counts them, above.
+        let listed: &[String] = if self.change == Change::Updated {
+            &[]
+        } else {
+            &self.unchanged
+        };
+        for id in listed {
             if self.change == Change::Added {
                 writeln!(w, "Skipped `{id}`: a global skill already has this name.")?;
             } else if self.change == Change::Detached {
@@ -172,7 +178,13 @@ impl Global {
     /// warning and never undoes the change.
     pub(super) fn finish(self, change: Change, done: Done) -> Outcome<GlobalChange> {
         let issues = self.link()?;
-        let named = |id: &str| done.changed.iter().chain(&done.unchanged).any(|n| n == id);
+        let named = |id: &str| {
+            done.changed
+                .iter()
+                .chain(&done.unchanged)
+                .chain(&done.added)
+                .any(|n| n == id)
+        };
         let mut warnings: Vec<Warning> = done.warnings;
         warnings.extend(
             issues

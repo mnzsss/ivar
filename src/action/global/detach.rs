@@ -60,7 +60,7 @@ pub fn detach(ctx: &super::Ctx, input: &DetachInput) -> Outcome<GlobalChange> {
         }
         return Err(not_found(id));
     };
-    let Source::External(source) = &pointer.source else {
+    let Source::External(_) = &pointer.source else {
         if changed.contains_key(id) {
             return Err(already_exists(
                 id,
@@ -76,21 +76,10 @@ pub fn detach(ctx: &super::Ctx, input: &DetachInput) -> Outcome<GlobalChange> {
             },
         );
     };
-    let pinned = scan.versions.iter().find(|version| {
-        source
-            .sha
-            .as_ref()
-            .is_some_and(|sha| version.commit == *sha)
-            && version.id == *id
-            && version.path.as_deref() == Some(source.path.as_str())
-    });
     // `changed` is keyed by skill id, so it remains the user's intended
     // content even after sync repins or removes the repository pointer.
     let edited = changed.get(id);
-    let found = edited
-        .cloned()
-        .or_else(|| pinned.map(|version| version.dir.clone()));
-    let Some(content) = found else {
+    let Some(content) = global.content(pointer, &scan, &changed) else {
         return Err(not_downloaded(id));
     };
     let chosen_commit = scan
