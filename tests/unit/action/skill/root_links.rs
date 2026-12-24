@@ -197,6 +197,22 @@ fn a_skill_that_is_a_link_is_never_removed_as_the_link_to_it() {
 }
 
 #[test]
+fn a_relative_link_somebody_put_in_the_place_of_ours_is_never_removed() {
+    let (_guard, root) = hall();
+    let ctx = Ctx::new(root.clone());
+    sync(&ctx).unwrap();
+    let link = root.join(".claude/skills/ext");
+    let theirs = Utf8Path::new("../../theirs");
+    fs::ensure_dir(&root.join("theirs")).unwrap();
+    fs::replace_symlink(theirs, &link).unwrap();
+
+    expose_at_root(&root, false);
+    sync(&ctx).unwrap();
+
+    assert_eq!(link_target(&link).as_deref(), Some(theirs));
+}
+
+#[test]
 fn doctor_does_not_report_the_skill_itself_as_a_leftover_copy() {
     let (_guard, root) = hall();
     earlier_copy(&root, EXTERNAL);

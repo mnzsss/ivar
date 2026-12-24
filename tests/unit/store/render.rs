@@ -80,3 +80,22 @@ fn verify_status_symlink_mode_cases() {
         MaterialStatus::NotLink
     );
 }
+
+#[test]
+fn a_relative_link_that_leads_somewhere_else_is_not_a_broken_one() {
+    let (_guard, root) = canonical_temp_dir();
+    let expected = root.join("expected_source");
+    fs::ensure_dir(&expected).unwrap();
+    fs::ensure_dir(&root.join("theirs")).unwrap();
+    fs::ensure_dir(&root.join("skills")).unwrap();
+    let link = root.join("skills/audit");
+    let text = Utf8Path::new("../theirs");
+    fs::create_symlink(text, &link).unwrap();
+    // It is relative to the link, so it means nothing where this process runs.
+    assert!(!fs::exists(text).unwrap());
+
+    assert_eq!(
+        verify_status(&link, &expected, RenderMode::Symlink),
+        MaterialStatus::WrongLink
+    );
+}

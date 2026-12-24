@@ -129,19 +129,9 @@ pub fn verify_status(
     match symlink_target {
         fs::SymlinkTarget::Absent => MaterialStatus::Missing,
         fs::SymlinkTarget::NotASymlink => MaterialStatus::NotLink,
-        fs::SymlinkTarget::Target(link_target) => {
-            // Symlink exists — check if it points to the right place.
-            if link_target == *expected_target {
-                MaterialStatus::Ok
-            } else {
-                // Check if the link is broken (target doesn't exist).
-                if !fs::exists(&link_target).unwrap_or(false) {
-                    MaterialStatus::BrokenSymlink
-                } else {
-                    MaterialStatus::WrongLink
-                }
-            }
-        }
+        fs::SymlinkTarget::Target(target) if target == *expected_target => MaterialStatus::Ok,
+        // Not a broken link: `path` exists, so this one leads somewhere else.
+        fs::SymlinkTarget::Target(_) => MaterialStatus::WrongLink,
     }
 }
 

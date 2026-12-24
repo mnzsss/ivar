@@ -133,7 +133,7 @@ pub(crate) fn is_ours(path: &Utf8Path, source: &Utf8Path, mode: RenderMode) -> b
     }
     matches!(
         render::verify_status(path, source, mode),
-        MaterialStatus::Ok | MaterialStatus::Missing | MaterialStatus::BrokenSymlink
+        MaterialStatus::Ok | MaterialStatus::Missing
     ) || (mode == RenderMode::Symlink
         && matches!(fs::read_symlink(path), Ok(fs::SymlinkTarget::Target(_)))
         && same_dir(path, source))
