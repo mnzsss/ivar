@@ -21,6 +21,7 @@ pub enum Change {
     Added,
     Updated,
     Removed,
+    Detached,
     Enabled,
     Disabled,
 }
@@ -31,7 +32,7 @@ impl Change {
     fn is_in_repository(self) -> bool {
         matches!(
             self,
-            Self::Created | Self::Added | Self::Updated | Self::Removed
+            Self::Created | Self::Added | Self::Updated | Self::Removed | Self::Detached
         )
     }
 }
@@ -67,6 +68,7 @@ impl WriteHuman for GlobalChange {
             Change::Added => ("Added", "added"),
             Change::Updated => ("Updated", "updated"),
             Change::Removed => ("Removed", "removed"),
+            Change::Detached => ("Detached", "detached"),
             Change::Enabled => ("Enabled", "enabled"),
             Change::Disabled => ("Disabled", "disabled"),
         };
@@ -84,6 +86,12 @@ impl WriteHuman for GlobalChange {
                     writeln!(w, "Updated global skill `{}`.", skill.id)?;
                 } else if self.change == Change::Removed {
                     writeln!(w, "Removed global skill `{}`.", skill.id)?;
+                } else if self.change == Change::Detached {
+                    writeln!(
+                        w,
+                        "Detached global skill `{}`: it no longer follows GitHub. Edit it at {}/SKILL.md",
+                        skill.id, skill.path
+                    )?;
                 } else {
                     writeln!(w, "{verb} global skill `{}` on this machine.", skill.id)?;
                 }
@@ -105,6 +113,8 @@ impl WriteHuman for GlobalChange {
         for id in &self.unchanged {
             if self.change == Change::Added {
                 writeln!(w, "Skipped `{id}`: a global skill already has this name.")?;
+            } else if self.change == Change::Detached {
+                writeln!(w, "Nothing to detach: global skill `{id}` is your own.")?;
             } else {
                 writeln!(w, "Global skill `{id}` is already {state}.")?;
             }

@@ -78,6 +78,10 @@ Convert an external skill into an authored (local) skill
 | --- | --- | --- |
 | `skill` | yes | The external skill's id to convert into an authored skill |
 
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--global` / `-g` |  |  | Act on the global skills instead of a hall's: yours, in every folder of this machine |
+
 
 ## `ivar skill enable`
 

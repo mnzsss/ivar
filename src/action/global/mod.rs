@@ -4,6 +4,7 @@
 mod add;
 mod agents;
 mod change;
+mod detach;
 mod downloads;
 mod init;
 mod issue;
@@ -23,6 +24,7 @@ use super::Ctx;
 pub use add::add;
 pub use agents::AgentFolder;
 pub use change::{Change, ChangedSkill, GlobalChange};
+pub use detach::detach;
 pub use init::{GlobalInitInput, GlobalInitOutcome, init as initialize};
 pub use issue::Issue;
 pub use manage::{RemoveInput, create, disable, enable, remove};

@@ -52,6 +52,17 @@ fn update_and_remove_take_the_global_flag() {
 }
 
 #[test]
+fn detach_takes_the_global_flag() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    machine
+        .ivar(&["skill", "detach", "-g", "notes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Nothing to detach"));
+}
+
+#[test]
 fn init_sets_the_machine_up_and_never_shows_a_credential() {
     let machine = Machine::new();
     machine

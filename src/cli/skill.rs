@@ -133,6 +133,8 @@ pub struct SkillRemoveArgs {
 pub struct SkillDetachArgs {
     /// The external skill's id to convert into an authored skill.
     pub skill: String,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
 }
 
 impl From<SkillCreateArgs> for skill_create::CreateInput {
@@ -195,7 +197,7 @@ impl From<SkillRemoveArgs> for crate::action::global::RemoveInput {
 
 impl From<SkillDetachArgs> for skill_detach::DetachInput {
     fn from(args: SkillDetachArgs) -> Self {
-        let SkillDetachArgs { skill } = args;
+        let SkillDetachArgs { skill, scope: _ } = args;
         Self { skill }
     }
 }
