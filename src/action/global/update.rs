@@ -29,6 +29,7 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<GlobalChange> {
     let mut done = Done::default();
     let mut github = GitHub::default();
     let changed = global.changed()?;
+    let unread = global.unread()?;
     let mut targets = Vec::new();
     let mut moved = BTreeMap::<(String, String), (String, BTreeSet<String>)>::new();
     for id in selected {
@@ -65,6 +66,11 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<GlobalChange> {
         if let Some(dir) = changed.get(&id) {
             done.warnings
                 .push(super::issue::Issue::changed(&id, dir).into());
+            continue;
+        }
+        // Changes in a folder that cannot be read would not be seen above.
+        if let Some(failure) = unread.get(&id) {
+            done.warnings.push(download_warning(&id, &failure.what));
             continue;
         }
         targets.push((id, source.clone()));

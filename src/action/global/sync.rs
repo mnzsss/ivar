@@ -376,11 +376,12 @@ fn settle(
         .map(|skill| skill.id.to_string())
         .collect::<BTreeSet<_>>();
     let changed = global.changed()?.keys().cloned().collect::<BTreeSet<_>>();
+    let unread = global.unread()?;
     let removed = global
         .config
         .disabled
         .iter()
-        .filter(|id| !live.contains(*id) && !changed.contains(*id))
+        .filter(|id| !live.contains(*id) && !changed.contains(*id) && !unread.contains_key(*id))
         .cloned()
         .collect::<Vec<_>>();
     global.forget_disabled(&removed)?;

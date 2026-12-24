@@ -1,7 +1,7 @@
 //! What could not be done for the global skills, without stopping the rest.
 
 use super::command;
-use crate::error::Warning;
+use crate::error::{Failure, Warning};
 use camino::Utf8Path;
 
 /// One thing the links of an agent could not get right.
@@ -67,6 +67,17 @@ impl Issue {
 }
 
 impl Issue {
+    pub(super) fn download_unreadable(id: &str, dir: &Utf8Path, failure: &Failure) -> Self {
+        Self {
+            code: "skill.global.download_unreadable",
+            subject: id.to_owned(),
+            what: format!(
+                "what was downloaded for `{id}` cannot be read: {}",
+                failure.what
+            ),
+            fix: format!("Give yourself read access to `{dir}`, then run the command again"),
+        }
+    }
     pub(super) fn link_stale(path: &Utf8Path) -> Self {
         Self {
             code: "skill.global.link_stale",

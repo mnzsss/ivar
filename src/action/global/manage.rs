@@ -79,6 +79,10 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<GlobalChange> {
     let id = input.skill.as_str();
     let mut global = Global::write(ctx)?;
     let skills = global.skills()?;
+    // Changes in a folder that cannot be read would not be seen below.
+    if let Some(failure) = global.unread()?.remove(id) {
+        return Err(failure);
+    }
     let changed = global.changed()?;
     if let Some(dir) = changed.get(id) {
         return Err(crate::error::Failure::blocked(
@@ -133,9 +137,13 @@ fn toggle(ctx: &Ctx, input: &ToggleInput, change: Change) -> Outcome<GlobalChang
     let id = input.skill.as_str();
     global.skills()?;
     let changed = global.changed()?;
+    let unread = global.unread()?;
     let mut config = global.config.clone();
     // The choice can outlive the folder, and then it can still be undone.
-    if !global.taken(id)? && !changed.contains_key(id) && !(enable && config.disabled.contains(id))
+    if !global.taken(id)?
+        && !changed.contains_key(id)
+        && !unread.contains_key(id)
+        && !(enable && config.disabled.contains(id))
     {
         return Err(not_found(id));
     }

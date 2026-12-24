@@ -14,6 +14,9 @@ pub fn detach(ctx: &super::Ctx, input: &DetachInput) -> Outcome<GlobalChange> {
     let global = Global::write(ctx)?;
     let skills = global.skills()?;
     let id = &input.skill;
+    if let Some(failure) = global.unread()?.remove(id) {
+        return Err(failure);
+    }
     let changed = global.changed()?;
     if let (Some(content), Some(authored)) = (changed.get(id), skills.get(id))
         && matches!(authored.source, Source::Authored)
@@ -88,7 +91,7 @@ pub fn detach(ctx: &super::Ctx, input: &DetachInput) -> Outcome<GlobalChange> {
         .cloned()
         .or_else(|| pinned.map(|version| version.dir.clone()));
     let Some(content) = found else {
-        return Err(missing_content(&global, id)?);
+        return Err(not_downloaded(id));
     };
     let chosen_commit = versions
         .iter()
@@ -261,16 +264,6 @@ fn with_name(raw: &str, id: &str, description: Option<&str>) -> Result<String, F
             .map_err(Failure::from);
     }
     Ok(text)
-}
-
-/// Why `id` has no content to detach. `versions` passes over a folder it
-/// cannot list, so for this skill, which needs it, the disk is asked again.
-fn missing_content(global: &Global, id: &str) -> Result<Failure, Failure> {
-    let folder = global.layout.downloads(id);
-    if fs::read_symlink(&folder)? != fs::SymlinkTarget::Absent {
-        fs::read_dir(&folder)?;
-    }
-    Ok(not_downloaded(id))
 }
 
 fn not_downloaded(id: &str) -> Failure {

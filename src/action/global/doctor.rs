@@ -39,6 +39,9 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
         problems.push(Issue::unreadable(&id, &global.layout.skill(&id), &reason).into());
     }
     let changed = global.changed()?;
+    // `plan_agents` reports these below; here they only must not pass for
+    // versions that are not on this machine.
+    let unread = global.unread()?;
     for (id, dir) in &changed {
         problems.push(Issue::changed(id, dir).into());
     }
@@ -51,6 +54,7 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
             {
                 problems.push(Issue::unpinned(skill.id.as_str(), &source.repo).into());
             } else if !changed.contains_key(skill.id.as_str())
+                && !unread.contains_key(skill.id.as_str())
                 && global
                     .layout
                     .content(skill)

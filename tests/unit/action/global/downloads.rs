@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::action::global::fixture::{Machine, OLD, from};
-use crate::action::global::{State, detach, doctor, list, status, update};
+use crate::action::global::{RemoveInput, State, detach, doctor, list, remove, status, update};
 use crate::action::skill::detach::DetachInput;
 use crate::action::skill::update::UpdateInput;
 
@@ -139,16 +139,70 @@ fn a_version_that_cannot_be_deleted_does_not_hold_the_others() {
 }
 
 #[test]
-fn detaching_a_skill_whose_folder_cannot_be_listed_reports_the_disk() {
+fn a_folder_in_use_that_cannot_be_read_is_reported() {
+    // 000 hides the list of versions; 444 lists them but hides what they are.
+    for mode in [0o000, 0o444] {
+        let machine = Machine::new();
+        crate::action::global::add(&machine.ctx, &from("owner/toolkit", Some("skills/lint")))
+            .unwrap();
+        let layout = machine.layout();
+        let folder = layout.downloads("lint");
+        let link = machine.home.join(".claude/skills/lint");
+        let linked = fs::read_symlink(&link).unwrap();
+        chmod(&folder, mode);
+        if fs::is_real_dir(&layout.download("lint", OLD)).is_ok() {
+            chmod(&folder, 0o755);
+            return;
+        }
+        let named = || "lint".to_owned();
+
+        let listed = list(&machine.ctx);
+        let shown = status(&machine.ctx);
+        let examined = doctor(&machine.ctx);
+        let updated = update(&machine.ctx, &UpdateInput { skills: Vec::new() });
+        let removed = remove(&machine.ctx, &RemoveInput { skill: named() });
+        let detached = detach(&machine.ctx, &DetachInput { skill: named() });
+        chmod(&folder, 0o755);
+
+        let code = "skill.global.download_unreadable";
+        for report in [
+            listed.map(|r| (r.value.0.skills, r.warnings)),
+            shown.map(|r| (r.value.view.skills, r.warnings)),
+        ] {
+            let (skills, warnings) = report.unwrap();
+            assert_eq!(skills.first().map(|s| s.state), Some(State::Unreadable));
+            assert_eq!(warnings.iter().map(|w| w.code).collect::<Vec<_>>(), [code]);
+        }
+        let problems = examined.unwrap().value.problems;
+        assert_eq!(problems.iter().map(|p| p.code).collect::<Vec<_>>(), [code]);
+        assert!(!updated.unwrap().warnings.is_empty());
+        let refused = [removed.unwrap_err().code, detached.unwrap_err().code];
+        assert!(
+            refused.iter().all(|code| code.starts_with("fs.")),
+            "{refused:?}"
+        );
+        assert_eq!(fs::read_symlink(&link).unwrap(), linked);
+        assert!(fs::is_file(&layout.skill("lint").join("SKILL.md")).unwrap());
+    }
+}
+
+#[test]
+fn an_orphan_an_agent_links_to_keeps_its_link_when_it_cannot_be_read() {
     let machine = Machine::new();
     crate::action::global::add(&machine.ctx, &from("owner/toolkit", Some("skills/lint"))).unwrap();
-    let folder = machine.layout().downloads("lint");
+    let layout = machine.layout();
+    fs::remove_path(&layout.skill("lint")).unwrap();
+    let folder = layout.downloads("lint");
+    let link = machine.home.join(".claude/skills/lint");
+    let linked = fs::read_symlink(&link).unwrap();
     chmod(&folder, 0o000);
     if fs::read_dir(&folder).is_ok() {
         chmod(&folder, 0o755);
         return;
     }
 
+    let listed = list(&machine.ctx);
+    let relinked = Global::write(&machine.ctx).and_then(|global| global.link());
     let detached = detach(
         &machine.ctx,
         &DetachInput {
@@ -157,5 +211,9 @@ fn detaching_a_skill_whose_folder_cannot_be_listed_reports_the_disk() {
     );
     chmod(&folder, 0o755);
 
+    let listed = listed.unwrap().value.0.skills;
+    assert_eq!(listed.first().map(|s| s.state), Some(State::Unreadable));
+    assert_eq!(relinked.unwrap().len(), 1);
     assert_eq!(detached.unwrap_err().code, "fs.read_dir_failed");
+    assert_eq!(fs::read_symlink(&link).unwrap(), linked);
 }

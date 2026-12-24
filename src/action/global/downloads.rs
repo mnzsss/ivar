@@ -9,6 +9,7 @@ use crate::domain::skill::is_commit;
 use crate::domain::skill::{ExternalRef, Source};
 use crate::error::Failure;
 use crate::infra::{fs, hash};
+use crate::store::global::GlobalSkills;
 
 #[derive(Default)]
 pub(super) struct GitHub {
@@ -29,11 +30,47 @@ use super::Global;
 
 impl Global {
     pub(super) fn versions(&self) -> Result<Vec<Version>, Failure> {
+        Ok(self.scan()?.0)
+    }
+
+    /// The skills whose folder of `downloads/` could not be read, and why.
+    /// Nothing is known about their versions, so a command that needs one of
+    /// them must report this rather than act as if it were not there.
+    pub(super) fn unread(&self) -> Result<BTreeMap<String, Failure>, Failure> {
+        Ok(self.scan()?.1)
+    }
+
+    /// The part of [`Global::unread`] that something on this machine uses: a
+    /// skill of the repository, a choice to disable it, or an agent's link.
+    pub(super) fn unread_in_use(
+        &self,
+        skills: &GlobalSkills,
+    ) -> Result<BTreeMap<String, Failure>, Failure> {
+        let mut unread = self.unread()?;
+        unread.retain(|id, _| {
+            skills.skills.iter().any(|skill| skill.id.as_str() == id)
+                || skills.unreadable.iter().any(|(name, _)| name == id)
+                || self.config.disabled.contains(id)
+                || self.links_into_downloads(id)
+        });
+        Ok(unread)
+    }
+
+    /// Whether an agent has a link to a version of `id`.
+    pub(super) fn links_into_downloads(&self, id: &str) -> bool {
+        self.agent_versions()
+            .unwrap_or_default()
+            .iter()
+            .any(|(used, _)| self.same_download_id(used, id))
+    }
+
+    fn scan(&self) -> Result<(Vec<Version>, BTreeMap<String, Failure>), Failure> {
         let mut result = Vec::new();
+        let mut unread = BTreeMap::new();
         let root = self.layout.all_downloads();
         match fs::read_symlink(&root)? {
-            fs::SymlinkTarget::Absent => return Ok(result),
-            fs::SymlinkTarget::Target(_) => return Ok(result),
+            fs::SymlinkTarget::Absent => return Ok((result, unread)),
+            fs::SymlinkTarget::Target(_) => return Ok((result, unread)),
             fs::SymlinkTarget::NotASymlink => {}
         }
         // A list that cannot be read leaves every folder with its own name.
@@ -49,16 +86,28 @@ impl Global {
             if !fs::is_real_dir(&id_dir).unwrap_or(false) {
                 continue;
             }
-            // One folder that cannot be listed is not the others' problem. A
-            // command that needs its version meets the disk error on its own.
-            let Ok(entries) = fs::read_dir(&id_dir) else {
-                continue;
-            };
             let id = owner(folder, &ids, |id| self.same_download_id(id, folder));
+            // One folder that cannot be read is not the others' problem, so
+            // it is set aside under its skill instead of stopping the scan.
+            let entries = match fs::read_dir(&id_dir) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    unread.insert(id.to_owned(), Failure::from(error));
+                    continue;
+                }
+            };
             for entry in entries {
                 let commit = entry.file_name().unwrap_or_default().to_owned();
-                if !is_commit(&commit) || !fs::is_real_dir(&entry).unwrap_or(false) {
+                if !is_commit(&commit) {
                     continue;
+                }
+                match fs::is_real_dir(&entry) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) => {
+                        unread.insert(id.to_owned(), Failure::from(error));
+                        continue;
+                    }
                 }
                 let hash_file = id_dir.join(format!("{commit}.hash"));
                 let recorded =
@@ -87,7 +136,7 @@ impl Global {
             }
         }
         result.sort_by(|a, b| (&a.id, &a.commit).cmp(&(&b.id, &b.commit)));
-        Ok(result)
+        Ok((result, unread))
     }
 
     pub(super) fn changed(&self) -> Result<BTreeMap<String, Utf8PathBuf>, Failure> {

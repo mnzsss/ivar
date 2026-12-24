@@ -14,7 +14,7 @@ use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::infra::fs;
 
 use super::sync::{Moved, described};
-use super::{Global, command, downloads::Version};
+use super::{Global, Issue, command, downloads::Version};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GlobalView {
@@ -81,6 +81,20 @@ impl Global {
                 enabled: !self.config.disabled.contains(id),
                 state: State::Unreadable,
             });
+        }
+        let unread = self.unread_in_use(&found)?;
+        for id in unread.keys() {
+            if let Some(entry) = entries.iter_mut().find(|item| &item.id == id) {
+                entry.state = State::Unreadable;
+            } else {
+                entries.push(GlobalEntry {
+                    id: id.clone(),
+                    description: String::new(),
+                    source: None,
+                    enabled: !self.config.disabled.contains(id),
+                    state: State::Unreadable,
+                });
+            }
         }
         for (id, dir) in &changed {
             if entries.iter().any(|item| &item.id == id) {
@@ -171,13 +185,33 @@ struct Meta {
     description: String,
 }
 
+impl Global {
+    /// Why the view calls a skill unreadable when its download is the cause.
+    fn unread_warnings(&self) -> Result<Vec<Warning>, Failure> {
+        let unread = self.unread_in_use(&self.skills()?)?;
+        Ok(unread
+            .iter()
+            .map(|(id, failure)| {
+                Issue::download_unreadable(id, &self.layout.downloads(id), failure).into()
+            })
+            .collect())
+    }
+}
+
 pub fn list(ctx: &Ctx) -> Outcome<GlobalList> {
-    Ok(Report::new(GlobalList(Global::read(ctx)?.view()?)))
+    let global = Global::read(ctx)?;
+    let view = global.view()?;
+    Ok(Report::with_warnings(
+        GlobalList(view),
+        global.unread_warnings()?,
+    ))
 }
 pub fn status(ctx: &Ctx) -> Outcome<GlobalStatus> {
     let global = Global::read(ctx)?;
     let (status, warning) = global.with_pending(global.view()?);
-    Ok(Report::with_warnings(status, warning.into_iter().collect()))
+    let mut warnings = global.unread_warnings()?;
+    warnings.extend(warning);
+    Ok(Report::with_warnings(status, warnings))
 }
 
 impl Global {
@@ -230,6 +264,10 @@ fn beside_hall<'a>(
             return None;
         }
     };
+    match global.unread_warnings() {
+        Ok(unread) => warnings.extend(unread.into_iter().map(Warning::advisory)),
+        Err(failure) => warnings.push(unreadable(&failure)),
+    }
     let names: BTreeSet<&str> = hall.into_iter().collect();
     let duplicates: Vec<_> = view
         .skills

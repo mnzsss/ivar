@@ -29,6 +29,9 @@ mod release_smoke;
 #[path = "personas/data_safety.rs"]
 mod data_safety;
 
+#[path = "personas/global_skills.rs"]
+mod global_skills;
+
 #[path = "personas/guard.rs"]
 mod guard;
 

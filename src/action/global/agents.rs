@@ -198,9 +198,25 @@ impl Global {
         let mut wanted = BTreeMap::new();
         let mut issues = Vec::new();
         let changed = self.changed().unwrap_or_default();
+        let unread = self.unread_in_use(skills).unwrap_or_default();
+        for (id, failure) in &unread {
+            issues.push(Issue::download_unreadable(
+                id,
+                &self.layout.downloads(id),
+                failure,
+            ));
+        }
         for skill in &skills.skills {
             let id = skill.id.as_str();
             if self.config.disabled.contains(id) {
+                continue;
+            }
+            // What cannot be read is no ground to move or remove a link.
+            if unread.contains_key(id)
+                && (matches!(skill.source, crate::domain::skill::Source::External(_))
+                    || self.links_into_downloads(id))
+            {
+                wanted.insert(id.to_owned(), Wanted::AsItIs);
                 continue;
             }
             let altered = changed.get(id);
@@ -243,6 +259,14 @@ impl Global {
             }
             if matches!(inside(&self.layout.skill(name)), Inside::Yes) {
                 wanted.insert(name.clone(), Wanted::AsItIs);
+            }
+        }
+        // An orphan an agent links to may hold changes: its link stays.
+        for id in unread.into_keys() {
+            if !self.config.disabled.contains(&id)
+                && !skills.skills.iter().any(|skill| skill.id.as_str() == id)
+            {
+                wanted.insert(id, Wanted::AsItIs);
             }
         }
         for (id, dir) in changed {
