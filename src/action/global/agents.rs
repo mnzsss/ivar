@@ -55,6 +55,27 @@ impl Global {
     /// list, any change would remove links for nothing.
     pub fn link(&self) -> Result<Vec<Issue>, Failure> {
         let (plans, mut issues) = self.plan_agents()?;
+        issues.extend(self.apply_plans(plans));
+        Ok(issues)
+    }
+
+    /// Save provider choices only after link planning succeeds, then apply
+    /// the plan made for those choices.
+    pub fn configure_and_link(
+        &mut self,
+        config: crate::domain::global::GlobalConfig,
+    ) -> Result<Vec<Issue>, Failure> {
+        let previous = std::mem::replace(&mut self.config, config.clone());
+        let planned = self.plan_agents();
+        self.config = previous;
+        let (plans, mut issues) = planned?;
+        self.configure(config)?;
+        issues.extend(self.apply_plans(plans));
+        Ok(issues)
+    }
+
+    fn apply_plans(&self, plans: Vec<FolderPlan>) -> Vec<Issue> {
+        let mut issues = Vec::new();
         for (dir, plan) in plans {
             let failed = match plan {
                 Ok(plan) => apply(&dir, &plan).err(),
@@ -64,7 +85,7 @@ impl Global {
                 issues.push(folder_failed(&dir, error));
             }
         }
-        Ok(issues)
+        issues
     }
 
     /// What each folder needs, without changing anything on disk. The issues
