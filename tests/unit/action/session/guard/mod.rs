@@ -21,10 +21,19 @@ use crate::store::manifest::{Manifest, Providers, Repo};
 use crate::test_support::{hall_root, seed_protected_hall_paths, seeded_repo};
 use camino::{Utf8Path, Utf8PathBuf};
 
+fn evaluate(
+    provider: Provider,
+    stdin_json: &str,
+    ambient: Option<&str>,
+) -> Result<Evaluation, Failure> {
+    super::evaluate(provider, stdin_json, ambient, None)
+}
+
 mod adapter;
 mod context_selection;
 mod decide;
 mod denial_observation;
+mod global_skills;
 mod instructions;
 mod memory_usage;
 mod policy;
