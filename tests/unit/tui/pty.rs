@@ -194,7 +194,8 @@ fn backspace_erases_a_character_in_a_real_shell() {
     );
 }
 
-fn terminal_name_seen_by(command: Command) -> String {
+/// What `command` prints between `<` and `>`.
+fn printed_by(command: Command) -> String {
     let mut pty = PtsPty::new();
     pty.spawn(&command, cwd(), 80, 24).expect("spawn sh");
 
@@ -210,7 +211,10 @@ fn terminal_name_seen_by(command: Command) -> String {
         }
         thread::sleep(Duration::from_millis(10));
     }
-    panic!("no terminal name; saw {:?}", String::from_utf8_lossy(&seen));
+    panic!(
+        "nothing between <>; saw {:?}",
+        String::from_utf8_lossy(&seen)
+    );
 }
 
 /// The shell talks to `vt100`, not to the terminal ivar runs in. A `TERM` of
@@ -220,7 +224,7 @@ fn terminal_name_seen_by(command: Command) -> String {
 fn the_shell_is_told_it_runs_in_xterm_whatever_the_outer_terminal_is() {
     let command = Command::new("sh").arg("-c").arg("printf '<%s>' \"$TERM\"");
 
-    assert_eq!(terminal_name_seen_by(command), "xterm-256color");
+    assert_eq!(printed_by(command), "xterm-256color");
 }
 
 #[test]
@@ -230,5 +234,32 @@ fn an_explicit_term_on_the_command_still_wins() {
         .arg("printf '<%s>' \"$TERM\"")
         .env("TERM", "vt100");
 
-    assert_eq!(terminal_name_seen_by(command), "vt100");
+    assert_eq!(printed_by(command), "vt100");
+}
+
+/// A git hook that runs ivar has `GIT_DIR` set, and git in the shell would
+/// follow it to the hook's repository. The environment of this process is
+/// shared by every test, so the test runs again in one that has it.
+#[test]
+fn the_shell_does_not_get_the_repository_of_a_git_hook() {
+    if std::env::var_os("GIT_DIR").is_none() {
+        let exe = std::env::current_exe().unwrap();
+        let output = crate::infra::proc::capture(
+            &Command::new(exe.to_str().unwrap())
+                .args([
+                    "--exact",
+                    "tui::pty::tests::the_shell_does_not_get_the_repository_of_a_git_hook",
+                ])
+                .env("GIT_DIR", "/hook/.git"),
+        )
+        .unwrap();
+        assert!(output.stdout.contains("1 passed"), "{}", output.stdout);
+        return;
+    }
+    let command = Command::new("sh")
+        .arg("-c")
+        .arg("printf '<%s %s>' \"${GIT_DIR-unset}\" \"$GIT_WORK_TREE\"")
+        .env("GIT_WORK_TREE", "/asked/for");
+
+    assert_eq!(printed_by(command), "unset /asked/for");
 }

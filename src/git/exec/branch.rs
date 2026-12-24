@@ -96,14 +96,19 @@ pub(crate) fn squash_merge(worktree: &Utf8Path, source: &str, message: &str) -> 
     Ok(())
 }
 
-/// `git -C <worktree> merge --ff-only <revision>` — advance the checked-out
-/// branch (and its files) to `revision`. Refuses when the branch diverged
-/// and cannot fast-forward.
+/// `git -C <worktree> merge --ff-only --no-autostash <revision>` — advance the
+/// checked-out branch (and its files) to `revision`. Refuses when the branch
+/// diverged and cannot fast-forward.
+///
+/// `--no-autostash` because a person's `merge.autoStash = true` would stash an
+/// edited file, advance, and re-apply it, leaving conflict markers in a file
+/// they are editing. Git's own refusal ("would be overwritten") is better.
 pub(crate) fn fast_forward_to(worktree: &Utf8Path, revision: &str) -> Result<(), Error> {
     run(&git()
         .cwd(worktree)
         .arg("merge")
         .arg("--ff-only")
+        .arg("--no-autostash")
         .arg(revision))?;
     Ok(())
 }
@@ -271,3 +276,7 @@ pub(crate) fn rename_branch(git_dir: &Utf8Path, from: &str, to: &str) -> Result<
         .arg(to))?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/git/branch.rs"]
+mod tests;

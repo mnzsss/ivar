@@ -14,6 +14,7 @@ carries today and what changed at each version.
 | `<view dir>/state.json` | 1 |
 | `.ivar/agents/runs/<agent>/<run-id>.json` | 1 |
 | cleanup record | 2 |
+| `~/.ivar/global/config.json` | 1 |
 
 `<view dir>/state.json` is a session's record, one per View Dir
 (`.ivar/sessions/<id>/` or `.ivar/features/<feature>/sessions/<id>/`). The hall

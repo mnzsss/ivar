@@ -31,7 +31,7 @@ fn discovery_scans_fixture_directory_for_candidate_skills() {
     )
     .unwrap();
 
-    let candidates = discover_candidates(temp.path()).unwrap();
+    let candidates = discover_candidates(temp.path(), "owner/repo").unwrap();
     assert_eq!(candidates.len(), 2);
 
     let foo_cand = candidates.iter().find(|c| c.id == "foo").unwrap();
@@ -41,6 +41,44 @@ fn discovery_scans_fixture_directory_for_candidate_skills() {
     let bar_cand = candidates.iter().find(|c| c.id == "bar").unwrap();
     assert_eq!(bar_cand.path, "skills/bar");
     assert_eq!(bar_cand.description.as_deref(), Some("Bar skill"));
+}
+
+#[test]
+fn a_skill_at_the_root_is_named_by_its_header_or_its_repository() {
+    for (header, repo, id) in [
+        (
+            "---\nname: humanizer\n---\n",
+            "blader/text-tools",
+            "humanizer",
+        ),
+        (
+            "---\nname: humanizer\ndescription: Use when: asked\n---\n",
+            "blader/text-tools",
+            "humanizer",
+        ),
+        (
+            "---\nname: The Humanizer\n---\n",
+            "blader/text-tools",
+            "text-tools",
+        ),
+        (
+            "---\nname: ../humanizer\n---\n",
+            "blader/text-tools",
+            "text-tools",
+        ),
+        ("no header\n", "blader/Text_Tools.md", "text-tools-md"),
+        ("no header\n", "blader/.text-tools", "text-tools"),
+    ] {
+        let temp = fs::TempDir::new().unwrap();
+        let root = temp.path().join("blader-text-tools-772ddef");
+        fs::ensure_dir(&root).unwrap();
+        fs::write_text(&root.join("SKILL.md"), header).unwrap();
+
+        let found = discover_candidates(temp.path(), repo).unwrap();
+
+        assert_eq!(ids(&found), [id], "{header} {repo}");
+        assert_eq!(found[0].path, "");
+    }
 }
 
 #[test]
@@ -76,7 +114,7 @@ fn in_candidate_duplicate_id_refusal() {
     fs::write_text(&a_foo.join("SKILL.md"), "---\nname: foo\n---\nbody\n").unwrap();
     fs::write_text(&b_foo.join("SKILL.md"), "---\nname: foo\n---\nbody\n").unwrap();
 
-    let candidates = discover_candidates(temp.path()).unwrap();
+    let candidates = discover_candidates(temp.path(), "owner/repo").unwrap();
     assert_eq!(candidates.len(), 2);
     assert_eq!(candidates[0].id, "foo");
     assert_eq!(candidates[1].id, "foo");
@@ -88,6 +126,7 @@ fn candidate(id: &str) -> CandidateSkill {
         path: format!("skills/{id}"),
         description: None,
         dir: Utf8PathBuf::from(format!("/tmp/{id}")),
+        repo_root: Utf8PathBuf::from("/tmp"),
         categories: Vec::new(),
     }
 }
@@ -105,6 +144,7 @@ fn ext_at(path: &str) -> ExternalRef {
         repo: "owner/repo".to_owned(),
         path: path.to_owned(),
         git_ref: String::new(),
+        sha: None,
         categories: Vec::new(),
     }
 }
@@ -218,7 +258,7 @@ fn discovery_reads_categories_from_frontmatter_and_folder() {
         fs::ensure_dir(&root.join(dir)).unwrap();
         fs::write_text(&root.join(dir).join("SKILL.md"), md).unwrap();
     }
-    let found = discover_candidates(temp.path()).unwrap();
+    let found = discover_candidates(temp.path(), "owner/repo").unwrap();
     let cats = |id: &str| {
         found
             .iter()
@@ -461,4 +501,24 @@ fn an_unknown_repo_is_refused_and_nothing_is_installed() {
     let layout = crate::store::layout::Layout::at(root);
     assert!(!fs::exists(&layout.hall_skills_local().join("lint")).unwrap());
     assert!(!fs::exists(&layout.hall_skills().join("lint")).unwrap());
+}
+
+#[test]
+fn a_skill_that_neither_its_header_nor_its_repository_names_is_refused() {
+    let (_guard, root) = hall_with_repos(&[]);
+    // A hall that has a skill already.
+    fs::ensure_dir(&root.join(".ivar/skills-local/other")).unwrap();
+    // `skills/..` is the root of the repository, and `..` names no folder.
+    let ctx = Ctx::new(root).with_tarball_fetcher(|_, _| Ok(tarball_of(&[".."])));
+    let input = AddInput {
+        repo: "owner/_".to_owned(),
+        ..add_input(None, &[])
+    };
+
+    let err = add(&ctx, &input).unwrap_err();
+
+    assert_eq!(err.code, "skill.add.no_name");
+    for part in ["no usable name", "`name:`", "SKILL.md"] {
+        assert!(err.what.contains(part), "{}", err.what);
+    }
 }

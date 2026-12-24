@@ -124,6 +124,28 @@ fn the_workflow_state_directory_is_a_sandbox_root_and_the_guard_still_refuses_it
     );
 }
 
+#[test]
+fn the_staging_folder_of_skills_is_a_sandbox_root_and_the_guard_still_refuses_it() {
+    let (_guard, layout, set, sandbox) = session_sandbox("6f0c9d5f-0000-4000-8000-000000000038");
+    let neighbor = layout.ivar_dir().join("skills-staging-neighbor");
+
+    assert!(layout.skills_staging().is_dir());
+    assert!(
+        sandbox.roots().contains(&layout.skills_staging()),
+        "missing staging dir: {:?}",
+        sandbox.roots()
+    );
+    assert!(!set.allows(&layout.skills_staging().join("x/SKILL.md")));
+    assert!(
+        !sandbox
+            .roots()
+            .iter()
+            .any(|root| neighbor.starts_with(root)),
+        "a sandbox root reaches the neighbor: {:?}",
+        sandbox.roots()
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_sandboxed_process_updates_the_workflow_state_but_not_its_neighbor() {

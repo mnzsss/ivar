@@ -1,0 +1,72 @@
+# Global skills
+
+A global skill belongs to you, not to a hall. Chosen agents can read it in every folder on this machine. The commands are the hall skill commands ([skills](skills.md)) with `-g` or `--global`:
+
+```sh
+ivar skill create -g prepare-release-notes --description "Draft release notes from merged changes"
+ivar skill add -g acme/skills --path skills/rust-review
+ivar skill list -g
+```
+
+There is nothing to prepare first. Bringing a skill from GitHub uses the login ivar always uses, even for a public repository ([authenticate before either path](../getting-started.md#before-either-path-authenticate)).
+
+## Choosing the agents
+
+Each agent reads one folder in your home. ivar puts a link there for each global skill.
+
+| Provider | Folder |
+| -- | -- |
+| `claude-code`, `t3` | `~/.claude/skills/` |
+| `codex` | `~/.agents/skills/` |
+| `opencode` | `~/.config/opencode/skills/` |
+| `omp` | `~/.omp/agent/skills/` |
+
+Only Claude Code receives skills until you name every agent you want: `ivar init -g --provider claude-code --provider codex`. This list replaces the previous one; an agent left out loses its links. ivar changes only links it made. If an agent already has a skill you put there by hand with the same name, that agent keeps yours and the command warns.
+
+## Day to day
+
+| To | Run |
+| -- | -- |
+| write a skill | `ivar skill create -g <id> --description "..."` |
+| bring one from GitHub | `ivar skill add -g <owner>/<repo>` |
+| bring the newest versions from GitHub | `ivar skill update -g` |
+| edit one that came from GitHub | `ivar skill detach -g <id>`, then edit it |
+| turn one off, or on again, on this machine | `ivar skill disable -g <id>`, `ivar skill enable -g <id>` |
+| delete one | `ivar skill remove -g <id>` |
+| see what you have | `ivar skill list -g`, `ivar skill status -g` |
+| find out what is wrong | `ivar skill doctor -g` |
+
+An agent already running may need a new conversation to see a change. Without `-g`, a command that changes something acts on the hall you are in. If only one global skill has that name, ivar shows the command with `-g`. Outside a hall it fails and suggests `--global`. `list`, `status` and `doctor` show global skills in every folder. In a hall they appear beside hall skills, with a warning when both have the same name; each agent has its own rule for choosing.
+
+## Versions
+
+A skill you wrote is the folder `~/.ivar/global/repo/skills/<id>/`. Editing it there or through an agent link edits the same files. A GitHub skill is a small file there with its repository, folder and exact version. Its content is downloaded separately and never enters your repository. Every machine uses the same version until someone runs `ivar skill update -g`.
+
+If you chose skills by category ([installing by category](skills.md#installing-by-category)), `update -g` also brings skills newly added to those categories. A skill you removed can return this way; `ivar skill disable -g <id>` keeps it away from agents.
+
+A downloaded skill that you edited stays in use: `update -g` does not overwrite it, `remove -g` refuses it, and `ivar skill status -g` shows `changed on this machine`. `ivar skill detach -g <id>` keeps your edits and makes the skill yours, no longer following GitHub. `ivar skill doctor -g` says what to delete to discard those edits.
+
+## Sharing them between your machines
+
+Any git repository you can write to works, empty or not:
+
+```sh
+ivar init -g --origin git@github.com:me/skills.git
+ivar skill sync -g
+```
+
+`init` only connects it. `sync` is the only command that exchanges skills with the repository: it receives what other machines sent, downloads missing content, updates agents, and sends your changes. Use the same two commands on each machine. `ivar skill status -g` shows what still needs sending. ivar only reads and writes `skills/` in this repository.
+
+A skill removed on one machine leaves the others at their next sync. A downloaded skill edited on another machine stays until you decide. Chosen agents and disabled skills belong only to this machine. Git-ignored files, `.env` files and a skill that is itself a git repository are not sent.
+
+Git uses access you already have. For GitHub over HTTPS, ivar supplies the `gh` login first, then `GITHUB_TOKEN`, then `GH_TOKEN`. An address containing a password or token is refused because git would keep it in a file. Commits use your git name, hooks and signature.
+
+### The same skill changed on two machines
+
+Git combines changes to different parts of a skill. If it cannot, sync stops: nothing is received or sent, and agents keep what they have. The message names the skills and gives two commands. Run the first, then sync again, to keep the repository version. To keep yours, run that first command, then the second to bring yours back, and sync once more. The other version remains in git history. Sync also stops when two machines that have never synced have different skills with the same name.
+
+## In a session
+
+An agent in a hall session, or at its root, can edit skills you wrote and run every command with `-g`. Those edits do not enter the feature or its pull requests. Its file tools cannot edit a downloaded skill; the refusal gives the `detach` command. Linux sandbox limits are in [session limitations](../reference/limitations-sessions.md).
+
+See the [global skills on-disk format](../reference/on-disk-format-global.md).

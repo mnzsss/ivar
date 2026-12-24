@@ -11,14 +11,12 @@ use serde::Serialize;
 
 use crate::action::Ctx;
 use crate::domain::name::RepoName;
-use crate::domain::skill::SkillRoot;
+use crate::domain::skill::{RenderMode, SkillRoot};
 use crate::domain::skill_sync::TargetId;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
 use crate::infra::fs;
 use crate::store::render;
 use crate::store::skill;
-
-use super::super::discover_hall;
 
 #[derive(Debug, Clone)]
 pub struct RemoveInput {
@@ -43,12 +41,12 @@ impl WriteHuman for RemoveOutcome {
 }
 
 pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<RemoveOutcome> {
-    let layout = discover_hall(ctx)?;
+    let layout = crate::action::global::hall_to_change(ctx, "remove")?;
 
     // Find the skill in either root. No flag: an id names at most one
     // directory, because a collision is refused during enumeration.
     let Some((skill_dir, root)) = super::enumerate::resolve(&layout, &input.skill)? else {
-        return Err(super::skill_not_found(&layout, &input.skill));
+        return Err(super::skill_not_found(ctx, &layout, "remove", &input.skill));
     };
 
     // Parse the skill to know its id and source type.
@@ -79,21 +77,22 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<RemoveOutcome> {
     // Tear down ONLY targets recorded in the skill's state entry (joined to
     // hall root), never an unrecorded canonical `<config>/skills/<id>` path
     // (R-USER-FILES).
-    let mut doomed: Vec<(TargetId, Utf8PathBuf)> = Vec::new();
+    let mut doomed: Vec<(TargetId, Utf8PathBuf, RenderMode)> = Vec::new();
     if let Ok(Some(state)) = skill::read(layout.root(), root)
         && let Some(entry) = state.installations.get(skill.id.as_str())
     {
         for (id, provider) in &entry.providers {
-            doomed.push((*id, provider.target_path.clone()));
+            let mode = provider.mode.unwrap_or_default();
+            doomed.push((*id, provider.target_path.clone(), mode));
         }
     }
     let mut targets_removed = 0u64;
-    for (target_id, relative) in doomed {
+    for (target_id, relative, mode) in doomed {
         let target_path = layout.root().join(relative);
         // Only what ivar made: a recorded path the user has since replaced
         // stays (its record is purged below).
         if fs::exists(&target_path).unwrap_or(false)
-            && super::sync::is_ours(&target_path, &skill.dir, skill.render_mode())
+            && super::root_links::is_ours(&target_path, &skill.dir, mode)
         {
             let step = crate::domain::skill_sync::Step {
                 skill: skill.id.clone(),
@@ -101,7 +100,7 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<RemoveOutcome> {
                 target: target_path,
                 source: skill.dir.clone(),
                 action: crate::domain::skill_sync::Action::Remove,
-                mode: skill.render_mode(),
+                mode,
                 reason: None,
             };
             if render::remove(&step).is_ok() {

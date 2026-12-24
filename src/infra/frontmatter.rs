@@ -26,6 +26,11 @@
 //! - `replace(source, &new_frontmatter)` — re-emit with the frontmatter replaced
 //!   and **the body untouched, byte-for-byte**. A human wrote that body; do not
 //!   reflow it, do not renormalise its line endings.
+//! - `set_key(source, key, &value)` and `remove_key(source, key)` — change one
+//!   top-level key of a header somebody else wrote. Every other key keeps its
+//!   lines, so a field this crate does not know survives.
+//! - `repaired(source)` — put quotes around a value that keeps a header somebody
+//!   else wrote from being YAML.
 //!
 //! # Details worth getting right the first time
 //!
@@ -37,6 +42,9 @@
 //!
 //! A fence line must be *exactly* `---` (with an optional trailing `\r`) — a line
 //! with trailing text or extra dashes does not count, and is treated as body.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use camino::Utf8Path;
 use serde::Serialize;
@@ -226,6 +234,174 @@ pub fn replace<T: Serialize>(
     Ok(out)
 }
 
+/// Set the top-level `key` of `source`'s frontmatter to `value`.
+///
+/// The other keys keep their lines as written, comments and line endings
+/// included. A key that is not there goes at the end of the block, and a
+/// document without frontmatter gains one.
+/// # Errors
+///
+/// Returns [`FrontmatterError`] if `source`'s frontmatter fence is
+/// unterminated, the block is not a valid mapping, or `value` cannot be
+/// rendered as YAML.
+pub fn set_key<T: Serialize>(
+    source: &str,
+    key: &str,
+    value: &T,
+) -> Result<String, FrontmatterError> {
+    edit_key(source, key, &render(&BTreeMap::from([(key, value)]))?)
+}
+
+/// Remove the top-level `key` of `source`'s frontmatter; see [`set_key`].
+/// # Errors
+///
+/// Returns [`FrontmatterError`] if `source`'s frontmatter fence is
+/// unterminated, or the block is not a valid mapping.
+pub fn remove_key(source: &str, key: &str) -> Result<String, FrontmatterError> {
+    edit_key(source, key, "")
+}
+
+/// `source` with quotes around each value that keeps its header from being
+/// YAML: `description: Use when: asked` was meant as one text, and some agents
+/// read it that way.
+///
+/// A header that can be read, or that quotes do not fix, stays as written.
+#[must_use]
+pub fn repaired(source: &str) -> Cow<'_, str> {
+    let Ok(Split {
+        frontmatter: Some(block),
+        body,
+    }) = split(source)
+    else {
+        return source.into();
+    };
+    if read_keys(block).is_ok() {
+        return source.into();
+    }
+    let mut edited = String::with_capacity(block.len());
+    let mut rest = block;
+    for line in block.split_inclusive('\n') {
+        edited.push_str(quoted(rest).as_deref().unwrap_or(line));
+        rest = rest.get(line.len()..).unwrap_or_default();
+    }
+    match read_keys(&edited) {
+        Ok(_) => with_block(source, &edited, body).into(),
+        Err(_) => source.into(),
+    }
+}
+
+/// The first line of `block` with its value in quotes, or `None` when it starts
+/// no top-level key, its value goes on in the next lines, or it is YAML as it is.
+fn quoted(block: &str) -> Option<String> {
+    let line = block.split_inclusive('\n').next()?;
+    let text = line.trim_end();
+    let (key, value) = text.split_once(": ")?;
+    if key.starts_with([' ', '\t', '-', '#'])
+        || key_lines(block, key) != Some((0, line.len()))
+        || read_keys(text).is_ok()
+    {
+        return None;
+    }
+    let value = render(&Quoted(value.trim())).ok()?;
+    Some([key, ": ", value.trim_end(), line.get(text.len()..)?].concat())
+}
+
+/// A header whose keys nobody knows in advance.
+type Keys = BTreeMap<String, serde_json::Value>;
+
+/// Replace the lines of `key` by `lines`.
+///
+/// The result is read back before it is trusted: when the header is written in
+/// a form where a key has no lines of its own (`{name: a, source: b}`), the
+/// block is rendered again from what was read, so no key is lost either way.
+fn edit_key(source: &str, key: &str, lines: &str) -> Result<String, FrontmatterError> {
+    let split = split(source)?;
+    let block = split.frontmatter.unwrap_or_default();
+    let mut expected: Keys = read_keys(block)?;
+    expected.remove(key);
+    expected.extend(read_keys(lines)?);
+
+    let eol = line_ending(source);
+    let (from, to) = key_lines(block, key).unwrap_or((block.len(), block.len()));
+    let mut edited = [
+        block.get(..from).unwrap_or_default(),
+        &lines.replace('\n', eol),
+        block.get(to..).unwrap_or_default(),
+    ]
+    .concat();
+    if read_keys(&edited).ok().as_ref() != Some(&expected) {
+        edited = render(&expected)?.replace('\n', eol);
+    }
+    Ok(with_block(source, &edited, split.body))
+}
+
+/// The line ending `source` opens its frontmatter with.
+fn line_ending(source: &str) -> &'static str {
+    if source.starts_with("---\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// `body` under the frontmatter `block`, with the line endings of `source`.
+fn with_block(source: &str, block: &str, body: &str) -> String {
+    let eol = line_ending(source);
+    [FENCE, eol, block, FENCE, eol, body].concat()
+}
+
+fn read_keys(block: &str) -> Result<Keys, FrontmatterError> {
+    if block.trim().is_empty() {
+        return Ok(Keys::new());
+    }
+    serde_saphyr::from_str(block).map_err(FrontmatterError::Invalid)
+}
+
+fn render<T: Serialize>(value: &T) -> Result<String, FrontmatterError> {
+    serde_saphyr::to_string(value).map_err(FrontmatterError::Unrenderable)
+}
+
+/// The byte range `key` takes up in `block`: its own line and the lines its
+/// value continues on. Blank lines and comments after the value stay out.
+fn key_lines(block: &str, key: &str) -> Option<(usize, usize)> {
+    let mut range: Option<(usize, usize)> = None;
+    let mut cursor = 0;
+    while let Some((line, next)) = next_line(block, cursor) {
+        let continues = line.starts_with([' ', '\t', '-']) && !line.trim().is_empty();
+        range = match range {
+            None if names_key(line, key) => Some((cursor, next)),
+            Some((from, _)) if continues => Some((from, next)),
+            Some(_) if !line.trim().is_empty() && !line.starts_with('#') => break,
+            unchanged => unchanged,
+        };
+        cursor = next;
+    }
+    range
+}
+
+/// Whether `line` starts the top-level `key`, plain or quoted.
+fn names_key(line: &str, key: &str) -> bool {
+    ["", "\"", "'"].iter().any(|quote| {
+        line.strip_prefix(quote)
+            .and_then(|rest| rest.strip_prefix(key))
+            .and_then(|rest| rest.strip_prefix(quote))
+            .and_then(|rest| rest.trim_start().strip_prefix(':'))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+    })
+}
+
+/// A string that is always written in double quotes. A git commit can be all
+/// digits, or read like `12e34`: unquoted, another YAML reader makes it a
+/// number.
+#[derive(Debug, Clone, Copy)]
+pub struct Quoted<'a>(pub &'a str);
+
+impl Serialize for Quoted<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde_saphyr::DoubleQuoted(self.0).serialize(serializer)
+    }
+}
+
 /// Returns `(line, offset_of_next_line)` for the line starting at byte offset
 /// `from`, where `line` has its terminator (`\n`, or `\r\n`) stripped, and
 /// `offset_of_next_line` points just past that terminator — or past the line
@@ -252,3 +428,7 @@ fn next_line(source: &str, from: usize) -> Option<(&str, usize)> {
 #[cfg(test)]
 #[path = "../../tests/unit/infra/frontmatter.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/infra/frontmatter_keys.rs"]
+mod key_tests;

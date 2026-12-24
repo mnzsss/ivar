@@ -30,6 +30,7 @@ half-understood state file is worse than no state file.
                                              Code; AGENTS.md for OpenCode, OMP and Codex)
   .ivar/skills/                 committed    skills the team shares
   .ivar/skills-local/           local        personal skills, plus disabled.json (skills you turned off)
+  .ivar/skills-staging/         local        where a skill from GitHub is put together before it takes its place
   .ivar/scripts/                committed    scripts the team shares (`.sh`, `.py`); `ivar` only reads them
   .ivar/scripts-local/          local        personal scripts, same format
   .ivar/setups/<repo>.sh        committed    per-repo worktree bootstrap
@@ -244,6 +245,10 @@ The markdown pages the hall memory indexes are described in
 
 The SQLite files under `.ivar/` are described in
 [Databases](on-disk-format-databases.md).
+
+## Global skills
+
+Global skills belong to a person and live in the home directory, outside every hall. See the [global skills on-disk format](on-disk-format-global.md) for the files and their contract.
 
 ## Strictness
 

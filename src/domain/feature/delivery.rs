@@ -181,7 +181,8 @@ pub struct DeliveryRepo {
     #[serde(default)]
     pub checks_fingerprint: String,
     /// The remote the branch is pushed to — the repo's `url` from the
-    /// manifest.
+    /// manifest. `ivar feature deliver` hides the credential in it once the
+    /// pushes are done.
     pub remote: String,
     /// The repo's `ref_prefix` from `ivar.json` — `repos/<name>/` for a repo
     /// stored inside the hall's own remote. Every branch this repo has on

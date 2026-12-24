@@ -6,6 +6,7 @@ use camino::Utf8PathBuf;
 use super::respond::{respond, respond_failure};
 use crate::action::Ctx;
 use crate::action::feedback as feedback_action;
+use crate::action::global;
 use crate::action::script::{
     approve as script_approve, check as script_check, list as script_list,
 };
@@ -58,29 +59,53 @@ pub(super) fn dispatch_skill(
     stderr: &mut impl io::Write,
 ) -> ExitCode {
     match cmd {
-        SkillCommand::List => respond(skill_list::list(ctx), json, stdout, stderr),
+        SkillCommand::List(args) if global::shows_global(ctx, args.global) => {
+            respond(global::list(ctx), json, stdout, stderr)
+        }
+        SkillCommand::List(_) => respond(skill_list::list(ctx), json, stdout, stderr),
+        SkillCommand::Create(args) if args.scope.global => {
+            respond(global::create(ctx, &args.into()), json, stdout, stderr)
+        }
         SkillCommand::Create(args) => {
             respond(skill_create::create(ctx, args.into()), json, stdout, stderr)
         }
+        SkillCommand::Add(args) if args.scope.global => {
+            respond(global::add(ctx, &args.into()), json, stdout, stderr)
+        }
         SkillCommand::Add(args) => respond(skill_add::add(ctx, &args.into()), json, stdout, stderr),
+        SkillCommand::Update(args) if args.scope.global => {
+            respond(global::update(ctx, &args.into()), json, stdout, stderr)
+        }
         SkillCommand::Update(args) => respond(
             skill_update::update(ctx, &args.into()),
             json,
             stdout,
             stderr,
         ),
+        SkillCommand::Remove(args) if args.scope.global => {
+            respond(global::remove(ctx, &args.into()), json, stdout, stderr)
+        }
         SkillCommand::Remove(args) => respond(
             skill_remove::remove(ctx, &args.into()),
             json,
             stdout,
             stderr,
         ),
+        SkillCommand::Detach(args) if args.scope.global => {
+            respond(global::detach(ctx, &args.into()), json, stdout, stderr)
+        }
         SkillCommand::Detach(args) => respond(
             skill_detach::detach(ctx, &args.into()),
             json,
             stdout,
             stderr,
         ),
+        SkillCommand::Enable(args) if args.scope.global => {
+            respond(global::enable(ctx, &args.into()), json, stdout, stderr)
+        }
+        SkillCommand::Disable(args) if args.scope.global => {
+            respond(global::disable(ctx, &args.into()), json, stdout, stderr)
+        }
         SkillCommand::Enable(args) => respond(
             skill_toggle::enable(ctx, &args.into()),
             json,
@@ -93,9 +118,16 @@ pub(super) fn dispatch_skill(
             stdout,
             stderr,
         ),
-        SkillCommand::Sync => respond(skill_sync::sync(ctx), json, stdout, stderr),
-        SkillCommand::Status => respond(skill_status::status(ctx), json, stdout, stderr),
-        SkillCommand::Doctor => respond(skill_doctor::doctor(ctx), json, stdout, stderr),
+        SkillCommand::Sync(args) if args.global => respond(global::sync(ctx), json, stdout, stderr),
+        SkillCommand::Sync(_) => respond(skill_sync::sync(ctx), json, stdout, stderr),
+        SkillCommand::Status(args) if global::shows_global(ctx, args.global) => {
+            respond(global::status(ctx), json, stdout, stderr)
+        }
+        SkillCommand::Status(_) => respond(skill_status::status(ctx), json, stdout, stderr),
+        SkillCommand::Doctor(args) if global::shows_global(ctx, args.global) => {
+            respond(global::doctor(ctx), json, stdout, stderr)
+        }
+        SkillCommand::Doctor(_) => respond(skill_doctor::doctor(ctx), json, stdout, stderr),
     }
 }
 

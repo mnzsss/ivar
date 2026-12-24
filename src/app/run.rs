@@ -91,6 +91,7 @@ pub fn run(cli: Cli) -> ExitCode {
     }
 
     let ctx = Ctx::new(current_dir())
+        .with_user_home()
         .with_session_feature(feature_from_env())
         .with_progress(progress::reporter(!json))
         .with_confirm(confirm::reporter(
@@ -115,12 +116,9 @@ pub fn run(cli: Cli) -> ExitCode {
     let notice = Notice::start(&super::notice::notice_context(json, &cli.command));
 
     let code = match cli.command {
-        Command::Init(args) => respond(
-            hall::init(&ctx, &args.into()),
-            json,
-            &mut stdout,
-            &mut stderr,
-        ),
+        Command::Init(args) => {
+            super::init_dispatch::dispatch_init(args, &ctx, json, &mut stdout, &mut stderr)
+        }
         Command::Sync(args) => respond(
             sync::sync(&ctx, &args.into()),
             json,

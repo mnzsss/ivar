@@ -15,6 +15,7 @@ pub mod docker;
 pub mod figma;
 pub mod frontmatter;
 pub mod fs;
+pub mod git_url;
 pub mod github;
 pub mod graph;
 pub mod hash;

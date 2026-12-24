@@ -227,7 +227,7 @@ pub fn plan_orphans(skills: &[Skill], state: &State, available: &[TargetId]) -> 
 }
 
 fn plan_for_skill(skill: &Skill, target: &Target, state: &State, opts: &PlanOptions) -> Step {
-    let mode = skill.render_mode();
+    let mode = RenderMode::Symlink;
     let entry = state.installations.get(skill.id.as_str());
     let provider = entry
         .as_ref()

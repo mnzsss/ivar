@@ -234,7 +234,7 @@ pub(super) fn perform_step(
         Step::RemoteOps => {
             for r in &plan.repos {
                 if r.old_branch != r.new_branch
-                    && let Some(remote) = &r.old_remote
+                    && let Some(remote) = r.remote(manifest)
                 {
                     let bare = layout.repo_bare(&r.repo);
                     let old_tip = git.remote_branch_tip(&bare, remote, r.old_branch.as_str())?;
@@ -394,7 +394,7 @@ pub(super) fn undo_step(
             super::snapshot::restore_ref(layout, &crate::git::System, plan)?;
             for r in &plan.repos {
                 if r.old_branch != r.new_branch
-                    && let (Some(remote), Some(tip)) = (&r.old_remote, &r.old_remote_tip)
+                    && let (Some(remote), Some(tip)) = (r.remote(manifest), &r.old_remote_tip)
                 {
                     let bare = layout.repo_bare(&r.repo);
                     if !matches!(

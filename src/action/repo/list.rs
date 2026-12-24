@@ -13,6 +13,7 @@ use crate::domain::name::{FeatureName, RepoName};
 use crate::error::{Failure, Outcome, Report, WriteHuman};
 use crate::git::{self, TargetState};
 use crate::infra::fs;
+use crate::infra::git_url::hide_credentials;
 use crate::store::layout::Layout;
 use crate::store::manifest::Repo;
 
@@ -24,7 +25,7 @@ use crate::action::Ctx;
 pub struct RepoStatus {
     /// The repo's name, as declared in `ivar.json`.
     pub name: RepoName,
-    /// The git remote URL.
+    /// The git remote URL, with any credential in it hidden.
     pub url: String,
     /// The branch a fresh worktree defaults to.
     pub default_branch: String,
@@ -152,7 +153,7 @@ pub(super) fn status_of(git: &impl git::Git, layout: &Layout, repo: &Repo) -> Re
 
     RepoStatus {
         name: repo.name().clone(),
-        url: repo.url().to_owned(),
+        url: hide_credentials(repo.url()),
         default_branch: repo.default_branch().to_string(),
         bare_cloned: matches!(bare_state, TargetState::Repository),
         default_worktree: matches!(worktree_state, TargetState::Repository),

@@ -121,6 +121,7 @@ fn doctor_handles_an_empty_hall() {
 #[test]
 fn the_human_surface_reports_problems_with_fixes() {
     let outcome = DoctorOutcome {
+        global: None,
         root: Utf8PathBuf::from("/hall"),
         count: 1,
         problems: vec![
@@ -146,6 +147,7 @@ fn the_human_surface_reports_problems_with_fixes() {
 #[test]
 fn the_human_surface_reports_clean_state() {
     let outcome = DoctorOutcome {
+        global: None,
         root: Utf8PathBuf::from("/hall"),
         count: 0,
         problems: Vec::new(),
@@ -463,4 +465,67 @@ fn doctor_still_reports_the_link_of_a_disabled_skill_as_stale() {
     skill::write_disabled(&root, &disabled).unwrap();
 
     assert_eq!(codes(&root), vec!["skill.root_link_stale"]);
+}
+
+#[test]
+fn doctor_reports_every_directory_no_command_can_read_as_a_skill() {
+    let (_guard, root) = seeded_hall();
+    write_skill(&root, "healthy");
+    let layout = Layout::at(root.clone());
+    for (dir, text) in [
+        (
+            layout.hall_skills().join("broken-yaml"),
+            Some("---\ndescription: Use when: x\n---\n"),
+        ),
+        (layout.hall_skills().join("no-file"), None),
+        (
+            layout.hall_skills_local().join("no-header"),
+            Some("just text\n"),
+        ),
+        (
+            layout.hall_skills_local().join("no-name"),
+            Some("---\ndescription: d\n---\n"),
+        ),
+        (layout.hall_skills_local().join(".archive"), None),
+    ] {
+        fs::ensure_dir(&dir).unwrap();
+        if let Some(text) = text {
+            fs::write_text(&dir.join("SKILL.md"), text).unwrap();
+        }
+    }
+
+    let problems = doctor(&Ctx::new(root)).unwrap().value.problems;
+
+    let found: Vec<(&str, &str)> = problems
+        .iter()
+        .map(|p| (p.code, p.subject.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("skill.unreadable", "broken-yaml"),
+            ("skill.unreadable", "no-file"),
+            ("skill.unreadable", "no-header"),
+            ("skill.unreadable", "no-name"),
+        ]
+    );
+}
+
+#[test]
+fn a_link_loop_is_reported_with_its_reason_and_does_not_stop_the_doctor() {
+    let (_guard, root) = seeded_hall();
+    let skills = Layout::at(root.clone()).hall_skills();
+    fs::ensure_dir(&skills).unwrap();
+    fs::create_symlink(Utf8Path::new("round"), &skills.join("round")).unwrap();
+
+    let problems = doctor(&Ctx::new(root)).unwrap().value.problems;
+
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].code, "skill.unreadable");
+    assert_eq!(problems[0].subject, "round");
+    assert!(
+        problems[0].message.contains("symbolic links"),
+        "{}",
+        problems[0].message
+    );
 }

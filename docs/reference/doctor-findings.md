@@ -28,6 +28,10 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
     `agent.docker_rootful`.
   * `skill.root_link_unmanaged` (a hand-made hall-root skill link) and `skill.root_link_missing` (with
     `skills.expose_at_root` on, an enabled skill whose root link is gone; fixed by `ivar skill sync`).
+  * `skill.root_copy_outdated`: the hall root holds a copy an older ivar made of a GitHub skill, and it
+    differs from the skill. ivar cannot tell an old copy from an edited one, so it leaves it there.
+  * Global skills that `ivar skill sync -g` resolves: `skill.global.unpinned` (no exact version is recorded), `skill.global.not_downloaded` (the pinned content is absent here), and `skill.global.link_stale` (an agent link differs from the requested one). `ivar doctor` does not show these; only `ivar skill doctor` does.
+  * Global skill choices for you: `skill.global.changed` (downloaded content was edited here), `skill.global.name_taken` (an agent already has a skill with that name), and `skill.duplicate_name` (same name appears in hall and global skills). `ivar doctor` does not show these; only `ivar skill doctor` does.
   * User edits ivar will not overwrite: `provider.skill_modified`, `provider.command_modified`.
   * Pending work: `hall.sync_unpushed`, `hall.sync_in_progress`, `memory.page_uncommitted`,
     `memory.retention_overdue`.
@@ -56,8 +60,13 @@ the reason and advises a retry.
 truncates it). `context.reference_broken` and `context.symlink_outside` are `error`s, and so are
 `context.budget_invalid` and `context.suppression_invalid`, which report a bad `ivar.json` entry.
 
-`ivar skill doctor` problems and `ivar plan lint` findings are `error`, except `skill.repo_prefixed`
-(`info`: the repo skill is already available as `<repo>--<name>`). `ivar memory lint` issues
+`ivar skill doctor` problems are `error`, except the warning codes listed above
+and `skill.repo_prefixed` (`info`: the repo skill is already available as
+`<repo>--<name>`). Global errors include `skill.global.unsafe_link` (a link
+leaves its skill, so no agent receives it) and `skill.global.folder_failed`
+(an agent folder could not be read or written). `skill.unreadable` also applies
+to a hall skill and is shown by `ivar doctor`. `ivar skill doctor` exits 0 for
+any problem. `ivar plan lint` findings are `error`. `ivar memory lint` issues
 keep the severity they had: `error` for page rules, `warning` for a broken anchor or a failed
 reindex.
 

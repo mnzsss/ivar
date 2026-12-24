@@ -23,11 +23,11 @@ use crate::action::confirm::SelectOption;
 use crate::domain::name::RepoName;
 use crate::domain::skill::ExternalRef;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
-use crate::infra::frontmatter;
 use crate::infra::fs;
 use crate::store::manifest::Manifest;
 
 use super::super::{discover_hall, read_manifest};
+use super::install::{Downloaded, install, valid_id};
 use super::source::parse_source;
 
 /// What `ivar skill add` needs.
@@ -100,17 +100,23 @@ impl WriteHuman for AddOutcome {
 
 /// A candidate skill found inside an extracted repo tarball.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct CandidateSkill {
+pub(in crate::action) struct CandidateSkill {
     pub id: String,
     pub path: String,
     pub description: Option<String>,
     pub dir: Utf8PathBuf,
+    /// The root of the repository `dir` is in.
+    pub repo_root: Utf8PathBuf,
     /// Categories the skill declares; see [`super::enumerate::declared_categories`].
     pub categories: Vec<String>,
 }
 
-/// Discover all `SKILL.md` candidate skills inside an extracted repository.
-pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSkill>, Failure> {
+/// Discover all `SKILL.md` candidate skills inside the extracted repository
+/// `repo` (`owner/name`).
+pub(in crate::action) fn discover_candidates(
+    temp_dir: &Utf8Path,
+    repo: &str,
+) -> Result<Vec<CandidateSkill>, Failure> {
     let repo_root = super::find_repo_root(temp_dir);
     let mut candidates = Vec::new();
 
@@ -137,8 +143,6 @@ pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSk
                 )
             })?;
 
-            let id = skill_dir.file_name().unwrap_or("skill").to_owned();
-
             let rel_path = if skill_dir == repo_root {
                 String::new()
             } else {
@@ -152,12 +156,14 @@ pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSk
             };
 
             let text = fs::read_text(file_path).ok().flatten();
-            let description = text.as_deref().and_then(|text| {
-                crate::store::skill::parse_frontmatter(text)
-                    .ok()
-                    .flatten()
-                    .and_then(|fm| fm.description)
-            });
+            let text = text.as_deref().map(crate::infra::frontmatter::repaired);
+            let header = text
+                .as_deref()
+                .and_then(|text| crate::store::skill::parse_frontmatter(text).ok().flatten());
+            let id = match skill_dir.file_name() {
+                Some(folder) if !rel_path.is_empty() => folder.to_owned(),
+                _ => root_skill_id(header.as_ref().map(|header| header.name.as_str()), repo),
+            };
             let categories = text
                 .as_deref()
                 .map(|text| super::enumerate::declared_categories(text, &rel_path))
@@ -166,8 +172,9 @@ pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSk
             candidates.push(CandidateSkill {
                 id,
                 path: rel_path,
-                description,
+                description: header.and_then(|header| header.description),
                 dir: skill_dir.to_path_buf(),
+                repo_root: repo_root.clone(),
                 categories,
             });
         }
@@ -176,9 +183,32 @@ pub(super) fn discover_candidates(temp_dir: &Utf8Path) -> Result<Vec<CandidateSk
     Ok(candidates)
 }
 
+/// The id of a skill at the root of `repo`: the name in its header when that
+/// can be a folder name, otherwise the name of the repository, written like
+/// one. The folder it was extracted to is named after a commit. Empty when
+/// neither gives a name, as for a repository called `_`.
+fn root_skill_id(header_name: Option<&str>, repo: &str) -> String {
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if let Some(name) = header_name
+        && RepoName::new(name).is_ok()
+        && name.chars().all(allowed)
+    {
+        return name.to_owned();
+    }
+    let repository = repo.rsplit('/').next().unwrap_or(repo);
+    let id = repository
+        .to_lowercase()
+        .replace(|c: char| !allowed(c), "-");
+    id.trim_matches('-').to_owned()
+}
+
 /// Install external skill(s) from a GitHub repository or subpath URL.
 pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
-    let layout = discover_hall(ctx)?;
+    let layout = if input.hall || !input.repos.is_empty() {
+        discover_hall(ctx)?
+    } else {
+        crate::action::global::hall_to_change(ctx, "add")?
+    };
     let mut repos: Vec<String> = Vec::with_capacity(input.repos.len());
     for name in &input.repos {
         if !repos.contains(name) {
@@ -190,8 +220,8 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
     }
 
     let mut ext = parse_source(&input.repo, input.path.as_deref(), input.ref_.as_deref())?;
-    let temp_dir = fetch_and_extract(ctx, &ext)?;
-    let candidates = discover_candidates(temp_dir.path())?;
+    let temp_dir = super::download::fetch(ctx, &ext.repo, &ext.git_ref)?;
+    let candidates = discover_candidates(temp_dir.path(), &ext.repo)?;
     let filtered = select_candidates(&ext, candidates)?;
     let (filtered, categories) = choose_categories(ctx, &ext, &input.categories, filtered)?;
     ext.categories = categories;
@@ -209,9 +239,29 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
     } else {
         layout.hall_skills_local()
     };
+    // Every id is checked before the first skill is installed.
+    let chosen = chosen
+        .into_iter()
+        .map(|c| Ok((valid_id(&c.id)?, c)))
+        .collect::<Result<Vec<_>, Failure>>()?;
     let mut installed = Vec::new();
-    for c in chosen {
-        installed.push(install_skill(&target_root, &ext, c, &repos)?);
+    for (id, c) in chosen {
+        let skill_file = install(
+            &layout,
+            &target_root,
+            &Downloaded {
+                id: &id,
+                repo_root: &c.repo_root,
+                dir: &c.dir,
+                description: c.description.as_deref(),
+                source: &ExternalRef {
+                    path: c.path.clone(),
+                    ..ext.clone()
+                },
+                repos: (!repos.is_empty()).then_some(repos.as_slice()),
+            },
+        )?;
+        installed.push(InstalledSkill { id, skill_file });
     }
 
     let warnings = if installed.is_empty() {
@@ -252,27 +302,7 @@ fn check_repos(manifest: &Manifest, repos: &[String]) -> Result<(), Failure> {
     )))
 }
 
-fn fetch_and_extract(ctx: &Ctx, ext: &ExternalRef) -> Result<fs::TempDir, Failure> {
-    let tarball_bytes = ctx.fetch_tarball(&ext.repo, &ext.git_ref)?;
-
-    let temp_dir = fs::TempDir::new().map_err(|e| {
-        Failure::failed(
-            "skill.add.temp_dir",
-            format!("could not create temporary directory: {e}"),
-        )
-    })?;
-
-    super::extract_tarball_into(&tarball_bytes, temp_dir.path()).map_err(|e| {
-        Failure::failed(
-            "skill.add.extract_failed",
-            format!("could not extract tarball: {e}"),
-        )
-    })?;
-
-    Ok(temp_dir)
-}
-
-fn select_candidates(
+pub(in crate::action) fn select_candidates(
     ext: &ExternalRef,
     candidates: Vec<CandidateSkill>,
 ) -> Result<Vec<CandidateSkill>, Failure> {
@@ -352,7 +382,7 @@ fn select_candidates(
 ///
 /// `requested` is `--category`. Without it, a repo that declares categories
 /// asks which to install; where nobody can be asked it refuses and lists them.
-fn choose_categories(
+pub(in crate::action) fn choose_categories(
     ctx: &Ctx,
     ext: &ExternalRef,
     requested: &[String],
@@ -453,7 +483,7 @@ fn category_required(repo: &str, available: &[String]) -> Failure {
     ))
 }
 
-fn choose_skills<'a>(
+pub(in crate::action) fn choose_skills<'a>(
     ctx: &Ctx,
     ext_repo: &str,
     filtered: &'a [CandidateSkill],
@@ -491,13 +521,21 @@ fn choose_skills<'a>(
 
 /// Split `candidates` into those still to install and those whose id
 /// `existing_dir` already finds in a skills root.
-fn split_installed(
+pub(in crate::action) fn split_installed(
     candidates: Vec<CandidateSkill>,
     existing_dir: impl Fn(&str) -> Result<Option<Utf8PathBuf>, Failure>,
 ) -> Result<(Vec<CandidateSkill>, Vec<SkippedSkill>), Failure> {
     let mut installable = Vec::new();
     let mut skipped = Vec::new();
     for candidate in candidates {
+        // Looked up, an empty id is the skills folder itself, which exists.
+        if candidate.id.is_empty() {
+            return Err(Failure::blocked(
+                "skill.add.no_name",
+                "the skill at the root of the repository has no usable name; `name:` in the header of its SKILL.md would give it one",
+            )
+            .expected("a name in lowercase letters, digits and `-`"));
+        }
         match existing_dir(&candidate.id)? {
             Some(path) => skipped.push(SkippedSkill {
                 id: candidate.id,
@@ -507,71 +545,6 @@ fn split_installed(
         }
     }
     Ok((installable, skipped))
-}
-
-pub(super) fn install_skill(
-    target_root: &Utf8Path,
-    ext: &ExternalRef,
-    c: &CandidateSkill,
-    repos: &[String],
-) -> Result<InstalledSkill, Failure> {
-    let target_dir = target_root.join(&c.id);
-    fs::copy_dir(&c.dir, &target_dir).map_err(|e| {
-        Failure::failed(
-            "skill.add.copy_failed",
-            format!("could not copy skill `{}`: {e}", c.id),
-        )
-    })?;
-
-    let skill_file = target_dir.join("SKILL.md");
-    if fs::exists(&skill_file)? {
-        let raw = fs::read_text(&skill_file)?.unwrap_or_default();
-        let mut fm = crate::store::skill::parse_frontmatter(&raw)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| crate::domain::skill::SkillFrontmatter {
-                name: c.id.clone(),
-                description: c.description.clone(),
-                source: None,
-                repos: Vec::new(),
-            });
-
-        fm.source = Some(ExternalRef {
-            repo: ext.repo.clone(),
-            path: c.path.clone(),
-            git_ref: ext.git_ref.clone(),
-            categories: ext.categories.clone(),
-        });
-        if !repos.is_empty() {
-            fm.repos = repos.to_vec();
-        }
-
-        let new_raw = frontmatter::replace(&raw, &fm).map_err(|e| {
-            Failure::failed(
-                "skill.add.frontmatter_error",
-                format!("could not serialize frontmatter: {e}"),
-            )
-        })?;
-
-        fs::write_text(&skill_file, &new_raw).map_err(|e| {
-            Failure::failed(
-                "skill.add.write_error",
-                format!("could not update SKILL.md: {e}"),
-            )
-        })?;
-    }
-
-    let repo_id = RepoName::new(&c.id).map_err(|e| {
-        Failure::failed(
-            "skill.add.invalid_id",
-            format!("invalid skill id `{}`: {e}", c.id),
-        )
-    })?;
-
-    Ok(InstalledSkill {
-        id: repo_id,
-        skill_file,
-    })
 }
 
 #[cfg(test)]

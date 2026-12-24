@@ -25,6 +25,7 @@ pub mod discovery;
 pub mod execute;
 pub mod feature;
 pub mod feedback;
+pub mod global;
 pub mod graph;
 pub mod hall;
 pub mod mcp;
@@ -46,7 +47,10 @@ use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
+use crate::domain::global::is_github_repo;
+use crate::domain::skill::is_commit;
 use crate::error::{Failure, FixAction};
+use crate::infra::git_url::hide_credentials;
 use crate::infra::proc;
 use crate::infra::progress::{self, Progress};
 
@@ -67,6 +71,9 @@ use crate::store::manifest::Manifest;
 
 /// Downloads a GitHub repository tarball at a ref: `(repo, ref) -> bytes`.
 pub type TarballFetcher = fn(&str, &str) -> Result<Vec<u8>, Failure>;
+
+/// Finds the commit a ref names in a GitHub repository: `(repo, ref) -> sha`.
+pub type CommitResolver = fn(&str, &str) -> Result<String, Failure>;
 
 /// Ambient context every action reads from.
 ///
@@ -97,6 +104,12 @@ pub struct Ctx {
     /// The network seam for skill downloads. Private: reached through
     /// [`Ctx::fetch_tarball`], so a unit test can keep every download offline.
     tarball_fetcher: TarballFetcher,
+    /// The other network seam of skill downloads, behind
+    /// [`Ctx::resolve_commit`].
+    commit_resolver: CommitResolver,
+    /// The user's home directory. `None` unless the binary sets it, so nothing
+    /// a test builds can reach the real one.
+    home: Option<Utf8PathBuf>,
     /// The feature of the session this run belongs to, which a
     /// single-feature verb falls back to when its argument is omitted.
     session_feature: Option<String>,
@@ -113,6 +126,8 @@ impl Ctx {
             progress: Arc::new(progress::Silent),
             confirm: confirm::reporter(false),
             tarball_fetcher: crate::infra::github::fetch_tarball,
+            commit_resolver: crate::infra::github::resolve_commit,
+            home: None,
             session_feature: None,
             delivery_events: Arc::new(delivery::Silent),
         }
@@ -169,7 +184,49 @@ impl Ctx {
     }
 
     pub(crate) fn fetch_tarball(&self, repo: &str, r#ref: &str) -> Result<Vec<u8>, Failure> {
+        ensure_github_names(repo, r#ref)?;
         (self.tarball_fetcher)(repo, r#ref)
+    }
+
+    /// The same context, finding commits through `resolve`.
+    #[must_use]
+    pub fn with_commit_resolver(mut self, resolve: CommitResolver) -> Self {
+        self.commit_resolver = resolve;
+        self
+    }
+
+    /// The commit `ref` names in `repo` right now; an empty `ref` is the
+    /// default branch. Always a whole commit id, so it can name a directory.
+    pub fn resolve_commit(&self, repo: &str, r#ref: &str) -> Result<String, Failure> {
+        ensure_github_names(repo, r#ref)?;
+        let named = if r#ref.is_empty() { "HEAD" } else { r#ref };
+        let commit = (self.commit_resolver)(repo, named)?;
+        if is_commit(&commit) {
+            return Ok(commit);
+        }
+        Err(Failure::failed(
+            "github.commit_invalid",
+            format!("GitHub did not answer with a commit for `{named}` in `{repo}`"),
+        )
+        .expected("40 hexadecimal digits"))
+    }
+
+    /// The same context, for the user whose home directory is `home`.
+    #[must_use]
+    pub fn with_home(mut self, home: Option<Utf8PathBuf>) -> Self {
+        self.home = home;
+        self
+    }
+
+    /// The same context, using the user's actual home directory.
+    #[must_use]
+    pub fn with_user_home(self) -> Self {
+        self.with_home(crate::providers::user_home().ok())
+    }
+
+    #[must_use]
+    pub fn home(&self) -> Option<&Utf8Path> {
+        self.home.as_deref()
     }
 
     /// Where to report what is happening right now.
@@ -197,6 +254,29 @@ impl Ctx {
             self.cwd.join(path)
         }
     }
+}
+
+/// Refuse what would lead to another address of GitHub. A `SKILL.md` somebody
+/// else wrote can name both the repository and the ref.
+fn ensure_github_names(repo: &str, r#ref: &str) -> Result<(), Failure> {
+    if !is_github_repo(repo) {
+        return Err(Failure::blocked(
+            "github.invalid_repo",
+            format!(
+                "`{}` is not the name of a GitHub repository",
+                hide_credentials(repo)
+            ),
+        )
+        .expected("`owner/name`, with letters, digits, `-`, `_` and `.`"));
+    }
+    // Git allows `..` in no name.
+    if r#ref.contains("..") {
+        return Err(Failure::blocked(
+            "github.invalid_ref",
+            format!("`{ref}` is not a branch, a tag or a commit"),
+        ));
+    }
+    Ok(())
 }
 
 /// Discover the hall containing [`Ctx::cwd`], or a [`Failure`] saying there

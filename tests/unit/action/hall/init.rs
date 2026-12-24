@@ -487,6 +487,55 @@ fn init_rejects_an_unusable_origin_before_writing(#[case] url: &str) {
     assert!(!root.join("ivar.json").exists());
 }
 
+/// Everything `init` can show about `error`, the way `--json` prints it.
+fn shown(error: &Failure) -> String {
+    serde_json::to_string(error).unwrap()
+}
+
+#[rstest]
+#[case::token_alone("https://s3cr3t@example.com/acme/hall.git")]
+#[case::user_and_token("https://me:s3cr3t@example.com/acme/hall.git")]
+fn init_uses_the_credential_in_an_origin_without_showing_it(#[case] url: &str) {
+    let (_guard, root) = hall_root();
+    let ctx = Ctx::new(root.clone());
+
+    let report = init(&ctx, &init_with(".", false, Some(url))).unwrap();
+
+    assert_eq!(git_out(&root, &["remote", "get-url", "origin"]), url);
+    assert_eq!(
+        report.value.origin.as_deref(),
+        Some("https://***@example.com/acme/hall.git")
+    );
+
+    let conflict = init(
+        &ctx,
+        &init_with(".", false, Some("https://0th3r@example.com/acme/hall.git")),
+    )
+    .unwrap_err();
+
+    assert_eq!(conflict.code, "hall.origin_conflict");
+    let text = shown(&conflict);
+    assert!(
+        !text.contains("s3cr3t") && !text.contains("0th3r"),
+        "{text}"
+    );
+    assert!(text.contains("with another credential"), "{text}");
+}
+
+#[test]
+fn init_does_not_show_the_credential_of_an_unusable_origin() {
+    let (_guard, root) = hall_root();
+
+    let error = init(
+        &Ctx::new(root),
+        &init_with(".", false, Some("-https://me:s3cr3t@example.com/hall.git")),
+    )
+    .unwrap_err();
+
+    assert_eq!(error.code, "hall.origin_invalid");
+    assert!(!shown(&error).contains("s3cr3t"), "{}", shown(&error));
+}
+
 // -- init: canonical instructions and the first alias ---------------------
 
 #[test]

@@ -6,6 +6,28 @@ use super::support::{home, isolated_ivar, one_repo_hall};
 use crate::common::hall_root;
 
 #[test]
+fn the_guard_hook_opens_the_global_skills_of_the_home_it_runs_in() {
+    let (_guard, root) = hall_root();
+    let home = home(&root);
+    let skill = home.join(".ivar/global/repo/skills/notes");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "notes").unwrap();
+    let payload = serde_json::json!({
+        "tool_name": "Write",
+        "tool_input": { "file_path": skill.join("SKILL.md") },
+        "cwd": root,
+    });
+    let output = isolated_ivar(&home)
+        .current_dir(&root)
+        .args(["guard", "--provider", "claude-code"])
+        .write_stdin(payload.to_string())
+        .output()
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(body["hookSpecificOutput"]["permissionDecision"], "allow");
+}
+
+#[test]
 fn the_guard_hook_denies_a_dotdot_escape_through_a_missing_directory() {
     let (_guard, root) = hall_root();
     one_repo_hall(&root);

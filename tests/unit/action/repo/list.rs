@@ -80,6 +80,26 @@ fn list_reports_a_declared_repo_before_any_sync() {
 }
 
 #[test]
+fn list_never_shows_the_credential_in_an_address() {
+    let (_guard, root) = hall_with(&[("api", "main")]);
+    let layout = Layout::at(root.clone());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let declared = Repo::new(
+        RepoName::new("web").unwrap(),
+        "https://me:s3cr3t@example.com/acme/web.git",
+        BranchName::new("main").unwrap(),
+    );
+    Manifest::write(&layout, &manifest.with_repo_added(declared).unwrap()).unwrap();
+
+    let report = list(&Ctx::new(root)).unwrap();
+
+    assert_eq!(
+        report.value.repos[1].url,
+        "https://***@example.com/acme/web.git"
+    );
+}
+
+#[test]
 fn list_reports_a_synced_repo_with_the_features_promoting_it() {
     let (_guard, root) = hall_with(&[("api", "main"), ("web", "main")]);
     let ctx = Ctx::new(root.clone());

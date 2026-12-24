@@ -17,7 +17,7 @@ use crate::domain::skill::SkillRoot;
 use crate::error::{Outcome, Report, WriteHuman};
 use crate::store::skill;
 
-use super::super::{discover_hall, read_manifest};
+use super::super::read_manifest;
 
 /// What `ivar skill enable` and `ivar skill disable` need.
 #[derive(Debug, Clone)]
@@ -75,15 +75,29 @@ pub fn disable(ctx: &Ctx, input: &ToggleInput) -> Outcome<ToggleOutcome> {
 }
 
 fn set_enabled(ctx: &Ctx, input: &ToggleInput, enabled: bool) -> Outcome<ToggleOutcome> {
-    let layout = discover_hall(ctx)?;
+    let layout =
+        crate::action::global::hall_to_change(ctx, if enabled { "enable" } else { "disable" })?;
     let manifest = read_manifest(&layout)?;
-    let id =
-        RepoName::new(&input.skill).map_err(|_| super::skill_not_found(&layout, &input.skill))?;
+    let id = RepoName::new(&input.skill).map_err(|_| {
+        super::skill_not_found(
+            ctx,
+            &layout,
+            if enabled { "enable" } else { "disable" },
+            &input.skill,
+        )
+    })?;
     let mut disabled = skill::read_disabled(layout.root())?;
     let origin = match super::enumerate::resolve(&layout, id.as_str())? {
         Some((_dir, origin)) => Some(origin),
         None if enabled && disabled.disabled.contains(id.as_str()) => None,
-        None => return Err(super::skill_not_found(&layout, id.as_str())),
+        None => {
+            return Err(super::skill_not_found(
+                ctx,
+                &layout,
+                if enabled { "enable" } else { "disable" },
+                id.as_str(),
+            ));
+        }
     };
     let changed = if enabled {
         disabled.disabled.remove(id.as_str())

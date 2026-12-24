@@ -92,6 +92,17 @@ fn upstream_repoints_an_existing_remote() {
     );
 }
 
+#[test]
+fn upstream_uses_the_credential_in_an_address_without_showing_it() {
+    let (_guard, root) = hall_with_repo();
+    let url = "https://me:s3cr3t@example.com/upstream/api.git";
+
+    let report = upstream(&Ctx::new(root.clone()), input("api", url)).unwrap();
+
+    assert_eq!(report.value.url, "https://***@example.com/upstream/api.git");
+    assert_eq!(upstream_url(&root).as_deref(), Some(url));
+}
+
 /// The invalid-upstream guard: a blank URL is refused before anything is
 /// written, so the bare clone gains no `upstream` remote.
 #[test]

@@ -24,6 +24,7 @@ use serde::Serialize;
 use crate::domain::name::RepoName;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
 use crate::git::{self, Git, TargetState};
+use crate::infra::git_url::hide_credentials;
 use crate::infra::proc;
 
 use super::super::{discover_hall, read_manifest};
@@ -54,7 +55,7 @@ pub struct UpstreamOutcome {
     pub repo: RepoName,
     /// The remote that was changed — always `upstream`.
     pub remote: String,
-    /// The URL the remote now points at.
+    /// The URL the remote now points at, with any credential in it hidden.
     pub url: String,
     /// Whether the remote was added (true) or re-pointed (false).
     pub added: bool,
@@ -109,7 +110,7 @@ pub fn upstream(ctx: &Ctx, input: UpstreamInput) -> Outcome<UpstreamOutcome> {
         root: layout.root().to_path_buf(),
         repo: name,
         remote: REMOTE.to_owned(),
-        url: input.url,
+        url: hide_credentials(&input.url),
         added,
     }))
 }

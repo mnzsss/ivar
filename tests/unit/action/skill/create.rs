@@ -28,6 +28,28 @@ fn create_writes_sk_md_with_name_and_description_frontmatter() {
 }
 
 #[test]
+fn a_description_that_yaml_would_misread_is_still_one_text() {
+    for description in ["Use when: \"asked\" # now", "- first\n- second", "yes"] {
+        let (_guard, root) = seeded_hall();
+        let report = create(
+            &Ctx::new(root),
+            CreateInput {
+                id: "refactor".to_owned(),
+                description: description.to_owned(),
+                hall: false,
+            },
+        )
+        .unwrap();
+
+        let source = fs::read_text(&report.value.skill_file).unwrap().unwrap();
+        let header = crate::store::skill::parse_frontmatter(&source)
+            .unwrap()
+            .unwrap();
+        assert_eq!(header.description.as_deref(), Some(description), "{source}");
+    }
+}
+
+#[test]
 fn create_is_rejected_for_a_duplicate_skill() {
     let (_guard, root) = seeded_hall();
     let ctx = Ctx::new(root.clone());
