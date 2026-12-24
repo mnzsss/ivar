@@ -103,7 +103,7 @@ fn names_this_disk_takes_for_one_are_refused_before_anything_changes() {
         assert_eq!(
             failure.fix_actions[0].what,
             format!(
-                "Rename one of the two: in `{repo}` when only this machine has it, otherwise in the repository. Then sync again."
+                "Rename all but one of each set of names: in `{repo}` when only this machine has it, otherwise in the repository. Then sync again."
             )
         );
         assert_eq!(state(&machine), before, "{merging}");
@@ -313,6 +313,76 @@ fn a_skill_that_is_a_repository_of_its_own_does_not_stop_the_others() {
     let warned = result.warnings.into_iter().map(told).collect::<Vec<_>>();
     assert_eq!(warned, [own_repository("skills", &skills)]);
     assert!(result.value.sent.is_empty());
+}
+
+/// Make `dir` a repository, with one file and, if asked, a commit of it.
+fn nest(dir: &Utf8Path, committed: bool) {
+    fs::ensure_dir(dir).unwrap();
+    fs::write_text(&dir.join("file.md"), "nested").unwrap();
+    git(dir, &["init", "-q"]);
+    if committed {
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-qm", "x"]);
+    }
+}
+
+#[test]
+fn a_skill_holding_a_repository_does_not_stop_the_others() {
+    let (_guard, remote) = repository();
+    let machine = linked(&remote);
+    for id in ["audit", "committed", "empty", "ignored"] {
+        machine.write(id, "one");
+    }
+    let layout = machine.layout();
+    let committed = layout.skill("committed").join("vendor");
+    let empty = layout.skill("empty").join("deep/vendor");
+    nest(&committed, true);
+    nest(&empty, false);
+    nest(&layout.skill("ignored").join("vendor"), false);
+    fs::write_text(&layout.skill("ignored").join(".gitignore"), "vendor/\n").unwrap();
+
+    let result = sync(&machine.ctx).unwrap();
+
+    let expected = [("committed", &committed), ("empty", &empty)].map(|(id, folder)| {
+        told(Warning::new(
+            "skill.global.own_repository",
+            id,
+            format!(
+                "`{id}` holds a git repository in `{folder}`, so it stays on this machine. To send it, delete `{folder}/.git`"
+            ),
+        ))
+    });
+    let warned = result.warnings.into_iter().map(told).collect::<Vec<_>>();
+    assert_eq!(warned, expected);
+    assert_eq!(
+        described(&result.value.sent),
+        "audit (added), ignored (added)"
+    );
+}
+
+#[test]
+fn a_repository_inside_a_shared_skill_is_refused() {
+    for committed in [false, true] {
+        let (_guard, remote) = repository();
+        let machine = linked(&remote);
+        machine.write("notes", "one");
+        run(&machine);
+        let folder = machine.layout().skill("notes").join("vendor");
+        nest(&folder, committed);
+        let before = state(&machine);
+
+        let failure = refused(&machine);
+
+        assert_eq!(failure.code, "skill.global.nested_repository");
+        assert_eq!(
+            failure.what,
+            format!("git repositories inside skills that are already shared: `{folder}`")
+        );
+        assert_eq!(state(&machine), before, "{committed}");
+        fs::remove_path(&folder.join(".git")).unwrap();
+        let result = sync(&machine.ctx).unwrap().value;
+        assert_eq!(described(&result.sent), "notes (updated)");
+    }
 }
 
 #[test]

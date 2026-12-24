@@ -1,6 +1,6 @@
 //! What a sync commits of the skills on this machine, and what it leaves out.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -9,8 +9,8 @@ use crate::git::linked;
 use crate::git::{self, CommitOutcome, Git};
 use crate::infra::fs;
 
-use super::Global;
 use super::sync::skill_of;
+use super::{Global, conflict};
 
 pub(super) fn require_commit(global: &Global) -> Result<(), Failure> {
     if let CommitOutcome::Skipped(reason) = commit_here(global)? {
@@ -27,6 +27,7 @@ fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
         .transpose()?
         .unwrap_or_default();
     let kept = global.kept_here(&tracked)?;
+    refuse_nested(&repo, &kept)?;
     let mut paths = Vec::new();
     let skills = global.layout.skills();
     if has_git(&skills)? {
@@ -35,7 +36,7 @@ fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
     if fs::is_real_dir(&skills)? {
         for entry in fs::read_dir(&skills)? {
             let id = entry.file_name().unwrap_or_default();
-            if !kept.contains(id) {
+            if !kept.contains_key(id) {
                 paths.push(Utf8PathBuf::from("skills").join(id));
             }
         }
@@ -52,6 +53,45 @@ fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
     system
         .commit_paths(&repo, &paths, "chore(skills): Sync global skills")
         .map_err(Failure::from)
+}
+
+/// The folders under `skills/` git would take for a repository rather than for
+/// their files, as git itself lists them: one that is ignored, or whose files
+/// it already follows, is not among them.
+fn nested_repositories(repo: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Failure> {
+    Ok(git::System
+        .changed_paths(repo)?
+        .into_iter()
+        .filter(|path| path.as_str().ends_with('/') && skill_of(path).is_some())
+        .collect())
+}
+
+/// A repository inside a skill that is not left out as a whole: git already
+/// follows the skill, so holding it back would strand its other changes.
+fn refuse_nested(repo: &Utf8Path, kept: &BTreeMap<String, Utf8PathBuf>) -> Result<(), Failure> {
+    // The whole of `skills/` stays here, so there is nothing to refuse.
+    if kept.contains_key("skills") {
+        return Ok(());
+    }
+    let folders = nested_repositories(repo)?
+        .into_iter()
+        .filter(|path| skill_of(path).is_some_and(|id| !kept.contains_key(id)))
+        .map(|path| format!("`{}`", repo.join(path.as_str().trim_end_matches('/'))))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if folders.is_empty() {
+        return Ok(());
+    }
+    Err(Failure::blocked(
+        "skill.global.nested_repository",
+        format!("git repositories inside skills that are already shared: {folders}"),
+    )
+    .expected("plain files inside a shared skill")
+    .actual(conflict::UNTOUCHED)
+    .fix(FixAction::unsafe_(
+        "skill.global.remove_nested",
+        "In each folder listed, delete `.git` to send its files, or move the folder out of the skill. Then sync again.",
+    )))
 }
 
 fn repository_busy(reason: git::SkipReason, repo: &Utf8Path) -> Failure {
@@ -72,28 +112,44 @@ pub(super) fn has_git(dir: &Utf8Path) -> Result<bool, Failure> {
 }
 
 impl Global {
-    /// What no commit takes: the ids of the skills that are repositories of
-    /// their own, or `skills` alone when the whole folder is one. Git would
-    /// keep a number in place of their files, or refuse the commit of all.
-    /// A skill with files in `head` is one git already follows file by file,
-    /// and a link goes into the commit as a link.
-    pub(super) fn kept_here(&self, head: &[Utf8PathBuf]) -> Result<BTreeSet<String>, Failure> {
+    /// What no commit takes, by skill id, with the folder that is the
+    /// repository: skills that are or hold one, or `skills` alone when the
+    /// whole folder is one. Git would keep a number in place of its files, or
+    /// refuse the commit of all. A skill with files in `head` is one git
+    /// already follows file by file, and a link goes into the commit as a
+    /// link.
+    pub(super) fn kept_here(
+        &self,
+        head: &[Utf8PathBuf],
+    ) -> Result<BTreeMap<String, Utf8PathBuf>, Failure> {
         let skills = self.layout.skills();
-        let mut kept = BTreeSet::new();
+        let mut kept = BTreeMap::new();
         if has_git(&skills)? {
-            kept.insert("skills".to_owned());
+            kept.insert("skills".to_owned(), skills);
             return Ok(kept);
         }
+        let followed = |id: &str| {
+            let relative = Utf8PathBuf::from("skills").join(id);
+            head.iter().any(|file| file.starts_with(&relative))
+        };
         if fs::is_real_dir(&skills)? {
             for entry in fs::read_dir(&skills)? {
                 let id = entry.file_name().unwrap_or_default();
-                let relative = Utf8PathBuf::from("skills").join(id);
                 if fs::is_real_dir(&entry).unwrap_or(false)
                     && has_git(&entry).unwrap_or(false)
-                    && !head.iter().any(|file| file.starts_with(&relative))
+                    && !followed(id)
                 {
-                    kept.insert(id.to_owned());
+                    kept.insert(id.to_owned(), entry.clone());
                 }
+            }
+        }
+        let repo = self.layout.repo();
+        for path in nested_repositories(&repo)? {
+            if let Some(id) = skill_of(&path)
+                && !followed(id)
+            {
+                kept.entry(id.to_owned())
+                    .or_insert_with(|| repo.join(path.as_str().trim_end_matches('/')));
             }
         }
         Ok(kept)
@@ -106,18 +162,17 @@ impl Global {
             .map(|commit| linked::files(&repo, &commit))
             .transpose()?
             .unwrap_or_default();
-        let whole = has_git(&self.layout.skills())?;
         Ok(self
             .kept_here(&head)?
             .into_iter()
-            .map(|id| {
-                let folder = if whole {
-                    self.layout.skills()
+            .map(|(id, folder)| {
+                let is = if folder == self.layout.skills() || folder == self.layout.skill(&id) {
+                    "is a git repository of its own".to_owned()
                 } else {
-                    self.layout.skill(&id)
+                    format!("holds a git repository in `{folder}`")
                 };
                 let what = format!(
-                    "`{id}` is a git repository of its own, so it stays on this machine. To send it, delete `{folder}/.git`"
+                    "`{id}` {is}, so it stays on this machine. To send it, delete `{folder}/.git`"
                 );
                 Warning::new("skill.global.own_repository", id, what)
             })

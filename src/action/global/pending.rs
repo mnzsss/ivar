@@ -60,7 +60,7 @@ impl Global {
             let Some(id) = skill_of(&path) else {
                 continue;
             };
-            if id.starts_with('.') || kept.contains(id) || path.file_name() == Some(".env") {
+            if id.starts_with('.') || kept.contains_key(id) || path.file_name() == Some(".env") {
                 continue;
             }
             let dir = self.layout.skills().join(id);
