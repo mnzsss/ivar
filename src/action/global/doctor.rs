@@ -1,5 +1,5 @@
 //! Read-only global skill diagnostics.
-use super::{Global, Issue};
+use super::{Global, Issue, command};
 use crate::action::Ctx;
 use crate::domain::finding::Finding;
 use crate::error::{Outcome, Report, Warning, WriteHuman};
@@ -119,7 +119,7 @@ pub fn problems_beside_hall<'a>(
             && hall.contains(skill.id.as_str())
     }) {
         let id = &skill.id;
-        findings.push(Finding::new("skill.duplicate_name", id, format!("`{id}` is a skill of this hall and a global one, and each agent has its own rule for which of the two it uses"), format!("`ivar skill disable -g {id}` leaves only the hall's")));
+        findings.push(Finding::new("skill.duplicate_name", id, format!("`{id}` is a skill of this hall and a global one, and each agent has its own rule for which of the two it uses"), format!("`{}` leaves only the hall's", command("disable", id))));
     }
     Some(findings)
 }

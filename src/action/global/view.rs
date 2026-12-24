@@ -13,7 +13,7 @@ use crate::domain::skill::{ExternalRef, Source, is_commit};
 use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::infra::fs;
 
-use super::{Global, downloads::Version};
+use super::{Global, command, downloads::Version};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GlobalView {
@@ -203,7 +203,7 @@ pub fn view_beside_hall<'a>(
         .map(|s| s.id.clone())
         .collect();
     for id in duplicates {
-        warnings.push(Warning::new("skill.duplicate_name", &id, format!("`{id}` is a skill of this hall and a global one, and each agent has its own rule for which of the two it uses. `ivar skill disable -g {id}` leaves only the hall's")).advisory());
+        warnings.push(Warning::new("skill.duplicate_name", &id, format!("`{id}` is a skill of this hall and a global one, and each agent has its own rule for which of the two it uses. `{}` leaves only the hall's", command("disable", &id))).advisory());
     }
     Some(view)
 }
