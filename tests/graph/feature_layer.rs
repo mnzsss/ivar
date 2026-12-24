@@ -265,3 +265,70 @@ fn e2e_explicit_worktree_path_reads_that_worktrees_layer_not_main() {
         "the explicit path indexes the promoted worktree on demand"
     );
 }
+
+/// A subagent of one feature's session explores another feature's worktree:
+/// the path in the query picks the tree, not the ambient session.
+#[test]
+fn e2e_cli_explore_reads_the_named_worktree_over_the_ambient_session() {
+    let hall = TestHall::new();
+    hall.commit_base(
+        "api",
+        &[("src/access.ts", "export function evaluateAccess() {}\n")],
+    );
+    hall.graph_command(hall.root(), &["index", "--repo", "api"]);
+
+    hall.promote("parent", "api");
+    let child = hall.promote("child", "api");
+    hall.write(
+        &child,
+        "src/access.ts",
+        "export function checkAccess() {}\n",
+    );
+    hall.commit(&child, "rename evaluateAccess");
+    let parent_view = hall.connect_view("parent");
+    let parent_session = parent_view.file_name().unwrap();
+
+    let explore = |query: &str| {
+        let output = common::ivar()
+            .current_dir(&child)
+            .env("IVAR_SESSION_ID", parent_session)
+            .args(["graph", "explore", query, "--json"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        serde_json::from_slice::<serde_json::Value>(&output).unwrap()
+    };
+
+    let unnamed = explore("checkAccess").to_string();
+    assert!(!unnamed.contains("function checkAccess"), "{unnamed}");
+
+    let named = explore(&format!("{child} checkAccess"));
+    let text = named.to_string();
+    assert!(text.contains("function checkAccess"), "{text}");
+    assert!(!text.contains("evaluateAccess"), "{text}");
+    assert!(
+        named["trees"].to_string().contains("worktree `child`"),
+        "the answer names the tree it read: {text}"
+    );
+
+    let query = format!("{child} checkAccess");
+    for format in [&[][..], &["--compact"][..]] {
+        common::ivar()
+            .current_dir(&child)
+            .env("IVAR_SESSION_ID", parent_session)
+            .args(["graph", "explore", &query])
+            .args(format)
+            .assert()
+            .success()
+            .stdout(predicates::str::starts_with("Source: `api`: read from"));
+    }
+
+    common::ivar()
+        .current_dir(&child)
+        .args(["graph", "explore", ".ivar/repos/api/missing/src/access.ts"])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("No worktree exists"));
+}

@@ -12,7 +12,7 @@ Hero query synthesizing symbol discovery, source snippet, callers, and impact
 
 | argument | required | description |
 | --- | --- | --- |
-| `query` | yes | Symbol name or query pattern to explore |
+| `query` | yes | Symbol name or query pattern to explore. A worktree path in it reads that worktree |
 
 | flag | value | default | description |
 | --- | --- | --- | --- |

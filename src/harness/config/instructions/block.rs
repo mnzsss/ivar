@@ -84,7 +84,11 @@ pub fn build_block(hall: &HallName, repos: &[RepoName]) -> String {
          and never `.ivar/repos/<repo>/main`, the read-only default-branch checkout;\n\
          - your session's view dir (`$IVAR_SESSION_PATH`) and its `{SCRATCH_DIR}/`\n  \
          for working files;\n\
-         - the absolute paths of the plan, task packet and other files it must read.\n\n\
+         - the absolute paths of the plan, task packet and other files it must read;\n\
+         - for code to explore, `graph_explore` (the hall's ivar MCP tool), or\n  \
+         `ivar graph explore <query>` without it, before any grep, with the\n  \
+         worktree path in the query: the path picks the tree, not the working\n  \
+         directory.\n\n\
          If you are a subagent and your brief names no worktree, do not pick one:\n\
          write nothing under `.ivar/repos/`, and report back asking for the path.\n"
     );

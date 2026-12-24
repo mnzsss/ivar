@@ -50,7 +50,8 @@ pub enum GraphCommand {
 
 #[derive(Debug, Args)]
 pub struct GraphExploreArgs {
-    /// Symbol name or query pattern to explore.
+    /// Symbol name or query pattern to explore. A worktree path in it reads
+    /// that worktree.
     pub query: String,
     /// Limit exploration to a specific repository.
     #[arg(long)]

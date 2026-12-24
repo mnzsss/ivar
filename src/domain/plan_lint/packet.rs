@@ -240,7 +240,7 @@ fn readers(all: &[Line<'_>], found: &mut impl FnMut(usize, &'static str, String)
         found(
             head.no,
             READERS_WITHOUT_OUTPUT,
-            "Readers holds no fenced block: paste the real `git grep -n` output, or the command that found nothing"
+            "Readers holds no fenced block: find the readers with `graph_explore`, then paste the real `git grep -n` output that proves them, or the command that found nothing"
                 .to_owned(),
         );
     }

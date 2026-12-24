@@ -58,7 +58,7 @@ struct Mount {
 
 /// The outcome of scoping a query.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Scoped {
+pub(in crate::action::graph) enum Scoped {
     /// Run this query under the mounts, labelling the answer with `labels`.
     Run(WorktreeScope),
     /// Answer with this text instead of running the query.
@@ -66,7 +66,7 @@ pub(super) enum Scoped {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct WorktreeScope {
+pub(in crate::action::graph) struct WorktreeScope {
     /// The query with each worktree path rewritten to `repo/path`.
     pub query: String,
     mounts: Vec<Mount>,
@@ -75,7 +75,7 @@ pub(super) struct WorktreeScope {
 }
 
 /// Restores the connection's session layers when the call is done.
-pub(super) struct ScopeGuard<'a> {
+pub(in crate::action::graph) struct ScopeGuard<'a> {
     db: &'a GraphDb,
     original: Vec<(String, String)>,
 }
@@ -98,7 +98,10 @@ impl Drop for ScopeGuard<'_> {
 impl WorktreeScope {
     /// Mounts the scope's layers over the session's for as long as the guard
     /// lives. A scope without a mount leaves the session untouched.
-    pub(super) fn mount<'a>(&self, db: &'a GraphDb) -> Result<ScopeGuard<'a>, String> {
+    pub(in crate::action::graph) fn mount<'a>(
+        &self,
+        db: &'a GraphDb,
+    ) -> Result<ScopeGuard<'a>, String> {
         let current = db
             .session_layers()
             .map_err(|e| format!("could not read the mounted layers: {e}"))?;
@@ -136,7 +139,7 @@ impl WorktreeScope {
 /// `cwd` lets a relative path that exists inside a worktree count as naming
 /// it; such an inferred path never refuses, it only redirects when the layer
 /// is available.
-pub(super) fn scope_query(
+pub(in crate::action::graph) fn scope_query(
     db: &GraphDb,
     layout: &Layout,
     cwd: Option<&Utf8Path>,
@@ -348,7 +351,7 @@ fn decide(
     let Some(base_commit) = base_commit_for(db, &located.repo, base.as_deref()) else {
         return Decision::Refuse(format!(
             "Worktree `{}` of `{}` is not indexed: the base graph index for `{}` is missing. \
-             Call `refresh_index`, or read the file directly.",
+             Call `refresh_index` (`ivar graph index`), or read the file directly.",
             located.branch, located.repo, located.repo
         ));
     };
