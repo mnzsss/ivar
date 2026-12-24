@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::action::Ctx;
 use crate::action::session::repo_skills;
 use crate::domain::finding::Finding;
-use crate::error::{Outcome, Report, WriteHuman};
+use crate::error::{Outcome, Report, Warning, WriteHuman};
 use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
@@ -29,19 +29,23 @@ pub struct DoctorOutcome {
     pub count: u64,
     /// Every problem with its fix action.
     pub problems: Vec<Finding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub global: Option<Vec<Finding>>,
 }
 
 impl WriteHuman for DoctorOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        if self.problems.is_empty() {
+        let global = self.global.as_deref().unwrap_or_default();
+        let total = self.problems.len() + global.len();
+        if total == 0 {
             writeln!(w, "No problems found.")?;
             return Ok(());
         }
         writeln!(
             w,
             "{} problem{} found:",
-            self.problems.len(),
-            if self.problems.len() == 1 { "" } else { "s" }
+            total,
+            if total == 1 { "" } else { "s" }
         )?;
         for (i, problem) in self.problems.iter().enumerate() {
             writeln!(w, "  {}. {} ({})", i + 1, problem.message, problem.code)?;
@@ -49,6 +53,11 @@ impl WriteHuman for DoctorOutcome {
             if let Some(cmd) = &problem.fix.command {
                 writeln!(w, "       $ {}", cmd)?;
             }
+        }
+        for (i, problem) in global.iter().enumerate() {
+            let n = self.problems.len() + i + 1;
+            writeln!(w, "  {n}. {} ({})", problem.message, problem.code)?;
+            writeln!(w, "     fix: {}", problem.fix.action)?;
         }
         Ok(())
     }
@@ -90,17 +99,30 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
     problems.extend(unknown_repo_problems(unknown_repos));
     let home = crate::providers::user_home().ok();
     problems.extend(repo_skill_problems(&layout, home.as_deref()));
+    let hall_names = skills
+        .iter()
+        .map(|s| s.id.as_str().to_owned())
+        .collect::<Vec<_>>();
     let exposed = exposed_links(&layout, &manifest, skills);
     problems.extend(root_link_problems(&layout, &state, &exposed));
     problems.extend(unmanaged_root_link_problems(&layout, &state, &exposed));
     problems.extend(missing_root_link_problems(&layout, &state, &exposed));
-    let count = problems.len() as u64;
-
-    Ok(Report::new(DoctorOutcome {
-        root: layout.root().to_path_buf(),
-        count,
-        problems,
-    }))
+    let mut warnings = Vec::<Warning>::new();
+    let global = crate::action::global::problems_beside_hall(
+        ctx,
+        hall_names.iter().map(String::as_str),
+        &mut warnings,
+    );
+    let count = (problems.len() + global.as_ref().map_or(0, Vec::len)) as u64;
+    Ok(Report::with_warnings(
+        DoctorOutcome {
+            root: layout.root().to_path_buf(),
+            count,
+            problems,
+            global,
+        },
+        warnings,
+    ))
 }
 
 // An id declared in both roots materialises nowhere. Report it first: it

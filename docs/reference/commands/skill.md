@@ -8,7 +8,11 @@ Manage skills
 
 ## `ivar skill list`
 
-List the skills in the hall's shared skills directory
+List the skills in the hall's shared skills directory, and the global ones
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--global` / `-g` |  |  | Act on the global skills instead of a hall's: yours, in every folder of this machine |
 
 
 ## `ivar skill create`
@@ -118,8 +122,16 @@ Reconcile the hall-root skill links. By default the root holds none: hall skills
 
 Show skill installation state — which are external, authored, or stale
 
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--global` / `-g` |  |  | Act on the global skills instead of a hall's: yours, in every folder of this machine |
+
 
 ## `ivar skill doctor`
 
-Health diagnostics for skills: find broken links, missing refs, and suggest fix_actions. A hand-made hall-root link into `.ivar/skills` is reported as `skill.root_link_unmanaged`: it exposes the skill to every profile. With `skills.expose_at_root` on, the links ivar manages are not reported, and a missing one is `skill.root_link_missing`
+Health diagnostics for skills: find broken links, missing refs, and suggest fix_actions. A hand-made hall-root link into `.ivar/skills` is reported as `skill.root_link_unmanaged`: it exposes the skill to every profile. With `skills.expose_at_root` on, the links ivar manages are not reported, and a missing one is `skill.root_link_missing`. The problems of the global skills are listed too, after the hall's
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--global` / `-g` |  |  | Act on the global skills instead of a hall's: yours, in every folder of this machine |
 

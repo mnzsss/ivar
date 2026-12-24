@@ -195,3 +195,50 @@ fn a_global_command_leaves_the_hall_around_it_alone() {
         assert!(!hall.join(dir).join("notes").exists(), "{dir}");
     }
 }
+
+#[test]
+fn with_the_flag_the_three_read_global_skills_in_any_folder() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    for args in [
+        vec!["skill", "list", "-g", "--json"],
+        vec!["skill", "status", "-g", "--json"],
+        vec!["skill", "doctor", "-g", "--json"],
+    ] {
+        let output = machine
+            .ivar(&args)
+            .current_dir(machine.home.path())
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(value["ok"], true);
+        assert_eq!(
+            value["root"],
+            machine.home.path().join(".ivar/global").to_str().unwrap()
+        );
+        if args[1] == "doctor" {
+            assert!(value["problems"].is_array());
+        } else {
+            assert_eq!(value["skills"][0]["id"], "notes");
+        }
+    }
+}
+
+#[test]
+fn global_list_and_status_do_not_create_a_home_layout() {
+    let machine = Machine::new();
+    machine
+        .ivar(&["skill", "list", "-g"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No global skills"));
+    machine
+        .ivar(&["skill", "status", "-g"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No global skills"));
+    assert!(!machine.home.path().join(".ivar").exists());
+}

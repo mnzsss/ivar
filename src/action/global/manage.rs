@@ -130,9 +130,11 @@ fn toggle(ctx: &Ctx, input: &ToggleInput, change: Change) -> Outcome<GlobalChang
     // The text is only compared, never made a path.
     let id = input.skill.as_str();
     global.skills()?;
+    let changed = global.changed()?;
     let mut config = global.config.clone();
     // The choice can outlive the folder, and then it can still be undone.
-    if !global.taken(id)? && !(enable && config.disabled.contains(id)) {
+    if !global.taken(id)? && !changed.contains_key(id) && !(enable && config.disabled.contains(id))
+    {
         return Err(not_found(id));
     }
     let changed = if enable {

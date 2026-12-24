@@ -60,6 +60,7 @@ fn a_malformed_skill_lists_with_an_empty_description() {
 #[test]
 fn the_human_surface_lists_skills_with_descriptions() {
     let outcome = ListOutcome {
+        global: None,
         root: Utf8PathBuf::from("/hall"),
         skills: vec![SkillSummary {
             id: RepoName::new("audit").unwrap(),

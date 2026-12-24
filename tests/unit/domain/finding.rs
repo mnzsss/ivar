@@ -111,6 +111,15 @@ const TABLE: &[(&str, Severity)] = &[
     ("script.unreadable", Severity::Error),
     ("script.unsupported_extension", Severity::Error),
     ("skill.collision", Severity::Error),
+    ("skill.duplicate_name", Severity::Warning),
+    ("skill.global.changed", Severity::Warning),
+    ("skill.global.unreadable", Severity::Warning),
+    ("skill.global.unpinned", Severity::Warning),
+    ("skill.global.not_downloaded", Severity::Warning),
+    ("skill.global.name_taken", Severity::Warning),
+    ("skill.global.link_stale", Severity::Warning),
+    ("skill.global.unsafe_link", Severity::Error),
+    ("skill.global.folder_failed", Severity::Error),
     ("skill.inspect_failed", Severity::Error),
     ("skill.repo_prefixed", Severity::Info),
     ("skill.repo_skipped", Severity::Error),
@@ -194,13 +203,14 @@ fn every_code_literal_in_the_doctor_sources_is_in_the_table() {
         root.join("action/hall/doctor.rs"),
         root.join("action/agent/requirements.rs"),
         root.join("action/skill/doctor.rs"),
+        root.join("action/global/issue.rs"),
         root.join("domain/script.rs"),
     ];
     for entry in std::fs::read_dir(root.join("action/hall/doctor")).unwrap() {
         files.push(entry.unwrap().path());
     }
     let literal = regex::Regex::new(
-        r#""((?:agent|automation|codex|context|execute|feature|graph|hall|instructions|integrate|mcp|memory|provider|repo|script|skill|t3)\.[a-z_]+)""#,
+        r#""((?:agent|automation|codex|context|execute|feature|graph|hall|instructions|integrate|mcp|memory|provider|repo|script|skill|t3)(?:\.[a-z_]+)+)""#,
     )
     .unwrap();
     // Literals that are file names or fix-action ids, not finding codes.
