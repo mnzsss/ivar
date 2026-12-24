@@ -17,6 +17,7 @@ use super::{Global, word};
 #[serde(rename_all = "kebab-case")]
 pub enum Change {
     Created,
+    Added,
     Enabled,
     Disabled,
 }
@@ -25,7 +26,7 @@ impl Change {
     /// Whether the change is in the repository, which other machines only get
     /// once it is sent. A choice of this machine is not.
     fn is_in_repository(self) -> bool {
-        matches!(self, Self::Created)
+        matches!(self, Self::Created | Self::Added)
     }
 }
 
@@ -55,6 +56,7 @@ impl WriteHuman for GlobalChange {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
         let (verb, state) = match self.change {
             Change::Created => ("Created", "created"),
+            Change::Added => ("Added", "added"),
             Change::Enabled => ("Enabled", "enabled"),
             Change::Disabled => ("Disabled", "disabled"),
         };
@@ -66,11 +68,19 @@ impl WriteHuman for GlobalChange {
                     skill.id, skill.path
                 )?;
             } else {
-                writeln!(w, "{verb} global skill `{}` on this machine.", skill.id)?;
+                if self.change == Change::Added {
+                    writeln!(w, "Added global skill `{}`.", skill.id)?;
+                } else {
+                    writeln!(w, "{verb} global skill `{}` on this machine.", skill.id)?;
+                }
             }
         }
         for id in &self.unchanged {
-            writeln!(w, "Global skill `{id}` is already {state}.")?;
+            if self.change == Change::Added {
+                writeln!(w, "Skipped `{id}`: a global skill already has this name.")?;
+            } else {
+                writeln!(w, "Global skill `{id}` is already {state}.")?;
+            }
         }
         if !self.skills.is_empty() {
             let agents = self

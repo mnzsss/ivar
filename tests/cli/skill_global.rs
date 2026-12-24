@@ -115,6 +115,17 @@ fn global_provider_flags_replace_the_machine_list() {
 }
 
 #[test]
+fn add_takes_the_global_flag() {
+    let machine = Machine::new();
+    machine
+        .ivar(&["skill", "add", "-g", "owner/toolkit", "--repos", "api"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--repos"));
+    assert!(!machine.home.path().join(".ivar").exists());
+}
+
+#[test]
 fn a_global_skill_needs_no_hall_and_no_setup() {
     let machine = Machine::new();
     machine

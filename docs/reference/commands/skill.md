@@ -41,6 +41,7 @@ Install an external skill from a git repo
 | `--category` | `<NAME>` |  | Install only the skills in this category; repeat for several. A repo that groups its skills in categories asks when this is omitted, and fails when nobody can be asked |
 | `--repos` | `<REPO>` |  | Scope every installed skill to this repo of the hall; repeat for several. Without it the skills are hall-wide |
 | `--hall` |  |  | Install into the hall's committed skills directory, shared with everyone who clones the hall. Without this it stays personal to you |
+| `--global` / `-g` |  |  | Act on the global skills instead of a hall's: yours, in every folder of this machine |
 
 
 ## `ivar skill update`

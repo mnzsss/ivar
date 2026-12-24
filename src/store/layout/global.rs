@@ -5,7 +5,7 @@
 //!   repo/skills/<id>/SKILL.md     a skill the person wrote, or a pointer to GitHub.
 //!                                 `repo/` is what `ivar skill sync -g` synchronises.
 //!   downloads/<id>/<commit>/      the content a pointer names
-//!   downloads/<id>/<commit>.hash  its hash when it was downloaded
+//!   downloads/<id>/<commit>.hash  the content hash and repository path when downloaded
 //!   config.json                   the agents and the disabled skills of this machine
 //!   staging/                      what is not finished yet
 //!   lock                          held by a command that changes anything here

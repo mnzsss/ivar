@@ -20,11 +20,12 @@ pub fn create(ctx: &Ctx, input: &CreateInput) -> Outcome<GlobalChange> {
     refuse_hall_options(&[("--hall", input.hall)])?;
     let id = RepoName::new(&input.id)?;
     let mut global = Global::write(ctx)?;
+    global.skills()?;
     // Refuses a `skills/` that is a link, before anything is written in it.
     global.skills()?;
     let dir = global.layout.skill(id.as_str());
     // The disk answers, not the list: a link, even a broken one, holds the name.
-    if fs::read_symlink(&dir)? != fs::SymlinkTarget::Absent {
+    if global.taken(id.as_str())? {
         return Err(Failure::blocked(
             "skill.already_exists",
             format!("global skill `{id}` already exists"),
@@ -74,9 +75,10 @@ fn toggle(ctx: &Ctx, input: &ToggleInput, change: Change) -> Outcome<GlobalChang
     let mut global = Global::write(ctx)?;
     // The text is only compared, never made a path.
     let id = input.skill.as_str();
+    global.skills()?;
     let mut config = global.config.clone();
     // The choice can outlive the folder, and then it can still be undone.
-    if !global.has(id)? && !(enable && config.disabled.contains(id)) {
+    if !global.taken(id)? && !(enable && config.disabled.contains(id)) {
         return Err(not_found(id));
     }
     let changed = if enable {

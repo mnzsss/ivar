@@ -1,8 +1,10 @@
 //! The global skills of a person: opened for reading, or for changing, and
 //! linked into the folders of the agents.
 
+mod add;
 mod agents;
 mod change;
+mod downloads;
 mod init;
 mod issue;
 mod manage;
@@ -17,6 +19,7 @@ use crate::store::layout::GlobalLayout;
 
 use super::Ctx;
 
+pub use add::add;
 pub use agents::AgentFolder;
 pub use change::{Change, ChangedSkill, GlobalChange};
 pub use init::{GlobalInitInput, GlobalInitOutcome, init as initialize};
@@ -98,9 +101,8 @@ impl Global {
     /// # Errors
     ///
     /// Returns [`Failure`] if the skills cannot be listed.
-    fn has(&self, id: &str) -> Result<bool, Failure> {
-        let skills = self.skills()?;
-        Ok(skills.get(id).is_some() || skills.unreadable.iter().any(|(name, _)| name == id))
+    fn taken(&self, id: &str) -> Result<bool, Failure> {
+        Ok(fs::read_symlink(&self.layout.skill(id))? != fs::SymlinkTarget::Absent)
     }
 
     /// Forget the choice to disable these skills.
@@ -200,3 +202,7 @@ fn real_home(ctx: &Ctx) -> Result<Utf8PathBuf, Failure> {
 #[cfg(test)]
 #[path = "../../../tests/unit/action/global/mod.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/fixture.rs"]
+mod fixture;

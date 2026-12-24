@@ -66,6 +66,9 @@ pub(super) fn dispatch_skill(
         SkillCommand::Create(args) => {
             respond(skill_create::create(ctx, args.into()), json, stdout, stderr)
         }
+        SkillCommand::Add(args) if args.scope.global => {
+            respond(global::add(ctx, &args.into()), json, stdout, stderr)
+        }
         SkillCommand::Add(args) => respond(skill_add::add(ctx, &args.into()), json, stdout, stderr),
         SkillCommand::Update(args) => respond(
             skill_update::update(ctx, &args.into()),

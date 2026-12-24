@@ -1,0 +1,135 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use camino::Utf8PathBuf;
+
+use crate::action::Ctx;
+use crate::action::skill::add::AddInput;
+use crate::domain::skill::ExternalRef;
+use crate::error::Failure;
+use crate::infra::fs;
+use crate::store::layout::GlobalLayout;
+use crate::test_support::canonical_temp_dir;
+
+pub(super) const OLD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+pub(super) const NEW: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+pub(super) struct Machine {
+    _guard: tempfile::TempDir,
+    pub(super) home: Utf8PathBuf,
+    pub(super) ctx: Ctx,
+}
+
+impl Machine {
+    pub(super) fn new() -> Self {
+        let (guard, home) = canonical_temp_dir();
+        let ctx = Ctx::new(home.clone())
+            .with_home(Some(home.clone()))
+            .with_commit_resolver(|_, reference| {
+                Ok(if reference == NEW || reference == OLD {
+                    reference.to_owned()
+                } else {
+                    OLD.to_owned()
+                })
+            })
+            .with_tarball_fetcher(tarball);
+        Self {
+            _guard: guard,
+            home,
+            ctx,
+        }
+    }
+
+    pub(super) fn layout(&self) -> GlobalLayout {
+        GlobalLayout::at(&self.home)
+    }
+
+    pub(super) fn reads(&self, id: &str) -> Option<String> {
+        fs::read_text(&self.home.join(".claude/skills").join(id).join("SKILL.md"))
+            .ok()
+            .flatten()
+    }
+
+    pub(super) fn keeps(&self, id: &str) -> Option<String> {
+        fs::read_text(&self.layout().skill(id).join("SKILL.md"))
+            .ok()
+            .flatten()
+    }
+}
+
+pub(super) fn from(repo: &str, path: Option<&str>) -> AddInput {
+    AddInput {
+        repo: repo.to_owned(),
+        path: path.map(str::to_owned),
+        ref_: None,
+        categories: Vec::new(),
+        repos: Vec::new(),
+        hall: false,
+    }
+}
+
+fn tarball(repo: &str, reference: &str) -> Result<Vec<u8>, Failure> {
+    let (_guard, root) = canonical_temp_dir();
+    let name = "archive-root";
+    let base = root.join(name);
+    let commit = if reference == NEW { NEW } else { OLD };
+    let definitions: &[(&str, &str, Option<&str>)] = match repo {
+        "owner/toolkit" => &[
+            ("skills/lint", "lint", Some("rules")),
+            ("skills/fmt", "fmt", None),
+        ],
+        "owner/humanizer" => &[("", "humanizer", None)],
+        "owner/hostile" => &[
+            ("skills/good", "good", None),
+            ("skills/evil", "evil", Some("link")),
+        ],
+        "owner/grouped" => &[("skills/web/css", "css", None)],
+        "owner/twins" => &[
+            ("skills/one/lint", "lint", Some("one")),
+            ("skills/two/lint", "lint", Some("two")),
+        ],
+        _ => return Err(Failure::failed("github.not_found", "not found")),
+    };
+    for (path, skill, extra) in definitions {
+        let dir = if path.is_empty() {
+            base.clone()
+        } else {
+            base.join(path)
+        };
+        fs::ensure_dir(&dir).map_err(Failure::from)?;
+        fs::write_text(
+            &dir.join("SKILL.md"),
+            &format!(
+                "---\nname: {skill}\ndescription: from upstream\n---\n\n{skill} at {commit}\n"
+            ),
+        )
+        .map_err(Failure::from)?;
+        if *extra == Some("link") {
+            fs::create_symlink(&Utf8PathBuf::from("/etc/hosts"), &dir.join("hosts.md"))
+                .map_err(Failure::from)?;
+        } else if *extra == Some("one") || *extra == Some("two") {
+            fs::write_text(&dir.join("which.md"), extra.unwrap_or_default())
+                .map_err(Failure::from)?;
+        } else if let Some(body) = extra {
+            fs::write_text(&dir.join("rules.md"), body).map_err(Failure::from)?;
+        }
+    }
+    let result = std::process::Command::new("tar")
+        .args(["czf", "-", "-C", root.as_str(), name])
+        .output()
+        .map_err(|error| Failure::failed("test.tar", error.to_string()))?;
+    if !result.status.success() {
+        return Err(Failure::failed("test.tar", "could not make test tarball"));
+    }
+    Ok(result.stdout)
+}
+
+#[allow(dead_code)]
+pub(super) fn external() -> ExternalRef {
+    ExternalRef {
+        repo: "owner/toolkit".to_owned(),
+        path: "skills/lint".to_owned(),
+        git_ref: "HEAD".to_owned(),
+        sha: Some(OLD.to_owned()),
+        categories: Vec::new(),
+    }
+}

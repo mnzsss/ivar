@@ -17,7 +17,7 @@ pub mod doctor;
 pub(crate) mod download;
 pub mod enumerate;
 mod exclude;
-mod install;
+pub(in crate::action) mod install;
 pub mod list;
 pub mod remove;
 pub(crate) mod root_links;
@@ -87,7 +87,7 @@ pub(crate) fn profile_filter_warnings(manifest: &Manifest) -> Vec<Warning> {
 }
 
 /// Find the single top-level directory in `temp_dir` if present; otherwise `temp_dir`.
-pub(super) fn find_repo_root(temp_dir: &Utf8Path) -> Utf8PathBuf {
+pub(in crate::action) fn find_repo_root(temp_dir: &Utf8Path) -> Utf8PathBuf {
     if let Ok(entries) = fs::read_dir(temp_dir) {
         let dirs: Vec<_> = entries
             .into_iter()

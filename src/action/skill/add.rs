@@ -100,7 +100,7 @@ impl WriteHuman for AddOutcome {
 
 /// A candidate skill found inside an extracted repo tarball.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct CandidateSkill {
+pub(in crate::action) struct CandidateSkill {
     pub id: String,
     pub path: String,
     pub description: Option<String>,
@@ -113,7 +113,7 @@ pub(super) struct CandidateSkill {
 
 /// Discover all `SKILL.md` candidate skills inside the extracted repository
 /// `repo` (`owner/name`).
-pub(super) fn discover_candidates(
+pub(in crate::action) fn discover_candidates(
     temp_dir: &Utf8Path,
     repo: &str,
 ) -> Result<Vec<CandidateSkill>, Failure> {
@@ -298,7 +298,7 @@ fn check_repos(manifest: &Manifest, repos: &[String]) -> Result<(), Failure> {
     )))
 }
 
-fn select_candidates(
+pub(in crate::action) fn select_candidates(
     ext: &ExternalRef,
     candidates: Vec<CandidateSkill>,
 ) -> Result<Vec<CandidateSkill>, Failure> {
@@ -378,7 +378,7 @@ fn select_candidates(
 ///
 /// `requested` is `--category`. Without it, a repo that declares categories
 /// asks which to install; where nobody can be asked it refuses and lists them.
-fn choose_categories(
+pub(in crate::action) fn choose_categories(
     ctx: &Ctx,
     ext: &ExternalRef,
     requested: &[String],
@@ -479,7 +479,7 @@ fn category_required(repo: &str, available: &[String]) -> Failure {
     ))
 }
 
-fn choose_skills<'a>(
+pub(in crate::action) fn choose_skills<'a>(
     ctx: &Ctx,
     ext_repo: &str,
     filtered: &'a [CandidateSkill],
@@ -517,7 +517,7 @@ fn choose_skills<'a>(
 
 /// Split `candidates` into those still to install and those whose id
 /// `existing_dir` already finds in a skills root.
-fn split_installed(
+pub(in crate::action) fn split_installed(
     candidates: Vec<CandidateSkill>,
     existing_dir: impl Fn(&str) -> Result<Option<Utf8PathBuf>, Failure>,
 ) -> Result<(Vec<CandidateSkill>, Vec<SkippedSkill>), Failure> {
