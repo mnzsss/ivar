@@ -56,7 +56,16 @@ pub fn to_log_with_deadline(
     deadline: std::time::Duration,
     stop_when: &dyn Fn(&str) -> bool,
 ) -> Result<Finished, Error> {
-    to_log_with_deadline_and_grace(command, log, deadline, stop_when, GROUP_STOP_GRACE)
+    to_log_with_deadline_and_grace(command, log, deadline, stop_when, GROUP_STOP_GRACE, true)
+}
+
+/// Deadline runner which leaves a process group alone when its leader exits normally.
+pub(crate) fn to_log_with_deadline_group(
+    command: &Command,
+    log: &camino::Utf8Path,
+    deadline: std::time::Duration,
+) -> Result<Finished, Error> {
+    to_log_with_deadline_and_grace(command, log, deadline, &|_| false, GROUP_STOP_GRACE, false)
 }
 
 const GROUP_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -69,6 +78,7 @@ pub(crate) fn to_log_with_deadline_and_grace(
     deadline: std::time::Duration,
     stop_when: &dyn Fn(&str) -> bool,
     grace: std::time::Duration,
+    stop_group_on_exit: bool,
 ) -> Result<Finished, Error> {
     let stdout =
         std::fs::File::create(log.as_std_path()).map_err(|source| spawn_error(command, source))?;
@@ -88,7 +98,9 @@ pub(crate) fn to_log_with_deadline_and_grace(
     loop {
         if group {
             if is_zombie(child.id()) {
-                stop_group(child.id(), grace);
+                if stop_group_on_exit {
+                    stop_group(child.id(), grace);
+                }
                 let status = child
                     .wait()
                     .map_err(|source| spawn_error(command, source))?;

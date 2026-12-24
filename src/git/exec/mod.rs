@@ -111,8 +111,13 @@ pub(super) fn run(command: &proc::Command) -> Result<String, Error> {
 /// them as its `detail` exactly as [`run`] would — stderr and stdout interleaved
 /// in the order git wrote them.
 ///
-/// Only the child is killed on timeout, not its process group: a group kill
-/// would take a user's long-lived `ssh` multiplexing master with it.
+/// The default runner kills only the child. Repo-lock fetches use
+/// [`run_with_deadline_group`], which stops their group on timeout on Linux.
+/// An existing SSH ControlMaster is outside that group, and a newly started
+/// persistent master detaches into its own session. Grouped fetches are outside
+/// the terminal foreground group, so Ctrl-C reaches ivar; if ivar is killed
+/// directly, the fetch can be orphaned until its deadline. Other platforms
+/// retain child-only timeout handling.
 pub(super) fn run_with_deadline(
     command: &proc::Command,
     deadline: std::time::Duration,
@@ -126,7 +131,37 @@ pub(super) fn run_with_deadline(
     let path = camino::Utf8Path::from_path(log.path())
         .ok_or_else(|| refused("the scratch log's path is not valid UTF-8".to_owned()))?;
     let finished = proc::to_log_with_deadline(command, path, deadline, &|_| false)?;
-    let text = std::fs::read(log.path())
+    finish_deadline(command, deadline, finished, log.path())
+}
+
+pub(super) fn run_with_deadline_group(
+    command: &proc::Command,
+    deadline: std::time::Duration,
+) -> Result<String, Error> {
+    let refused = |detail: String| Error::Refused {
+        command: command.display(),
+        detail,
+    };
+    let log = tempfile::NamedTempFile::new()
+        .map_err(|source| refused(format!("could not create a scratch log: {source}")))?;
+    let path = camino::Utf8Path::from_path(log.path())
+        .ok_or_else(|| refused("the scratch log's path is not valid UTF-8".to_owned()))?;
+    let finished =
+        proc::to_log_with_deadline_group(&command.clone().process_group(), path, deadline)?;
+    finish_deadline(command, deadline, finished, log.path())
+}
+
+fn finish_deadline(
+    command: &proc::Command,
+    deadline: std::time::Duration,
+    finished: proc::Finished,
+    log_path: &std::path::Path,
+) -> Result<String, Error> {
+    let refused = |detail: String| Error::Refused {
+        command: command.display(),
+        detail,
+    };
+    let text = std::fs::read(log_path)
         .map(|bytes| String::from_utf8_lossy(&bytes).trim_end().to_owned())
         .unwrap_or_default();
     match finished {

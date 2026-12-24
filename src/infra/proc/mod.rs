@@ -66,6 +66,7 @@ pub use command::Command;
 pub(crate) use command::{Redirect, redirect_on_this_thread};
 pub use cwd::is_program_running_in;
 pub(crate) use to_log::stop_group;
+pub(crate) use to_log::to_log_with_deadline_group;
 pub use to_log::{Finished, last_log_line, to_log, to_log_with_deadline};
 
 /// What a program said by finishing.

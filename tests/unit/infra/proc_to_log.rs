@@ -114,6 +114,7 @@ fn a_grandchild_that_ignores_sigterm_outlives_its_leader_until_the_grace_ends() 
         std::time::Duration::from_millis(300),
         &|_| false,
         std::time::Duration::from_secs(1),
+        true,
     )
     .unwrap();
     assert_eq!(finished, Finished::TimedOut);
