@@ -369,3 +369,34 @@ fn detached_content_finishes_after_an_interruption_and_stays_disabled() {
     assert!(!layout.download("lint", super::super::fixture::OLD).exists());
     assert!(machine.reads("lint").is_none());
 }
+
+#[test]
+fn a_file_in_the_place_is_not_replaced() {
+    let machine = Machine::new();
+    global::add(&machine.ctx, &from("owner/toolkit", Some("skills/lint"))).unwrap();
+    let layout = machine.layout();
+    machine.edit("lint", "rules.md", "edited");
+    crate::infra::fs::remove_path(&layout.skill("lint")).unwrap();
+    crate::infra::fs::write_text(&layout.skill("lint"), "a file").unwrap();
+
+    let error = global::detach(
+        &machine.ctx,
+        &crate::action::skill::detach::DetachInput {
+            skill: "lint".into(),
+        },
+    )
+    .unwrap_err();
+
+    assert_eq!(error.code, "skill.already_exists");
+    let read = |path: camino::Utf8PathBuf| crate::infra::fs::read_text(&path).unwrap();
+    assert_eq!(read(layout.skill("lint")).as_deref(), Some("a file"));
+    assert_eq!(
+        read(
+            layout
+                .download("lint", super::super::fixture::OLD)
+                .join("rules.md")
+        )
+        .as_deref(),
+        Some("edited")
+    );
+}

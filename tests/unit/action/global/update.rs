@@ -1,8 +1,10 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use super::*;
-use crate::action::global::fixture::{Machine, NEW, OLD, from};
+use crate::action::global::fixture::{Machine, NEW, OLD, from, pack, upstream_skill};
 use crate::action::skill::update::UpdateInput;
+use crate::error::Failure;
+use crate::infra::fs;
 
 #[test]
 fn a_global_skill_already_at_its_pin_is_unchanged() {
@@ -91,4 +93,201 @@ fn an_orphan_that_cannot_be_read_is_not_reported_as_unknown() {
         warnings.iter().map(|w| w.code).collect::<Vec<_>>(),
         ["skill.update.download_failed"]
     );
+}
+
+fn with(sources: &[(&str, Option<&str>)]) -> Machine {
+    let machine = Machine::new();
+    for (repo, path) in sources {
+        crate::action::global::add(&machine.ctx, &from(repo, *path)).unwrap();
+    }
+    machine
+}
+
+fn named(ids: &[&str]) -> UpdateInput {
+    UpdateInput {
+        skills: ids.iter().map(|id| (*id).to_owned()).collect(),
+    }
+}
+
+fn ids(report: &crate::error::Report<GlobalChange>) -> Vec<&str> {
+    report.value.skills.iter().map(|s| s.id.as_str()).collect()
+}
+
+fn warned<T>(report: &crate::error::Report<T>) -> Vec<(&'static str, &str)> {
+    report
+        .warnings
+        .iter()
+        .map(|w| (w.code, w.subject.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_skill_somebody_changed_stays_and_the_others_move() {
+    let mut machine = with(&[
+        ("owner/toolkit", Some("skills/lint")),
+        ("owner/toolkit", Some("skills/fmt")),
+    ]);
+    machine.edit("lint", "rules.md", "edited");
+    let pointer = machine.keeps("lint");
+    machine.upstream_moves();
+
+    let report = update(&machine.ctx, &named(&[])).unwrap();
+
+    assert_eq!(ids(&report), ["fmt"]);
+    assert_eq!(warned(&report), [("skill.global.changed", "lint")]);
+    assert_eq!(machine.keeps("lint"), pointer);
+    assert_eq!(
+        fs::read_text(&machine.installed("lint").join("rules.md"))
+            .unwrap()
+            .as_deref(),
+        Some("edited")
+    );
+    assert!(machine.reads("fmt").unwrap().contains(NEW));
+}
+
+#[test]
+fn what_cannot_be_updated_is_told_and_does_not_stop_the_others() {
+    let mut machine = with(&[
+        ("owner/humanizer", None),
+        ("owner/toolkit", Some("skills/lint")),
+    ]);
+    machine.author("mine");
+    machine.ctx = machine.ctx.clone().with_commit_resolver(|repo, _| {
+        if repo == "owner/humanizer" {
+            Err(Failure::failed("github.not_found", "not found"))
+        } else {
+            Ok(NEW.to_owned())
+        }
+    });
+
+    let report = update(
+        &machine.ctx,
+        &named(&["humanizer", "lint", "mine", "nobody", "lint"]),
+    )
+    .unwrap();
+
+    assert_eq!(ids(&report), ["lint"]);
+    assert_eq!(
+        warned(&report),
+        [
+            ("skill.update.authored_noop", "mine"),
+            ("skill.update.not_found", "nobody"),
+            ("skill.update.download_failed", "humanizer"),
+        ]
+    );
+    assert!(machine.reads("humanizer").unwrap().contains(OLD));
+}
+
+/// The repository after its author moved `lint` somewhere else.
+fn moved_away(_: &str, _: &str) -> Result<Vec<u8>, Failure> {
+    pack(|base| {
+        fs::ensure_dir(&base.join("skills/lint")).unwrap();
+        fs::write_text(&base.join("skills/lint/notes.md"), "moved").unwrap();
+    })
+}
+
+#[test]
+fn a_skill_its_author_moved_away_stays_at_the_version_it_had() {
+    let mut machine = with(&[("owner/toolkit", Some("skills/lint"))]);
+    let pointer = machine.keeps("lint");
+    machine.upstream_moves();
+    machine.ctx = machine.ctx.clone().with_tarball_fetcher(moved_away);
+
+    let report = update(&machine.ctx, &named(&[])).unwrap();
+
+    assert_eq!(warned(&report), [("skill.update.download_failed", "lint")]);
+    assert_eq!(machine.keeps("lint"), pointer);
+    assert!(machine.reads("lint").unwrap().contains(OLD));
+}
+
+/// A category that gets `html` at [`NEW`].
+fn grown(_: &str, commit: &str) -> Result<Vec<u8>, Failure> {
+    pack(|base| {
+        upstream_skill(&base.join("skills/web/css"), "css", commit);
+        if commit == NEW {
+            upstream_skill(&base.join("skills/web/html"), "html", commit);
+        }
+    })
+}
+
+/// A category that gets `html` at [`NEW`], and `evil`, which leads outside.
+fn grown_badly(repo: &str, commit: &str) -> Result<Vec<u8>, Failure> {
+    if commit != NEW {
+        return grown(repo, commit);
+    }
+    pack(|base| {
+        for id in ["css", "evil", "html"] {
+            upstream_skill(&base.join("skills/web").join(id), id, commit);
+        }
+        fs::create_symlink(
+            &camino::Utf8PathBuf::from("/etc/hosts"),
+            &base.join("skills/web/evil/hosts.md"),
+        )
+        .unwrap();
+    })
+}
+
+/// A machine that has the category `web` of the repository `fetch` serves.
+fn with_web(fetch: crate::action::TarballFetcher) -> Machine {
+    let mut machine = Machine::new();
+    machine.ctx = machine.ctx.clone().with_tarball_fetcher(fetch);
+    let mut input = from("owner/grouped", None);
+    input.categories.push("web".to_owned());
+    crate::action::global::add(&machine.ctx, &input).unwrap();
+    machine
+}
+
+#[test]
+fn a_skill_new_in_a_chosen_category_comes_when_the_repository_moves() {
+    let mut machine = with_web(grown);
+    machine.upstream_moves();
+
+    let report = update(&machine.ctx, &named(&[])).unwrap();
+
+    assert_eq!(report.value.added, ["html"]);
+    assert!(
+        machine
+            .keeps("html")
+            .unwrap()
+            .contains("  categories:\n  - web")
+    );
+
+    fs::remove_path(&machine.layout().skill("html")).unwrap();
+    let next = update(&machine.ctx, &named(&[])).unwrap();
+
+    assert!(next.value.added.is_empty());
+    assert!(machine.keeps("html").is_none());
+}
+
+#[test]
+fn one_new_skill_that_cannot_be_installed_does_not_stop_the_others() {
+    let mut machine = with_web(grown_badly);
+    {
+        let mut global = Global::write(&machine.ctx).unwrap();
+        let mut config = global.config.clone();
+        config.disabled.insert("html".to_owned());
+        global.configure(config).unwrap();
+    }
+    machine.upstream_moves();
+
+    let report = update(&machine.ctx, &named(&[])).unwrap();
+
+    assert_eq!(report.value.added, ["html"]);
+    assert_eq!(
+        warned(&report),
+        [("skill.update.categories_failed", "evil")]
+    );
+    assert!(machine.reads("html").unwrap().contains(NEW));
+    assert!(machine.keeps("evil").is_none());
+}
+
+#[test]
+fn changes_kept_without_a_pointer_are_told_by_name() {
+    let machine = with(&[("owner/toolkit", Some("skills/lint"))]);
+    machine.edit("lint", "rules.md", "edited");
+    fs::remove_path(&machine.layout().skill("lint")).unwrap();
+
+    let report = update(&machine.ctx, &named(&["lint"])).unwrap();
+
+    assert_eq!(warned(&report), [("skill.global.changed", "lint")]);
 }

@@ -7,12 +7,13 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::Ctx;
 use crate::action::skill::add::AddInput;
+use crate::action::skill::create::CreateInput;
 use crate::domain::skill::ExternalRef;
 use crate::error::Failure;
 use crate::infra::fs;
 use crate::infra::progress::Progress;
-use crate::store::layout::GlobalLayout;
-use crate::test_support::canonical_temp_dir;
+use crate::store::layout::{GlobalLayout, Layout};
+use crate::test_support::{canonical_temp_dir, seeded_hall};
 
 pub(super) const OLD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 pub(super) const NEW: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -92,8 +93,56 @@ impl Machine {
         crate::git::linked::commit(&self.layout().repo(), "HEAD").unwrap()
     }
 
+    /// Create a skill of the person's own, as `ivar skill create -g` does.
+    pub(super) fn author(&self, id: &str) {
+        crate::action::global::create(
+            &self.ctx,
+            &CreateInput {
+                id: id.to_owned(),
+                description: format!("Does {id}."),
+                hall: false,
+            },
+        )
+        .unwrap();
+    }
+
+    /// Where Claude Code finds the skill.
+    pub(super) fn installed(&self, id: &str) -> Utf8PathBuf {
+        self.home.join(".claude/skills").join(id)
+    }
+
+    /// Change a file the way an agent reaches it.
+    pub(super) fn edit(&self, id: &str, file: &str, text: &str) {
+        fs::write_text(&self.installed(id).join(file), text).unwrap();
+    }
+
+    /// From now on every ref leads to [`NEW`].
+    pub(super) fn upstream_moves(&mut self) {
+        self.ctx = self
+            .ctx
+            .clone()
+            .with_commit_resolver(|_, _| Ok(NEW.to_owned()));
+    }
+
+    /// A hall that shares this home, with the skill `audit` of its own.
+    pub(super) fn hall(&self) -> (tempfile::TempDir, Ctx) {
+        let (guard, root) = seeded_hall();
+        let audit = Layout::at(root.clone()).hall_skills().join("audit");
+        fs::ensure_dir(&audit).unwrap();
+        fs::write_text(
+            &audit.join("SKILL.md"),
+            "---\nname: audit\ndescription: Reviews code.\n---\n",
+        )
+        .unwrap();
+        let ctx = Ctx::new(root)
+            .with_home(Some(self.home.clone()))
+            .with_commit_resolver(|_, _| Ok(OLD.to_owned()))
+            .with_tarball_fetcher(tarball);
+        (guard, ctx)
+    }
+
     pub(super) fn reads(&self, id: &str) -> Option<String> {
-        fs::read_text(&self.home.join(".claude/skills").join(id).join("SKILL.md"))
+        fs::read_text(&self.installed(id).join("SKILL.md"))
             .ok()
             .flatten()
     }
@@ -117,9 +166,6 @@ pub(super) fn from(repo: &str, path: Option<&str>) -> AddInput {
 }
 
 fn tarball(repo: &str, reference: &str) -> Result<Vec<u8>, Failure> {
-    let (_guard, root) = canonical_temp_dir();
-    let name = "archive-root";
-    let base = root.join(name);
     let commit = if reference == NEW { NEW } else { OLD };
     let definitions: &[(&str, &str, Option<&str>)] = match repo {
         "owner/toolkit" => &[
@@ -138,30 +184,43 @@ fn tarball(repo: &str, reference: &str) -> Result<Vec<u8>, Failure> {
         ],
         _ => return Err(Failure::failed("github.not_found", "not found")),
     };
-    for (path, skill, extra) in definitions {
-        let dir = if path.is_empty() {
-            base.clone()
-        } else {
-            base.join(path)
-        };
-        fs::ensure_dir(&dir).map_err(Failure::from)?;
-        fs::write_text(
-            &dir.join("SKILL.md"),
-            &format!(
-                "---\nname: {skill}\ndescription: from upstream\n---\n\n{skill} at {commit}\n"
-            ),
-        )
-        .map_err(Failure::from)?;
-        if *extra == Some("link") {
-            fs::create_symlink(&Utf8PathBuf::from("/etc/hosts"), &dir.join("hosts.md"))
-                .map_err(Failure::from)?;
-        } else if *extra == Some("one") || *extra == Some("two") {
-            fs::write_text(&dir.join("which.md"), extra.unwrap_or_default())
-                .map_err(Failure::from)?;
-        } else if let Some(body) = extra {
-            fs::write_text(&dir.join("rules.md"), body).map_err(Failure::from)?;
+    pack(|base| {
+        for (path, skill, extra) in definitions {
+            let dir = if path.is_empty() {
+                base.to_owned()
+            } else {
+                base.join(path)
+            };
+            upstream_skill(&dir, skill, commit);
+            if *extra == Some("link") {
+                fs::create_symlink(&Utf8PathBuf::from("/etc/hosts"), &dir.join("hosts.md"))
+                    .unwrap();
+            } else if *extra == Some("one") || *extra == Some("two") {
+                fs::write_text(&dir.join("which.md"), extra.unwrap_or_default()).unwrap();
+            } else if let Some(body) = extra {
+                fs::write_text(&dir.join("rules.md"), body).unwrap();
+            }
         }
-    }
+    })
+}
+
+/// Write a skill as a repository holds it at `commit`.
+pub(super) fn upstream_skill(dir: &Utf8Path, skill: &str, commit: &str) {
+    fs::ensure_dir(dir).unwrap();
+    fs::write_text(
+        &dir.join("SKILL.md"),
+        &format!("---\nname: {skill}\ndescription: from upstream\n---\n\n{skill} at {commit}\n"),
+    )
+    .unwrap();
+}
+
+/// The tarball of a repository that holds what `build` puts in it.
+pub(super) fn pack(build: impl FnOnce(&Utf8Path)) -> Result<Vec<u8>, Failure> {
+    let (_guard, root) = canonical_temp_dir();
+    let name = "archive-root";
+    let base = root.join(name);
+    fs::ensure_dir(&base).map_err(Failure::from)?;
+    build(&base);
     let result = std::process::Command::new("tar")
         .args(["czf", "-", "-C", root.as_str(), name])
         .output()

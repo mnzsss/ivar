@@ -1,8 +1,11 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use super::*;
-use crate::action::global::fixture::{Machine, OLD, from};
-use crate::action::global::{RemoveInput, State, detach, doctor, list, remove, status, update};
+use crate::action::global::change::{Change, Done};
+use crate::action::global::fixture::{Machine, NEW, OLD, external, from};
+use crate::action::global::{
+    RemoveInput, State, add, detach, doctor, list, remove, status, update,
+};
 use crate::action::skill::detach::DetachInput;
 use crate::action::skill::update::UpdateInput;
 
@@ -221,4 +224,263 @@ fn an_orphan_an_agent_links_to_keeps_its_link_when_it_cannot_be_read() {
     assert_eq!(relinked.unwrap().len(), 1);
     assert_eq!(detached.unwrap_err().code, "fs.read_dir_failed");
     assert_eq!(fs::read_symlink(&link).unwrap(), linked);
+}
+
+fn with_lint() -> Machine {
+    let machine = Machine::new();
+    add(&machine.ctx, &from("owner/toolkit", Some("skills/lint"))).unwrap();
+    machine
+}
+
+fn prune(machine: &Machine) {
+    let global = Global::write(&machine.ctx).unwrap();
+    fs::ensure_dir(&global.layout.staging()).unwrap();
+    global.prune().unwrap();
+}
+
+/// Download the version at [`NEW`] and point the skill at it, leaving the
+/// agents as they are.
+fn move_the_pointer(machine: &mut Machine) {
+    machine.upstream_moves();
+    let global = Global::write(&machine.ctx).unwrap();
+    fs::ensure_dir(&global.layout.staging()).unwrap();
+    let skills = global.skills().unwrap();
+    let Source::External(source) = &skills.get("lint").unwrap().source else {
+        unreachable!("lint comes from GitHub");
+    };
+    let next = global
+        .follow(&machine.ctx, &mut GitHub::default(), "lint", source)
+        .unwrap()
+        .unwrap();
+    global.repin("lint", &next).unwrap();
+}
+
+fn remove_lint(machine: &Machine) -> Result<(), Failure> {
+    let input = RemoveInput {
+        skill: "lint".to_owned(),
+    };
+    remove(&machine.ctx, &input).map(|_| ())
+}
+
+#[test]
+fn running_a_script_of_a_skill_is_not_a_change_to_it() {
+    let machine = with_lint();
+    let cache = machine.layout().download("lint", OLD).join("__pycache__");
+    fs::ensure_dir(&cache).unwrap();
+    fs::write_text(&cache.join("run.pyc"), "compiled").unwrap();
+
+    assert!(changed(&Global::read(&machine.ctx).unwrap()).is_empty());
+}
+
+#[test]
+fn a_change_outlives_the_skill_in_the_repository() {
+    let machine = with_lint();
+    let layout = machine.layout();
+    machine.edit("lint", "rules.md", "edited");
+    fs::remove_path(&layout.skill("lint")).unwrap();
+
+    prune(&machine);
+    let issues = Global::write(&machine.ctx).unwrap().link().unwrap();
+
+    assert_eq!(
+        issues.iter().map(|i| i.code).collect::<Vec<_>>(),
+        ["skill.global.changed"]
+    );
+    assert!(
+        issues
+            .iter()
+            .all(|i| i.fix.contains("ivar skill detach -g lint"))
+    );
+    assert!(machine.reads("lint").is_some());
+
+    fs::remove_path(&layout.download("lint", OLD)).unwrap();
+    add(&machine.ctx, &from("owner/toolkit", Some("skills/lint"))).unwrap();
+
+    assert!(machine.keeps("lint").is_some());
+    assert!(machine.reads("lint").is_some());
+    assert_eq!(
+        fs::read_text(&machine.installed("lint").join("rules.md"))
+            .unwrap()
+            .as_deref(),
+        Some("rules")
+    );
+}
+
+#[test]
+fn a_changed_skill_is_not_removed_and_one_without_changes_leaves_nothing() {
+    let machine = with_lint();
+    let layout = machine.layout();
+    machine.edit("lint", "rules.md", "edited");
+
+    assert_eq!(
+        remove_lint(&machine).unwrap_err().code,
+        "skill.global.changed"
+    );
+    assert!(layout.skill("lint").exists());
+    assert!(machine.reads("lint").is_some());
+
+    machine.edit("lint", "rules.md", "rules");
+    remove_lint(&machine).unwrap();
+
+    assert!(machine.keeps("lint").is_none());
+    assert_eq!(
+        fs::read_symlink(&machine.installed("lint")).unwrap(),
+        fs::SymlinkTarget::Absent
+    );
+    assert!(!layout.download("lint", OLD).exists());
+
+    let machine = with_lint();
+    fs::remove_path(&machine.layout().download("lint", OLD)).unwrap();
+    remove_lint(&machine).unwrap();
+
+    assert!(
+        fs::read_dir(&machine.layout().all_downloads())
+            .unwrap_or_default()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_version_is_kept_until_the_one_that_replaces_it_is_here() {
+    let machine = with_lint();
+    let mut source = external();
+    source.sha = Some(NEW.to_owned());
+    {
+        let global = Global::write(&machine.ctx).unwrap();
+        fs::ensure_dir(&global.layout.staging()).unwrap();
+        global.repin("lint", &source).unwrap();
+        // With nothing at NEW to link to, the agent stays on OLD.
+        global.link().unwrap();
+    }
+
+    prune(&machine);
+
+    assert!(!machine.layout().download("lint", NEW).exists());
+    assert!(machine.layout().download("lint", OLD).exists());
+    assert!(machine.reads("lint").unwrap().contains(OLD));
+}
+
+#[test]
+fn a_version_an_agent_still_reads_is_kept() {
+    let mut machine = with_lint();
+    move_the_pointer(&mut machine);
+    let layout = machine.layout();
+
+    prune(&machine);
+    assert!(layout.download("lint", OLD).exists());
+
+    Global::write(&machine.ctx).unwrap().link().unwrap();
+    prune(&machine);
+    assert!(!layout.download("lint", OLD).exists());
+    assert!(machine.reads("lint").unwrap().contains(NEW));
+}
+
+#[test]
+fn nothing_is_deleted_while_an_agents_folder_cannot_be_read() {
+    let mut machine = with_lint();
+    move_the_pointer(&mut machine);
+    Global::write(&machine.ctx).unwrap().link().unwrap();
+    let layout = machine.layout();
+    let in_the_way = machine.home.join(".agents");
+    fs::write_text(&in_the_way, "a file").unwrap();
+
+    prune(&machine);
+    assert!(layout.download("lint", OLD).exists());
+
+    fs::remove_path(&in_the_way).unwrap();
+    prune(&machine);
+    assert!(!layout.download("lint", OLD).exists());
+}
+
+#[test]
+fn content_ivar_cannot_vouch_for_counts_as_changed() {
+    let machine = with_lint();
+    add(&machine.ctx, &from("owner/toolkit", Some("skills/fmt"))).unwrap();
+    let hash_file = machine.layout().download_hash("lint", OLD);
+    let names = || {
+        changed(&Global::read(&machine.ctx).unwrap())
+            .into_keys()
+            .collect::<Vec<_>>()
+    };
+
+    fs::remove_path(&hash_file).unwrap();
+    assert_eq!(names(), ["lint"]);
+    fs::ensure_dir(&hash_file).unwrap();
+    assert_eq!(names(), ["lint"]);
+    assert!(machine.reads("fmt").is_some());
+}
+
+#[test]
+fn a_version_with_a_link_out_of_it_counts_as_changed() {
+    let machine = with_lint();
+    let rules = machine.layout().download("lint", OLD).join("rules.md");
+    let outside = machine.home.join("outside.md");
+    fs::write_text(&outside, "rules").unwrap();
+    fs::remove_path(&rules).unwrap();
+    fs::create_symlink(&outside, &rules).unwrap();
+
+    let global = Global::read(&machine.ctx).unwrap();
+
+    assert_eq!(changed(&global).keys().collect::<Vec<_>>(), ["lint"]);
+}
+
+#[test]
+fn a_folder_that_is_no_version_is_left_alone() {
+    let machine = with_lint();
+    let layout = machine.layout();
+    let copy = layout.downloads("lint").join(format!("{OLD} copy"));
+    fs::ensure_dir(&copy).unwrap();
+    fs::write_text(&copy.join("SKILL.md"), "mine").unwrap();
+    let looped = layout.downloads("loop");
+    fs::create_symlink(&looped, &looped).unwrap();
+
+    assert!(changed(&Global::read(&machine.ctx).unwrap()).is_empty());
+    prune(&machine);
+
+    assert_eq!(
+        fs::read_text(&copy.join("SKILL.md")).unwrap().as_deref(),
+        Some("mine")
+    );
+    assert_eq!(
+        fs::read_symlink(&looped).unwrap(),
+        fs::SymlinkTarget::Target(looped.clone())
+    );
+}
+
+#[test]
+fn a_cleanup_that_fails_is_told_and_does_not_fail_the_command() {
+    let machine = Machine::new();
+    let global = Global::write(&machine.ctx).unwrap();
+    let layout = machine.layout();
+    let unused = unused_version(&layout, "aaa");
+    fs::write_text(&layout.staging(), "a file").unwrap();
+
+    let report = global.finish(Change::Updated, Done::default()).unwrap();
+
+    assert!(report.is_clean());
+    assert_eq!(
+        report
+            .warnings
+            .iter()
+            .map(|w| w.subject.as_str())
+            .collect::<Vec<_>>(),
+        [layout.all_downloads().as_str()]
+    );
+    assert!(unused.exists());
+}
+
+#[test]
+fn a_pointer_that_vanished_is_not_written_again() {
+    let machine = with_lint();
+    let global = Global::write(&machine.ctx).unwrap();
+    let folder = machine.layout().skill("lint");
+    fs::remove_path(&folder).unwrap();
+
+    let error = global.repin("lint", &external()).unwrap_err();
+
+    assert_eq!(error.code, "skill.missing_file");
+    assert_eq!(
+        fs::read_symlink(&folder).unwrap(),
+        fs::SymlinkTarget::Absent
+    );
 }

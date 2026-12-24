@@ -77,3 +77,17 @@ fn without_a_home_directory_the_command_is_refused() {
         "skill.global.no_home"
     );
 }
+
+#[test]
+fn a_command_can_be_run_whatever_the_skill_is_called() {
+    for (id, written) in [
+        ("v2.lint_a-b", "v2.lint_a-b"),
+        ("$(id)", "'$(id)'"),
+        ("-x", "-- -x"),
+    ] {
+        assert_eq!(
+            command("enable", id),
+            format!("ivar skill enable -g {written}")
+        );
+    }
+}
