@@ -10,8 +10,8 @@ writes only the child's `plan.md` and `tasks/`; it never runs
 - Parent feature: <parent>
 - Child feature: <child>
 - Child feature dir: <hall>/.ivar/features/<child>/
-- Child repos and worktrees: <repo>: <absolute worktree, or "not promoted yet">
-- Read-only checkout for each repo: <hall>/.ivar/repos/<repo>/<default branch>
+- Code to read, per child repo: <repo>: <absolute child worktree; when the
+  child has not promoted the repo yet, the parent's worktree of it>
 
 ## Artifacts (read before writing)
 - Parent requirements: <absolute path>
@@ -36,11 +36,12 @@ every answer from the human under a `### Decisions` subsection of
 
 Explore code with `graph_explore` (the hall's ivar MCP tool), or
 `ivar graph explore <query>` without it, before grep or file reads. Put the
-repo's path from Context (its worktree, else its read-only checkout) in the
-tool's query, or run the command from there: otherwise the answer can come from
-another branch. The graph finds a symbol's callers and blast radius; the
-`git grep -n` output pasted in Readers proves them. Use grep alone only when the
-graph answer is empty, stale or unavailable.
+repo's path from Context in the query: the path picks the tree, not the working
+directory. Grep and read files under that same path. For a repo not promoted
+yet it is the parent's worktree, which the child's branch is cut from; the
+default checkout lacks the parent's work. The graph finds a symbol's callers and
+blast radius; the `git grep -n` output pasted in Readers proves them. Use grep
+alone only when the graph answer is empty, stale or unavailable.
 
 When a decision only the human can make blocks the plan — a product choice, a
 trade-off the parent plan leaves open, an ambiguity in the slice — stop,

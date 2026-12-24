@@ -1,7 +1,7 @@
 {
   "by_class": [
     {
-      "bytes": 3148,
+      "bytes": 3108,
       "class": "instruction",
       "on_demand": {
         "bytes": 0,
@@ -17,9 +17,9 @@
       "tokens": {
         "encoder": "o200k_base",
         "factors_version": 1,
-        "max": 995,
+        "max": 986,
         "method": "estimate",
-        "min": 765
+        "min": 758
       }
     },
     {
@@ -216,7 +216,7 @@
   "schema": "ivar.context.inspect/1",
   "sources": [
     {
-      "bytes": 3193,
+      "bytes": 3153,
       "class": "instruction",
       "counted": false,
       "derived_from": "instruction:HALL.md#L1-69",
@@ -228,14 +228,14 @@
       "tokens": {
         "encoder": "o200k_base",
         "factors_version": 1,
-        "max": 1008,
+        "max": 999,
         "method": "estimate",
-        "min": 775
+        "min": 768
       },
-      "version": "04586a355754"
+      "version": "063a7fda0bf8"
     },
     {
-      "bytes": 3148,
+      "bytes": 3108,
       "class": "instruction",
       "counted": true,
       "derived_from": null,
@@ -247,11 +247,11 @@
       "tokens": {
         "encoder": "o200k_base",
         "factors_version": 1,
-        "max": 995,
+        "max": 986,
         "method": "estimate",
-        "min": 765
+        "min": 758
       },
-      "version": "cf3e7aa87700"
+      "version": "a471e3b93813"
     },
     {
       "bytes": 1236,
@@ -467,7 +467,7 @@
     "name": null
   },
   "totals": {
-    "bytes": 4740,
+    "bytes": 4700,
     "on_demand": {
       "bytes": 39,
       "tokens": {
@@ -482,9 +482,9 @@
     "tokens": {
       "encoder": "o200k_base",
       "factors_version": 1,
-      "max": 1473,
+      "max": 1464,
       "method": "estimate",
-      "min": 1130
+      "min": 1123
     }
   },
   "unattributed": "unknown"

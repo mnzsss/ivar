@@ -37,9 +37,8 @@ codex -s read-only -m <model> -c review_model=<model> [-c model_reasoning_effort
   text of the skill's Phase 3 and the same `Memory refs`, so a `codex-cli` review judges what
   an inherited one would. It also asks for the graph check of Phase 3 step 1: `graph_explore`
   (the hall's ivar MCP tool), or `ivar graph explore <query>` without it, before any grep, with
-  the worktree path in the tool's query, or the command run from there: otherwise the answer can
-  come from the default branch. Grep alone is right only when neither answers in the read-only
-  sandbox.
+  the worktree path in the query: the path picks the tree, not the working directory. Grep alone
+  is right only when neither answers in the read-only sandbox.
 - The axis prompt names the diff against each promoted repo's effective base, not the default
   branch: read `repos[].base` of `ivar feature status <feature> --json` (the field is `base` on
   each entry of `repos`, next to its `worktree`) and write `git diff <base>...HEAD` plus

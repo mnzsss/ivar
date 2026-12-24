@@ -142,7 +142,7 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
    - Risks and mitigations
    - Recommendations
    
-   Start with the graph, before searching or reading files: query `graph_explore` (the hall's ivar MCP tool), or `ivar graph explore <query>` without it, to inspect repo-qualified relations, provenance, confidence, entry points, and bounded dependency flow. Put the absolute path of `$IVAR_SESSION_PATH/<repo>` in the tool's query, or run the command from there, so the answer comes from the base view below. Only when that answer is stale, empty, unsupported, or unavailable, fall back to source search and file reading. Graph evidence is advisory: it supplements source inspection and never creates, approves, or bypasses an approval gate.
+   Start with the graph, before searching or reading files: query `graph_explore` (the hall's ivar MCP tool), or `ivar graph explore <query>` without it, to inspect repo-qualified relations, provenance, confidence, entry points, and bounded dependency flow. Put the absolute path of `$IVAR_SESSION_PATH/<repo>` in the query, so the answer comes from the base view below: the path picks the tree, not the working directory. Only when that answer is stale, empty, unsupported, or unavailable, fall back to source search and file reading. Graph evidence is advisory: it supplements source inspection and never creates, approves, or bypasses an approval gate.
    
    **Analyse against the base view.** In a feature session, a repo the
    feature has not promoted is viewed at the feature's effective base: the
@@ -214,8 +214,8 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
    review fell back to the coordinator's.
 
    For the graph check in Blast Radius, its prompt names the absolute path of
-   `$IVAR_SESSION_PATH/<repo>`, to put in the tool's query, or to run the command
-   from there: otherwise the answer can come from the default branch.
+   `$IVAR_SESSION_PATH/<repo>`, to put in the query: the path picks the tree,
+   not the working directory.
 
    The subagent evaluates the plan against `requirements.md` (the spec) across these categories:
 

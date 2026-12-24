@@ -30,9 +30,10 @@ directory and must not spend rounds discovering it.
 Read the Memory refs pages before editing. Run with the Context profile: when it names one, use the agent `ivar-<profile>`; `none` or no section means the session's context. Retrieve each `include` source by its id and leave the `exclude` ones unread. The profile limits what you see, not what you may write.
 Before you edit, find the code and the callers of each symbol you change with
 `graph_explore` (the hall's ivar MCP tool), or `ivar graph explore <query>`
-without it. Put the worktree root in the tool's query, or run the command from
-there: otherwise the answer can come from the default branch. Search with grep
-only for proof, or when that answer is empty, stale or unavailable.
+without it. Put the absolute worktree root in the query: the path picks the
+tree, not the working directory. Without it the answer can come from another
+branch. Search with grep only for proof, or when that answer is empty, stale or
+unavailable.
 Execute the task packet step by step (Red → Green → Refactor). Report the
 task packet's Step 2 failure output and Step 4 pass output, and every file you
 changed. Add a "Learnings" line with anything a later task or reviewer should know. You never call `memory_write_page`; the coordinator decides what becomes a page.

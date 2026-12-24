@@ -26,8 +26,7 @@ prompt, filled in; the coordinator keeps ownership of `plan.md` and runs
    ask `graph_explore` (the hall's ivar MCP tool), or
    `ivar graph explore <query>` without it, for each symbol: one answer gives
    its source, callers and blast radius. Put `<session view dir>/<repo>` in the
-   tool's query, or run the command from there: otherwise the answer can come
-   from the default branch. Explore with grep alone only when that answer is
+   query: the path picks the tree, not the working directory. Explore with grep alone only when that answer is
    empty, stale or unavailable. Every API a packet names comes from a
    `git grep -n` whose output is in the packet. Run it from the repo root, no
    pathspec, and paste the real output in the Readers block (or the command

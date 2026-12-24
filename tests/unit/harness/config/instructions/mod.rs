@@ -69,7 +69,7 @@ fn managed_block_tells_agents_to_brief_subagents_with_the_feature_worktree() {
     assert!(block.contains("names no worktree"));
     assert!(block.contains("`graph_explore` (the hall's ivar MCP tool)"));
     assert!(block.contains("`ivar graph explore <query>` without it"));
-    assert!(block.contains("names the worktree path, or the command runs from there"));
+    assert!(block.contains("the path picks the tree, not the working"));
 }
 
 #[test]

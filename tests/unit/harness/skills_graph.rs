@@ -7,6 +7,7 @@ use super::catalog;
 const REVIEW: &str = include_str!("../../../src/harness/commands/review.md");
 const TOOL: &str = "`graph_explore` (the hall's ivar MCP tool)";
 const CLI: &str = "`ivar graph explore <query>` without it";
+const PATH_RULE: &str = "in the query: the path picks the tree, not the working directory";
 
 /// Whitespace collapsed, so a rewrap never breaks a phrase check.
 fn flat(text: &str) -> String {
@@ -45,8 +46,8 @@ fn every_text_that_explores_code_names_the_graph_tool_and_its_cli() {
     assert_eq!(review.matches(CLI).count(), 2, "Standards and Spec briefs");
 }
 
-/// A subagent has no session, so the graph answers from the default branch
-/// unless the tool's query names the worktree or the command runs in it.
+/// A subagent may carry another feature's session, which wins over the folder
+/// it works in: only a worktree path in the query picks the branch it reads.
 #[test]
 fn briefs_for_code_on_a_branch_say_how_to_read_that_branch() {
     for (name, text) in [
@@ -76,19 +77,24 @@ fn briefs_for_code_on_a_branch_say_how_to_read_that_branch() {
             shipped("execute-approved-plan", "references/codex-cli-review.md"),
         ),
     ] {
-        assert!(text.contains("in the tool's query, or"), "{name}");
-        assert!(
-            text.contains("from there: otherwise the answer can come from"),
-            "{name}"
-        );
+        assert!(text.contains(PATH_RULE), "{name}");
+        assert!(!text.contains("command from there"), "{name}");
     }
-    let rule = "in the tool's query, or run the command from there: otherwise the answer can come \
-                from the default branch";
     assert_eq!(
-        flat(REVIEW).matches(rule).count(),
+        flat(REVIEW).matches(PATH_RULE).count(),
         2,
         "Standards and Spec briefs"
     );
+}
+
+/// The planner runs in the parent's session, and the child's branch is cut from
+/// the parent's: an unpromoted repo is read there, never in the default checkout.
+#[test]
+fn a_child_planner_reads_an_unpromoted_repo_in_the_parents_worktree() {
+    let planner = shipped("coordinate-subfeatures", "references/child-planner.md");
+    assert!(planner.contains("has not promoted the repo yet, the parent's worktree of it"));
+    assert!(!planner.contains("Read-only checkout"));
+    assert!(!planner.contains("<default branch>"));
 }
 
 #[test]

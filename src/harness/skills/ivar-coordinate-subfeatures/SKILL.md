@@ -196,8 +196,8 @@ When every child is integrated or abandoned:
    Both briefs ask for the callers and blast radius of each changed symbol
    through `graph_explore` (the hall's ivar MCP tool), or
    `ivar graph explore <query>` without it, before any grep, with the parent's
-   worktree path in the tool's query, or the command run from there: otherwise
-   the answer can come from the default branch.
+   worktree path in the query: the path picks the tree, not the working
+   directory.
 2. Run the parent plan's Verification commands yourself.
 3. Dispatch blocking findings and failing checks to fix subagents that commit
    on the parent's branch; rerun the reviews. At most three rounds; whatever

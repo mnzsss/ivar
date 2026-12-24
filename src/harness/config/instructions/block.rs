@@ -86,9 +86,9 @@ pub fn build_block(hall: &HallName, repos: &[RepoName]) -> String {
          for working files;\n\
          - the absolute paths of the plan, task packet and other files it must read;\n\
          - for code to explore, `graph_explore` (the hall's ivar MCP tool), or\n  \
-         `ivar graph explore <query>` without it, before any grep. The tool's query\n  \
-         names the worktree path, or the command runs from there: otherwise the\n  \
-         answer can come from the default branch.\n\n\
+         `ivar graph explore <query>` without it, before any grep, with the\n  \
+         worktree path in the query: the path picks the tree, not the working\n  \
+         directory.\n\n\
          If you are a subagent and your brief names no worktree, do not pick one:\n\
          write nothing under `.ivar/repos/`, and report back asking for the path.\n"
     );

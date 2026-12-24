@@ -118,9 +118,9 @@ workflow writes no file.
    a baseline smell is always a judgement call. Where the two disagree, the
    documented standard wins. Skip anything tooling already enforces. Check the
    callers of each changed symbol with `graph_explore` (the hall's ivar MCP
-   tool), or `ivar graph explore <query>` without it, before any grep. Put your
-   working directory in the tool's query, or run the command from there:
-   otherwise the answer can come from the default branch. Under 400 words.
+   tool), or `ivar graph explore <query>` without it, before any grep. Put the
+   absolute path of your working directory in the query: the path picks the
+   tree, not the working directory. Under 400 words.
    ```
 
    Give the Spec subagent every repo's diff and log command and the spec
@@ -132,9 +132,8 @@ workflow writes no file.
    are implemented wrongly. Quote the spec line behind each finding. Follow the
    callers of each changed symbol across repos with `graph_explore` (the hall's
    ivar MCP tool), or `ivar graph explore <query>` without it, before any grep.
-   Put the repo's working directory in the tool's query, or run the command from
-   there: otherwise the answer can come from the default branch. Under 400
-   words.
+   Put the absolute path of each repo's working directory in the query: the
+   path picks the tree, not the working directory. Under 400 words.
    ```
 
 7. **Report the axes apart.** Present `## Standards`, one subsection per repo,
