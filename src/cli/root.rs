@@ -333,8 +333,8 @@ pub use session::{
     SessionSandboxArgs, SessionStartArgs, SessionStopArgs,
 };
 pub use skill::{
-    SkillAddArgs, SkillCommand, SkillCreateArgs, SkillDetachArgs, SkillRemoveArgs, SkillToggleArgs,
-    SkillUpdateArgs,
+    ScopeArgs, SkillAddArgs, SkillCommand, SkillCreateArgs, SkillDetachArgs, SkillRemoveArgs,
+    SkillToggleArgs, SkillUpdateArgs,
 };
 pub use workflow::{WorkflowCommand, WorkflowResolveArgs};
 

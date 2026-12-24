@@ -56,6 +56,15 @@ pub enum SkillCommand {
     Doctor,
 }
 
+/// Which skills a command acts on.
+#[derive(Debug, Clone, Copy, Args)]
+pub struct ScopeArgs {
+    /// Act on the global skills instead of a hall's: yours, in every folder of
+    /// this machine.
+    #[arg(short = 'g', long)]
+    pub global: bool,
+}
+
 /// Arguments for `ivar skill create`.
 #[derive(Debug, Args)]
 pub struct SkillCreateArgs {
@@ -68,6 +77,8 @@ pub struct SkillCreateArgs {
     /// everyone who clones the hall. Without this it stays personal to you.
     #[arg(long)]
     pub hall: bool,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
 }
 
 /// Arguments for `ivar skill add`.
@@ -124,6 +135,7 @@ impl From<SkillCreateArgs> for skill_create::CreateInput {
             id,
             description,
             hall,
+            scope: _,
         } = args;
         Self {
             id,
@@ -180,11 +192,13 @@ impl From<SkillDetachArgs> for skill_detach::DetachInput {
 pub struct SkillToggleArgs {
     /// The skill's id, from either skills root.
     pub skill: String,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
 }
 
 impl From<SkillToggleArgs> for skill_toggle::ToggleInput {
     fn from(args: SkillToggleArgs) -> Self {
-        let SkillToggleArgs { skill } = args;
+        let SkillToggleArgs { skill, scope: _ } = args;
         Self { skill }
     }
 }

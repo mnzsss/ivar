@@ -1,0 +1,163 @@
+//! What a command that changes global skills reports, and how it finishes.
+
+use std::collections::BTreeSet;
+use std::io;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use serde::Serialize;
+
+use crate::domain::provider::Provider;
+use crate::error::{Outcome, Report, Warning, WriteHuman};
+use crate::git::linked;
+
+use super::{Global, word};
+
+/// What a command did to the skills it named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Change {
+    Created,
+    Enabled,
+    Disabled,
+}
+
+impl Change {
+    /// Whether the change is in the repository, which other machines only get
+    /// once it is sent. A choice of this machine is not.
+    fn is_in_repository(self) -> bool {
+        matches!(self, Self::Created)
+    }
+}
+
+/// A skill a command changed.
+#[derive(Debug, Clone, Serialize)]
+pub struct ChangedSkill {
+    pub id: String,
+    /// Its folder in the global repository.
+    pub path: Utf8PathBuf,
+}
+
+/// What a command that changes global skills did.
+#[derive(Debug, Clone, Serialize)]
+pub struct GlobalChange {
+    pub root: Utf8PathBuf,
+    pub change: Change,
+    pub skills: Vec<ChangedSkill>,
+    /// The skills that were already as asked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unchanged: Vec<String>,
+    pub providers: BTreeSet<Provider>,
+    /// Whether the repository has a change no other machine has.
+    pub unsent: bool,
+}
+
+impl WriteHuman for GlobalChange {
+    fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
+        let (verb, state) = match self.change {
+            Change::Created => ("Created", "created"),
+            Change::Enabled => ("Enabled", "enabled"),
+            Change::Disabled => ("Disabled", "disabled"),
+        };
+        for skill in &self.skills {
+            if self.change == Change::Created {
+                writeln!(
+                    w,
+                    "{verb} global skill `{}` at {}/SKILL.md",
+                    skill.id, skill.path
+                )?;
+            } else {
+                writeln!(w, "{verb} global skill `{}` on this machine.", skill.id)?;
+            }
+        }
+        for id in &self.unchanged {
+            writeln!(w, "Global skill `{id}` is already {state}.")?;
+        }
+        if !self.skills.is_empty() {
+            let agents = self
+                .providers
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(
+                w,
+                "Agents: {agents}. One that is running may need a new conversation to notice."
+            )?;
+        }
+        if self.unsent {
+            writeln!(
+                w,
+                "Run `ivar skill sync -g` to send it to your other machines."
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// The ids a command acted on.
+#[derive(Debug, Default)]
+pub(super) struct Done {
+    pub(super) changed: Vec<String>,
+    pub(super) unchanged: Vec<String>,
+}
+
+impl Global {
+    /// Put the change in the folders of the agents and report it. The links
+    /// are made when nothing changed too: that is what finishes a command an
+    /// interruption stopped between the choice and the links.
+    ///
+    /// The problems shown are the ones of the skills the command named, and
+    /// of the folders; the others are for `ivar skill doctor`. A problem is a
+    /// warning and never undoes the change.
+    pub(super) fn finish(self, change: Change, done: Done) -> Outcome<GlobalChange> {
+        let issues = self.link()?;
+        let named = |id: &str| done.changed.iter().chain(&done.unchanged).any(|n| n == id);
+        let mut warnings: Vec<Warning> = issues
+            .into_iter()
+            .filter(|issue| issue.code == "skill.global.folder_failed" || named(&issue.subject))
+            .map(Warning::from)
+            .collect();
+        if change == Change::Enabled {
+            // `link` makes no link for a skill it cannot read, so without this
+            // the output would say that all went well.
+            let skills = self.skills()?;
+            for (id, reason) in skills.unreadable.iter().filter(|(id, _)| named(id)) {
+                warnings.push(unreadable(id, reason, &self.layout.skill(id)));
+            }
+        }
+        let unsent = change.is_in_repository()
+            && !done.changed.is_empty()
+            // The skill exists by now: an error here is for `sync` to show.
+            && !matches!(linked::origin(&self.layout.repo()), Ok(None));
+        let skills = done
+            .changed
+            .into_iter()
+            .map(|id| ChangedSkill {
+                path: self.layout.skill(&id),
+                id,
+            })
+            .collect();
+        Ok(Report::with_warnings(
+            GlobalChange {
+                root: self.layout.root().to_path_buf(),
+                change,
+                skills,
+                unchanged: done.unchanged,
+                providers: self.config.providers.clone(),
+                unsent,
+            },
+            warnings,
+        ))
+    }
+}
+
+fn unreadable(id: &str, reason: &str, dir: &Utf8Path) -> Warning {
+    Warning::new(
+        "skill.unreadable",
+        id,
+        format!(
+            "global skill `{id}` cannot be used: {reason}. Fix `{dir}/SKILL.md`, then run `ivar skill enable -g {}` again",
+            word(id)
+        ),
+    )
+}

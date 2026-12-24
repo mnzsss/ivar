@@ -6,6 +6,7 @@ use camino::Utf8PathBuf;
 use super::respond::{respond, respond_failure};
 use crate::action::Ctx;
 use crate::action::feedback as feedback_action;
+use crate::action::global;
 use crate::action::script::{
     approve as script_approve, check as script_check, list as script_list,
 };
@@ -59,6 +60,9 @@ pub(super) fn dispatch_skill(
 ) -> ExitCode {
     match cmd {
         SkillCommand::List => respond(skill_list::list(ctx), json, stdout, stderr),
+        SkillCommand::Create(args) if args.scope.global => {
+            respond(global::create(ctx, &args.into()), json, stdout, stderr)
+        }
         SkillCommand::Create(args) => {
             respond(skill_create::create(ctx, args.into()), json, stdout, stderr)
         }
@@ -81,6 +85,12 @@ pub(super) fn dispatch_skill(
             stdout,
             stderr,
         ),
+        SkillCommand::Enable(args) if args.scope.global => {
+            respond(global::enable(ctx, &args.into()), json, stdout, stderr)
+        }
+        SkillCommand::Disable(args) if args.scope.global => {
+            respond(global::disable(ctx, &args.into()), json, stdout, stderr)
+        }
         SkillCommand::Enable(args) => respond(
             skill_toggle::enable(ctx, &args.into()),
             json,

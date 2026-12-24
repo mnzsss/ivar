@@ -2,8 +2,10 @@
 //! linked into the folders of the agents.
 
 mod agents;
+mod change;
 mod init;
 mod issue;
+mod manage;
 
 use camino::Utf8PathBuf;
 
@@ -16,8 +18,10 @@ use crate::store::layout::GlobalLayout;
 use super::Ctx;
 
 pub use agents::AgentFolder;
+pub use change::{Change, ChangedSkill, GlobalChange};
 pub use init::{GlobalInitInput, GlobalInitOutcome, init as initialize};
 pub use issue::Issue;
+pub use manage::{create, disable, enable};
 
 const WAITING: &str = "waiting for another command that is changing the global skills";
 
@@ -40,6 +44,18 @@ fn refuse_hall_options(options: &[(&str, bool)]) -> Result<(), Failure> {
         "skill.global.choose_scope",
         format!("Leave out {given} for the global skills, or --global for a hall."),
     )))
+}
+
+fn not_found(id: &str) -> Failure {
+    Failure::blocked(
+        "skill.not_found",
+        format!("no global skill is named `{id}`"),
+    )
+    .expected("the name of a global skill")
+    .fix(
+        FixAction::safe("skill.list", "List the global skills to find the name.")
+            .command("ivar skill list -g"),
+    )
 }
 
 fn word(text: &str) -> String {
@@ -74,6 +90,26 @@ impl Global {
             self.config = config;
         }
         Ok(())
+    }
+
+    /// Whether a folder of the repository has this name, a skill that cannot
+    /// be read included.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Failure`] if the skills cannot be listed.
+    fn has(&self, id: &str) -> Result<bool, Failure> {
+        let skills = self.skills()?;
+        Ok(skills.get(id).is_some() || skills.unreadable.iter().any(|(name, _)| name == id))
+    }
+
+    /// Forget the choice to disable these skills.
+    fn forget_disabled(&mut self, ids: &[String]) -> Result<(), Failure> {
+        let mut config = self.config.clone();
+        for id in ids {
+            config.disabled.remove(id);
+        }
+        self.configure(config)
     }
 
     /// Open the global skills to read them. Creates nothing and waits for
