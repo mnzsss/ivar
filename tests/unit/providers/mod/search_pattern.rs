@@ -210,6 +210,8 @@ fn git_grep_is_recognised_without_becoming_a_recorded_search() {
         "git grep -n foo",
         "git -C repo --no-pager grep foo",
         "cd repo && git grep foo | head",
+        "rtk git grep -n foo",
+        "rtk proxy git -C repo grep foo",
     ] {
         assert!(providers::search::runs_git_grep(command), "{command}");
         assert_eq!(bash_search(command), None, "{command}");

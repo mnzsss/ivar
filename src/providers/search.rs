@@ -17,10 +17,14 @@ fn is_search(segment: &str) -> bool {
 }
 
 /// Whether `command` runs `git grep` as the first command of a pipeline, with
-/// or without git's own options before the verb (`git -C <dir> grep`).
+/// or without git's own options before the verb (`git -C <dir> grep`) and an
+/// `rtk` or `rtk proxy` wrapper.
 pub(crate) fn runs_git_grep(command: &str) -> bool {
     first_commands(command).into_iter().any(|segment| {
-        let mut words = segment.split_whitespace();
+        let mut words = segment.split_whitespace().peekable();
+        if words.next_if_eq(&"rtk").is_some() {
+            words.next_if_eq(&"proxy");
+        }
         if words.next() != Some("git") {
             return false;
         }

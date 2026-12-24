@@ -50,8 +50,8 @@ hint never changes the guard's decision.
   hinted. A subagent counts as its own agent. OMP names its main agent `main` in every chat, so outside
   an `ivar` session only the first chat is hinted until its file is removed.
 - **Where it is remembered:** in an empty file per agent, under the session's view dir or, outside a
-  session, in `.ivar/context/graph-hint/`, where files older than seven days are removed. When the file
-  cannot be written there is no hint.
+  session, in `.ivar/context/graph-hint/`. A new agent's file removes those older than seven days, so
+  an old file stays until then. When the file cannot be written there is no hint.
 - **No index, no hint:** a hall without `.ivar/graph.db` never shows it.
 - **`git grep` is not a miss:** it earns the hint, but `ivar graph misses` does not record it, because a
   task packet asks for its output as proof after a graph query.

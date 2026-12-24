@@ -47,7 +47,7 @@ half-understood state file is worse than no state file.
   .ivar/memory.db               local        hall memory (primary data; only `ivar memory clean` deletes it)
   .ivar/memory.lock             local        memory database writer lock
   .ivar/context/mcp-health/     local        last HTTP `tools/call` outcome per MCP server (`<sha256 of name>.json`, mode 600, no payload)
-  .ivar/context/graph-hint/     local        one empty file per agent outside a session that needs no graph hint, removed after 7 days
+  .ivar/context/graph-hint/     local        one empty file per agent outside a session that needs no graph hint, pruned after 7 days
   .ivar/graph-watch.lock        local        graph watcher leader lease (pid)
   .ivar/spool/memory/           local        capture spool: <key>.jsonl (key `delivery` for delivery events), <key>.<nanos>.draining, <key>.dropped, _drain.json, _sweep.json, _consolidate.json
   .ivar/repos/                  local        bare clones and worktrees

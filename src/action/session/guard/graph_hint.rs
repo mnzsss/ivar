@@ -24,8 +24,8 @@ use crate::store::layout::Layout;
 /// slice takes 9,500 of them, so this stays under 500 with its separator.
 pub(super) const GRAPH_EXPLORE_HINT: &str = "ivar: this searches a repo before asking the code graph anything. Call graph_explore (the hall's ivar MCP tool), or run `ivar graph explore \"<symbols or paths>\"`: one answer gives the source, the callers and the blast radius. To read a feature branch, put its worktree path in the tool's query, or run the command from there. Keep grep for proof and for text the graph does not index.";
 
-/// Age after which a marker is removed. The hall's own marker directory
-/// outlives every session, so it would otherwise only grow.
+/// Age after which the next new agent removes a marker. The hall's own marker
+/// directory outlives every session, so it would otherwise only grow.
 const MARKER_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Whether this call carries [`GRAPH_EXPLORE_HINT`]: the agent's first search
@@ -94,9 +94,11 @@ fn marker_dir(provider: Provider, evaluation: &Evaluation, layout: &Layout) -> U
 }
 
 /// Create `agent`'s marker. `true` only for the call that created it, so two
-/// searches at once never both carry the hint.
+/// searches at once never both carry the hint. Only that call prunes, so a
+/// settled agent's later calls never list the directory.
 fn settle(dir: &Utf8Path, agent: &str) -> bool {
-    if fs::ensure_dir(dir).is_err() {
+    if fs::ensure_dir(dir).is_err() || fs::create_new_text(&dir.join(file_key(agent)), "").is_err()
+    {
         return false;
     }
     for marker in fs::read_dir(dir).unwrap_or_default() {
@@ -104,5 +106,5 @@ fn settle(dir: &Utf8Path, agent: &str) -> bool {
             fs::remove_file(&marker).ok();
         }
     }
-    fs::create_new_text(&dir.join(file_key(agent)), "").is_ok()
+    true
 }
