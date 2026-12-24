@@ -147,6 +147,7 @@ fn keep_ignored(repo: &Utf8Path, worktree: &Utf8Path, commit: &str) -> Result<()
     }
     // After the look above, which compares what the commit itself has.
     bring_local_rules(repo, worktree)?;
+    make_folders(worktree, &ignored)?;
     let rules = linked::check_rules(worktree, &ignored)?;
     // A file the commit brings, with the content it has here, is the skill's.
     let brought = files
@@ -185,6 +186,17 @@ fn bring_local_rules(repo: &Utf8Path, worktree: &Utf8Path) -> Result<(), Failure
                 fs::ensure_dir(parent)?;
             }
             fs::write_bytes(&copy, &rules)?;
+        }
+    }
+    Ok(())
+}
+
+/// Make in `worktree` the folders git ignores as a whole, so that its rules for
+/// folders match them.
+fn make_folders(worktree: &Utf8Path, ignored: &[String]) -> Result<(), Failure> {
+    for folder in ignored.iter().filter_map(|path| path.strip_suffix('/')) {
+        if has_room(worktree, Utf8Path::new(folder)) {
+            fs::ensure_dir(&worktree.join(folder))?;
         }
     }
     Ok(())

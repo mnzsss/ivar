@@ -162,15 +162,23 @@ pub struct Verdicts {
     pub reincluded: HashSet<String>,
 }
 
-/// What the rules of `worktree` say of `paths`, whether they exist or not.
+/// What the rules of `worktree` say of `paths`, whether they exist or not. A
+/// path that ends in `/` is a folder: it has to exist in `worktree` for a rule
+/// that only matches folders, such as `cache/`, to be seen.
 ///
 /// # Errors
 ///
 /// Returns [`Error`] if git cannot read the rules.
 pub fn check_rules(worktree: &Utf8Path, paths: &[String]) -> Result<Verdicts, Error> {
-    // `./` keeps a name that starts with `:` from being read as pathspec magic.
-    let input = paths
+    // A folder is asked about without its `/`: with it, git 2.47 passes over a
+    // `!` rule that names the folder, and answers for what is inside instead.
+    let asked = paths
         .iter()
+        .map(|path| (path.trim_end_matches('/'), path))
+        .collect::<BTreeMap<_, _>>();
+    // `./` keeps a name that starts with `:` from being read as pathspec magic.
+    let input = asked
+        .keys()
         .map(|path| format!("./{path}\0"))
         .collect::<String>();
     let command = exec::git()
@@ -190,16 +198,16 @@ pub fn check_rules(worktree: &Utf8Path, paths: &[String]) -> Result<Verdicts, Er
     while let (Some(source), Some(_), Some(pattern), Some(path)) =
         (fields.next(), fields.next(), fields.next(), fields.next())
     {
-        let Some(path) = path.strip_prefix("./") else {
+        let Some(&path) = path.strip_prefix("./").and_then(|path| asked.get(path)) else {
             continue;
         };
         let source = Utf8Path::new(source);
         if !pattern.starts_with('!') {
-            verdicts.ignored.insert(path.to_owned());
+            verdicts.ignored.insert(path.clone());
         // The files of the worktree are named from its root, the lists of the
         // user in full.
         } else if source.is_relative() && source.file_name() == Some(".gitignore") {
-            verdicts.reincluded.insert(path.to_owned());
+            verdicts.reincluded.insert(path.clone());
         }
     }
     Ok(verdicts)

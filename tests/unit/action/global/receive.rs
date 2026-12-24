@@ -159,6 +159,28 @@ fn a_negation_that_arrives_sends_no_file_git_ignored_here() {
 }
 
 #[test]
+fn a_negation_that_names_an_ignored_folder_sends_nothing_in_it() {
+    for rules in ["!cache/\n", "!cache\n", "cache/\n!cache/\n", "*\n!cache/\n"] {
+        let p = shared_gmail("cache/\n");
+        put(&p.b, "skills/gmail/cache/page", "secret");
+        put(&p.a, "skills/gmail/.gitignore", rules);
+        run(&p.a);
+        let head = p.b.head();
+
+        let failure = refusal(&p.b);
+
+        assert_eq!(failure.code, REINCLUDED, "{rules}");
+        assert!(
+            failure.what.contains("`skills/gmail/cache/`"),
+            "{}",
+            failure.what
+        );
+        assert_eq!(p.b.head(), head, "{rules}");
+        assert!(!holds(&p.remote, "cache/"), "{rules}");
+    }
+}
+
+#[test]
 fn a_later_negation_does_not_send_a_file_ivar_went_on_ignoring() {
     let p = shared_gmail("token.json\n");
     put(&p.b, "skills/gmail/token.json", "secret");
