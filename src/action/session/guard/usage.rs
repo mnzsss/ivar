@@ -292,10 +292,10 @@ pub(super) fn record_memory_access_at(
 
 pub(super) const MEMORY_QUERY_HINT: &str = "ivar: this reads hall memory without a recent memory_query. Run memory_query (or `ivar memory query \"<text>\"`) first: it ranks the decisions, gotchas and procedures that apply. Then read those pages.";
 
-pub(super) fn with_hint(context: Option<String>, hint: bool) -> Option<String> {
+pub(super) fn with_hint(context: Option<String>, hint: Option<&str>) -> Option<String> {
     match (context, hint) {
-        (Some(context), true) => Some(format!("{context}\n\n{MEMORY_QUERY_HINT}")),
-        (None, true) => Some(MEMORY_QUERY_HINT.to_owned()),
-        (context, false) => context,
+        (Some(context), Some(hint)) => Some(format!("{context}\n\n{hint}")),
+        (None, Some(hint)) => Some(hint.to_owned()),
+        (context, None) => context,
     }
 }

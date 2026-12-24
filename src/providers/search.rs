@@ -16,6 +16,38 @@ fn is_search(segment: &str) -> bool {
     })
 }
 
+/// Whether `command` runs `git grep` as the first command of a pipeline, with
+/// or without git's own options before the verb (`git -C <dir> grep`) and an
+/// `rtk` or `rtk proxy` wrapper.
+pub(crate) fn runs_git_grep(command: &str) -> bool {
+    first_commands(command).into_iter().any(|segment| {
+        let mut words = segment.split_whitespace().peekable();
+        if words.next_if_eq(&"rtk").is_some() {
+            words.next_if_eq(&"proxy");
+        }
+        if words.next() != Some("git") {
+            return false;
+        }
+        while let Some(word) = words.next() {
+            match word {
+                "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
+                    words.next();
+                }
+                option if option.starts_with('-') => {}
+                verb => return verb == "grep",
+            }
+        }
+        false
+    })
+}
+
+/// Whether `command` asks the code graph through the CLI (`ivar graph …`).
+pub(crate) fn runs_ivar_graph(command: &str) -> bool {
+    command_segments(command)
+        .into_iter()
+        .any(|segment| segment.trim_start().starts_with("ivar graph "))
+}
+
 const NON_CODE_DIRS: [&str; 5] = ["dist", "build", "node_modules", "target", ".next"];
 const NON_CODE_EXTENSIONS: [&str; 3] = ["log", "txt", "out"];
 
