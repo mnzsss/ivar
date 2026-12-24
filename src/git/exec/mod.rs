@@ -64,6 +64,7 @@ pub(crate) use self::worktree::{
 #[cfg(test)]
 pub(crate) use self::{clone::REF_PREFIX_KEY, worktree::parse_worktree_list};
 
+use crate::infra::git_url::hide_credentials;
 use crate::infra::proc;
 
 use super::Error;
@@ -121,14 +122,14 @@ pub(super) fn run_with_deadline(
     command: &proc::Command,
     deadline: std::time::Duration,
 ) -> Result<String, Error> {
-    let refused = |detail: String| Error::Refused {
-        command: command.display(),
-        detail,
-    };
-    let log = tempfile::NamedTempFile::new()
-        .map_err(|source| refused(format!("could not create a scratch log: {source}")))?;
+    let log = tempfile::NamedTempFile::new().map_err(|source| {
+        refused(
+            command,
+            &format!("could not create a scratch log: {source}"),
+        )
+    })?;
     let path = camino::Utf8Path::from_path(log.path())
-        .ok_or_else(|| refused("the scratch log's path is not valid UTF-8".to_owned()))?;
+        .ok_or_else(|| refused(command, "the scratch log's path is not valid UTF-8"))?;
     let finished = proc::to_log_with_deadline(command, path, deadline, &|_| false)?;
     finish_deadline(command, deadline, finished, log.path())
 }
@@ -137,14 +138,14 @@ pub(super) fn run_with_deadline_group(
     command: &proc::Command,
     deadline: std::time::Duration,
 ) -> Result<String, Error> {
-    let refused = |detail: String| Error::Refused {
-        command: command.display(),
-        detail,
-    };
-    let log = tempfile::NamedTempFile::new()
-        .map_err(|source| refused(format!("could not create a scratch log: {source}")))?;
+    let log = tempfile::NamedTempFile::new().map_err(|source| {
+        refused(
+            command,
+            &format!("could not create a scratch log: {source}"),
+        )
+    })?;
     let path = camino::Utf8Path::from_path(log.path())
-        .ok_or_else(|| refused("the scratch log's path is not valid UTF-8".to_owned()))?;
+        .ok_or_else(|| refused(command, "the scratch log's path is not valid UTF-8"))?;
     let finished =
         proc::to_log_with_deadline_group(&command.clone().process_group(), path, deadline)?;
     finish_deadline(command, deadline, finished, log.path())
@@ -156,24 +157,17 @@ fn finish_deadline(
     finished: proc::Finished,
     log_path: &std::path::Path,
 ) -> Result<String, Error> {
-    let refused = |detail: String| Error::Refused {
-        command: command.display(),
-        detail,
-    };
     let text = std::fs::read(log_path)
         .map(|bytes| String::from_utf8_lossy(&bytes).trim_end().to_owned())
         .unwrap_or_default();
-    match finished {
-        proc::Finished::Exited(Some(0)) => Ok(text),
-        proc::Finished::Exited(code) => Err(refused(if text.is_empty() {
-            code.map_or_else(
-                || "killed by a signal".to_owned(),
-                |code| format!("exited {code} with no output"),
-            )
-        } else {
-            text
-        })),
-        proc::Finished::TimedOut | proc::Finished::Stopped => Err(refused(format!(
+    let detail = match finished {
+        proc::Finished::Exited(Some(0)) => return Ok(text),
+        proc::Finished::Exited(_) if !text.is_empty() => text,
+        proc::Finished::Exited(code) => code.map_or_else(
+            || "killed by a signal".to_owned(),
+            |code| format!("exited {code} with no output"),
+        ),
+        proc::Finished::TimedOut | proc::Finished::Stopped => format!(
             "timed out after {}s{}",
             deadline.as_secs(),
             if text.is_empty() {
@@ -181,10 +175,24 @@ fn finish_deadline(
             } else {
                 format!(": {text}")
             }
-        ))),
+        ),
+    };
+    Err(refused(command, &detail))
+}
+
+/// The refusal of `command`. `detail` is often git's own words, which may repeat
+/// the credential of an address, so it is hidden here, for every caller.
+fn refused(command: &proc::Command, detail: &str) -> Error {
+    Error::Refused {
+        command: command.display(),
+        detail: hide_credentials(detail),
     }
 }
 
 #[cfg(test)]
 #[path = "../../../tests/unit/git/exec.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/git/exec_refused.rs"]
+mod refused_tests;

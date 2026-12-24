@@ -22,7 +22,7 @@ fn authored_skill_has_no_source() {
         },
         SkillRoot::Hall,
     );
-    assert_eq!(skill.render_mode(), RenderMode::Symlink);
+    assert_eq!(skill.source, Source::Authored);
 }
 
 #[test]
@@ -37,13 +37,14 @@ fn external_skill_has_an_external_source() {
                 repo: "org/toolkit".to_owned(),
                 path: "skills/beta".to_owned(),
                 git_ref: "main".to_owned(),
+                sha: None,
                 categories: Vec::new(),
             }),
             repos: Vec::new(),
         },
         SkillRoot::Hall,
     );
-    assert_eq!(skill.render_mode(), RenderMode::Copy);
+    assert!(matches!(skill.source, Source::External(ref ext) if ext.repo == "org/toolkit"));
 }
 
 #[test]
@@ -90,6 +91,7 @@ fn serialize_and_deserialize_external_skill() {
             repo: "owner/repo".to_owned(),
             path: "skills/ext".to_owned(),
             git_ref: "abc123".to_owned(),
+            sha: None,
             categories: Vec::new(),
         }),
         root: SkillRoot::Hall,
@@ -103,30 +105,12 @@ fn serialize_and_deserialize_external_skill() {
     assert_eq!(restored, original);
 }
 
-#[test]
-fn render_mode_matches_source_type() {
-    let authored = Skill {
-        id: RepoName::new("a").unwrap(),
-        description: "a".to_owned(),
-        source: Source::Authored,
-        root: SkillRoot::Hall,
-        dir: camino::Utf8PathBuf::from("/a"),
-        repos: Vec::new(),
-    };
-    assert_eq!(authored.render_mode(), RenderMode::Symlink);
-
-    let external = Skill {
-        id: RepoName::new("b").unwrap(),
-        description: "b".to_owned(),
-        source: Source::External(ExternalRef {
-            repo: "x/y".to_owned(),
-            path: "p".to_owned(),
-            git_ref: "z".to_owned(),
-            categories: Vec::new(),
-        }),
-        root: SkillRoot::Hall,
-        dir: camino::Utf8PathBuf::from("/b"),
-        repos: Vec::new(),
-    };
-    assert_eq!(external.render_mode(), RenderMode::Copy);
+#[rstest::rstest]
+#[case::whole("0123456789abcdef0123456789abcdef01234567", true)]
+#[case::short("0123456", false)]
+#[case::upper_case("0123456789ABCDEF0123456789ABCDEF01234567", false)]
+#[case::a_path_of_the_same_length("../../../../../../../../../../../../aaaa", false)]
+#[case::empty("", false)]
+fn only_a_whole_lower_case_commit_id_is_a_commit(#[case] text: &str, #[case] expected: bool) {
+    assert_eq!(is_commit(text), expected);
 }

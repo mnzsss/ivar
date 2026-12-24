@@ -53,9 +53,24 @@ docs, not as an advisory:
   repo whose `package.json` has a `postinstall`.
 - **Skills are installed from git repos** and materialised into each harness's
   native config directory. Same trust boundary, same reasoning.
+- A command with `-g` writes in `~/.ivar/global/` and in the skills folder of
+  each chosen agent, such as `~/.claude/skills/`. On Linux with Landlock,
+  `ivar session start` creates these folders empty, even if you have not used
+  `-g` before. An agent in a session can run these commands and edit skills
+  you wrote ([global skills guide](docs/guides/global-skills.md)); your agents
+  read them in every folder. The sandbox grants the session writes throughout
+  `~/.ivar/global/`, including its git files, and throughout each chosen
+  agent's skills folder, including files you put there by hand. A git hook left
+  in `~/.ivar/global/repo/.git/hooks/` runs outside the sandbox on your next
+  `ivar skill sync -g`; a command left in `.git/config`, such as
+  `core.fsmonitor`, can run on your next `ivar skill status` in any hall.
+  This is the risk of trusting a promoted repository. Anyone who can push to
+  the connected repository can also change skills at your next sync.
 - **`ivar` acts as you against GitHub.** It stores no GitHub credential of its own;
   it uses `gh`, then `GITHUB_TOKEN`/`GH_TOKEN`, and stops if it has neither. It
-  cannot exceed the permissions of the token you already have.
+  cannot exceed the permissions of the token you already have. `git` also
+  exchanges global skills with the repository connected by `ivar init -g
+  --origin <url>`.
 - **`ivar` holds your MCP logins.** `ivar mcp auth` stores the tokens of a login it
   runs itself in `.ivar/secrets/mcp-tokens/`, and the OAuth client it registered
   for this machine, secret included, in `.ivar/secrets/mcp-clients/`. Both are
@@ -67,9 +82,12 @@ docs, not as an advisory:
 
 Anything where `ivar` exceeds the authority a user knowingly gave it:
 
-- Writing outside the hall — path traversal out of `.ivar/`, a symlink in the
-  view dir resolving somewhere it should not, a repo name that escapes its
-  directory.
+- Writing outside the hall in a place the documentation does not name — path
+  traversal out of `.ivar/`, a symlink in the view dir resolving somewhere it
+  should not, or a repo name that escapes its directory. Documented home writes
+  are the `-g` commands and session startup; other writes are the systemd units
+  for `ivar agent sync` and the version-check cache. A link outside a skill can
+  also be a defect.
 - A credential or token reaching a log line, an error message, a `--json`
   payload, a committed file, or a subprocess argument list.
 - A value from `ivar.json`, a branch name, a repo name or a GitHub API response

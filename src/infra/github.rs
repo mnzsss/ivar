@@ -18,9 +18,13 @@
 
 use std::io::Read;
 use std::process::Command;
+use std::time::Duration;
 
-use super::proc;
+use super::{proc, url};
 use crate::error::{Failure, FixAction};
+
+/// How long GitHub may take to say which commit a ref names.
+const LOOKUP_DEADLINE: Duration = Duration::from_secs(30);
 
 /// Everything that can go wrong getting a GitHub token.
 #[derive(Debug, thiserror::Error)]
@@ -162,9 +166,7 @@ pub fn is_github_https(url: &str) -> bool {
 /// non-200 status.
 pub fn fetch_tarball(repo: &str, r#ref: &str) -> Result<Vec<u8>, Failure> {
     let token = get_token()?;
-    let url = format!("https://api.github.com/repos/{repo}/tarball/{ref}");
-
-    let response = ureq::get(&url)
+    let response = ureq::get(tarball_url(repo, r#ref))
         .header("Authorization", &format!("Bearer {token}"))
         .call()
         .map_err(|e| {
@@ -200,6 +202,58 @@ pub fn fetch_tarball(repo: &str, r#ref: &str) -> Result<Vec<u8>, Failure> {
     }
 
     Ok(bytes)
+}
+
+fn tarball_url(repo: &str, r#ref: &str) -> String {
+    format!(
+        "https://api.github.com/repos/{repo}/tarball/{}",
+        encode_ref(r#ref)
+    )
+}
+
+/// The id of the commit `ref` names in a GitHub repository right now.
+///
+/// # Errors
+///
+/// Returns [`Failure`] if no token is available, GitHub cannot be reached, or
+/// it knows neither the repository nor the ref.
+pub fn resolve_commit(repo: &str, r#ref: &str) -> Result<String, Failure> {
+    let token = get_token()?;
+    ureq::get(commit_url(repo, r#ref))
+        .config()
+        .timeout_global(Some(LOOKUP_DEADLINE))
+        .build()
+        .header("Authorization", &format!("Bearer {token}"))
+        .header("Accept", "application/vnd.github.sha")
+        .call()
+        .and_then(|mut response| response.body_mut().read_to_string())
+        .map(|commit| commit.trim().to_owned())
+        .map_err(|error| {
+            Failure::failed(
+                "github.commit_lookup",
+                format!("could not find the commit `{ref}` names in `{repo}`: {error}"),
+            )
+            .expected("a repository and a ref this GitHub account can read")
+            .actual(format!("HTTP error: {error}"))
+        })
+}
+
+/// The address that answers with a ref's commit.
+fn commit_url(repo: &str, r#ref: &str) -> String {
+    format!(
+        "https://api.github.com/repos/{repo}/commits/{}",
+        encode_ref(r#ref)
+    )
+}
+
+/// `ref` as part of an address, where some of its characters mean something
+/// else (`fix#1`). Its slashes stay.
+fn encode_ref(r#ref: &str) -> String {
+    let parts: Vec<String> = r#ref
+        .split('/')
+        .map(|part| url::encode_component(part, false))
+        .collect();
+    parts.join("/")
 }
 
 /// Capture stdout from a `gh` subcommand.

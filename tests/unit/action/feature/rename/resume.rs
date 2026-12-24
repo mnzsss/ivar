@@ -203,3 +203,77 @@ fn resuming_a_pending_rename_refuses_while_a_writer_holds_the_old_name() {
     assert!(fs::is_dir(&plan.old_dir).unwrap());
     assert!(!fs::is_dir(&plan.new_dir).unwrap());
 }
+
+/// The marker is a file, so it holds no credential; git still needs the one
+/// `ivar.json` declares to go on from it, or back.
+#[test]
+fn a_rename_resumed_from_its_marker_uses_a_credential_the_marker_does_not_hold() {
+    let mut tc = setup_test_hall("cred-old", "cred-new", "feat/cred-b");
+    crate::action::feature::promote::promote(
+        &Ctx::new(tc.layout.root().to_owned()),
+        crate::action::feature::promote::PromoteInput {
+            feature: "cred-old".to_owned(),
+            repo: "api".to_owned(),
+            base: None,
+        },
+    )
+    .unwrap();
+    let url = "https://me:s3cr3t@example.com/acme/api.git";
+    tc.manifest = Manifest::new(
+        tc.manifest.name().clone(),
+        tc.manifest.providers().clone(),
+        vec![crate::store::manifest::Repo::new(
+            crate::domain::name::RepoName::new("api").unwrap(),
+            url,
+            BranchName::new("main").unwrap(),
+        )],
+    )
+    .unwrap();
+    let git = DummyRemoteGit::default();
+    let mut plan = plan::build(
+        &tc.layout,
+        &crate::store::workflow_state::hold(&tc.layout).unwrap(),
+        &tc.manifest,
+        &git,
+        &Feature::read(&tc.layout, &tc.old_name).unwrap().unwrap(),
+        tc.new_name.clone(),
+        Some(&tc.new_branch),
+    )
+    .unwrap()
+    .0;
+    plan.repos[0].old_remote_tip = Some("old-tip-sha".to_owned());
+    let transition = steps::Transition {
+        version: 1,
+        plan,
+        direction: steps::Direction::Forward,
+        step: steps::Step::Initialize,
+    };
+    let marker = steps::marker_path(&transition.plan);
+    json::write_canonical(&marker, &transition).unwrap();
+    let stored = std::fs::read_to_string(&marker).unwrap();
+    assert!(!stored.contains("s3cr3t"), "{stored}");
+
+    let (marker, transition) = steps::find_transition(&tc.layout, &tc.old_name)
+        .unwrap()
+        .unwrap();
+    let plan = transition.plan.clone();
+    let report = steps::resume(&tc.layout, &tc.manifest, &git, &marker, transition).unwrap();
+    steps::undo_step(
+        &tc.layout,
+        &tc.manifest,
+        &git,
+        &plan,
+        steps::Step::RemoteOps,
+    )
+    .unwrap();
+
+    assert_eq!(
+        report.value.repos[0].remote.as_deref(),
+        Some(
+            "pushed branch `feat/cred-b` to https://***@example.com/acme/api.git and deleted `cred-old`"
+        )
+    );
+    let pushed = git.pushed.lock().unwrap();
+    let used: Vec<&str> = pushed.iter().map(|push| push.1.as_str()).collect();
+    assert_eq!(used, [url, url], "forward, then back");
+}

@@ -1,7 +1,7 @@
 //! `ivar skill detach <skill>` — convert an external skill to an authored one.
 //!
-//! Drops the `source` field from the SKILL.md frontmatter while preserving the
-//! body text, byte-for-byte. An already-authored skill is a no-op (explained).
+//! Drops the `source` field from the SKILL.md frontmatter and leaves every
+//! other line as it is. An already-authored skill is a no-op (explained).
 //! No network access.
 
 use std::io;
@@ -16,8 +16,6 @@ use crate::error::{Failure, Outcome, Report, WriteHuman};
 use crate::infra::frontmatter;
 use crate::infra::fs;
 use crate::store::skill;
-
-use super::super::discover_hall;
 
 #[derive(Debug, Clone)]
 pub struct DetachInput {
@@ -40,11 +38,11 @@ impl WriteHuman for DetachOutcome {
 }
 
 pub fn detach(ctx: &Ctx, input: &DetachInput) -> Outcome<DetachOutcome> {
-    let layout = discover_hall(ctx)?;
+    let layout = crate::action::global::hall_to_change(ctx, "detach")?;
 
     // Find the skill in either root — no flag, see `enumerate::resolve`.
     let Some((skill_dir, root)) = super::enumerate::resolve(&layout, &input.skill)? else {
-        return Err(super::skill_not_found(&layout, &input.skill));
+        return Err(super::skill_not_found(ctx, &layout, "detach", &input.skill));
     };
 
     let Some(skill) = skill::parse_skill(skill_dir.clone(), root).map_err(|e| {
@@ -70,7 +68,7 @@ pub fn detach(ctx: &Ctx, input: &DetachInput) -> Outcome<DetachOutcome> {
 
     // Read the current SKILL.md.
     let raw = fs::read_text(&skill_dir.join("SKILL.md"))
-        .map_err(|e| Failure::failed("skill.read_error", format!("could not read SKILL.md: {e}")))?
+        .map_err(|e| Failure::failed("skill.read_error", Failure::from(e).what))?
         .ok_or_else(|| {
             Failure::failed(
                 "skill.missing_file",
@@ -78,36 +76,15 @@ pub fn detach(ctx: &Ctx, input: &DetachInput) -> Outcome<DetachOutcome> {
             )
         })?;
 
-    // Parse frontmatter, strip the source field, re-emit with body untouched.
-    let fm = skill::parse_frontmatter(&raw)?.ok_or_else(|| {
-        Failure::failed(
-            "skill.no_frontmatter",
-            "SKILL.md has no parseable frontmatter".to_owned(),
-        )
-    })?;
-
-    // Detached frontmatter: same name and description, but no source.
-    let detached_fm = crate::domain::skill::SkillFrontmatter {
-        name: fm.name,
-        description: fm.description,
-        source: None, // Drop the source — this is the detach.
-        repos: fm.repos,
-    };
-
-    // Re-emit with frontmatter replaced, body byte-for-byte identical.
-    let new_content = frontmatter::replace(&raw, &detached_fm).map_err(|e| {
+    let new_content = frontmatter::remove_key(&raw, "source").map_err(|e| {
         Failure::failed(
             "skill.serialize_error",
             format!("could not serialize frontmatter: {e}"),
         )
     })?;
 
-    fs::write_text(&skill_dir.join("SKILL.md"), &new_content).map_err(|e| {
-        Failure::failed(
-            "skill.write_error",
-            format!("could not update SKILL.md: {e}"),
-        )
-    })?;
+    fs::write_text(&skill_dir.join("SKILL.md"), &new_content)
+        .map_err(|e| Failure::failed("skill.write_error", Failure::from(e).what))?;
 
     Ok(Report::new(DetachOutcome {
         root: layout.root().to_path_buf(),

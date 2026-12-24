@@ -105,6 +105,11 @@ impl Pty for PtsPty {
         // headless path pairs the two for the same reason. Set first, so an
         // explicit override from the caller still wins.
         builder.env("PWD", cwd.as_str());
+        // Git in the shell must not act on the repository of a git hook that
+        // runs ivar.
+        for name in Command::HOOK_REPOSITORY {
+            builder.env_remove(name);
+        }
         // The shell talks to vt100 regardless of the outer terminal. An inherited
         // screen/tmux TERM makes shells emit ESC k title ESC \, which vt100
         // prints as text.

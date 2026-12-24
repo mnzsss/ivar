@@ -18,6 +18,7 @@ use super::Ctx;
 mod cleanup;
 mod doctor;
 mod init;
+mod init_git;
 mod migrate;
 mod policy_hint;
 mod resolve;

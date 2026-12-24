@@ -68,3 +68,38 @@ fn a_timed_out_server_is_stopped_with_the_processes_it_started() {
         "the server's child {pid} outlived the timeout"
     );
 }
+
+/// A git hook that runs ivar has `GIT_DIR` set, and a server that runs git
+/// would follow it to the hook's repository. The environment of this process is
+/// shared by every test, so the test runs again in one that has it.
+#[test]
+fn a_local_server_does_not_get_the_repository_of_a_git_hook() {
+    if std::env::var_os("GIT_DIR").is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "infra::mcp_catalog::tests::a_local_server_does_not_get_the_repository_of_a_git_hook",
+            ])
+            .env("GIT_DIR", "/hook/.git")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("1 passed"), "{stdout}");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let script = "echo \"${GIT_DIR-unset} $GIT_WORK_TREE\" > seen";
+
+    // It ends without an answer, so there is no catalog.
+    let result = local(
+        dir.path(),
+        "sh",
+        &["-c".to_owned(), script.to_owned()],
+        &[("GIT_WORK_TREE".to_owned(), "/asked/for".to_owned())],
+        Duration::from_secs(10),
+    );
+
+    assert_eq!(result, Err(Error::Failed));
+    let seen = std::fs::read_to_string(dir.path().join("seen")).unwrap();
+    assert_eq!(seen, "unset /asked/for\n");
+}

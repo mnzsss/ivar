@@ -60,7 +60,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
 use crate::action::Ctx;
-use crate::error::{Outcome, Report, Warning, WriteHuman};
+use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::git::{self, CommitOutcome, Git, RepoState, SkipReason};
 use crate::infra::fs;
 use crate::store::layout::Layout;
@@ -279,7 +279,10 @@ pub(crate) fn sync_hall_with(
         Err(error) => {
             run.warn(
                 "hall.commit_failed",
-                format!("could not take the hall sync lock: {error}"),
+                format!(
+                    "could not take the hall sync lock: {}",
+                    Failure::from(error).what
+                ),
             );
             return run.out;
         }
@@ -441,6 +444,12 @@ enum Step {
 fn detail(error: &git::Error) -> String {
     match error {
         git::Error::Refused { detail, .. } => detail.clone(),
+        git::Error::Fs(source) => format!(
+            "{error}: {}",
+            std::error::Error::source(source)
+                .map(ToString::to_string)
+                .unwrap_or_else(|| source.to_string())
+        ),
         other => other.to_string(),
     }
 }

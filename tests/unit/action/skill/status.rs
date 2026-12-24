@@ -45,6 +45,7 @@ fn status_handles_an_empty_hall() {
 #[test]
 fn the_human_surface_lists_skills_with_kind_markers() {
     let outcome = StatusOutcome {
+        global: None,
         root: Utf8PathBuf::from("/hall"),
         skills: vec![
             SkillStatus {

@@ -28,9 +28,10 @@ pub use io::{
 };
 pub use lock::{lock_exclusive, try_lock_exclusive};
 pub use symlink::{
-    SymlinkTarget, create_symlink, read_symlink, replace_symlink, replace_symlink_if_changed,
+    SymlinkTarget, create_symlink, is_same_entry, read_symlink, replace_symlink,
+    replace_symlink_if_changed,
 };
-pub use tree::{TempDir, copy_dir};
+pub use tree::{TempDir, copy_dir, copy_dir_within, links_stay_inside, swap_into_place};
 
 /// Everything that can go wrong touching the filesystem.
 ///
@@ -106,6 +107,12 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
+    /// A link in a downloaded repository points outside it.
+    #[error("the symlink {path} leaves the downloaded repository")]
+    EscapingLink { path: Utf8PathBuf },
+    /// A downloaded folder needs too much disk space for its copy.
+    #[error("{path} is too large to copy with what its links lead to")]
+    TooLarge { path: Utf8PathBuf },
 }
 
 impl From<Error> for Failure {
@@ -170,6 +177,18 @@ impl From<Error> for Failure {
                 format!("could not change permissions on {path}: {source}"),
             )
             .actual(source.to_string()),
+            Error::EscapingLink { path } => Failure::blocked(
+                "fs.escaping_link",
+                format!("the symlink {path} leaves the downloaded repository"),
+            )
+            .expected("links that stay inside the repository"),
+            Error::TooLarge { path } => Failure::blocked(
+                "fs.copy_too_large",
+                format!(
+                    "{path} is too large to copy: with what its links lead to, it takes more than {} MiB",
+                    tree::COPY_LIMIT_MIB
+                ),
+            ),
         }
     }
 }

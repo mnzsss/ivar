@@ -34,14 +34,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::name::RepoName;
 
-/// Whether a skill is materialised as a symlink (authored) or copied (external).
+/// How a skill was materialised at a target, as the installation state records it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RenderMode {
-    /// Symlink to the source directory. Used for authored skills.
+    /// Symlink to the source directory: what every install does.
     #[default]
     Symlink,
-    /// Copy the source directory contents. Used for external skills.
+    /// A copy of the source directory. Earlier versions copied external
+    /// skills; the state may still record one, and none is made any more.
     Copy,
 }
 
@@ -63,11 +64,24 @@ pub struct ExternalRef {
     /// The git reference (branch, tag, or commit SHA).
     #[serde(rename = "ref")]
     pub git_ref: String,
+    /// The commit `git_ref` named when the skill was installed. Global skills
+    /// record it, so every machine gets the same content; a hall does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha: Option<String>,
     /// The categories chosen at `ivar skill add --category`, empty when the
     /// skill was installed without choosing any. `ivar skill update` installs
     /// the skills that joined these categories upstream.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub categories: Vec<String>,
+}
+
+/// Whether `text` is a whole commit id, the way GitHub writes one.
+#[must_use]
+pub fn is_commit(text: &str) -> bool {
+    text.len() == 40
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Where a skill comes from.
@@ -176,15 +190,6 @@ impl Skill {
     #[must_use]
     pub fn is_repo_scoped(&self) -> bool {
         !self.repos.is_empty()
-    }
-
-    /// How this skill should be materialised at targets.
-    #[must_use]
-    pub fn render_mode(&self) -> RenderMode {
-        match &self.source {
-            Source::Authored => RenderMode::Symlink,
-            Source::External(_) => RenderMode::Copy,
-        }
     }
 }
 

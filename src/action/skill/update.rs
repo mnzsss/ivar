@@ -1,8 +1,10 @@
 //! `ivar skill update [skills...]` — update external skills to their tracked ref.
 //!
-//! For each requested skill:
+//! Without names, every external skill of both roots is updated. For each
+//! skill named:
 //! - **Authored** (local): no-op with a warning explaining why.
 //! - **External**: re-download from the upstream repo and replace contents.
+//! - A name no skill has: a warning, and the others go on.
 //!
 //! A skill installed by category also records the categories chosen. After the
 //! per-skill refresh, `update` fetches each such repo once more and installs
@@ -17,15 +19,19 @@ use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use crate::action::Ctx;
-use crate::error::{Outcome, Report, Warning, WriteHuman};
-use crate::infra::frontmatter;
+use crate::domain::name::RepoName;
+use crate::domain::skill::{ExternalRef, SkillFrontmatter, SkillRoot, Source};
+use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::infra::fs;
+use crate::store::layout::Layout;
 
-use super::super::discover_hall;
+use super::download::Downloads;
+use super::install::{Downloaded, install, valid_id};
 
 /// What `ivar skill update` needs.
 #[derive(Debug, Clone)]
 pub struct UpdateInput {
+    /// The skills to update; empty updates every external one.
     pub skills: Vec<String>,
 }
 
@@ -61,19 +67,16 @@ impl WriteHuman for UpdateOutcome {
 /// Authored skills are left alone with a warning. External skills are
 /// re-downloaded from their upstream repo. One failure does not abort the batch.
 pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
-    let layout = discover_hall(ctx)?;
+    let layout = crate::action::global::hall_to_change(ctx, "update")?;
 
     let mut warnings = Vec::new();
     let mut processed = 0usize;
     // External skills installed by category, grouped by where new skills land.
     let mut category_sources: Vec<CategorySource> = Vec::new();
+    let mut downloads = Downloads::default();
 
-    for skill_name in &input.skills {
-        // Look in both roots — a personal skill can be external too, and
-        // updating it must work without naming its root.
-        let Some((skill_dir, root)) = super::enumerate::resolve(&layout, skill_name)? else {
-            continue;
-        };
+    for (skill_name, skill_dir, root) in targets(ctx, &layout, &input.skills, &mut warnings)? {
+        let skill_name = skill_name.as_str();
         let skill_file = skill_dir.join("SKILL.md");
 
         // A directory without a SKILL.md is not a skill; skip it silently.
@@ -82,7 +85,7 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
         }
 
         let raw = fs::read_text(&skill_file)?.ok_or_else(|| {
-            crate::error::Failure::failed(
+            Failure::failed(
                 "skill.update.read",
                 format!("could not read SKILL.md for skill `{skill_name}`"),
             )
@@ -117,7 +120,7 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
                 }
                 // Attempt to re-download and extract from upstream.
                 // This is best-effort — a failed download produces a warning, not a hard error.
-                match try_download_and_extract(ctx, &skill_dir, &fm) {
+                match refresh(ctx, &mut downloads, &layout, &skill_dir, ext, &fm) {
                     Ok(()) => {}
                     Err(e) => {
                         warnings.push(Warning::new(
@@ -144,11 +147,12 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
     let mut added = Vec::new();
     for source in &category_sources {
         let target_root = match source.root {
-            crate::domain::skill::SkillRoot::Hall => layout.hall_skills(),
-            crate::domain::skill::SkillRoot::Local => layout.hall_skills_local(),
+            SkillRoot::Hall => layout.hall_skills(),
+            SkillRoot::Local => layout.hall_skills_local(),
         };
         install_new_in_categories(
             ctx,
+            &mut downloads,
             &layout,
             &target_root,
             &source.ext,
@@ -170,21 +174,62 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
     }
 }
 
+/// The skills to update, each as its id, its directory and its root.
+///
+/// Names are looked up in both roots: a personal skill can be external too,
+/// and updating it must work without naming its root. Without names, authored
+/// skills are left out silently, because there is nothing to update in them.
+fn targets(
+    ctx: &Ctx,
+    layout: &Layout,
+    names: &[String],
+    warnings: &mut Vec<Warning>,
+) -> Result<Vec<(String, Utf8PathBuf, SkillRoot)>, Failure> {
+    let mut found = Vec::new();
+    if names.is_empty() {
+        for (dir, root) in [
+            (layout.hall_skills(), SkillRoot::Hall),
+            (layout.hall_skills_local(), SkillRoot::Local),
+        ] {
+            for skill in super::enumerate::enumerate(&dir, root)? {
+                if matches!(skill.source, Source::External(_)) {
+                    found.push((skill.id.to_string(), skill.dir, root));
+                }
+            }
+        }
+        return Ok(found);
+    }
+    for name in names {
+        let known = match RepoName::new(name.as_str()) {
+            Ok(_) => super::enumerate::resolve(layout, name)?,
+            Err(_) => None,
+        };
+        match known {
+            Some((dir, root)) => found.push((name.clone(), dir, root)),
+            None => {
+                let message = crate::action::global::global_command(ctx, "update", name)
+                    .map_or_else(
+                        || "no skill has this name; `ivar skill list` shows the names".to_owned(),
+                        |command| format!("it is a global skill; run `{command}`"),
+                    );
+                warnings.push(Warning::new("skill.update.not_found", name, message));
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// A repo, ref and category choice that `update` re-scans for new skills,
 /// and the root they install into.
 /// Sources are keyed on (repo, ref, root); `ext.categories` is the union of
 /// the categories chosen by every skill sharing that key.
 #[derive(Debug)]
 struct CategorySource {
-    ext: crate::domain::skill::ExternalRef,
-    root: crate::domain::skill::SkillRoot,
+    ext: ExternalRef,
+    root: SkillRoot,
 }
 
-fn record_category_source(
-    sources: &mut Vec<CategorySource>,
-    ext: &crate::domain::skill::ExternalRef,
-    root: crate::domain::skill::SkillRoot,
-) {
+fn record_category_source(sources: &mut Vec<CategorySource>, ext: &ExternalRef, root: SkillRoot) {
     match sources.iter_mut().find(|s| s.matches(ext, root)) {
         Some(existing) => {
             for c in &ext.categories {
@@ -201,11 +246,7 @@ fn record_category_source(
 }
 
 impl CategorySource {
-    fn matches(
-        &self,
-        ext: &crate::domain::skill::ExternalRef,
-        root: crate::domain::skill::SkillRoot,
-    ) -> bool {
+    fn matches(&self, ext: &ExternalRef, root: SkillRoot) -> bool {
         self.root == root && self.ext.repo == ext.repo && self.ext.git_ref == ext.git_ref
     }
 }
@@ -215,9 +256,10 @@ impl CategorySource {
 /// warnings so one bad skill neither drops the others nor hides what was added.
 fn install_new_in_categories(
     ctx: &Ctx,
-    layout: &crate::store::layout::Layout,
+    downloads: &mut Downloads,
+    layout: &Layout,
     target_root: &camino::Utf8Path,
-    ext: &crate::domain::skill::ExternalRef,
+    ext: &ExternalRef,
     added: &mut Vec<String>,
     warnings: &mut Vec<Warning>,
 ) {
@@ -228,18 +270,10 @@ fn install_new_in_categories(
             format!("could not install new skills in the chosen categories: {e}"),
         ));
     };
-    let tarball_bytes = match ctx.fetch_tarball(&ext.repo, &ext.git_ref) {
-        Ok(b) => b,
-        Err(e) => return fail(&ext.repo, e.to_string()),
-    };
-    let temp_dir = match fs::TempDir::new() {
-        Ok(t) => t,
-        Err(e) => return fail(&ext.repo, e.to_string()),
-    };
-    if let Err(e) = super::extract_tarball_into(&tarball_bytes, temp_dir.path()) {
-        return fail(&ext.repo, e.to_string());
-    }
-    let candidates = match super::add::discover_candidates(temp_dir.path()) {
+    let candidates = match downloads
+        .get(ctx, &ext.repo, &ext.git_ref)
+        .and_then(|dir| super::add::discover_candidates(dir, &ext.repo))
+    {
         Ok(c) => c,
         Err(e) => return fail(&ext.repo, e.to_string()),
     };
@@ -261,68 +295,81 @@ fn install_new_in_categories(
                 continue;
             }
         }
-        match super::add::install_skill(target_root, ext, &candidate, &[]) {
+        let installed = valid_id(&candidate.id).and_then(|id| {
+            install(
+                layout,
+                target_root,
+                &Downloaded {
+                    id: &id,
+                    repo_root: &candidate.repo_root,
+                    dir: &candidate.dir,
+                    description: candidate.description.as_deref(),
+                    source: &ExternalRef {
+                        path: candidate.path.clone(),
+                        // The commit of an installed skill names no version of this one.
+                        sha: None,
+                        ..ext.clone()
+                    },
+                    repos: None,
+                },
+            )
+        });
+        match installed {
             Ok(_) => added.push(candidate.id),
             Err(e) => fail(&candidate.id, e.to_string()),
         }
     }
 }
 
-/// Best-effort: fetch the latest from the upstream repo and extract into `skill_dir`.
+/// Best-effort: fetch the latest from the upstream repo and put it in the
+/// place of `skill_dir`.
 ///
 /// Returns `Err` on network or extraction failure — the caller converts this to
 /// a warning so one bad download never aborts the batch.
-fn try_download_and_extract(
+fn refresh(
     ctx: &Ctx,
+    downloads: &mut Downloads,
+    layout: &Layout,
     skill_dir: &camino::Utf8Path,
-    fm: &crate::domain::skill::SkillFrontmatter,
+    ext: &ExternalRef,
+    fm: &SkillFrontmatter,
 ) -> Result<(), String> {
-    let Some(ext) = fm.source.as_ref() else {
-        return Err("skill has no external source".to_owned());
+    let (Some(root), Some(name)) = (skill_dir.parent(), skill_dir.file_name()) else {
+        return Err(format!("`{skill_dir}` is not a skill directory"));
     };
+    let id = valid_id(name).map_err(|e| e.to_string())?;
 
-    // Fetch tarball from GitHub and extract it into a temp directory.
-    let tarball_bytes = ctx
-        .fetch_tarball(&ext.repo, &ext.git_ref)
+    let dir = downloads
+        .get(ctx, &ext.repo, &ext.git_ref)
         .map_err(|e| e.to_string())?;
-
-    let temp_dir = fs::TempDir::new().map_err(|e| e.to_string())?;
-    super::extract_tarball_into(&tarball_bytes, temp_dir.path()).map_err(|e| e.to_string())?;
-
-    let repo_root = super::find_repo_root(temp_dir.path());
-    let source_dir = if ext.path.is_empty() {
-        repo_root
-    } else {
-        repo_root.join(&ext.path)
-    };
-
+    let repo_root = super::find_repo_root(dir);
+    let source_dir = repo_root.join(&ext.path);
     if !fs::exists(&source_dir).unwrap_or(false) {
         return Err(format!(
             "recorded path `{}` not found in repository `{}`",
             ext.path, ext.repo
         ));
     }
-
-    // Replace skill_dir contents with source_dir contents.
-    fs::remove_path(skill_dir).map_err(|e| e.to_string())?;
-    fs::copy_dir(&source_dir, skill_dir).map_err(|e| e.to_string())?;
-
-    // Re-inject the frontmatter source field into SKILL.md.
-    let skill_file = skill_dir.join("SKILL.md");
-    if let Ok(Some(raw)) = fs::read_text(&skill_file) {
-        let mut updated_fm = crate::store::skill::parse_frontmatter(&raw)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| fm.clone());
-        updated_fm.source = Some(ext.clone());
-        // The scope is the hall's choice: the local value wins, even when empty.
-        updated_fm.repos.clone_from(&fm.repos);
-        if let Ok(new_raw) = frontmatter::replace(&raw, &updated_fm) {
-            let _ = fs::write_text(&skill_file, &new_raw);
-        }
-    }
-
-    Ok(())
+    install(
+        layout,
+        root,
+        &Downloaded {
+            id: &id,
+            repo_root: &repo_root,
+            dir: &source_dir,
+            description: fm.description.as_deref(),
+            // A hall follows the ref; a commit from a copied global skill would
+            // name another version than the one installed here.
+            source: &ExternalRef {
+                sha: None,
+                ..ext.clone()
+            },
+            // The scope is the hall's choice: the local value wins, even when empty.
+            repos: Some(&fm.repos),
+        },
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

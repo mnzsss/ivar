@@ -14,7 +14,7 @@
     clippy::indexing_slicing
 )]
 
-use crate::common::{git, hall_root, ivar, write_executable};
+use crate::common::{git, hall_root, ivar, seeded_repo, write_executable};
 use camino::{Utf8Path, Utf8PathBuf};
 use predicates::prelude::*;
 
@@ -79,6 +79,27 @@ fn pending_changes_are_committed_and_pushed_and_the_exit_is_zero() {
         .code(0)
         .stdout(predicate::str::contains("pushed"));
 
+    assert_eq!(head(&root), branch_tip(&remote));
+}
+
+/// A repo of a hall is a linked worktree, and git exports the repository of
+/// one to its hooks.
+#[test]
+fn a_sync_a_git_hook_runs_commits_in_the_hall_and_not_in_the_hooks_repository() {
+    let (_guard, root, remote) = hall_with_remote();
+    let other = seeded_repo(&root.parent().unwrap().join("other"), "main");
+    let before = head(&other);
+    std::fs::write(root.join("page.md"), "page\n").unwrap();
+
+    ivar()
+        .current_dir(&root)
+        .env("GIT_DIR", other.join(".git"))
+        .env("GIT_INDEX_FILE", other.join(".git/index"))
+        .args(["hall", "sync"])
+        .assert()
+        .success();
+
+    assert_eq!(head(&other), before);
     assert_eq!(head(&root), branch_tip(&remote));
 }
 

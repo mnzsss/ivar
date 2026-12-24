@@ -4,11 +4,13 @@ pub use crate::domain::guard::{GuardDecision, GuardOutcome, ToolRequest};
 use crate::domain::provider::Provider;
 use crate::error::Failure;
 use crate::store::layout::Layout;
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 
 mod decide;
+mod global_skills;
 mod graph_hint;
 mod policy;
+mod read_only;
 mod set;
 mod shell;
 mod target;
@@ -51,6 +53,7 @@ pub fn guard(
         stdin_json,
         slice,
         std::env::var("IVAR_SESSION_ID").ok(),
+        guard_home().as_deref(),
     )
 }
 
@@ -59,9 +62,10 @@ fn guard_with_session(
     stdin_json: &str,
     slice: Option<usize>,
     ambient: Option<String>,
+    home: Option<&Utf8Path>,
 ) -> Result<GuardOutcome, Failure> {
     if let Some(index) = slice {
-        let context = evaluate(provider, stdin_json, ambient.as_deref())
+        let context = evaluate(provider, stdin_json, ambient.as_deref(), home)
             .ok()
             .and_then(|evaluation| instructions_for(provider, &evaluation, index));
         return Ok(crate::providers::render_context(
@@ -70,7 +74,7 @@ fn guard_with_session(
         ));
     }
 
-    let evaluation = evaluate(provider, stdin_json, ambient.as_deref())?;
+    let evaluation = evaluate(provider, stdin_json, ambient.as_deref(), home)?;
     if matches!(evaluation.decision, GuardDecision::Allow)
         && is_graph_explore_tool(&evaluation.request.tool)
         && let Some(cwd) = evaluation.cwd.as_deref()
@@ -156,6 +160,7 @@ fn evaluate(
     provider: Provider,
     stdin_json: &str,
     ambient: Option<&str>,
+    home: Option<&Utf8Path>,
 ) -> Result<Evaluation, Failure> {
     let (tool_request, cwd) = crate::providers::parse_tool_request(provider, stdin_json)?;
 
@@ -168,11 +173,17 @@ fn evaluate(
     // A write names the session it lands in: from a cwd outside every view
     // dir, the session owning the first absolute target beats the ambient
     // id. Reads, and relative targets, keep the agent's own session.
+    let global_skills = global_skills::for_write(tool_request.writes, home);
     let owner_target = tool_request
         .writes
         .then(|| tool_request.targets.iter().find(|t| t.is_absolute()))
         .flatten()
-        .and_then(|t| resolve_target(cwd.as_deref(), t));
+        .and_then(|t| resolve_target(cwd.as_deref(), t))
+        .filter(|target| {
+            !global_skills
+                .as_ref()
+                .is_some_and(|skills| skills.contains(target))
+        });
 
     let session_env = cwd
         .as_deref()
@@ -190,8 +201,16 @@ fn evaluate(
 
     if set.is_none()
         && tool_request.writes
-        && let Some(first_abs) = tool_request.targets.iter().find(|t| t.is_absolute())
-        && let Some(target_path) = resolve_target(cwd.as_deref(), first_abs)
+        && let Some(target_path) = tool_request
+            .targets
+            .iter()
+            .filter(|target| target.is_absolute())
+            .filter_map(|target| resolve_target(cwd.as_deref(), target))
+            .find(|target| {
+                !global_skills
+                    .as_ref()
+                    .is_some_and(|skills| skills.contains(target))
+            })
     {
         match resolve_set_by_target(&target_path) {
             TargetResolution::Unique(s) | TargetResolution::SharedHall(s) => {
@@ -215,41 +234,28 @@ fn evaluate(
         relative_denial = Some(relative_no_session_reason(first_rel, cwd.as_deref()));
     }
 
-    let resolution = match (&set, ambiguous_features) {
-        (Some(set), _) => Resolution::Resolved(set),
-        (None, Some(features)) => Resolution::Ambiguous { features },
-        (None, None) => {
-            let ctx = match (
-                cwd.as_deref()
-                    .and_then(|c| Layout::discover(c).ok().flatten()),
-                targets.first(),
-            ) {
-                (Some(layout), Some(t)) => feature_context(&layout, t),
-                _ => FeatureContext::default(),
-            };
-            Resolution::Unresolved {
-                scoped_scratch_dirs: ctx.scratch_dirs,
-                promoted_feature: ctx.promoted_feature,
-            }
-        }
-    };
+    if let (Some(skills), Some(writable)) = (&global_skills, &mut set) {
+        writable.with_global_skills(skills);
+    }
+    let resolution = fallback_resolution(&set, ambiguous_features, cwd.as_deref(), &targets);
 
-    let mut decision = if let Some(reason) = relative_denial {
-        GuardDecision::Deny { reason }
-    } else {
-        decide(&resolution, &tool_request, &targets)
-    };
-    let denied_by = if matches!(decision, GuardDecision::Deny { .. }) {
-        Some("path")
-    } else if let Some(reason) = policy::check(&tool_request, cwd.as_deref(), &targets) {
-        decision = GuardDecision::Deny { reason };
-        Some("policy")
-    } else if let Some(reason) = shell::check(&tool_request, cwd.as_deref()) {
-        decision = GuardDecision::Deny { reason };
-        Some("shell")
-    } else {
-        None
-    };
+    let global_allow = global_skills::allows_call(
+        global_skills.as_ref(),
+        &targets,
+        tool_request.writes,
+        set.is_some(),
+        relative_denial.is_some(),
+    );
+    let (mut decision, denied_by) = decide_call(
+        &resolution,
+        &tool_request,
+        cwd.as_deref(),
+        &targets,
+        relative_denial,
+        global_allow,
+        home,
+    );
+    global_skills::add_detach_guidance(&mut decision, global_skills.as_ref(), &targets);
     Ok(Evaluation {
         request: tool_request,
         cwd,
@@ -257,6 +263,71 @@ fn evaluate(
         decision,
         denied_by,
     })
+}
+
+fn decide_call(
+    resolution: &Resolution<'_>,
+    request: &ToolRequest,
+    cwd: Option<&Utf8Path>,
+    targets: &[Utf8PathBuf],
+    relative_denial: Option<String>,
+    global_allow: bool,
+    home: Option<&Utf8Path>,
+) -> (GuardDecision, Option<&'static str>) {
+    let mut decision = relative_denial.map_or_else(
+        || decide(resolution, request, targets),
+        |reason| GuardDecision::Deny { reason },
+    );
+    if global_allow {
+        decision = GuardDecision::Allow;
+    }
+    let denied_by = if matches!(decision, GuardDecision::Deny { .. }) {
+        Some("path")
+    } else if let Some(reason) = policy::check(request, cwd, targets) {
+        decision = GuardDecision::Deny { reason };
+        Some("policy")
+    } else if let Some(reason) = shell::check(request, cwd, home) {
+        decision = GuardDecision::Deny { reason };
+        Some("shell")
+    } else {
+        None
+    };
+    (decision, denied_by)
+}
+
+fn fallback_resolution<'a>(
+    set: &'a Option<WritableSet>,
+    ambiguous_features: Option<Vec<String>>,
+    cwd: Option<&Utf8Path>,
+    targets: &[Utf8PathBuf],
+) -> Resolution<'a> {
+    match (set, ambiguous_features) {
+        (Some(set), _) => Resolution::Resolved(set),
+        (None, Some(features)) => Resolution::Ambiguous { features },
+        (None, None) => {
+            let context = match (
+                cwd.and_then(|path| Layout::discover(path).ok().flatten()),
+                targets.first(),
+            ) {
+                (Some(layout), Some(target)) => feature_context(&layout, target),
+                _ => FeatureContext::default(),
+            };
+            Resolution::Unresolved {
+                scoped_scratch_dirs: context.scratch_dirs,
+                promoted_feature: context.promoted_feature,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+fn guard_home() -> Option<Utf8PathBuf> {
+    None
+}
+
+#[cfg(not(test))]
+fn guard_home() -> Option<Utf8PathBuf> {
+    crate::providers::user_home().ok()
 }
 
 /// The repository instructions this call carries: only on an allow, only

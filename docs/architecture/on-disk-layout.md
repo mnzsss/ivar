@@ -36,6 +36,7 @@ One dotdir, one manifest, one name everywhere.
     setups/<repo>.session.sh  per-repo session hooks
     skills/               hall-scoped skills (committed)
     skills-local/         personal skills (gitignored)
+    skills-staging/       where a skill from GitHub is put together (gitignored)
     scripts/              hall scripts the team shares (committed)
     scripts-local/        personal hall scripts (gitignored)
   agents/<name>.md        committed scheduled agents: recurring (`schedule:`) or
@@ -66,6 +67,7 @@ from the root alias.
 A feature's portable files also travel outside every branch, on
 `refs/ivar/features/<name>` of the hall's remote, so the hall's `main` never
 holds them ([ADR-0013](../adr/0013-feature-snapshots-travel-on-a-hall-ref.md)).
+Global skills live outside every hall in `~/.ivar/global/`; see the [on-disk format](../reference/on-disk-format-global.md) and [ADR-0020](../adr/0020-global-skills-in-a-git-folder-of-the-person.md).
 
 `agents/` is hand-edited, and `ivar` does not write to it, with one explicit
 exception: when a `succeeded` run concludes an Agent Task, `ivar` moves that task's

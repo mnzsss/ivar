@@ -268,6 +268,13 @@ impl Summary {
 /// Codes that are not errors. Every other code `ivar doctor` emits is an
 /// error, so a new code fails closed until it is listed here.
 const NON_ERROR_CODES: &[(&str, Severity)] = &[
+    ("skill.duplicate_name", Severity::Warning),
+    ("skill.global.changed", Severity::Warning),
+    ("skill.global.unreadable", Severity::Warning),
+    ("skill.global.unpinned", Severity::Warning),
+    ("skill.global.not_downloaded", Severity::Warning),
+    ("skill.global.name_taken", Severity::Warning),
+    ("skill.global.link_stale", Severity::Warning),
     // Agents on a platform that cannot run them, and Docker running as root:
     // the hall is fine, and the first has no fix short of another machine.
     ("agent.unsupported_platform", Severity::Warning),
@@ -297,6 +304,8 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     // link is the user's.
     ("skill.root_link_unmanaged", Severity::Warning),
     ("skill.root_link_missing", Severity::Warning),
+    // A copy an older ivar made at the hall root, which may hold an edit.
+    ("skill.root_copy_outdated", Severity::Warning),
     // User edits ivar will not overwrite.
     ("provider.skill_modified", Severity::Warning),
     ("provider.command_modified", Severity::Warning),

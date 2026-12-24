@@ -11,14 +11,14 @@ use serde::Serialize;
 use crate::action::Ctx;
 use crate::action::session::repo_skills;
 use crate::domain::finding::Finding;
-use crate::domain::skill_sync::MaterialStatus;
-use crate::error::{Outcome, Report, WriteHuman};
+use crate::error::{Outcome, Report, Warning, WriteHuman};
 use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::skill;
 
 use super::super::discover_hall;
+use super::root_links::{RootLink, classify_root_link, is_ours, old_copy_message, recorded};
 
 /// What `ivar skill doctor` found.
 #[derive(Debug, Clone, Serialize)]
@@ -29,19 +29,23 @@ pub struct DoctorOutcome {
     pub count: u64,
     /// Every problem with its fix action.
     pub problems: Vec<Finding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub global: Option<Vec<Finding>>,
 }
 
 impl WriteHuman for DoctorOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        if self.problems.is_empty() {
+        let global = self.global.as_deref().unwrap_or_default();
+        let total = self.problems.len() + global.len();
+        if total == 0 {
             writeln!(w, "No problems found.")?;
             return Ok(());
         }
         writeln!(
             w,
             "{} problem{} found:",
-            self.problems.len(),
-            if self.problems.len() == 1 { "" } else { "s" }
+            total,
+            if total == 1 { "" } else { "s" }
         )?;
         for (i, problem) in self.problems.iter().enumerate() {
             writeln!(w, "  {}. {} ({})", i + 1, problem.message, problem.code)?;
@@ -49,6 +53,11 @@ impl WriteHuman for DoctorOutcome {
             if let Some(cmd) = &problem.fix.command {
                 writeln!(w, "       $ {}", cmd)?;
             }
+        }
+        for (i, problem) in global.iter().enumerate() {
+            let n = self.problems.len() + i + 1;
+            writeln!(w, "  {n}. {} ({})", problem.message, problem.code)?;
+            writeln!(w, "     fix: {}", problem.fix.action)?;
         }
         Ok(())
     }
@@ -76,20 +85,44 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
         .extend(read_state(&layout, crate::domain::skill::SkillRoot::Local).installations);
 
     let mut problems = collision_problems(collisions);
+    for (dir, root) in [
+        (layout.hall_skills(), crate::domain::skill::SkillRoot::Hall),
+        (
+            layout.hall_skills_local(),
+            crate::domain::skill::SkillRoot::Local,
+        ),
+    ] {
+        problems.extend(unreadable_problems(super::enumerate::unreadable(
+            &dir, root,
+        )?));
+    }
     problems.extend(unknown_repo_problems(unknown_repos));
     let home = crate::providers::user_home().ok();
     problems.extend(repo_skill_problems(&layout, home.as_deref()));
+    let hall_names = skills
+        .iter()
+        .map(|s| s.id.as_str().to_owned())
+        .collect::<Vec<_>>();
     let exposed = exposed_links(&layout, &manifest, skills);
     problems.extend(root_link_problems(&layout, &state, &exposed));
     problems.extend(unmanaged_root_link_problems(&layout, &state, &exposed));
     problems.extend(missing_root_link_problems(&layout, &state, &exposed));
-    let count = problems.len() as u64;
-
-    Ok(Report::new(DoctorOutcome {
-        root: layout.root().to_path_buf(),
-        count,
-        problems,
-    }))
+    let mut warnings = Vec::<Warning>::new();
+    let global = crate::action::global::problems_beside_hall(
+        ctx,
+        hall_names.iter().map(String::as_str),
+        &mut warnings,
+    );
+    let count = (problems.len() + global.as_ref().map_or(0, Vec::len)) as u64;
+    Ok(Report::with_warnings(
+        DoctorOutcome {
+            root: layout.root().to_path_buf(),
+            count,
+            problems,
+            global,
+        },
+        warnings,
+    ))
 }
 
 // An id declared in both roots materialises nowhere. Report it first: it
@@ -105,6 +138,22 @@ fn collision_problems(collisions: Vec<crate::error::Warning>) -> Vec<Finding> {
         ));
     }
     problems
+}
+
+/// A directory in a skills root that every other command passes over, so its
+/// skill is missing everywhere without a word.
+fn unreadable_problems(broken: Vec<(Utf8PathBuf, String)>) -> Vec<Finding> {
+    broken
+        .into_iter()
+        .map(|(dir, reason)| {
+            Finding::new(
+                "skill.unreadable",
+                dir.file_name().unwrap_or_default(),
+                format!("`{dir}` cannot be used as a skill: {reason}"),
+                "Fix its SKILL.md, or delete the directory.",
+            )
+        })
+        .collect()
 }
 
 fn unknown_repo_problems(warnings: Vec<crate::error::Warning>) -> Vec<Finding> {
@@ -180,16 +229,14 @@ fn root_link_problems(
                 continue;
             }
             let path = layout.root().join(&provider.target_path);
-            // The same test sync applies before it removes a recorded path:
-            // only what ivar made (a link to the recorded source, or for a
-            // copy a real directory) is ours.
+            // The same test sync applies before it removes a recorded path. One
+            // that is gone passes it too, which only clears its record.
             let mode = provider.mode.unwrap_or_default();
-            let ours = matches!(
-                crate::store::render::verify_status(&path, &entry.source_path, mode),
-                MaterialStatus::Ok | MaterialStatus::BrokenSymlink
-            ) || (fs::exists(&path).unwrap_or(false)
-                && super::sync::is_ours(&path, &entry.source_path, mode));
-            if !ours {
+            let gone = matches!(
+                fs::read_symlink(&path),
+                Ok(fs::SymlinkTarget::Absent) | Err(_)
+            );
+            if gone || !is_ours(&path, &entry.source_path, mode) {
                 continue;
             }
             problems.push(
@@ -252,8 +299,7 @@ fn unmanaged_root_link_problems(
             // What `ivar skill sync` would adopt is not a stray link.
             if exposed.iter().any(|link| {
                 link.path == entry
-                    && super::sync::classify_root_link(&link.path, &link.skill, false)
-                        == super::sync::RootLink::Adoptable
+                    && classify_root_link(&link.path, &link.skill, None) == RootLink::Adoptable
             }) {
                 continue;
             }
@@ -295,9 +341,9 @@ fn exposed_links(
     if !manifest.expose_skills_at_root() {
         return Vec::new();
     }
-    let targets = super::sync::exposed_targets(&super::available_targets(manifest));
+    let targets = super::root_links::exposed_targets(&super::available_targets(manifest));
     let mut links = Vec::new();
-    for skill in super::sync::exposed_skills(skills) {
+    for skill in super::root_links::exposed_skills(skills) {
         for &target in &targets {
             let path = layout
                 .root()
@@ -312,7 +358,8 @@ fn exposed_links(
     links
 }
 
-/// An enabled skill the hall exposes at the root whose link is not there.
+/// An enabled skill the hall exposes at the root whose link is not there, or
+/// where a copy an earlier ivar made shows an old version of the skill.
 /// A path holding something ivar did not create is a conflict `ivar skill
 /// sync` reports as it runs, not a missing link.
 fn missing_root_link_problems(
@@ -322,30 +369,33 @@ fn missing_root_link_problems(
 ) -> Vec<Finding> {
     let mut problems = Vec::new();
     for link in exposed {
-        let registered = state
-            .installations
-            .get(link.skill.id.as_str())
-            .is_some_and(|entry| entry.providers.contains_key(&link.target));
-        let class = super::sync::classify_root_link(&link.path, &link.skill, registered);
-        if !matches!(
-            class,
-            super::sync::RootLink::Missing | super::sync::RootLink::Broken
-        ) {
-            continue;
-        }
         let id = &link.skill.id;
-        problems.push(
-            Finding::new(
-                "skill.root_link_missing",
-                format!("{id}@{}", link.target.as_str()),
+        let subject = format!("{id}@{}", link.target.as_str());
+        let recorded = recorded(state, id.as_str(), link.target);
+        match classify_root_link(&link.path, &link.skill, recorded) {
+            RootLink::Missing | RootLink::Broken => problems.push(
+                Finding::new(
+                    "skill.root_link_missing",
+                    subject,
+                    format!(
+                        "`{id}` is not linked at `{}`, but `skills.expose_at_root` is on",
+                        link.path.strip_prefix(layout.root()).unwrap_or(&link.path)
+                    ),
+                    "Run `ivar skill sync` to create it.",
+                )
+                .with_command("ivar skill sync"),
+            ),
+            RootLink::OldCopy => problems.push(Finding::new(
+                "skill.root_copy_outdated",
+                subject,
+                old_copy_message(&link.path, &link.skill),
                 format!(
-                    "`{id}` is not linked at `{}`, but `skills.expose_at_root` is on",
-                    link.path.strip_prefix(layout.root()).unwrap_or(&link.path)
+                    "Delete `{}`, then run `ivar skill sync` to link the skill there.",
+                    link.path
                 ),
-                "Run `ivar skill sync` to create it.",
-            )
-            .with_command("ivar skill sync"),
-        );
+            )),
+            RootLink::Linked | RootLink::Adoptable | RootLink::Copied | RootLink::Conflict => {}
+        }
     }
     problems.sort_by(|a, b| a.subject.cmp(&b.subject));
     problems

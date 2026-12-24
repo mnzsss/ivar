@@ -22,6 +22,7 @@ pub mod feature;
 pub mod feedback;
 pub mod finding;
 pub mod fingerprint;
+pub mod global;
 pub mod graph;
 pub mod guard;
 pub mod health;

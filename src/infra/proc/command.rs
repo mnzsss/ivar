@@ -6,6 +6,8 @@ use std::process::Command as StdCommand;
 
 use camino::Utf8PathBuf;
 
+use crate::infra::git_url::hide_credentials;
+
 /// A program to run: what, with which arguments, from where, with which
 /// environment overrides.
 ///
@@ -27,6 +29,19 @@ pub struct Command {
 }
 
 impl Command {
+    /// What git exports for the programs its hooks run, so that their git
+    /// commands find the repository of the hook. See [`Self::to_std`]; a caller
+    /// that spawns through its own mechanism drops these itself.
+    pub(crate) const HOOK_REPOSITORY: [&'static str; 7] = [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_PREFIX",
+    ];
+
     /// A command that runs `program`, inheriting the parent environment.
     #[must_use]
     pub fn new(program: impl Into<String>) -> Self {
@@ -119,7 +134,8 @@ impl Command {
     ///
     /// Deliberately not shell-quoted: it names the program and its arguments
     /// for someone reading a failure, and quoting would suggest it is safe to
-    /// paste into a shell verbatim when an argument contains a space.
+    /// paste into a shell verbatim when an argument contains a space. An
+    /// address among them loses its credential.
     #[must_use]
     pub fn display(&self) -> String {
         let mut rendered = self.program.clone();
@@ -127,7 +143,7 @@ impl Command {
             rendered.push(' ');
             rendered.push_str(arg);
         }
-        rendered
+        hide_credentials(&rendered)
     }
 
     /// The program to run. Exposed so a consumer that spawns through its own
@@ -179,6 +195,11 @@ impl Command {
     /// hall's plugins, and every path its tools resolved. Applied before the
     /// explicit overrides, so a caller that really means to set `PWD` itself
     /// still wins.
+    ///
+    /// [`Self::HOOK_REPOSITORY`] is dropped for the same reason. When a git hook
+    /// runs ivar, those variables name the repository of the hook, and git
+    /// follows them before it looks at the directory it runs in: `ivar hall
+    /// sync` in a hook of another repository committed the hall's files there.
     pub(super) fn to_std(&self) -> StdCommand {
         let redirect = redirected(&self.program);
         let target = redirect.as_ref().unwrap_or(self);
@@ -187,6 +208,9 @@ impl Command {
             command.args(redirect.args.iter().map(OsStr::new));
         }
         command.args(self.args.iter().map(OsStr::new));
+        for name in Self::HOOK_REPOSITORY {
+            command.env_remove(name);
+        }
         if let Some(dir) = &self.cwd {
             command.current_dir(dir);
             command.env("PWD", dir);

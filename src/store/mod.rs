@@ -16,6 +16,7 @@ pub mod discovery;
 pub mod feature;
 pub mod feedback;
 pub mod gitignore;
+pub mod global;
 pub mod graph;
 pub mod layout;
 pub mod local_overlay;

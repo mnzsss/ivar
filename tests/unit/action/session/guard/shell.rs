@@ -249,7 +249,7 @@ fn an_allowed_call_carries_the_warning_and_a_denied_call_does_not() {
             "tool_input": { "command": command },
             "cwd": cwd,
         });
-        guard_with_session(Provider::ClaudeCode, &payload.to_string(), None, None)
+        guard_with_session(Provider::ClaudeCode, &payload.to_string(), None, None, None)
             .unwrap()
             .body
     };
@@ -345,4 +345,150 @@ fn remote_writes_and_clones_into_the_default_checkout_are_denied() {
     assert!(denied(&decision_for("xxd a b", &main)));
     assert!(denied(&decision_for("git remote add x url", &main)));
     assert!(denied(&decision_for("git remote -v update", &main)));
+}
+
+#[test]
+fn commands_that_only_read_by_nature_are_allowed_in_the_default_checkout() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let main = root.join(".ivar/repos/api/main");
+    for command in [
+        "du -sh src",
+        "node --help",
+        "cargo fmt --help",
+        "make --version",
+        "git config user.name",
+        "git config --global user.name",
+        "git config get user.name",
+        "git config --get-regexp '^remote'",
+        "git worktree list",
+        "git stash list",
+        "git ls-remote --symref origin HEAD",
+        "git rev-list --count HEAD",
+        "gh pr view 12 --json title",
+        "gh run list",
+        "gh auth status",
+        r"find . -name '*.rs' -exec wc -l {} \;",
+        "find . -name '*.rs' -exec wc -l {} +",
+        r"find . -type f -exec grep -l x {} \; -exec cat {} \;",
+        "g++-14 --version",
+        "git log --output-indicator-new=x",
+        "git log -S --output -- src",
+        "git ls-remote --exit-code origin",
+        "git grep -e --open-files-in-pager",
+        "sort -k2,2 -t o a",
+        "sort -to a",
+        "sort -- -o",
+        "uniq -f 1 a",
+        "uniq -cw 8 a",
+        "sed -n -e '/i/p' a",
+        "sed -n -e/i/p a",
+        "rg --pre-glob '*.x' y",
+        "rg -e --pre src",
+    ] {
+        assert!(!denied(&decision_for(command, &main)), "{command}");
+    }
+}
+
+#[test]
+fn a_command_that_may_write_stays_denied_whatever_it_looks_like() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let main = root.join(".ivar/repos/api/main");
+    for command in [
+        "./build.sh --help",
+        "python3 build.py --help",
+        "touch a --version",
+        "git config user.name me",
+        "git config set user.name me",
+        "git config --unset user.name",
+        "git config --edit",
+        "git worktree add ../x",
+        "git stash",
+        "git stash drop",
+        "gh pr checkout 12",
+        "gh repo sync",
+        r"find . -exec rm {} \;",
+        r"find . -exec wc {} \; -exec rm {} \;",
+        r"find . -exec sh -c 'rm x' \;",
+        "find . -execdir touch x +",
+        "find . -exec",
+        "find . -fprintf out '%p'",
+        "for f in *.rs; do wc -l \"$f\"; done",
+        "wc -l $(ls)",
+        r"find . -name build.sh -exec {} --help \;",
+        "$X --version",
+        "git log --output=x",
+        "git diff --output x",
+        "git rev-list --output=x HEAD",
+        "git stash show --output=x",
+        "git ls-remote --upload-pack=./x .",
+        "git ls-remote --upload ./x .",
+        "git ls-remote --exec=./x .",
+        "git grep -Oless x",
+        "git grep -nO x",
+        "git grep --open-files-in-pager=less x",
+        "git config edit",
+        "sort -o x a",
+        "sort -ox a",
+        "sort -uo x a",
+        "sort --output=x a",
+        "sort --out x a",
+        "sort --compress-program=./x a",
+        "sort -t , -o x a",
+        "uniq a x",
+        "uniq -f 1 a x",
+        "uniq - x",
+        "tree -o x",
+        "tree -R -H . -L 1",
+        "rg --pre ./x y",
+        "rg --pre=./x y",
+        "rg --hostname-bin ./x y",
+        "file -C -m x",
+        "file --compile -m x",
+        "sed -n --in-place p a",
+        "sed -n -i.bak p a",
+        "sed -n -I '' p a",
+        "sed -n -Ei p a",
+        "sed -n -ni p a",
+    ] {
+        assert!(denied(&decision_for(command, &main)), "{command}");
+    }
+}
+
+#[test]
+fn a_program_run_by_its_path_reads_only_where_no_repository_can_have_put_it() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let main = root.join(".ivar/repos/api/main");
+    for command in [
+        "/usr/bin/git log",
+        "~/.local/bin/ivar status",
+        "$HOME/.cargo/bin/cargo test",
+    ] {
+        assert!(!denied(&decision_for(command, &main)), "{command}");
+    }
+    let by_full_path = format!("{main}/bin/echo x");
+    for command in [
+        "./ls",
+        "script/test",
+        &by_full_path,
+        "~/hall/.ivar/repos/api/main/bin/echo x",
+        r"find . -exec ./wc {} \;",
+        "script/git clone . /tmp/x",
+    ] {
+        assert!(denied(&decision_for(command, &main)), "{command}");
+    }
+}
+
+#[test]
+fn a_program_that_lives_in_the_default_checkout_is_denied_wherever_it_is_run_from() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let (session, _) = crate::test_support::open_session(&root, None);
+    for (command, cwd) in [
+        (".ivar/repos/api/main/script/build.sh", &root),
+        ("api/script/build.sh", &session),
+    ] {
+        assert!(denied(&decision_for(command, cwd)), "{command}");
+    }
+    for command in ["/bin/ls .", "./script.sh"] {
+        assert!(!denied(&decision_for(command, &root)), "{command}");
+    }
 }

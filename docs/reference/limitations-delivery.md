@@ -98,17 +98,34 @@ worktrees are not blocked in general: pattern-matching arbitrary shell syntax is
 unreliable.
 
 **The hook layer denies shell commands that reach a default-branch checkout.**
-One narrow exception: a shell command whose cwd, `cd` or `git -C` directory, or
-path argument lands in `.ivar/repos/<repo>/<default-branch>` is denied unless
+One narrow exception: a shell command whose cwd, `cd` or `git -C` directory,
+program or path argument lands in `.ivar/repos/<repo>/<default-branch>` is denied unless
 every command in it is on a read-only allowlist (`git log`/`status`/`diff`/`show`
 and other read subcommands, `git remote` (list, `-v`, `get-url`, `show`),
-`git clone` whose destination is outside every default checkout, `rg`, `cat`,
-`ls`, `cmp`, `diff`, `comm`, `md5sum`/`sha1sum`/`sha256sum`, `od`, `sed -n`,
-`find` without `-delete`/`-exec`, `cargo test`/`check`/`build`/`clippy` without `--fix`). A
-`>` redirection other than to `/dev/null`, `$(...)` or a backtick counts as a
-write. The parse is a whitespace split, so a quoted path with spaces can slip
-past it. It catches an agent editing `main` by mistake and will not stop a
-determined process.
+`git config <key>`, `git clone` whose destination is outside every default
+checkout, `gh <noun> list`/`view`/`status`/`diff`/`checks`, `rg`, `cat`, `ls`, `du`,
+`cmp`, `diff`, `comm`, `md5sum`/`sha1sum`/`sha256sum`, `od`, `sed -n`, `find` without
+an action that writes (`-exec` counts as the command it runs),
+`cargo test`/`check`/`build`/`clippy` without `--fix`, and `<program> --help` or
+`--version`) and has no option that writes a file or runs a program, such as
+`sort -o <file>`. A program written as a path counts only when the path starts with
+`/`, `~/` or `$HOME/` and does not go through `.ivar/`: anything else, such as `./ls`,
+may be a script of the repository. Loops are not on the list: the path is in a variable the hook cannot
+follow. A `>` redirection other than to `/dev/null`, `$(...)` or a backtick counts as a
+write.
+
+The path may start with `~/`, `$HOME/` or `${HOME}/`, which the guard replaces by the
+home of the process (with no home, nothing is replaced). It may also come after the `=` of an
+option (`--output=<path>`) or of a variable (`GIT_DIR=<path>`), after `cd` options (`cd -P <path>`),
+or glued to `$(` or a backtick. A command that only keeps the path, such as `export`, `local`,
+`declare`, `typeset`, `readonly` or `alias` with a variable, is allowed. The guard expands
+when in doubt, so a folder literally named `~` is refused, and quotes do not hide a path.
+Inside `$(...)`, backticks, `( ... )`, `[ ... ]` or a loop, even a read that names a
+checkout is denied. The command is read by a shell parser, but the text inside `$(...)` or
+backticks is a whitespace split, so a quoted path with spaces can slip past it. A path in
+another variable, `~user/`, brace lists (`{a,b}`), wildcards, `bash -c "..."`, `eval` and
+what a script does inside are not seen. It catches an agent editing `main` by mistake and will
+not stop a determined process.
 
 **The hook layer warns, and does not block, on destructive shell commands.**
 When the guard allows a shell call that contains `rm` with recursive and force

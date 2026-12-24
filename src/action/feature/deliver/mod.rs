@@ -38,6 +38,7 @@ use crate::domain::feature::{
 use crate::domain::name::FeatureName;
 use crate::error::{Failure, FixAction, Outcome, Report, Warning};
 use crate::git;
+use crate::infra::git_url::hide_credentials;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
@@ -242,9 +243,19 @@ pub fn deliver(ctx: &Ctx, input: DeliverInput) -> Outcome<DeliverOutcome> {
     let applying = !input.preview;
     let feature = input.feature.clone();
     let presented = input.fingerprint.clone();
-    let result = run(ctx, &layout, &emitter, input);
-    if applying && let Err(failure) = &result {
-        events::emit_refused(&emitter, &layout, &feature, presented.as_deref(), failure);
+    let mut result = run(ctx, &layout, &emitter, input);
+    match &mut result {
+        // Git and the fingerprint needed the whole address. Nothing after this
+        // does: apply builds its own preview and never reads this one back.
+        Ok(report) => {
+            for repo in &mut report.value.preview.repos {
+                repo.remote = hide_credentials(&repo.remote);
+            }
+        }
+        Err(failure) if applying => {
+            events::emit_refused(&emitter, &layout, &feature, presented.as_deref(), failure);
+        }
+        Err(_) => {}
     }
     result
 }

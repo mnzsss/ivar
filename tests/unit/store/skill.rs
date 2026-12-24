@@ -36,6 +36,7 @@ fn parses_external_skill_frontmatter() {
             repo: "owner/repo".to_owned(),
             path: "skills/ext".to_owned(),
             git_ref: "v1.0".to_owned(),
+            sha: None,
             categories: Vec::new(),
         })
     );
@@ -70,6 +71,21 @@ fn malformed_yaml_returns_failed_error() {
     let error = parse_frontmatter(content).unwrap_err();
     assert_eq!(error.code, "skill.parse_error");
     assert_eq!(error.status, crate::error::Status::Failed);
+}
+
+// -- parse_skill ---------------------------------------------------------
+
+#[test]
+fn a_skill_file_that_cannot_be_read_is_reported_with_the_cause() {
+    let (_dir, root) = utf8_temp_dir();
+    let skill = root.join("audit");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::os::unix::fs::symlink("SKILL.md", skill.join("SKILL.md")).unwrap();
+
+    let error = parse_skill(skill, SkillRoot::Hall).unwrap_err();
+
+    assert_eq!(error.code, "skill.read_error");
+    assert!(error.what.contains("symbolic links"), "{}", error.what);
 }
 
 // -- round-trip: write, read back, exact bytes ---------------------------

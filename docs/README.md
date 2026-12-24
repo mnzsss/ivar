@@ -24,6 +24,7 @@ Then, by task:
   approving the script, the evidence format and the pilots.
 - **[Skills](guides/skills.md)** — sharing skills across the hall and
   materialising them per harness.
+- **[Global skills](guides/global-skills.md)** — keep your skills in sync across machines.
 - **[Context inspection](guides/context-inspect.md)** ·
   [compare snapshots](guides/context-diff.md), [read session usage](guides/context-report.md),
   [reorganise context](guides/context-optimize.md), [delete context records](guides/context-forget.md) and [evaluate context quality](guides/context-eval.md).

@@ -134,6 +134,32 @@ fn add_rejects_a_url_already_tracked_under_another_name() {
     );
 }
 
+#[test]
+fn add_uses_the_credential_in_an_address_without_showing_it() {
+    let (_guard, root, origin) = seeded_hall();
+    let ctx = Ctx::new(root.clone());
+    let url = format!("file://me:s3cr3t@localhost{origin}");
+
+    let report = add(&ctx, input(&url)).unwrap();
+
+    assert_eq!(report.value.url, format!("file://***@localhost{origin}"));
+    let manifest = Manifest::read(&Layout::at(root)).unwrap().unwrap();
+    assert_eq!(manifest.repos()[0].url(), url);
+
+    let error = add(
+        &ctx,
+        AddInput {
+            name: "api-2".to_owned(),
+            ..input(&url)
+        },
+    )
+    .unwrap_err();
+
+    assert_eq!(error.code, "repo.url_exists");
+    let shown = serde_json::to_string(&error).unwrap();
+    assert!(!shown.contains("s3cr3t"), "{shown}");
+}
+
 /// The bare-exists collision fires when the name and URL are both free
 /// but a previous `add` (since removed from the manifest) left a clone
 /// on disk. The fix actions must name both ways out.

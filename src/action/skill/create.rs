@@ -21,8 +21,9 @@ use camino::Utf8PathBuf;
 use serde::Serialize;
 
 use crate::domain::name::RepoName;
+use crate::domain::skill::SkillFrontmatter;
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
-use crate::infra::fs;
+use crate::infra::{frontmatter, fs};
 
 use super::super::discover_hall;
 use crate::action::Ctx;
@@ -81,7 +82,11 @@ impl WriteHuman for CreateOutcome {
 /// Blocked when a skill with that id already exists, and when the id is not
 /// a valid repo-name segment (the same rules apply: it becomes a directory).
 pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
-    let layout = discover_hall(ctx)?;
+    let layout = if input.hall {
+        discover_hall(ctx)?
+    } else {
+        crate::action::global::hall_to_change(ctx, "create")?
+    };
     let id = RepoName::new(input.id)?;
 
     // Refuse against both roots, not just the one being written to: an id
@@ -109,13 +114,8 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
     let skill_file = skill_dir.join("SKILL.md");
 
     fs::ensure_dir(&skill_dir)?;
-    fs::write_text(
-        &skill_file,
-        &format!(
-            "---\nname: {id}\ndescription: {}\n---\n\n",
-            input.description
-        ),
-    )?;
+    let header = SkillFrontmatter::authored(id.as_str(), input.description);
+    fs::write_text(&skill_file, &frontmatter::replace("\n", &header)?)?;
 
     // An unreadable manifest is reported by the refresh, which reads it again.
     let (sessions_refreshed, warnings, at_root) = match super::super::read_manifest(&layout) {

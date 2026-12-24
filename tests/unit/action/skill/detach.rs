@@ -96,29 +96,45 @@ fn detach_rejects_a_nonexistent_skill() {
 }
 
 #[test]
-fn detach_preserves_body_text_unchanged() {
+fn detach_removes_the_source_and_nothing_else() {
     let (_guard, root) = seeded_hall();
-    write_external_skill(&root, "body_test");
-    let ctx = Ctx::new(root.clone());
+    let file = root.join(".ivar/skills/pdf/SKILL.md");
+    fs::ensure_dir(file.parent().unwrap()).unwrap();
+    let text = "---\nname: pdf\nlicense: MIT\nsource:\n  repo: owner/repo\n  path: skills/pdf\n  ref: main\nallowed-tools: Read\n---\n\nBody.\n---\nend";
+    fs::write_text(&file, text).unwrap();
 
     detach(
-        &ctx,
+        &Ctx::new(root),
         &DetachInput {
-            skill: "body_test".to_owned(),
+            skill: "pdf".to_owned(),
         },
     )
     .unwrap();
 
-    let raw = fs::read_text(
-        &root
-            .join(".ivar")
-            .join("skills")
-            .join("body_test")
-            .join("SKILL.md"),
+    assert_eq!(
+        fs::read_text(&file).unwrap().unwrap(),
+        "---\nname: pdf\nlicense: MIT\nallowed-tools: Read\n---\n\nBody.\n---\nend"
+    );
+}
+
+#[test]
+fn a_skill_file_that_cannot_be_written_is_reported_with_the_cause() {
+    let (_guard, root) = seeded_hall();
+    write_external_skill(&root, "locked");
+    fs::chmod(&root.join(".ivar/skills/locked/SKILL.md"), 0o444).unwrap();
+
+    let failure = detach(
+        &Ctx::new(root),
+        &DetachInput {
+            skill: "locked".to_owned(),
+        },
     )
-    .unwrap()
-    .unwrap();
-    // Body should contain the original text.
-    assert!(raw.contains("This is the body."));
-    assert!(raw.contains("It should stay."));
+    .unwrap_err();
+
+    assert_eq!(failure.code, "skill.write_error");
+    assert!(
+        failure.what.contains("Permission denied"),
+        "{}",
+        failure.what
+    );
 }
