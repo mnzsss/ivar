@@ -2,9 +2,9 @@
 
 use camino::{Utf8Path, Utf8PathBuf};
 
-use super::{Change, Moved, sync};
 use crate::action::global::fixture::Machine;
-use crate::action::global::{Global, status};
+use crate::action::global::sync::Moved;
+use crate::action::global::{Change, Global, status, sync};
 use crate::error::WriteHuman;
 use crate::git::linked;
 use crate::infra::fs;

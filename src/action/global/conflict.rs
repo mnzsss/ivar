@@ -7,6 +7,9 @@ use crate::infra::fs;
 
 use super::{Global, word};
 
+pub(super) const UNTOUCHED: &str =
+    "nothing was received or sent, and the agents keep what they have";
+
 impl Global {
     pub(super) fn conflict(&self, ours: &str, paths: &[Utf8PathBuf]) -> Failure {
         let names = paths
@@ -34,7 +37,7 @@ impl Global {
             format!("changed on this machine and in the repository: {names}"),
         )
         .expected("each skill changed on one side only since the last sync")
-        .actual("nothing was received or sent, and the agents keep what they have");
+        .actual(UNTOUCHED);
         if paths.iter().all(|path| path.starts_with("skills/")) {
             let repo = word(self.layout.repo().as_str());
             failure = failure
@@ -56,7 +59,7 @@ pub(super) fn same_name(pair: &(Utf8PathBuf, Utf8PathBuf), repo: &str) -> Failur
         ),
     )
     .expected("names that differ by more than upper and lower case")
-    .actual("nothing was received or sent, and the agents keep what they have");
+    .actual(UNTOUCHED);
     failure = failure.fix(FixAction::unsafe_("skill.global.rename_one", format!("Rename one of the two: in `{repo}` when only this machine has it, otherwise in the repository. Then sync again.")));
     failure
 }
@@ -67,7 +70,7 @@ pub(super) fn not_a_folder(repo: &str) -> Failure {
         "`skills` is not a folder in the repository",
     )
     .expected("a folder, or nothing")
-    .actual("nothing was received or sent, and the agents keep what they have")
+    .actual(UNTOUCHED)
     .fix(FixAction::unsafe_(
         "skill.global.make_folder",
         format!("Make `skills` a folder in `{repo}`, then sync again."),

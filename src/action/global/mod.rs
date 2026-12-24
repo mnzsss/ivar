@@ -11,6 +11,7 @@ mod downloads;
 mod init;
 mod issue;
 mod manage;
+mod pending;
 mod scope;
 mod sync;
 mod update;
