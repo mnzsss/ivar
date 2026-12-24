@@ -103,6 +103,9 @@ pub fn run_launcher(
     if let Some(launch) = &launch {
         sandbox = sandbox.with_write_root(launch.dir());
     }
+    if super::landlock_available() {
+        sandbox = add_global_skill_roots(ctx, sandbox);
+    }
     let command = command.env("TMPDIR", sandbox.temp_root().as_str());
     let status = sandbox.apply()?;
 
@@ -153,4 +156,17 @@ pub fn run_launcher(
             "Inspect the provider output printed above for errors or diagnostics.",
         ))),
     }
+}
+
+#[allow(clippy::print_stderr)]
+fn add_global_skill_roots(ctx: &crate::action::Ctx, mut sandbox: Sandbox) -> Sandbox {
+    match crate::action::global::folders_to_write(ctx) {
+        Ok(roots) => {
+            for root in roots {
+                sandbox = sandbox.with_write_root(&root);
+            }
+        }
+        Err(failure) => eprintln!("[ivar] warning: global skills: {}", failure.what),
+    }
+    sandbox
 }

@@ -249,7 +249,7 @@ fn an_allowed_call_carries_the_warning_and_a_denied_call_does_not() {
             "tool_input": { "command": command },
             "cwd": cwd,
         });
-        guard_with_session(Provider::ClaudeCode, &payload.to_string(), None, None)
+        guard_with_session(Provider::ClaudeCode, &payload.to_string(), None, None, None)
             .unwrap()
             .body
     };

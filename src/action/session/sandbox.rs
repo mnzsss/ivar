@@ -368,6 +368,10 @@ fn provider_runtime_roots(provider: Provider) -> Vec<Utf8PathBuf> {
     dirs
 }
 
+#[cfg(test)]
+#[path = "../../../tests/unit/action/session/sandbox_global_skills.rs"]
+mod global_skills_tests;
+
 /// The hall root, `.ivar` and the protected paths, each resolved the
 /// way the guard resolves a target: a protected path that is a dangling
 /// symlink lives where its target would be created.

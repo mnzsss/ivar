@@ -14,6 +14,9 @@ mod delivery_support;
 #[path = "cli/agent.rs"]
 mod agent;
 
+#[path = "cli/session_global_skills.rs"]
+mod session_global_skills;
+
 #[path = "cli/cli_styling.rs"]
 mod cli_styling;
 #[path = "cli/context_feature.rs"]

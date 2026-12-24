@@ -20,6 +20,43 @@ pub struct AgentFolder {
     pub chosen: bool,
 }
 
+/// Prepare the global skills and chosen agent folders before a session's
+/// Landlock rules are created.
+pub fn folders_to_write(ctx: &crate::action::Ctx) -> Result<Vec<Utf8PathBuf>, Failure> {
+    let global = Global::read(ctx)?;
+    fs::ensure_dir(global.layout.root()).map_err(Failure::from)?;
+    let root = fs::canonicalize(global.layout.root()).map_err(Failure::from)?;
+    let known: Vec<Utf8PathBuf> = Provider::SELECTABLE
+        .iter()
+        .map(|provider| global.home.join(provider.user_skills_dir()))
+        .map(known_agent_folder)
+        .collect();
+    let mut result = vec![root];
+    for folder in global
+        .agent_folders()
+        .into_iter()
+        .filter(|folder| folder.chosen)
+    {
+        if fs::ensure_dir(&folder.dir).is_err() {
+            continue;
+        }
+        let Ok(real) = fs::canonicalize(&folder.dir) else {
+            continue;
+        };
+        if known.contains(&real) && !result.contains(&real) {
+            result.push(real);
+        }
+    }
+    Ok(result)
+}
+
+fn known_agent_folder(path: Utf8PathBuf) -> Utf8PathBuf {
+    if matches!(fs::read_symlink(&path), Ok(fs::SymlinkTarget::Target(_))) {
+        return path;
+    }
+    fs::canonicalize(&path).unwrap_or(path)
+}
+
 /// What one folder needs, or why it could not be looked at.
 pub(super) type FolderPlan = (Utf8PathBuf, Result<LinkPlan, fs::Error>);
 

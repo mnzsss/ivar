@@ -28,6 +28,7 @@ use super::Ctx;
 
 pub use add::add;
 pub use agents::AgentFolder;
+pub use agents::folders_to_write;
 pub use change::{Change, ChangedSkill, GlobalChange};
 pub use detach::detach;
 pub use doctor::{DoctorOutcome as GlobalDoctorOutcome, doctor, problems_beside_hall};
@@ -78,7 +79,7 @@ fn not_found(id: &str) -> Failure {
     )
 }
 
-pub(super) fn command(verb: &str, id: &str) -> String {
+pub(in crate::action) fn command(verb: &str, id: &str) -> String {
     format!(
         "ivar skill {verb} -g {}",
         if id.starts_with('-') {

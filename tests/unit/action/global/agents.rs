@@ -30,6 +30,73 @@ fn codes(issues: &[Issue]) -> Vec<&'static str> {
 }
 
 #[test]
+fn a_session_is_let_into_the_folders_of_the_chosen_agents_only() {
+    let (_guard, home) = canonical_temp_dir();
+    let _global = open(&home, &[Provider::ClaudeCode]);
+    let ctx = Ctx::new(home.clone()).with_home(Some(home.clone()));
+    let roots = folders_to_write(&ctx).unwrap();
+    assert_eq!(
+        roots,
+        [home.join(".ivar/global"), home.join(".claude/skills")]
+    );
+    assert!(home.join(".ivar/global").is_dir());
+    assert!(home.join(".claude/skills").is_dir());
+    assert!(!home.join(Provider::Codex.user_skills_dir()).exists());
+}
+
+#[test]
+fn without_the_global_folder_there_is_an_error() {
+    let (_guard, home) = canonical_temp_dir();
+    fs::write_text(&home.join(".ivar"), "file").unwrap();
+    let ctx = Ctx::new(home.clone()).with_home(Some(home));
+    assert!(folders_to_write(&ctx).is_err());
+}
+
+#[test]
+fn a_link_in_the_place_of_an_agents_folder_is_let_in_only_to_another_agents_folder() {
+    let (_guard, home) = canonical_temp_dir();
+    let private = home.join("private");
+    fs::ensure_dir(&private).unwrap();
+    let claude = home.join(".claude/skills");
+    fs::ensure_dir(claude.parent().unwrap()).unwrap();
+    symlink(&private, &claude).unwrap();
+    let ctx = Ctx::new(home.clone()).with_home(Some(home.clone()));
+    let mut global = Global::write(&ctx).unwrap();
+    global.config.providers = BTreeSet::from([Provider::ClaudeCode]);
+    store::write_config(&global.layout, &global.config).unwrap();
+    drop(global);
+    assert_eq!(folders_to_write(&ctx).unwrap(), [home.join(".ivar/global")]);
+
+    fs::remove_file(&claude).unwrap();
+    let agents = home.join(Provider::Codex.user_skills_dir());
+    fs::ensure_dir(&agents).unwrap();
+    symlink(&agents, &claude).unwrap();
+    assert_eq!(
+        folders_to_write(&ctx).unwrap(),
+        [home.join(".ivar/global"), agents]
+    );
+}
+
+#[test]
+fn a_folder_that_cannot_be_made_does_not_close_the_others() {
+    let (_guard, home) = canonical_temp_dir();
+    fs::ensure_dir(&home.join(".claude")).unwrap();
+    fs::write_text(&home.join(".claude/skills"), "file").unwrap();
+    let ctx = Ctx::new(home.clone()).with_home(Some(home.clone()));
+    let mut global = Global::write(&ctx).unwrap();
+    global.config.providers = BTreeSet::from([Provider::ClaudeCode, Provider::Codex]);
+    store::write_config(&global.layout, &global.config).unwrap();
+    drop(global);
+    assert_eq!(
+        folders_to_write(&ctx).unwrap(),
+        [
+            home.join(".ivar/global"),
+            home.join(Provider::Codex.user_skills_dir())
+        ]
+    );
+}
+
+#[test]
 fn a_skill_reaches_the_chosen_agents_and_no_other() {
     let (_guard, home) = canonical_temp_dir();
     let global = open(&home, &[Provider::ClaudeCode, Provider::Codex]);
