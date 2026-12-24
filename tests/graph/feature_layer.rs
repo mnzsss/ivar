@@ -266,6 +266,49 @@ fn e2e_explicit_worktree_path_reads_that_worktrees_layer_not_main() {
     );
 }
 
+/// A feature with its own base reads that branch for a repo it has not
+/// promoted. No promotion owns the base worktree, but the session view links
+/// it, so a path through the view has to answer outside the session too.
+#[test]
+fn e2e_a_path_into_a_features_base_worktree_reads_that_base() {
+    let hall = TestHall::new();
+    hall.commit_base("api", &[("src/access.ts", "export function onMain() {}\n")]);
+    let origin = hall.root().parent().unwrap().join("origins/api");
+    common::git(&origin, &["checkout", "-q", "-b", "develop"]);
+    hall.write(&origin, "src/access.ts", "export function onDevelop() {}\n");
+    hall.commit(&origin, "start develop");
+    common::git(&origin, &["checkout", "-q", "main"]);
+    hall.graph_command(hall.root(), &["index", "--repo", "api"]);
+
+    common::ivar()
+        .current_dir(hall.root())
+        .args(["feature", "create", "next", "--base", "develop"])
+        .assert()
+        .success();
+    let view = hall.connect_view("next");
+
+    let query = format!("{view}/api/src/access.ts");
+    let answer = hall
+        .graph_command(hall.root(), &["explore", &query, "--json"])
+        .to_string();
+    assert!(answer.contains("function onDevelop"), "{answer}");
+    assert!(!answer.contains("onMain"), "{answer}");
+
+    // A feature has one layer per repo. Once it promotes the repo, that layer
+    // is its own worktree, and reading the base must not write over it.
+    common::ivar()
+        .current_dir(hall.root())
+        .args(["feature", "promote", "next", "api"])
+        .assert()
+        .success();
+    common::ivar()
+        .current_dir(hall.root())
+        .args(["graph", "explore", ".ivar/repos/api/develop/src/access.ts"])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("not indexed"));
+}
+
 /// A subagent of one feature's session explores another feature's worktree:
 /// the path in the query picks the tree, not the ambient session.
 #[test]
