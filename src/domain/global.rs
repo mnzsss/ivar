@@ -134,21 +134,43 @@ pub fn plan_links(
     plan
 }
 
-/// Find sibling paths whose names a case-folding filesystem aliases.
+/// The names a case-folding filesystem takes for one: in each folder of
+/// `paths`, those of files and folders alike, as pairs of paths from the root.
+/// What is below such a pair is not listed.
 #[must_use]
 pub fn same_names(paths: &[Utf8PathBuf]) -> Vec<(Utf8PathBuf, Utf8PathBuf)> {
-    let mut pairs = Vec::new();
-    for (index, first) in paths.iter().enumerate() {
-        for second in paths.iter().skip(index + 1) {
-            if first.parent() == second.parent()
-                && first.file_name().map(str::to_lowercase)
-                    == second.file_name().map(str::to_lowercase)
-                && first.file_name() != second.file_name()
-            {
-                pairs.push((first.clone(), second.clone()));
-            }
+    let mut folders: BTreeMap<&Utf8Path, BTreeSet<&str>> = BTreeMap::new();
+    for path in paths {
+        let mut below = path.as_path();
+        while let (Some(folder), Some(name)) = (below.parent(), below.file_name()) {
+            folders.entry(folder).or_default().insert(name);
+            below = folder;
         }
     }
+    let mut paired = BTreeSet::new();
+    let mut pairs = Vec::new();
+    // A folder sorts before what is in it, so its pair is known by then.
+    for (folder, names) in folders {
+        if folder.ancestors().any(|above| paired.contains(above)) {
+            continue;
+        }
+        let mut alike: BTreeMap<String, Vec<Utf8PathBuf>> = BTreeMap::new();
+        for name in names {
+            alike
+                .entry(name.to_lowercase())
+                .or_default()
+                .push(folder.join(name));
+        }
+        for group in alike.into_values().filter(|group| group.len() > 1) {
+            for two in group.windows(2) {
+                if let [first, second] = two {
+                    pairs.push((first.clone(), second.clone()));
+                }
+            }
+            paired.extend(group);
+        }
+    }
+    pairs.sort();
     pairs
 }
 
