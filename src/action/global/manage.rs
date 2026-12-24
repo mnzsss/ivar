@@ -55,6 +55,7 @@ pub fn create(ctx: &Ctx, input: &CreateInput) -> Outcome<GlobalChange> {
         Done {
             changed: vec![id.as_str().to_owned()],
             unchanged: Vec::new(),
+            ..Done::default()
         },
     )
 }
@@ -67,6 +68,60 @@ pub fn enable(ctx: &Ctx, input: &ToggleInput) -> Outcome<GlobalChange> {
 /// Take a skill away from the agents of this machine, keeping its folder.
 pub fn disable(ctx: &Ctx, input: &ToggleInput) -> Outcome<GlobalChange> {
     toggle(ctx, input, Change::Disabled)
+}
+
+#[derive(Debug, Clone)]
+pub struct RemoveInput {
+    pub skill: String,
+}
+
+pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<GlobalChange> {
+    let id = input.skill.as_str();
+    let mut global = Global::write(ctx)?;
+    let skills = global.skills()?;
+    let changed = global.changed()?;
+    if let Some(dir) = changed.get(id) {
+        return Err(crate::error::Failure::blocked(
+            "skill.global.changed",
+            format!("global skill `{id}` was changed on this machine"),
+        )
+        .expected("the content as it was downloaded")
+        .actual(format!("`{dir}` has changes"))
+        .fix(
+            crate::error::FixAction::safe(
+                "skill.global.keep_changes",
+                "Make the changes part of the global skills.",
+            )
+            .command(super::command("detach", id)),
+        )
+        .fix(crate::error::FixAction::unsafe_(
+            "skill.global.drop_changes",
+            format!("Delete `{dir}` to drop the changes, then run the command again."),
+        )));
+    }
+    let present = skills.get(id).is_some() || skills.unreadable.iter().any(|(name, _)| name == id);
+    let versions = global.versions()?;
+    let residual = versions.iter().any(|v| v.id == id)
+        || global.config.disabled.contains(id)
+        || global.has_global_agent_link(id)
+        || crate::infra::fs::read_symlink(&global.layout.staging().join(format!("removed-{id}")))?
+            != crate::infra::fs::SymlinkTarget::Absent;
+    if !present && !residual {
+        return Err(super::not_found(id));
+    }
+    if present {
+        crate::infra::fs::ensure_dir(&global.layout.staging())?;
+        let staged = global.layout.staging().join(format!("removed-{id}"));
+        crate::infra::fs::rename(&global.layout.skill(id), &staged)?;
+    }
+    global.forget_disabled(&[id.to_owned()])?;
+    global.finish(
+        Change::Removed,
+        Done {
+            changed: vec![id.to_owned()],
+            ..Done::default()
+        },
+    )
 }
 
 fn toggle(ctx: &Ctx, input: &ToggleInput, change: Change) -> Outcome<GlobalChange> {
@@ -91,11 +146,13 @@ fn toggle(ctx: &Ctx, input: &ToggleInput, change: Change) -> Outcome<GlobalChang
         Done {
             changed: ids,
             unchanged: Vec::new(),
+            ..Done::default()
         }
     } else {
         Done {
             changed: Vec::new(),
             unchanged: ids,
+            ..Done::default()
         }
     };
     global.finish(change, done)

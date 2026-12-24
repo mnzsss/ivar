@@ -65,6 +65,32 @@ pub fn pointer(
     )
 }
 
+/// Replace only the source block of a global pointer.
+///
+/// # Errors
+///
+/// Returns [`FrontmatterError`](crate::infra::frontmatter::FrontmatterError) if the header cannot be rewritten.
+///
+/// # Errors
+///
+/// Returns [`FrontmatterError`](crate::infra::frontmatter::FrontmatterError) if the header cannot be rewritten.
+pub fn repin(
+    text: &str,
+    source: &ExternalRef,
+) -> Result<String, crate::infra::frontmatter::FrontmatterError> {
+    crate::infra::frontmatter::set_key(
+        text,
+        "source",
+        &PointerSource {
+            repo: &source.repo,
+            path: &source.path,
+            git_ref: &source.git_ref,
+            sha: Quoted(source.sha.as_deref().unwrap_or_default()),
+            categories: &source.categories,
+        },
+    )
+}
+
 fn config(layout: &GlobalLayout) -> Store<GlobalConfig> {
     Store::new(layout.config(), Vec::new(), CONFIG_VERSION, Policy::Local)
 }

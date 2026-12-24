@@ -8,6 +8,7 @@ mod downloads;
 mod init;
 mod issue;
 mod manage;
+mod update;
 
 use camino::Utf8PathBuf;
 
@@ -24,7 +25,8 @@ pub use agents::AgentFolder;
 pub use change::{Change, ChangedSkill, GlobalChange};
 pub use init::{GlobalInitInput, GlobalInitOutcome, init as initialize};
 pub use issue::Issue;
-pub use manage::{create, disable, enable};
+pub use manage::{RemoveInput, create, disable, enable, remove};
+pub use update::update;
 
 const WAITING: &str = "waiting for another command that is changing the global skills";
 
@@ -58,6 +60,17 @@ fn not_found(id: &str) -> Failure {
     .fix(
         FixAction::safe("skill.list", "List the global skills to find the name.")
             .command("ivar skill list -g"),
+    )
+}
+
+pub(super) fn command(verb: &str, id: &str) -> String {
+    format!(
+        "ivar skill {verb} -g {}",
+        if id.starts_with('-') {
+            format!("-- {}", word(id))
+        } else {
+            word(id)
+        }
     )
 }
 
@@ -155,7 +168,7 @@ impl Global {
         };
         // Only with the lock: it is what an interrupted command left, and
         // nobody else is putting something together now.
-        fs::remove_path(&layout.staging())?;
+        recover_staging(&layout)?;
         fs::ensure_dir(&layout.skills())?;
         let config = match store::read_config(&layout)? {
             Some(config) => config,
@@ -181,6 +194,38 @@ impl Global {
     pub fn skills(&self) -> Result<GlobalSkills, Failure> {
         store::read_skills(&self.layout.skills())
     }
+}
+
+fn recover_staging(layout: &GlobalLayout) -> Result<(), Failure> {
+    let staging = layout.staging();
+    match fs::read_symlink(&staging)? {
+        fs::SymlinkTarget::Absent => return Ok(()),
+        fs::SymlinkTarget::Target(_) => {
+            fs::remove_path(&staging)?;
+            return Ok(());
+        }
+        fs::SymlinkTarget::NotASymlink if !fs::is_real_dir(&staging)? => {
+            fs::remove_path(&staging)?;
+            return Ok(());
+        }
+        fs::SymlinkTarget::NotASymlink => {}
+    }
+    let mut pending = false;
+    for entry in fs::read_dir(&staging)? {
+        let keep = entry
+            .file_name()
+            .is_some_and(|name| name.starts_with("removed-"))
+            && fs::is_real_dir(&entry).unwrap_or(false);
+        if keep {
+            pending = true;
+        } else {
+            fs::remove_path(&entry)?;
+        }
+    }
+    if !pending {
+        fs::remove_empty_dir(&staging)?;
+    }
+    Ok(())
 }
 
 fn real_home(ctx: &Ctx) -> Result<Utf8PathBuf, Failure> {
