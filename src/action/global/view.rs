@@ -148,10 +148,7 @@ impl Global {
             Source::External(source) => Some(source.clone()),
             _ => None,
         };
-        let content = changed
-            .get(id)
-            .cloned()
-            .or_else(|| self.layout.content(skill));
+        let content = self.content(skill, scan, changed);
         let state = match content {
             None => State::Missing,
             Some(ref dir)
@@ -164,11 +161,6 @@ impl Global {
             Some(ref dir) if fs::links_stay_inside(dir).is_err() => State::Unsafe,
             Some(ref dir) if changed.get(id).is_some_and(|changed| changed == dir) => {
                 State::Changed
-            }
-            Some(_)
-                if matches!(skill.source, Source::External(_)) && scan.pinned(skill).is_none() =>
-            {
-                State::Missing
             }
             Some(_) => State::Ready,
         };

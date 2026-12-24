@@ -79,6 +79,22 @@ impl Scan {
 }
 
 impl Global {
+    /// The folder an agent reads `skill` from: the version the person changed
+    /// here, else the one the pointer names, else their own folder. `None` when
+    /// the version the pointer names is not on this machine.
+    pub(super) fn content(
+        &self,
+        skill: &GlobalSkill,
+        scan: &Scan,
+        changed: &BTreeMap<String, Utf8PathBuf>,
+    ) -> Option<Utf8PathBuf> {
+        let id = skill.id.as_str();
+        changed.get(id).cloned().or_else(|| match skill.source {
+            Source::Authored => Some(self.layout.skill(id)),
+            Source::External(_) => scan.pinned(skill).map(|version| version.dir.clone()),
+        })
+    }
+
     /// The part of [`Scan::unread`] that something on this machine uses: a
     /// skill of the repository, a choice to disable it, or an agent's link.
     pub(super) fn unread_in_use(

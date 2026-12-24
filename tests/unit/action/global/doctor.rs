@@ -104,13 +104,18 @@ fn everything_between_an_agent_and_a_skill_is_found() {
     assert_eq!(outcome.count, 6);
 }
 
+/// Make the pointer of `lint` name another folder of the same commit.
+fn move_pointer(machine: &Machine) {
+    let pointer = machine.layout().skill("lint").join("SKILL.md");
+    let text = fs::read_text(&pointer).unwrap().unwrap();
+    fs::write_text(&pointer, &text.replace("skills/lint", "skills/fmt")).unwrap();
+}
+
 #[test]
 fn a_pointer_that_moved_to_another_folder_has_no_content_here() {
     let machine = Machine::new();
     add(&machine, "skills/lint");
-    let pointer = machine.layout().skill("lint").join("SKILL.md");
-    let text = fs::read_text(&pointer).unwrap().unwrap();
-    fs::write_text(&pointer, &text.replace("skills/lint", "skills/fmt")).unwrap();
+    move_pointer(&machine);
 
     let outcome = crate::action::global::doctor(&machine.ctx).unwrap().value;
 
@@ -118,6 +123,26 @@ fn a_pointer_that_moved_to_another_folder_has_no_content_here() {
         outcome.problems.iter().map(|p| p.code).collect::<Vec<_>>(),
         ["skill.global.not_downloaded"]
     );
+}
+
+#[test]
+fn an_agent_chosen_later_does_not_get_the_folder_a_pointer_left() {
+    let machine = Machine::new();
+    add(&machine, "skills/lint");
+    move_pointer(&machine);
+
+    crate::action::global::initialize(
+        &machine.ctx,
+        &crate::action::global::GlobalInitInput {
+            providers: vec!["claude-code".to_owned(), "codex".to_owned()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    assert!(machine.reads("lint").is_some());
+    let other = machine.home.join(".agents/skills/lint");
+    assert_eq!(fs::read_symlink(&other).unwrap(), fs::SymlinkTarget::Absent);
 }
 
 #[test]

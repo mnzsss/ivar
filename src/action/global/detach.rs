@@ -76,14 +76,10 @@ pub fn detach(ctx: &super::Ctx, input: &DetachInput) -> Outcome<GlobalChange> {
             },
         );
     };
-    let pinned = scan.pinned(pointer);
     // `changed` is keyed by skill id, so it remains the user's intended
     // content even after sync repins or removes the repository pointer.
     let edited = changed.get(id);
-    let found = edited
-        .cloned()
-        .or_else(|| pinned.map(|version| version.dir.clone()));
-    let Some(content) = found else {
+    let Some(content) = global.content(pointer, &scan, &changed) else {
         return Err(not_downloaded(id));
     };
     let chosen_commit = scan

@@ -235,7 +235,7 @@ impl Global {
                 continue;
             }
             let altered = changed.get(id);
-            let Some(content) = altered.cloned().or_else(|| self.layout.content(skill)) else {
+            let Some(content) = self.content(skill, scan, &changed) else {
                 wanted.insert(id.to_owned(), Wanted::AsItIs);
                 continue;
             };

@@ -16,9 +16,6 @@
 
 use camino::{Utf8Path, Utf8PathBuf};
 
-use crate::domain::global::GlobalSkill;
-use crate::domain::skill::Source;
-
 use super::IVAR_DIR;
 
 /// The paths of one person's global skills.
@@ -79,17 +76,6 @@ impl GlobalLayout {
     #[must_use]
     pub fn download_hash(&self, id: &str, commit: &str) -> Utf8PathBuf {
         self.downloads(id).join(format!("{commit}.hash"))
-    }
-
-    /// The directory an agent reads `skill` from. `None` for a pointer that
-    /// names no commit.
-    #[must_use]
-    pub fn content(&self, skill: &GlobalSkill) -> Option<Utf8PathBuf> {
-        let id = skill.id.as_str();
-        match skill.source {
-            Source::Authored => Some(self.skill(id)),
-            Source::External(_) => skill.commit().map(|commit| self.download(id, commit)),
-        }
     }
 
     #[must_use]
