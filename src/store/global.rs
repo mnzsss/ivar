@@ -15,7 +15,7 @@ use super::layout::GlobalLayout;
 use super::skill::parse_frontmatter;
 use super::versioned::{self, Policy, Store};
 
-const CONFIG_VERSION: u32 = 1;
+pub(crate) const CONFIG_VERSION: u32 = 1;
 
 #[derive(serde::Serialize)]
 struct PointerSource<'a> {

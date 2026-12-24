@@ -246,6 +246,10 @@ The markdown pages the hall memory indexes are described in
 The SQLite files under `.ivar/` are described in
 [Databases](on-disk-format-databases.md).
 
+## Global skills
+
+Global skills belong to a person and live in the home directory, outside every hall. See the [global skills on-disk format](on-disk-format-global.md) for the files and their contract.
+
 ## Strictness
 
 Config parsing is strict. An unknown key in `ivar.json` is a **hard error naming

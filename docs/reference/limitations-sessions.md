@@ -24,6 +24,23 @@ outcome per server (no payload). A session's agent can forge a "last success" th
 `ivar guard` still refuses a file tool. They are also granted `.ivar/skills-staging/`,
 where `ivar skill add` and `ivar skill update` assemble a skill before moving it into
 `.ivar/skills/` or `.ivar/skills-local/`; `ivar guard` still refuses a file tool there.
+For commands with `-g`, a sandboxed session also writes throughout
+`~/.ivar/global/` and the skills folder of every chosen agent; `ivar session start`
+creates missing folders. Of these paths, `ivar guard` opens only
+`~/.ivar/global/repo/skills/` to file tools, on every system, directly or through
+an agent link, in a session or at the hall root. Three cases need a command
+outside the session:
+
+- An agent chosen with `ivar init -g` after the session opened: its links are
+  created by `ivar skill sync -g` outside the session.
+- An agent skills folder that is itself a link outside the agents' skills
+  folders: the sandbox does not grant it, the command warns with
+  `skill.global.folder_failed`, and `ivar skill sync -g` outside the session
+  repairs its links.
+- On Linux 5.13 through 5.18, creating, adding, updating, detaching from GitHub
+  or removing a skill: Landlock there cannot move a file between folders, and
+  these operations use `staging/`.
+
 On non-Linux platforms (such as macOS) or older kernels, Ivar runs without kernel
 sandboxing and relies on the advisory tool guard. A session opened with the `t3`
 provider never has the Landlock sandbox on any platform: its agent is a child of T3

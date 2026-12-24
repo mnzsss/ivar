@@ -88,7 +88,9 @@ Folders like `skills/`, `skills-local/`, and `setups/` are managed or personal;
 everything else under `.ivar/` is local derived state.
 Removing it costs a re-clone and session recreation, not committed work. Do not
 put source files, plans, secrets you need to share, or irreplaceable artifacts
-there.
+there. This applies to a hall's `.ivar/`. Your home `~/.ivar/global/` holds
+global skills; unsent changes have no other copy. See the [global skills on-disk
+format](on-disk-format-global.md).
 
 ## A feature can span only registered repos
 

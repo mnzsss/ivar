@@ -16,7 +16,7 @@ use crate::domain::name::{BranchName, FeatureName};
 use crate::domain::provider::Provider;
 use crate::domain::session::SessionState;
 use crate::store::feature::remote::RemoteRecord;
-use crate::store::{feature, manifest, session};
+use crate::store::{feature, global, manifest, session};
 
 const DOC: &str = include_str!("../../../docs/reference/on-disk-format.md");
 const VERSIONS: &str = include_str!("../../../docs/reference/on-disk-format-versions.md");
@@ -103,6 +103,7 @@ fn current_versions_table_matches_the_code() {
         ("<view dir>/state.json", session::CURRENT_VERSION),
         (".ivar/agents/runs/<agent>/<run-id>.json", RECEIPT_VERSION),
         ("cleanup record", CLEANUP_RECORD_SCHEMA_VERSION),
+        ("~/.ivar/global/config.json", global::CONFIG_VERSION),
     ]
     .into_iter()
     .map(|(file, version)| (file.to_owned(), version))
@@ -113,6 +114,44 @@ fn current_versions_table_matches_the_code() {
         expected,
         "docs/reference/on-disk-format-versions.md `Current versions` table drifted from the code"
     );
+}
+
+#[test]
+fn the_global_page_shows_the_files_as_the_code_writes_them() {
+    use std::collections::BTreeSet;
+
+    use crate::domain::global::GlobalConfig;
+    use crate::domain::skill::ExternalRef;
+    use crate::store::layout::GlobalLayout;
+
+    const GLOBAL: &str = include_str!("../../../docs/reference/on-disk-format-global.md");
+    let (_guard, home) = crate::test_support::canonical_temp_dir();
+    let layout = GlobalLayout::at(&home);
+    global::write_config(
+        &layout,
+        &GlobalConfig {
+            providers: BTreeSet::from([Provider::ClaudeCode, Provider::Codex]),
+            disabled: BTreeSet::from(["rust-review".to_owned()]),
+        },
+    )
+    .unwrap();
+    let config = crate::infra::fs::read_text(&layout.config())
+        .unwrap()
+        .unwrap();
+    assert!(GLOBAL.contains(&format!("```json\n{config}```")));
+
+    let pointer = global::pointer(
+        "rust-review",
+        &ExternalRef {
+            repo: "acme/skills".into(),
+            path: "skills/rust-review".into(),
+            git_ref: "HEAD".into(),
+            sha: Some("0123456789abcdef0123456789abcdef01234567".into()),
+            categories: Vec::new(),
+        },
+    )
+    .unwrap();
+    assert!(GLOBAL.contains(&format!("```text\n{pointer}```")));
 }
 
 #[test]
