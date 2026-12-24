@@ -146,6 +146,22 @@ fn an_empty_file_left_by_an_interrupted_create_is_created_afresh() {
     );
 }
 
+#[test]
+fn everyone_creating_the_database_at_once_gets_it_at_the_current_schema() {
+    let (_dir, path) = temp_db();
+    let together = std::sync::Barrier::new(8);
+
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                together.wait();
+                let db = MemoryDb::open(&path).unwrap();
+                assert_eq!(db.schema_version().unwrap(), MEMORY_SCHEMA_VERSION);
+            });
+        }
+    });
+}
+
 const OBSERVATION_OBJECTS: [&str; 5] = [
     "observations",
     "observations_session",

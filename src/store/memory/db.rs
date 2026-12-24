@@ -226,17 +226,15 @@ impl MemoryDb {
         conn.busy_timeout(wait)?;
         // Checked before any pragma, so a file that is not ours (the legacy
         // graph) is never switched to WAL or otherwise written.
-        let found = application_id(&conn)?;
-        let fresh = found == 0 && foreign_objects(&conn)?.is_empty();
-        if found != APPLICATION_ID && !fresh {
-            return Err(MemoryDbError::ForeignApplication { found });
-        }
+        is_fresh(&conn)?;
         crate::store::graph::schema::apply_pragmas(&conn, true)?;
         // Dropping graph tables that reference each other fails under
         // enforced foreign keys, and the pragma is a no-op inside a transaction.
         conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
         let tx = Transaction::new(&mut conn, TransactionBehavior::Immediate)?;
-        let version = if fresh {
+        // Asked again under the write lock: another process may have created the
+        // database since the check above.
+        let version = if is_fresh(&tx)? {
             tx.execute_batch(&format!("PRAGMA application_id = {APPLICATION_ID};"))?;
             0
         } else {
@@ -348,6 +346,16 @@ impl MemoryDb {
 
 fn application_id(conn: &Connection) -> rusqlite::Result<i32> {
     conn.query_row("PRAGMA application_id", [], |row| row.get(0))
+}
+
+/// Whether the file is empty and the caller must create the schema in it.
+/// Refuses a file that another program wrote.
+fn is_fresh(conn: &Connection) -> Result<bool, MemoryDbError> {
+    match application_id(conn)? {
+        APPLICATION_ID => Ok(false),
+        0 if foreign_objects(conn)?.is_empty() => Ok(true),
+        found => Err(MemoryDbError::ForeignApplication { found }),
+    }
 }
 
 /// `memory_schema.version`, falling back to `user_version` only while the
