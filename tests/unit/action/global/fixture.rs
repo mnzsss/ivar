@@ -1,12 +1,16 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use camino::Utf8PathBuf;
+use std::fmt;
+use std::sync::{Arc, Mutex};
+
+use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::Ctx;
 use crate::action::skill::add::AddInput;
 use crate::domain::skill::ExternalRef;
 use crate::error::Failure;
 use crate::infra::fs;
+use crate::infra::progress::Progress;
 use crate::store::layout::GlobalLayout;
 use crate::test_support::canonical_temp_dir;
 
@@ -62,6 +66,19 @@ impl Machine {
                 .status()
                 .unwrap();
         }
+    }
+
+    /// Write a skill of the person's own into the copy on this machine.
+    pub(super) fn write(&self, id: &str, text: &str) {
+        write_skill(&self.layout(), id, text);
+    }
+
+    pub(super) fn repo_git(&self, args: &[&str]) {
+        crate::test_support::git(&self.layout().repo(), args);
+    }
+
+    pub(super) fn head(&self) -> Option<String> {
+        crate::git::linked::commit(&self.layout().repo(), "HEAD").unwrap()
     }
 
     pub(super) fn reads(&self, id: &str) -> Option<String> {
@@ -152,5 +169,67 @@ pub(super) fn external() -> ExternalRef {
         git_ref: "HEAD".to_owned(),
         sha: Some(OLD.to_owned()),
         categories: Vec::new(),
+    }
+}
+
+pub(super) fn write_skill(layout: &GlobalLayout, id: &str, text: &str) {
+    fs::ensure_dir(&layout.skill(id)).unwrap();
+    fs::write_text(
+        &layout.skill(id).join("SKILL.md"),
+        &format!("---\nname: {id}\ndescription: {id}\n---\n\n{text}\n"),
+    )
+    .unwrap();
+}
+
+/// A bare repository two machines can be linked to.
+pub(super) fn bare(root: &Utf8Path) -> Utf8PathBuf {
+    let remote = root.join("remote.git");
+    crate::test_support::git(
+        root,
+        &["init", "--bare", "--initial-branch=main", remote.as_str()],
+    );
+    remote
+}
+
+type Step = Box<dyn Fn(&str, usize) + Send + Sync>;
+
+/// A progress line that acts in the middle of a command: `act` gets each
+/// step's text, or `clear`, and how many times that text came before, plus one.
+pub(super) struct Hook {
+    seen: Mutex<Vec<String>>,
+    act: Step,
+}
+
+impl Hook {
+    pub(super) fn ctx(ctx: &Ctx, act: impl Fn(&str, usize) + Send + Sync + 'static) -> Ctx {
+        ctx.clone().with_progress(Arc::new(Self {
+            seen: Mutex::new(Vec::new()),
+            act: Box::new(act),
+        }))
+    }
+
+    fn record(&self, message: &str) {
+        let count = {
+            let mut seen = self.seen.lock().unwrap();
+            seen.push(message.to_owned());
+            seen.iter().filter(|known| *known == message).count()
+        };
+        (self.act)(message, count);
+    }
+}
+
+impl fmt::Debug for Hook {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Hook")
+    }
+}
+
+impl Progress for Hook {
+    fn step(&self, message: &str) {
+        self.record(message);
+    }
+
+    fn clear(&self) {
+        self.record("clear");
     }
 }
