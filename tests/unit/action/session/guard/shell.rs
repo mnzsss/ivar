@@ -477,3 +477,18 @@ fn a_program_run_by_its_path_reads_only_where_no_repository_can_have_put_it() {
         assert!(denied(&decision_for(command, &main)), "{command}");
     }
 }
+
+#[test]
+fn a_program_that_lives_in_the_default_checkout_is_denied_wherever_it_is_run_from() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let (session, _) = crate::test_support::open_session(&root, None);
+    for (command, cwd) in [
+        (".ivar/repos/api/main/script/build.sh", &root),
+        ("api/script/build.sh", &session),
+    ] {
+        assert!(denied(&decision_for(command, cwd)), "{command}");
+    }
+    for command in ["/bin/ls .", "./script.sh"] {
+        assert!(!denied(&decision_for(command, &root)), "{command}");
+    }
+}

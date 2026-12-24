@@ -98,8 +98,8 @@ worktrees are not blocked in general: pattern-matching arbitrary shell syntax is
 unreliable.
 
 **The hook layer denies shell commands that reach a default-branch checkout.**
-One narrow exception: a shell command whose cwd, `cd` or `git -C` directory, or
-path argument lands in `.ivar/repos/<repo>/<default-branch>` is denied unless
+One narrow exception: a shell command whose cwd, `cd` or `git -C` directory,
+program or path argument lands in `.ivar/repos/<repo>/<default-branch>` is denied unless
 every command in it is on a read-only allowlist (`git log`/`status`/`diff`/`show`
 and other read subcommands, `git remote` (list, `-v`, `get-url`, `show`),
 `git config <key>`, `git clone` whose destination is outside every default

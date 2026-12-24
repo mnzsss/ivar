@@ -4,9 +4,9 @@
 //! hall root (a T3 Code child, a provider with no kernel sandbox) can still
 //! change `.ivar/repos/<repo>/<default>` through the shell. This check denies
 //! a shell command when one of its simple commands reaches a default checkout,
-//! through its cwd, a `cd` or `git -C` directory or a path argument, and is not
-//! on a read-only allowlist. Like the rest of the guard it fails open: a hall or
-//! manifest it cannot read allows.
+//! through its cwd, a `cd` or `git -C` directory, the path of its program or a
+//! path argument, and is not on a read-only allowlist. Like the rest of the
+//! guard it fails open: a hall or manifest it cannot read allows.
 
 use std::borrow::Cow;
 
@@ -290,7 +290,6 @@ fn touched_checkout(
     inside(dir).or_else(|| {
         words
             .iter()
-            .skip(1)
             .map(|word| word.trim_start_matches(['>', '<']))
             .filter(|word| word.contains('/') || word.starts_with('.'))
             .find_map(|word| inside(&dir.join(word)))
