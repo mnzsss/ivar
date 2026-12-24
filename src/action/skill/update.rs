@@ -25,7 +25,6 @@ use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::infra::fs;
 use crate::store::layout::Layout;
 
-use super::super::discover_hall;
 use super::download::Downloads;
 use super::install::{Downloaded, install, valid_id};
 
@@ -68,7 +67,7 @@ impl WriteHuman for UpdateOutcome {
 /// Authored skills are left alone with a warning. External skills are
 /// re-downloaded from their upstream repo. One failure does not abort the batch.
 pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
-    let layout = discover_hall(ctx)?;
+    let layout = crate::action::global::hall_to_change(ctx, "update")?;
 
     let mut warnings = Vec::new();
     let mut processed = 0usize;
@@ -76,7 +75,7 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
     let mut category_sources: Vec<CategorySource> = Vec::new();
     let mut downloads = Downloads::default();
 
-    for (skill_name, skill_dir, root) in targets(&layout, &input.skills, &mut warnings)? {
+    for (skill_name, skill_dir, root) in targets(ctx, &layout, &input.skills, &mut warnings)? {
         let skill_name = skill_name.as_str();
         let skill_file = skill_dir.join("SKILL.md");
 
@@ -181,6 +180,7 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<UpdateOutcome> {
 /// and updating it must work without naming its root. Without names, authored
 /// skills are left out silently, because there is nothing to update in them.
 fn targets(
+    ctx: &Ctx,
     layout: &Layout,
     names: &[String],
     warnings: &mut Vec<Warning>,
@@ -206,11 +206,14 @@ fn targets(
         };
         match known {
             Some((dir, root)) => found.push((name.clone(), dir, root)),
-            None => warnings.push(Warning::new(
-                "skill.update.not_found",
-                name,
-                "no skill has this name; `ivar skill list` shows the names",
-            )),
+            None => {
+                let message = crate::action::global::global_command(ctx, "update", name)
+                    .map_or_else(
+                        || "no skill has this name; `ivar skill list` shows the names".to_owned(),
+                        |command| format!("it is a global skill; run `{command}`"),
+                    );
+                warnings.push(Warning::new("skill.update.not_found", name, message));
+            }
         }
     }
     Ok(found)

@@ -204,7 +204,11 @@ fn root_skill_id(header_name: Option<&str>, repo: &str) -> String {
 
 /// Install external skill(s) from a GitHub repository or subpath URL.
 pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<AddOutcome> {
-    let layout = discover_hall(ctx)?;
+    let layout = if input.hall || !input.repos.is_empty() {
+        discover_hall(ctx)?
+    } else {
+        crate::action::global::hall_to_change(ctx, "add")?
+    };
     let mut repos: Vec<String> = Vec::with_capacity(input.repos.len());
     for name in &input.repos {
         if !repos.contains(name) {
