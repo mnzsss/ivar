@@ -19,9 +19,10 @@ pub struct InitArgs {
     #[arg(long)]
     pub name: Option<String>,
 
-    /// With `--global`, an agent that gets the global skills; repeat it for
-    /// more than one. The list replaces the one this machine had, and without
-    /// it nothing changes.
+    /// In a hall, selects its sole provider (defaults to `claude-code`). With
+    /// `--global`, an agent that gets the global skills; repeat it for more
+    /// than one. The list replaces the one this machine had, and without it
+    /// nothing changes.
     #[arg(long, action = clap::ArgAction::Append)]
     pub provider: Vec<String>,
 

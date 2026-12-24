@@ -87,13 +87,14 @@ pub fn init(ctx: &Ctx, input: &GlobalInitInput) -> Outcome<GlobalInitOutcome> {
     if let Some(url) = &origin {
         linked::link(&repo, url)?;
     }
-    if !named.is_empty() {
-        global.configure(crate::domain::global::GlobalConfig {
+    let issues = if !named.is_empty() {
+        global.configure_and_link(crate::domain::global::GlobalConfig {
             providers: named,
             disabled: global.config.disabled.clone(),
-        })?;
-    }
-    let issues = global.link()?;
+        })?
+    } else {
+        global.link()?
+    };
     let warnings = issues.into_iter().map(Warning::from).collect();
     Ok(crate::error::Report::with_warnings(
         GlobalInitOutcome {
