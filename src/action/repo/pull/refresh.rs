@@ -9,12 +9,12 @@ use super::diagnosis::{diagnose_divergence, remote_ref, safe_to_reset};
 /// Take the repo's exclusive refresh lock ([`Layout::repo_refresh_lock`]),
 /// waiting for any other holder. Every fetch into the repo's bare clone runs
 /// under it, so no two processes race on git's ref lock. The lock is released
-/// when the returned file drops.
+/// when the returned value drops.
 ///
 /// The wait has no timeout, and the flock blocks even for the same process.
 /// After three seconds a waiter reports the recorded holder once. Never call
 /// this while already holding the lock (for example, around [`refresh_default`]).
-pub(crate) fn lock_repo(layout: &Layout, repo: &RepoName) -> Result<std::fs::File, String> {
+pub(crate) fn lock_repo(layout: &Layout, repo: &RepoName) -> Result<fs::Lock, String> {
     let lock_path = layout.repo_refresh_lock(repo);
     if let Some(parent) = lock_path.parent() {
         std::fs::create_dir_all(parent.as_std_path())
