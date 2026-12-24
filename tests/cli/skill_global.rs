@@ -28,6 +28,15 @@ impl Machine {
             .args(args);
         command
     }
+
+    fn create(&self, id: &str) -> Command {
+        self.ivar(&["skill", "create", "-g", id, "--description", "Use it."])
+    }
+
+    fn installed(&self, id: &str) -> camino::Utf8PathBuf {
+        camino::Utf8PathBuf::from_path_buf(self.home.path().join(".claude/skills").join(id))
+            .unwrap()
+    }
 }
 
 #[test]
@@ -103,4 +112,52 @@ fn global_provider_flags_replace_the_machine_list() {
         .clone();
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(value["providers"], serde_json::json!(["opencode", "codex"]));
+}
+
+#[test]
+fn a_global_skill_needs_no_hall_and_no_setup() {
+    let machine = Machine::new();
+    machine
+        .create("notes")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Created global skill `notes`"));
+    assert!(machine.installed("notes").join("SKILL.md").is_file());
+}
+
+#[test]
+fn a_new_choice_of_agents_moves_the_skills() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    machine
+        .ivar(&["init", "-g", "--provider", "codex"])
+        .assert()
+        .success();
+    assert!(!machine.installed("notes").exists());
+    assert!(
+        machine
+            .home
+            .path()
+            .join(".agents/skills/notes/SKILL.md")
+            .is_file()
+    );
+}
+
+#[test]
+fn a_global_command_leaves_the_hall_around_it_alone() {
+    let machine = Machine::new();
+    let hall = machine.home.path().join("hall");
+    machine
+        .ivar(&["init", "hall", "--provider", "claude-code"])
+        .assert()
+        .success();
+    let run = |args: &[&str]| {
+        machine.ivar(args).current_dir(&hall).assert().success();
+    };
+    run(&["skill", "create", "-g", "notes", "--description", "Use it."]);
+    run(&["skill", "disable", "-g", "notes"]);
+    run(&["skill", "enable", "-g", "notes"]);
+    for dir in [".ivar/skills", ".ivar/skills-local", ".claude/skills"] {
+        assert!(!hall.join(dir).join("notes").exists(), "{dir}");
+    }
 }

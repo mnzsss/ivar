@@ -94,9 +94,14 @@ pub fn read_skills(dir: &Utf8Path) -> Result<GlobalSkills, Failure> {
     Ok(found)
 }
 
+/// The reason an I/O error gives, with the cause the system reported.
+fn cause(error: fs::Error) -> String {
+    Failure::from(error).what
+}
+
 /// The skill in `dir`, or why there is none.
 fn read_skill(dir: &Utf8Path) -> Result<GlobalSkill, String> {
-    if !fs::is_real_dir(dir).map_err(|e| e.to_string())? {
+    if !fs::is_real_dir(dir).map_err(cause)? {
         return Err("it is a link, not a folder".to_owned());
     }
     let id = RepoName::new(dir.file_name().unwrap_or_default()).map_err(|e| e.to_string())?;
@@ -108,7 +113,7 @@ fn read_skill(dir: &Utf8Path) -> Result<GlobalSkill, String> {
         return Err("its SKILL.md is a link to a file outside the skill".to_owned());
     }
     let text = fs::read_text(&file)
-        .map_err(|e| e.to_string())?
+        .map_err(cause)?
         .ok_or("it has no SKILL.md")?;
     let header = parse_frontmatter(&text)
         .map_err(|failure| failure.what)?

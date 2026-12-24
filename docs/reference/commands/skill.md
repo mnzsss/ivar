@@ -23,6 +23,7 @@ Scaffold a SKILL.md and refresh open sessions according to their profiles. Name 
 | --- | --- | --- | --- |
 | `--description` | `<DESCRIPTION>` |  | When to use the skill and when to skip it |
 | `--hall` |  |  | Create it in the hall's committed skills directory, shared with everyone who clones the hall. Without this it stays personal to you |
+| `--global` / `-g` |  |  | Act on the global skills instead of a hall's: yours, in every folder of this machine |
 
 
 ## `ivar skill add`
@@ -77,6 +78,10 @@ Turn a skill back on, so sessions carry it again
 | --- | --- | --- |
 | `skill` | yes | The skill's id, from either skills root |
 
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--global` / `-g` |  |  | Act on the global skills instead of a hall's: yours, in every folder of this machine |
+
 
 ## `ivar skill disable`
 
@@ -85,6 +90,10 @@ Turn a skill off without deleting it: sessions no longer carry it, and any hall-
 | argument | required | description |
 | --- | --- | --- |
 | `skill` | yes | The skill's id, from either skills root |
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--global` / `-g` |  |  | Act on the global skills instead of a hall's: yours, in every folder of this machine |
 
 
 ## `ivar skill sync`

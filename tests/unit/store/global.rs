@@ -165,3 +165,17 @@ fn a_repository_whose_skills_folder_is_a_link_is_refused(#[case] target: &str) {
 
     assert_eq!(error.code, "skill.global.not_a_folder");
 }
+
+#[test]
+fn a_skill_file_that_cannot_be_read_is_named_with_the_cause() {
+    let (_guard, home) = utf8_temp_dir();
+    let layout = GlobalLayout::at(&home);
+    fs::ensure_dir(&layout.skill("loopy")).unwrap();
+    let file = layout.skill("loopy").join("SKILL.md");
+    fs::create_symlink(&file, &file).unwrap();
+
+    let found = read_skills(&layout.skills()).unwrap();
+
+    let reason = &found.unreadable.first().unwrap().1;
+    assert!(reason.contains("symbolic links"), "{reason}");
+}

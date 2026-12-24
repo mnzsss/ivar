@@ -1,0 +1,303 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::collections::BTreeSet;
+
+use camino::Utf8Path;
+
+use super::*;
+use crate::action::global::{GlobalInitInput, initialize};
+use crate::domain::provider::Provider;
+use crate::error::WriteHuman;
+use crate::test_support::canonical_temp_dir;
+
+fn ctx(home: &Utf8Path) -> Ctx {
+    Ctx::new(home.to_owned()).with_home(Some(home.to_owned()))
+}
+
+fn new(id: &str, hall: bool) -> CreateInput {
+    CreateInput {
+        id: id.to_owned(),
+        description: "Use it.".to_owned(),
+        hall,
+    }
+}
+
+fn named(id: &str) -> ToggleInput {
+    ToggleInput {
+        skill: id.to_owned(),
+    }
+}
+
+fn codes<T>(report: &crate::error::Report<T>) -> Vec<&'static str> {
+    report.warnings.iter().map(|w| w.code).collect()
+}
+
+fn text(change: &GlobalChange) -> String {
+    let mut out = Vec::new();
+    change.write_human(&mut out).unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+fn link_origin(ctx: &Ctx) {
+    let input = GlobalInitInput {
+        origin: Some("backup.git".to_owned()),
+        ..GlobalInitInput::default()
+    };
+    initialize(ctx, &input).unwrap();
+}
+
+#[test]
+fn a_created_skill_is_in_the_repository_and_in_the_agent_at_once() {
+    let (_guard, home) = canonical_temp_dir();
+    let input = CreateInput {
+        description: "Use when: writing: things".to_owned(),
+        ..new("notes", false)
+    };
+
+    let report = create(&ctx(&home), &input).unwrap();
+
+    assert_eq!(report.value.change, Change::Created);
+    let global = Global::read(&ctx(&home)).unwrap();
+    let own = fs::read_text(&global.layout.skill("notes").join("SKILL.md"))
+        .unwrap()
+        .unwrap();
+    let seen = fs::read_text(&home.join(".claude/skills/notes/SKILL.md"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(own, seen);
+    let skills = global.skills().unwrap();
+    let skill = skills.get("notes").unwrap();
+    assert_eq!(
+        skill.description.as_deref(),
+        Some("Use when: writing: things")
+    );
+    assert!(
+        text(&report.value).contains("Created global skill `notes` at "),
+        "{}",
+        text(&report.value)
+    );
+}
+
+#[test]
+fn a_name_that_is_taken_or_cannot_be_a_folder_is_refused() {
+    let (_guard, home) = canonical_temp_dir();
+    let ctx = ctx(&home);
+    create(&ctx, &new("notes", false)).unwrap();
+    let file = home.join(".ivar/global/repo/skills/notes/SKILL.md");
+    let before = fs::read_text(&file).unwrap();
+
+    let again = create(&ctx, &new("notes", false)).unwrap_err();
+    assert_eq!(again.code, "skill.already_exists");
+    assert_eq!(fs::read_text(&file).unwrap(), before);
+
+    let fresh = canonical_temp_dir();
+    for input in [new("../notes", false), new("notes", true)] {
+        create(
+            &super::super::Ctx::new(fresh.1.clone()).with_home(Some(fresh.1.clone())),
+            &input,
+        )
+        .unwrap_err();
+        assert!(!fresh.1.join(".ivar").exists());
+    }
+    let hall = create(&self::ctx(&fresh.1), &new("notes", true)).unwrap_err();
+    assert_eq!(hall.code, "skill.global.hall_option");
+}
+
+#[test]
+fn a_link_with_the_name_is_taken_too() {
+    let (_guard, home) = canonical_temp_dir();
+    let ctx = ctx(&home);
+    let global = Global::write(&ctx).unwrap();
+    let link = global.layout.skill("notes");
+    fs::create_symlink(&home.join("nowhere"), &link).unwrap();
+    drop(global);
+
+    let error = create(&ctx, &new("notes", false)).unwrap_err();
+
+    assert_eq!(error.code, "skill.already_exists");
+    assert_eq!(
+        fs::read_symlink(&link).unwrap(),
+        fs::SymlinkTarget::Target(home.join("nowhere"))
+    );
+}
+
+#[test]
+fn a_skills_folder_that_is_a_link_is_refused_and_not_written_to() {
+    let (_guard, home) = canonical_temp_dir();
+    let ctx = ctx(&home);
+    let global = Global::write(&ctx).unwrap();
+    let skills = global.layout.skills();
+    drop(global);
+    fs::remove_path(&skills).unwrap();
+    fs::ensure_dir(&home.join("other")).unwrap();
+    fs::create_symlink(&home.join("other"), &skills).unwrap();
+
+    let error = create(&ctx, &new("notes", false)).unwrap_err();
+
+    assert_eq!(error.code, "skill.global.not_a_folder");
+    assert!(fs::read_dir(&home.join("other")).unwrap().is_empty());
+}
+
+#[test]
+fn a_disabled_skill_leaves_the_agent_until_it_is_enabled() {
+    let (_guard, home) = canonical_temp_dir();
+    let ctx = ctx(&home);
+    create(&ctx, &new("notes", false)).unwrap();
+    let agent = home.join(".claude/skills/notes");
+    let folder = home.join(".ivar/global/repo/skills/notes/SKILL.md");
+    let own = fs::read_text(&folder).unwrap();
+
+    let off = disable(&ctx, &named("notes")).unwrap();
+    assert_eq!(off.value.change, Change::Disabled);
+    assert_eq!(off.value.skills.len(), 1);
+    assert!(!off.value.unsent);
+    assert!(!agent.exists());
+    assert_eq!(fs::read_text(&folder).unwrap(), own);
+
+    let again = disable(&ctx, &named("notes")).unwrap();
+    assert!(again.value.skills.is_empty());
+    assert_eq!(again.value.unchanged, ["notes"]);
+    assert!(text(&again.value).contains("is already disabled."));
+
+    enable(&ctx, &named("notes")).unwrap();
+    assert!(agent.join("SKILL.md").is_file());
+    let on = enable(&ctx, &named("notes")).unwrap();
+    assert_eq!(on.value.unchanged, ["notes"]);
+}
+
+#[test]
+fn repeating_finishes_what_an_interruption_left() {
+    let (_guard, home) = canonical_temp_dir();
+    let ctx = ctx(&home);
+    create(&ctx, &new("notes", false)).unwrap();
+    disable(&ctx, &named("notes")).unwrap();
+    let agent = home.join(".claude/skills/notes");
+    let target = home.join(".ivar/global/repo/skills/notes");
+    fs::create_symlink(&target, &agent).unwrap();
+
+    let report = disable(&ctx, &named("notes")).unwrap();
+
+    assert_eq!(report.value.unchanged, ["notes"]);
+    assert!(!agent.exists());
+}
+
+#[test]
+fn a_new_skill_starts_enabled_whatever_was_chosen_for_an_older_one() {
+    let (_guard, home) = canonical_temp_dir();
+    let ctx = ctx(&home);
+    create(&ctx, &new("notes", false)).unwrap();
+    disable(&ctx, &named("notes")).unwrap();
+    fs::remove_path(&home.join(".ivar/global/repo/skills/notes")).unwrap();
+
+    create(&ctx, &new("notes", false)).unwrap();
+
+    assert!(home.join(".claude/skills/notes/SKILL.md").is_file());
+    assert!(Global::read(&ctx).unwrap().config.disabled.is_empty());
+}
+
+#[test]
+fn a_name_no_global_skill_has_is_refused() {
+    let (_guard, home) = canonical_temp_dir();
+    let ctx = ctx(&home);
+    create(&ctx, &new("notes", false)).unwrap();
+    for name in ["nobody", "../../etc"] {
+        for run in [enable, disable] {
+            let error = run(&ctx, &named(name)).unwrap_err();
+            assert_eq!(error.code, "skill.not_found");
+        }
+    }
+    disable(&ctx, &named("notes")).unwrap();
+    fs::remove_path(&home.join(".ivar/global/repo/skills/notes")).unwrap();
+
+    let first = enable(&ctx, &named("notes")).unwrap();
+    assert_eq!(first.value.skills.len(), 1);
+    let second = enable(&ctx, &named("notes")).unwrap_err();
+    assert_eq!(second.code, "skill.not_found");
+    assert_eq!(
+        disable(&ctx, &named("notes")).unwrap_err().code,
+        "skill.not_found"
+    );
+}
+
+#[test]
+fn a_skill_that_cannot_be_read_is_enabled_with_a_warning() {
+    let (_guard, home) = canonical_temp_dir();
+    let ctx = ctx(&home);
+    create(&ctx, &new("notes", false)).unwrap();
+    disable(&ctx, &named("notes")).unwrap();
+    let file = home.join(".ivar/global/repo/skills/notes/SKILL.md");
+    fs::write_text(&file, "---\nname: notes\ndescription: Use when: x\n---\n").unwrap();
+
+    let report = enable(&ctx, &named("notes")).unwrap();
+
+    assert_eq!(codes(&report), ["skill.unreadable"]);
+    assert!(Global::read(&ctx).unwrap().config.disabled.is_empty());
+    assert!(!home.join(".claude/skills/notes").exists());
+}
+
+#[test]
+fn a_name_taken_in_the_agent_is_told_every_time() {
+    let (_guard, home) = canonical_temp_dir();
+    let ctx = ctx(&home);
+    let theirs = home.join(".claude/skills/notes");
+    fs::ensure_dir(&theirs).unwrap();
+    fs::write_text(&theirs.join("SKILL.md"), "mine").unwrap();
+
+    let made = create(&ctx, &new("notes", false)).unwrap();
+    assert_eq!(codes(&made), ["skill.global.name_taken"]);
+    let again = enable(&ctx, &named("notes")).unwrap();
+    assert_eq!(codes(&again), ["skill.global.name_taken"]);
+
+    assert_eq!(
+        fs::read_text(&theirs.join("SKILL.md")).unwrap().unwrap(),
+        "mine"
+    );
+}
+
+#[test]
+fn a_problem_of_another_skill_is_not_told() {
+    let (_guard, home) = canonical_temp_dir();
+    let ctx = ctx(&home);
+    fs::ensure_dir(&home.join(".claude/skills/notes")).unwrap();
+    create(&ctx, &new("notes", false)).unwrap();
+
+    let other = create(&ctx, &new("other", false)).unwrap();
+
+    assert!(other.warnings.is_empty());
+}
+
+#[test]
+fn only_a_change_to_the_repository_asks_for_a_sync() {
+    let (_guard, home) = canonical_temp_dir();
+    let ctx = ctx(&home);
+    let alone = create(&ctx, &new("notes", false)).unwrap();
+    assert!(!alone.value.unsent);
+    assert!(!text(&alone.value).contains("sync"));
+
+    link_origin(&ctx);
+    let made = create(&ctx, &new("other", false)).unwrap();
+    assert!(made.value.unsent);
+    assert!(text(&made.value).contains("ivar skill sync -g"));
+    let off = disable(&ctx, &named("other")).unwrap();
+    assert!(!off.value.unsent);
+    assert!(!text(&off.value).contains("sync"));
+}
+
+#[test]
+fn a_broken_repository_does_not_undo_a_change() {
+    let (_guard, home) = canonical_temp_dir();
+    let ctx = ctx(&home);
+    link_origin(&ctx);
+    let config = home.join(".ivar/global/repo/.git/config");
+    let broken = format!("{}\n[broken\n", fs::read_text(&config).unwrap().unwrap());
+    fs::write_text(&config, &broken).unwrap();
+
+    let report = create(&ctx, &new("notes", false)).unwrap();
+
+    assert!(report.value.unsent);
+    assert!(home.join(".claude/skills/notes/SKILL.md").is_file());
+    assert_eq!(
+        report.value.providers,
+        BTreeSet::from([Provider::ClaudeCode])
+    );
+}
