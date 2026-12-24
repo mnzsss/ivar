@@ -113,17 +113,6 @@ fn edited_content_survives_a_moved_or_removed_pointer() {
                 skill: "lint".into(),
             },
         );
-        if !remove_pointer {
-            assert_eq!(result.unwrap_err().code, "skill.global.not_downloaded");
-            assert!(machine.keeps("lint").unwrap().contains("source:"));
-            assert_eq!(
-                crate::infra::fs::read_text(&version.join("rules.md"))
-                    .unwrap()
-                    .as_deref(),
-                Some("local edit")
-            );
-            continue;
-        }
         result.unwrap();
         assert_eq!(
             crate::infra::fs::read_text(&layout.skill("lint/rules.md"))
