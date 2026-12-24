@@ -21,9 +21,13 @@ which can already read `.ivar/secrets/`, can also change a token file. `ivar gua
 refuses a file tool there. When context telemetry is on, they are also granted
 `.ivar/context/mcp-health/`, where the HTTP MCP proxy keeps the last `tools/call`
 outcome per server (no payload). A session's agent can forge a "last success" there.
-`ivar guard` still refuses a file tool. On non-Linux platforms (such as
-macOS) or older kernels, Ivar runs without kernel sandboxing and relies on the advisory
-tool guard. A session opened with the `t3` provider never has the Landlock sandbox on any platform: its agent is a child of T3 Code, not of Ivar, so only the tool guard hook enforces the writable set.
+`ivar guard` still refuses a file tool. They are also granted `.ivar/skills-staging/`,
+where `ivar skill add` and `ivar skill update` assemble a skill before moving it into
+`.ivar/skills/` or `.ivar/skills-local/`; `ivar guard` still refuses a file tool there.
+On non-Linux platforms (such as macOS) or older kernels, Ivar runs without kernel
+sandboxing and relies on the advisory tool guard. A session opened with the `t3`
+provider never has the Landlock sandbox on any platform: its agent is a child of T3
+Code, not of Ivar, so only the tool guard hook enforces the writable set.
 Ivar does not control or schedule native provider subagents. The active provider
 creates, schedules, monitors, and synthesizes subagents. The Run Receipt records exact
 baseline and final snapshot evidence for audit, but it neither attributes individual

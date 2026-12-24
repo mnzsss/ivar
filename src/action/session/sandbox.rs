@@ -127,7 +127,14 @@ impl Sandbox {
         crate::infra::fs::ensure_dir(&layout.workflow_state_dir())?;
         candidate_roots.push(layout.workflow_state_dir());
 
-        // 9. Provider runtime directories.
+        // 9. The staging folder of skills: `ivar skill add` and `update`
+        // assemble a skill there before moving it into `.ivar/skills/` or
+        // `.ivar/skills-local/`. Granted here and not in the `WritableSet`,
+        // so `ivar guard` still refuses a file tool.
+        crate::infra::fs::ensure_dir(&layout.skills_staging())?;
+        candidate_roots.push(layout.skills_staging());
+
+        // 10. Provider runtime directories.
         for p_root in provider_runtime_roots(provider) {
             candidate_roots.push(p_root);
         }
