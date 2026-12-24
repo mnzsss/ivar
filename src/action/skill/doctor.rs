@@ -107,14 +107,13 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
     problems.extend(root_link_problems(&layout, &state, &exposed));
     problems.extend(unmanaged_root_link_problems(&layout, &state, &exposed));
     problems.extend(missing_root_link_problems(&layout, &state, &exposed));
-    let count = problems.len() as u64;
-
     let mut warnings = Vec::<Warning>::new();
     let global = crate::action::global::problems_beside_hall(
         ctx,
         hall_names.iter().map(String::as_str),
         &mut warnings,
     );
+    let count = (problems.len() + global.as_ref().map_or(0, Vec::len)) as u64;
     Ok(Report::with_warnings(
         DoctorOutcome {
             root: layout.root().to_path_buf(),
