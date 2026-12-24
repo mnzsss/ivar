@@ -272,7 +272,7 @@ fn execute_steps(steps: &[Step], warnings: &mut Vec<Warning>) -> Vec<bool> {
                 warnings.push(Warning::new(
                     "skill.sync.step_failed",
                     format!("{}@{}", step.skill, step.target),
-                    e.to_string(),
+                    Failure::from(e).what,
                 ));
             }
         }
@@ -335,7 +335,7 @@ fn persist_sync_state(
             warnings.push(Warning::new(
                 "skill.sync.state_write_failed",
                 path.to_string(),
-                e.to_string(),
+                Failure::from(e).what,
             ));
         }
     }
@@ -474,7 +474,7 @@ fn remove_emptied_skill_dirs(layout: &Layout, available: &[TargetId], warnings: 
             warnings.push(Warning::new(
                 "skill.sync.dir_remove_failed",
                 dir.to_string(),
-                e.to_string(),
+                Failure::from(e).what,
             ));
         }
     }
