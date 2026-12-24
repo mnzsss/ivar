@@ -22,7 +22,7 @@ use crate::store::layout::Layout;
 
 /// Claude inlines about 10,000 chars of hook context and a full instruction
 /// slice takes 9,500 of them, so this stays under 500 with its separator.
-pub(super) const GRAPH_EXPLORE_HINT: &str = "ivar: this searches a repo before asking the code graph anything. Call graph_explore (the hall's ivar MCP tool), or run `ivar graph explore \"<symbols or paths>\"`: one answer gives the source, the callers and the blast radius. To read a feature branch, put its worktree path in the tool's query, or run the command from there. Keep grep for proof and for text the graph does not index.";
+pub(super) const GRAPH_EXPLORE_HINT: &str = "ivar: this searches a repo before asking the code graph anything. Call graph_explore (the hall's ivar MCP tool), or run `ivar graph explore \"<symbols or paths>\"`: one answer gives the source, the callers and the blast radius. To read a feature branch, put its worktree path in the query, for the tool and the command alike. Keep grep for proof and for text the graph does not index.";
 
 /// Age after which the next new agent removes a marker. The hall's own marker
 /// directory outlives every session, so it would otherwise only grow.

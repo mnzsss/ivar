@@ -246,3 +246,11 @@ fn the_hint_fits_after_a_full_instruction_slice() {
     let separator = 2;
     assert!(CLAUDE_SLICE_CHARS + separator + GRAPH_EXPLORE_HINT.chars().count() <= 10_000);
 }
+
+#[test]
+fn the_hint_names_a_worktree_only_through_the_query() {
+    // The agent's session wins over the cwd, so running from a worktree does
+    // not read it.
+    assert!(GRAPH_EXPLORE_HINT.contains("put its worktree path in the query"));
+    assert!(!GRAPH_EXPLORE_HINT.contains("command from there"));
+}
