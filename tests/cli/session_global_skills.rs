@@ -5,6 +5,7 @@
     clippy::indexing_slicing
 )]
 
+#[cfg(target_os = "linux")]
 use crate::common::{hall_root, ivar, write_executable};
 
 #[cfg(target_os = "linux")]
