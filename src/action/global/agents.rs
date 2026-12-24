@@ -25,8 +25,8 @@ pub struct AgentFolder {
 pub fn folders_to_write(ctx: &crate::action::Ctx) -> Result<Vec<Utf8PathBuf>, Failure> {
     let global = Global::read(ctx)?;
     let root = global.layout.root();
-    fs::ensure_dir(&root).map_err(Failure::from)?;
-    let root = fs::canonicalize(&root).map_err(Failure::from)?;
+    fs::ensure_dir(root).map_err(Failure::from)?;
+    let root = fs::canonicalize(root).map_err(Failure::from)?;
     let known: Vec<Utf8PathBuf> = Provider::SELECTABLE
         .iter()
         .map(|provider| global.home.join(provider.user_skills_dir()))
