@@ -7,6 +7,7 @@ use crate::domain::global::{GlobalConfig, GlobalSkill, is_github_repo};
 use crate::domain::name::RepoName;
 use crate::domain::skill::{ExternalRef, Source};
 use crate::error::Failure;
+use crate::infra::frontmatter::Quoted;
 use crate::infra::fs;
 use crate::infra::git_url::hide_credentials;
 
@@ -15,6 +16,54 @@ use super::skill::parse_frontmatter;
 use super::versioned::{self, Policy, Store};
 
 const CONFIG_VERSION: u32 = 1;
+
+#[derive(serde::Serialize)]
+struct PointerSource<'a> {
+    repo: &'a str,
+    path: &'a str,
+    #[serde(rename = "ref")]
+    git_ref: &'a str,
+    sha: Quoted<'a>,
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    categories: &'a [String],
+}
+
+#[derive(serde::Serialize)]
+struct Pointer<'a> {
+    name: &'a str,
+    description: String,
+    source: PointerSource<'a>,
+}
+
+fn slice_is_empty(value: &&[String]) -> bool {
+    value.is_empty()
+}
+
+/// Render the single-header skill that pins a downloaded global skill.
+///
+/// # Errors
+///
+/// Returns [`crate::infra::frontmatter::FrontmatterError`] if the pointer
+/// cannot be serialized.
+pub fn pointer(
+    id: &str,
+    source: &ExternalRef,
+) -> Result<String, crate::infra::frontmatter::FrontmatterError> {
+    crate::infra::frontmatter::replace(
+        "",
+        &Pointer {
+            name: id,
+            description: format!("External skill from {}", source.repo),
+            source: PointerSource {
+                repo: &source.repo,
+                path: &source.path,
+                git_ref: &source.git_ref,
+                sha: Quoted(source.sha.as_deref().unwrap_or_default()),
+                categories: &source.categories,
+            },
+        },
+    )
+}
 
 fn config(layout: &GlobalLayout) -> Store<GlobalConfig> {
     Store::new(layout.config(), Vec::new(), CONFIG_VERSION, Policy::Local)

@@ -179,3 +179,21 @@ fn a_skill_file_that_cannot_be_read_is_named_with_the_cause() {
     let reason = &found.unreadable.first().unwrap().1;
     assert!(reason.contains("symbolic links"), "{reason}");
 }
+
+#[test]
+fn a_commit_of_digits_stays_a_text() {
+    let digits = "1234567890123456789012345678901234567890";
+    let source = ExternalRef {
+        repo: "owner/toolkit".to_owned(),
+        path: "skills/lint".to_owned(),
+        git_ref: "HEAD".to_owned(),
+        sha: Some(digits.to_owned()),
+        categories: vec!["checks".to_owned()],
+    };
+    let text = pointer("lint", &source).unwrap();
+    assert!(text.contains(&format!("sha: \"{digits}\"")), "{text}");
+    assert_eq!(
+        parse_frontmatter(&text).unwrap().unwrap().source,
+        Some(source)
+    );
+}

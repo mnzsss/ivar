@@ -106,6 +106,8 @@ pub struct SkillAddArgs {
     /// everyone who clones the hall. Without this it stays personal to you.
     #[arg(long)]
     pub hall: bool,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
 }
 
 /// Arguments for `ivar skill update`.
@@ -154,6 +156,7 @@ impl From<SkillAddArgs> for skill_add::AddInput {
             categories,
             repos,
             hall,
+            scope: _,
         } = args;
         Self {
             repo,

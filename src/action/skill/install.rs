@@ -30,7 +30,7 @@ pub(super) struct Downloaded<'a> {
 }
 
 /// The id a downloaded skill would get, when it can be a folder name.
-pub(super) fn valid_id(id: &str) -> Result<RepoName, Failure> {
+pub(in crate::action) fn valid_id(id: &str) -> Result<RepoName, Failure> {
     RepoName::new(id).map_err(|e| {
         Failure::failed(
             "skill.add.invalid_id",
