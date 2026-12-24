@@ -523,3 +523,31 @@ fn enabling_a_skill_whose_content_is_not_here_says_so() {
             .is_empty()
     );
 }
+
+#[test]
+fn enabling_a_skill_that_names_no_version_says_it_is_unpinned() {
+    for sha in ["", "sha: main"] {
+        let machine = crate::action::global::fixture::Machine::new();
+        crate::action::global::add(
+            &machine.ctx,
+            &crate::action::global::fixture::from("owner/toolkit", Some("skills/lint")),
+        )
+        .unwrap();
+        disable(&machine.ctx, &named("lint")).unwrap();
+        let file = machine.layout().skill("lint").join("SKILL.md");
+        let text = fs::read_text(&file).unwrap().unwrap();
+        let text: Vec<&str> = text
+            .lines()
+            .map(|line| match line.trim_start().strip_prefix("sha:") {
+                Some(_) if sha.is_empty() => "",
+                Some(_) => "  sha: main",
+                None => line,
+            })
+            .collect();
+        fs::write_text(&file, &text.join("\n")).unwrap();
+
+        let report = enable(&machine.ctx, &named("lint")).unwrap();
+
+        assert_eq!(codes(&report), ["skill.global.unpinned"], "`{sha}`");
+    }
+}

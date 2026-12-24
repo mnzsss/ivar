@@ -27,7 +27,7 @@ pub(super) struct Version {
     pub(super) changed: bool,
 }
 
-use super::Global;
+use super::{Global, Issue};
 
 /// What `downloads/` holds. Reading it hashes every version, so a command
 /// reads it once and passes it on, and again only after changing what is there.
@@ -75,6 +75,27 @@ impl Scan {
                 && version.commit == sha
                 && version.path.as_deref() == Some(source.path.as_str())
         })
+    }
+
+    /// Why this machine lacks the version of a skill from GitHub: its pointer
+    /// names none, or the one it names is not here. `changed` is what
+    /// [`Scan::changed`] gave.
+    pub(super) fn missing(
+        &self,
+        skill: &GlobalSkill,
+        changed: &BTreeMap<String, Utf8PathBuf>,
+    ) -> Option<Issue> {
+        let Source::External(source) = &skill.source else {
+            return None;
+        };
+        let id = skill.id.as_str();
+        if source.sha.as_deref().is_none_or(|sha| !is_commit(sha)) {
+            return Some(Issue::unpinned(id, &source.repo));
+        }
+        let absent = !changed.contains_key(id)
+            && !self.unread.contains_key(id)
+            && self.pinned(skill).is_none();
+        absent.then(|| Issue::not_downloaded(id))
     }
 }
 

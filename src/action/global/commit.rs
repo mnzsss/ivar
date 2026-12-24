@@ -20,12 +20,7 @@ pub(super) fn require_commit(global: &Global) -> Result<(), Failure> {
 }
 fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
     let repo = global.layout.repo();
-    let head = linked::commit(&repo, "HEAD")?;
-    let tracked = head
-        .as_deref()
-        .map(|commit| linked::files(&repo, commit))
-        .transpose()?
-        .unwrap_or_default();
+    let tracked = tracked_at_head(&repo)?;
     let kept = global.kept_here(&tracked)?;
     refuse_nested(&repo, &kept)?;
     let mut paths = Vec::new();
@@ -53,6 +48,14 @@ fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
     system
         .commit_paths(&repo, &paths, "chore(skills): Sync global skills")
         .map_err(Failure::from)
+}
+
+/// The files git follows as of `HEAD`; none before the first commit.
+fn tracked_at_head(repo: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Failure> {
+    Ok(linked::commit(repo, "HEAD")?
+        .map(|commit| linked::files(repo, &commit))
+        .transpose()?
+        .unwrap_or_default())
 }
 
 /// The folders under `skills/` git would take for a repository rather than for
@@ -165,12 +168,7 @@ impl Global {
         if let Some(reason) = git::System.repo_state(&repo)?.skip_reason() {
             found.push(repository_busy(reason, &repo));
         }
-        let head = linked::commit(&repo, "HEAD")?;
-        let tracked = head
-            .map(|commit| linked::files(&repo, &commit))
-            .transpose()?
-            .unwrap_or_default();
-        match refuse_nested(&repo, &self.kept_here(&tracked)?) {
+        match refuse_nested(&repo, &self.kept_here(&tracked_at_head(&repo)?)?) {
             Err(failure) if failure.code == "skill.global.nested_repository" => {
                 found.push(failure);
                 Ok(())
@@ -182,12 +180,8 @@ impl Global {
     /// One warning for each thing [`Self::kept_here`] leaves out.
     pub(super) fn own_repositories(&self) -> Result<Vec<Warning>, Failure> {
         let repo = self.layout.repo();
-        let head = linked::commit(&repo, "HEAD")?
-            .map(|commit| linked::files(&repo, &commit))
-            .transpose()?
-            .unwrap_or_default();
         Ok(self
-            .kept_here(&head)?
+            .kept_here(&tracked_at_head(&repo)?)?
             .into_iter()
             .map(|(id, folder)| {
                 let is = if folder == self.layout.skills() || folder == self.layout.skill(&id) {

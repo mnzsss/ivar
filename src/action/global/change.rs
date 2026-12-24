@@ -7,13 +7,11 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
 use crate::domain::provider::Provider;
-use crate::domain::skill::Source;
-use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
+use crate::error::{Outcome, Report, Warning, WriteHuman};
 use crate::git::linked;
 use crate::infra::fs;
-use crate::store::global::GlobalSkills;
 
-use super::{Global, Issue, word};
+use super::{Global, word};
 
 /// What a command did to the skills it named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -201,7 +199,6 @@ impl Global {
             for (id, reason) in skills.unreadable.iter().filter(|(id, _)| named(id)) {
                 warnings.push(unreadable(id, reason, &self.layout.skill(id)));
             }
-            warnings.extend(self.not_here(&skills, named)?);
         }
         let unsent = change.is_in_repository()
             && (!done.changed.is_empty() || !done.added.is_empty())
@@ -242,33 +239,6 @@ impl Global {
             },
             warnings,
         ))
-    }
-}
-
-impl Global {
-    /// A warning for each named skill from GitHub whose content no agent can
-    /// get, because it is not on this machine.
-    fn not_here(
-        &self,
-        skills: &GlobalSkills,
-        named: impl Fn(&str) -> bool,
-    ) -> Result<Vec<Warning>, Failure> {
-        let scan = self.scan(skills)?;
-        let changed = scan.changed(skills);
-        Ok(skills
-            .skills
-            .iter()
-            .filter(|skill| matches!(skill.source, Source::External(_)))
-            .filter(|skill| {
-                let id = skill.id.as_str();
-                named(id)
-                    && !changed.contains_key(id)
-                    // The links already said why it cannot be read.
-                    && !scan.unread.contains_key(id)
-                    && scan.pinned(skill).is_none()
-            })
-            .map(|skill| Issue::not_downloaded(skill.id.as_str()).into())
-            .collect())
     }
 }
 

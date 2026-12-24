@@ -1,7 +1,7 @@
 //! Create, enable and disable a global skill.
 
 use crate::domain::name::RepoName;
-use crate::error::{Failure, FixAction, Outcome};
+use crate::error::{Failure, FixAction, Outcome, Warning};
 use crate::infra::{frontmatter, fs};
 
 use crate::domain::skill::SkillFrontmatter;
@@ -132,6 +132,16 @@ fn toggle(ctx: &Ctx, input: &ToggleInput, change: Change) -> Outcome<GlobalChang
     let skills = global.skills()?;
     let scan = global.scan(&skills)?;
     let changed = scan.changed(&skills);
+    // Without this, enabling a skill no agent can get would look like success.
+    let warnings = skills
+        .skills
+        .iter()
+        .filter(|skill| enable && skill.id.as_str() == id)
+        // The links say why a folder of `downloads/` cannot be read.
+        .filter(|skill| !changed.contains_key(id) && !scan.unread.contains_key(skill.id.as_str()))
+        .filter_map(|skill| scan.missing(skill, &changed))
+        .map(Warning::from)
+        .collect();
     let mut config = global.config.clone();
     // The choice can outlive the folder, and then it can still be undone.
     if !skills.has(id)
@@ -151,13 +161,13 @@ fn toggle(ctx: &Ctx, input: &ToggleInput, change: Change) -> Outcome<GlobalChang
     let done = if changed {
         Done {
             changed: ids,
-            unchanged: Vec::new(),
+            warnings,
             ..Done::default()
         }
     } else {
         Done {
-            changed: Vec::new(),
             unchanged: ids,
+            warnings,
             ..Done::default()
         }
     };

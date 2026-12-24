@@ -56,22 +56,13 @@ fn examine(
     for (id, dir) in &changed {
         problems.push(Issue::changed(id, dir).into());
     }
-    for skill in &skills.skills {
-        if let crate::domain::skill::Source::External(source) = &skill.source {
-            if source
-                .sha
-                .as_deref()
-                .is_none_or(|sha| !crate::domain::skill::is_commit(sha))
-            {
-                problems.push(Issue::unpinned(skill.id.as_str(), &source.repo).into());
-            } else if !changed.contains_key(skill.id.as_str())
-                && !scan.unread.contains_key(skill.id.as_str())
-                && scan.pinned(skill).is_none()
-            {
-                problems.push(Issue::not_downloaded(skill.id.as_str()).into());
-            }
-        }
-    }
+    problems.extend(
+        skills
+            .skills
+            .iter()
+            .filter_map(|skill| scan.missing(skill, &changed))
+            .map(Into::into),
+    );
     let (plans, agent_issues) = global.plan_for(skills, scan);
     problems.extend(
         agent_issues
