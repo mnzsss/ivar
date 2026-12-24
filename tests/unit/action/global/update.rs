@@ -60,3 +60,35 @@ fn update_moves_the_pin_and_content_together_and_keeps_other_pointer_fields() {
             .exists()
     );
 }
+
+#[test]
+fn an_orphan_that_cannot_be_read_is_not_reported_as_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+    let machine = Machine::new();
+    crate::action::global::add(&machine.ctx, &from("owner/toolkit", Some("skills/lint"))).unwrap();
+    let layout = machine.layout();
+    crate::infra::fs::remove_path(&layout.skill("lint")).unwrap();
+    let folder = layout.downloads("lint");
+    let chmod = |mode| {
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    chmod(0o000);
+    if crate::infra::fs::read_dir(&folder).is_ok() {
+        chmod(0o755);
+        return;
+    }
+
+    let updated = update(
+        &machine.ctx,
+        &UpdateInput {
+            skills: vec!["lint".to_owned()],
+        },
+    );
+    chmod(0o755);
+
+    let warnings = updated.unwrap().warnings;
+    assert_eq!(
+        warnings.iter().map(|w| w.code).collect::<Vec<_>>(),
+        ["skill.update.download_failed"]
+    );
+}

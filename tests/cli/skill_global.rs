@@ -9,21 +9,28 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 
 struct Machine {
-    home: tempfile::TempDir,
+    _guard: tempfile::TempDir,
+    /// The real path, which is what the output shows: on macOS the temporary
+    /// folder is reached through a link.
+    home: std::path::PathBuf,
 }
 
 impl Machine {
     fn new() -> Self {
-        let home = tempfile::tempdir().unwrap();
-        std::fs::write(home.path().join(".gitconfig"), "[user]\n\tname = ivar tests\n\temail = tests@ivar.invalid\n[commit]\n\tgpgsign = false\n").unwrap();
-        Self { home }
+        let guard = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(guard.path()).unwrap();
+        std::fs::write(home.join(".gitconfig"), "[user]\n\tname = ivar tests\n\temail = tests@ivar.invalid\n[commit]\n\tgpgsign = false\n").unwrap();
+        Self {
+            _guard: guard,
+            home,
+        }
     }
 
     fn ivar(&self, args: &[&str]) -> Command {
         let mut command = Command::cargo_bin("ivar").unwrap();
         command
-            .env("HOME", self.home.path())
-            .current_dir(self.home.path())
+            .env("HOME", &self.home)
+            .current_dir(&self.home)
             .env("IVAR_NO_UPDATE_CHECK", "1")
             .args(args);
         command
@@ -34,8 +41,7 @@ impl Machine {
     }
 
     fn installed(&self, id: &str) -> camino::Utf8PathBuf {
-        camino::Utf8PathBuf::from_path_buf(self.home.path().join(".claude/skills").join(id))
-            .unwrap()
+        camino::Utf8PathBuf::from_path_buf(self.home.join(".claude/skills").join(id)).unwrap()
     }
 }
 
@@ -92,7 +98,7 @@ fn a_hall_is_still_created_with_one_provider() {
         .clone();
     let text = String::from_utf8_lossy(&output);
     assert!(text.contains("ivar provider add"));
-    assert!(!machine.home.path().join("hall").exists());
+    assert!(!machine.home.join("hall").exists());
 }
 
 #[test]
@@ -109,7 +115,7 @@ fn global_json_reports_the_machine_and_its_unlinked_state() {
     assert_eq!(value["ok"], true);
     assert_eq!(
         value["root"],
-        machine.home.path().join(".ivar/global").to_str().unwrap()
+        machine.home.join(".ivar/global").to_str().unwrap()
     );
     assert_eq!(value["providers"], serde_json::json!(["claude-code"]));
     assert_eq!(value["origin"], serde_json::Value::Null);
@@ -145,7 +151,7 @@ fn add_takes_the_global_flag() {
         .assert()
         .code(2)
         .stderr(predicate::str::contains("--repos"));
-    assert!(!machine.home.path().join(".ivar").exists());
+    assert!(!machine.home.join(".ivar").exists());
 }
 
 #[test]
@@ -168,19 +174,13 @@ fn a_new_choice_of_agents_moves_the_skills() {
         .assert()
         .success();
     assert!(!machine.installed("notes").exists());
-    assert!(
-        machine
-            .home
-            .path()
-            .join(".agents/skills/notes/SKILL.md")
-            .is_file()
-    );
+    assert!(machine.home.join(".agents/skills/notes/SKILL.md").is_file());
 }
 
 #[test]
 fn a_global_command_leaves_the_hall_around_it_alone() {
     let machine = Machine::new();
-    let hall = machine.home.path().join("hall");
+    let hall = machine.home.join("hall");
     machine
         .ivar(&["init", "hall", "--provider", "claude-code"])
         .assert()
@@ -207,7 +207,7 @@ fn with_the_flag_the_three_read_global_skills_in_any_folder() {
     ] {
         let output = machine
             .ivar(&args)
-            .current_dir(machine.home.path())
+            .current_dir(&machine.home)
             .assert()
             .success()
             .get_output()
@@ -217,7 +217,7 @@ fn with_the_flag_the_three_read_global_skills_in_any_folder() {
         assert_eq!(value["ok"], true);
         assert_eq!(
             value["root"],
-            machine.home.path().join(".ivar/global").to_str().unwrap()
+            machine.home.join(".ivar/global").to_str().unwrap()
         );
         if args[1] == "doctor" {
             assert!(value["problems"].is_array());
@@ -240,7 +240,7 @@ fn global_list_and_status_do_not_create_a_home_layout() {
         .assert()
         .success()
         .stdout(predicate::str::contains("No global skills"));
-    assert!(!machine.home.path().join(".ivar").exists());
+    assert!(!machine.home.join(".ivar").exists());
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn outside_a_hall_reading_shows_global_skills_and_changing_asks_for_the_flag() {
 fn a_global_only_name_in_a_hall_suggests_the_ready_global_command() {
     let machine = Machine::new();
     machine.create("notes").assert().success();
-    let hall = machine.home.path().join("hall");
+    let hall = machine.home.join("hall");
     machine
         .ivar(&["init", "hall", "--provider", "claude-code"])
         .assert()
@@ -300,7 +300,7 @@ fn outside_a_hall_json_reads_use_the_global_shape() {
         assert_eq!(value["ok"], true);
         assert_eq!(
             value["root"],
-            machine.home.path().join(".ivar/global").to_str().unwrap()
+            machine.home.join(".ivar/global").to_str().unwrap()
         );
     }
 }
@@ -324,7 +324,7 @@ fn every_outside_hall_change_names_global_scope_without_creating_a_hall() {
             .code(2)
             .stderr(predicate::str::contains("--global"));
     }
-    assert!(!machine.home.path().join(".ivar").exists());
+    assert!(!machine.home.join(".ivar").exists());
 }
 
 #[test]
@@ -353,7 +353,7 @@ fn hall_options_do_not_offer_global_scope() {
 fn update_of_a_global_only_name_warns_with_the_global_command() {
     let machine = Machine::new();
     machine.create("notes").assert().success();
-    let hall = machine.home.path().join("hall");
+    let hall = machine.home.join("hall");
     machine
         .ivar(&["init", "hall", "--provider", "claude-code"])
         .assert()
@@ -427,7 +427,7 @@ fn two_machines_share_their_skills_through_a_repository() {
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(
         value["root"],
-        first.home.path().join(".ivar/global").to_str().unwrap()
+        first.home.join(".ivar/global").to_str().unwrap()
     );
     assert_eq!(value["origin"], remote);
     assert_eq!(value["received"], serde_json::json!({"audit": "added"}));
@@ -437,4 +437,25 @@ fn two_machines_share_their_skills_through_a_repository() {
         &second,
         format!("The global skills here and in {remote} are the same.\n"),
     );
+}
+
+#[test]
+fn init_help_describes_the_hall_and_then_the_global_level() {
+    let output = Machine::new()
+        .ivar(&["init", "--help"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8_lossy(&output)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for part in [
+        "The provider to record as the hall's sole available (and default) provider. Defaults to `claude-code`. With `--global`, an agent that gets the global skills; repeat it for more than one. The list replaces the one this machine had, and without it nothing changes.",
+        "Add an `origin` remote with this URL; implies `--git`. An existing `origin` with a different URL is refused, never overwritten. With `--global`, the git repository that keeps the global skills. This only links it: `ivar skill sync -g` downloads and sends.",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
 }

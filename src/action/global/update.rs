@@ -28,7 +28,8 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<GlobalChange> {
     selected.dedup();
     let mut done = Done::default();
     let mut github = GitHub::default();
-    let changed = global.changed()?;
+    let scan = global.scan(&skills)?;
+    let changed = scan.changed(&skills);
     let mut targets = Vec::new();
     let mut moved = BTreeMap::<(String, String), (String, BTreeSet<String>)>::new();
     for id in selected {
@@ -43,6 +44,8 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<GlobalChange> {
                     &id,
                     format!("could not read it: {reason}"),
                 ));
+            } else if let Some(failure) = scan.unread.get(&id) {
+                done.warnings.push(download_warning(&id, &failure.what));
             } else {
                 done.warnings.push(Warning::new(
                     "skill.update.not_found",
@@ -65,6 +68,11 @@ pub fn update(ctx: &Ctx, input: &UpdateInput) -> Outcome<GlobalChange> {
         if let Some(dir) = changed.get(&id) {
             done.warnings
                 .push(super::issue::Issue::changed(&id, dir).into());
+            continue;
+        }
+        // Changes in a folder that cannot be read would not be seen above.
+        if let Some(failure) = scan.unread.get(&id) {
+            done.warnings.push(download_warning(&id, &failure.what));
             continue;
         }
         targets.push((id, source.clone()));

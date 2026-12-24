@@ -120,6 +120,7 @@ const TABLE: &[(&str, Severity)] = &[
     ("skill.global.link_stale", Severity::Warning),
     ("skill.global.unsafe_link", Severity::Error),
     ("skill.global.folder_failed", Severity::Error),
+    ("skill.global.download_unreadable", Severity::Error),
     ("skill.inspect_failed", Severity::Error),
     ("skill.repo_prefixed", Severity::Info),
     ("skill.repo_skipped", Severity::Error),

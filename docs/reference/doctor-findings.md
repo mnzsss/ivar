@@ -63,8 +63,10 @@ truncates it). `context.reference_broken` and `context.symlink_outside` are `err
 `ivar skill doctor` problems are `error`, except the warning codes listed above
 and `skill.repo_prefixed` (`info`: the repo skill is already available as
 `<repo>--<name>`). Global errors include `skill.global.unsafe_link` (a link
-leaves its skill, so no agent receives it) and `skill.global.folder_failed`
-(an agent folder could not be read or written). `skill.unreadable` also applies
+leaves its skill, so no agent receives it), `skill.global.folder_failed`
+(an agent folder could not be read or written) and
+`skill.global.download_unreadable` (what was downloaded for a skill in use
+cannot be read, so agent links stay as they are). `skill.unreadable` also applies
 to a hall skill and is shown by `ivar doctor`. `ivar skill doctor` exits 0 for
 any problem. `ivar plan lint` findings are `error`. `ivar memory lint` issues
 keep the severity they had: `error` for page rules, `warning` for a broken anchor or a failed

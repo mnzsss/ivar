@@ -19,10 +19,12 @@ pub struct InitArgs {
     #[arg(long)]
     pub name: Option<String>,
 
-    /// In a hall, selects its sole provider (defaults to `claude-code`). With
-    /// `--global`, an agent that gets the global skills; repeat it for more
-    /// than one. The list replaces the one this machine had, and without it
-    /// nothing changes.
+    /// The provider to record as the hall's sole available (and default)
+    /// provider. Defaults to `claude-code`.
+    ///
+    /// With `--global`, an agent that gets the global skills; repeat it for
+    /// more than one. The list replaces the one this machine had, and without
+    /// it nothing changes.
     #[arg(long, action = clap::ArgAction::Append)]
     pub provider: Vec<String>,
 
@@ -31,8 +33,11 @@ pub struct InitArgs {
     #[arg(long)]
     pub git: bool,
 
+    /// Add an `origin` remote with this URL; implies `--git`. An existing
+    /// `origin` with a different URL is refused, never overwritten.
+    ///
     /// With `--global`, the git repository that keeps the global skills. This
-    /// only links it, without the network. This only links it: `ivar skill sync -g` downloads and sends.
+    /// only links it: `ivar skill sync -g` downloads and sends.
     #[arg(long, value_name = "URL")]
     pub origin: Option<String>,
 

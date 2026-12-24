@@ -374,3 +374,29 @@ fn a_broken_repository_does_not_undo_a_change() {
         BTreeSet::from([Provider::ClaudeCode])
     );
 }
+
+#[test]
+fn a_skill_made_again_after_an_interrupted_removal_is_removed() {
+    let machine = crate::action::global::fixture::Machine::new();
+    create(&machine.ctx, &new("notes", false)).unwrap();
+    let layout = machine.layout();
+    let left = layout.staging().join("removed-notes");
+    crate::infra::fs::ensure_dir(&left).unwrap();
+    crate::infra::fs::write_text(&left.join("SKILL.md"), "old").unwrap();
+
+    remove(
+        &machine.ctx,
+        &RemoveInput {
+            skill: "notes".to_owned(),
+        },
+    )
+    .unwrap();
+
+    assert!(machine.reads("notes").is_none());
+    assert!(machine.keeps("notes").is_none());
+    assert!(
+        crate::infra::fs::read_dir(&layout.staging())
+            .unwrap_or_default()
+            .is_empty()
+    );
+}

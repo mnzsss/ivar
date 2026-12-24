@@ -8,20 +8,25 @@ use crate::error::{Failure, FixAction, Outcome};
 use crate::infra::{frontmatter, fs, hash};
 
 use super::change::{Change, Done, GlobalChange};
+use super::downloads::Version;
 use super::{Global, not_found};
 
 pub fn detach(ctx: &super::Ctx, input: &DetachInput) -> Outcome<GlobalChange> {
     let global = Global::write(ctx)?;
     let skills = global.skills()?;
     let id = &input.skill;
-    let changed = global.changed()?;
+    let mut scan = global.scan(&skills)?;
+    if let Some(failure) = scan.unread.remove(id) {
+        return Err(failure);
+    }
+    let changed = scan.changed(&skills);
     if let (Some(content), Some(authored)) = (changed.get(id), skills.get(id))
         && matches!(authored.source, Source::Authored)
     {
         if interrupted(&global, id, content, authored.description.as_deref())? {
-            if let Some(version) = global
-                .versions()?
-                .into_iter()
+            if let Some(version) = scan
+                .versions
+                .iter()
                 .find(|version| version.id == *id && version.dir == *content)
             {
                 global.discard(id, &version.commit)?;
@@ -47,12 +52,11 @@ pub fn detach(ctx: &super::Ctx, input: &DetachInput) -> Outcome<GlobalChange> {
                 changed.get(id).unwrap_or(&global.layout.skill(id)),
             ));
         }
-        if changed.contains_key(id) {
-            let content = changed.get(id).ok_or_else(|| not_downloaded(id))?;
+        if let Some(content) = changed.get(id) {
             if global.taken(id)? {
                 return Err(already_exists(id, &global.layout.skill(id), content));
             }
-            return detach_orphan(global, id, content);
+            return detach_orphan(global, id, content, &scan.versions);
         }
         return Err(not_found(id));
     };
@@ -72,8 +76,7 @@ pub fn detach(ctx: &super::Ctx, input: &DetachInput) -> Outcome<GlobalChange> {
             },
         );
     };
-    let versions = global.versions()?;
-    let pinned = versions.iter().find(|version| {
+    let pinned = scan.versions.iter().find(|version| {
         source
             .sha
             .as_ref()
@@ -84,11 +87,14 @@ pub fn detach(ctx: &super::Ctx, input: &DetachInput) -> Outcome<GlobalChange> {
     // `changed` is keyed by skill id, so it remains the user's intended
     // content even after sync repins or removes the repository pointer.
     let edited = changed.get(id);
-    let content = edited
+    let found = edited
         .cloned()
-        .or_else(|| pinned.map(|version| version.dir.clone()))
-        .ok_or_else(|| not_downloaded(id))?;
-    let chosen_commit = versions
+        .or_else(|| pinned.map(|version| version.dir.clone()));
+    let Some(content) = found else {
+        return Err(not_downloaded(id));
+    };
+    let chosen_commit = scan
+        .versions
         .iter()
         .find(|version| version.dir == content)
         .map(|version| version.commit.clone());
@@ -216,7 +222,12 @@ fn detached_header(raw: &str, id: &str, description: Option<&str>) -> Result<Str
     .map_err(Failure::from)
 }
 
-fn detach_orphan(global: Global, id: &str, content: &Utf8Path) -> Outcome<GlobalChange> {
+fn detach_orphan(
+    global: Global,
+    id: &str,
+    content: &Utf8Path,
+    versions: &[Version],
+) -> Outcome<GlobalChange> {
     let Some(raw) = fs::read_text(&content.join("SKILL.md"))? else {
         return Err(Failure::blocked("skill.missing_file", format!("`{content}` has no SKILL.md, so it is not a skill any more"))
             .fix(FixAction::unsafe_("skill.global.drop_changes", format!("Write it again, or delete `{content}` to drop the changes and run `ivar skill sync -g`."))));
@@ -231,9 +242,8 @@ fn detach_orphan(global: Global, id: &str, content: &Utf8Path) -> Outcome<Global
     fs::copy_dir_within(content, &copy, content)?;
     fs::write_text(&copy.join("SKILL.md"), &header)?;
     fs::rename(&copy, &global.layout.skill(id))?;
-    if let Some(version) = global
-        .versions()?
-        .into_iter()
+    if let Some(version) = versions
+        .iter()
         .find(|version| version.id == id && version.dir == content)
     {
         global.discard(id, &version.commit)?;
