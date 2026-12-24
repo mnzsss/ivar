@@ -28,7 +28,9 @@ use crate::store::graph::db::GraphDb;
 use crate::store::layout::Layout;
 pub use client::McpClient;
 pub use dispatch::*;
+pub(super) use dispatch_support::label_layers;
 pub use tools::*;
+pub(super) use worktree_scope::{Scoped, scope_query};
 /// Sent on `initialize`. Hosts that show MCP tools as one-line devices (omp) may
 /// never put it in front of the model, so the `graph_explore` description and
 /// every answer repeat the parts that change behaviour.

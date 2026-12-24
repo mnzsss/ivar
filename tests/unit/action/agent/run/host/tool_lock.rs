@@ -120,26 +120,21 @@ fn host_runs_of_different_tools_do_not_wait_for_each_other() {
 
 #[test]
 fn waiting_for_the_tool_lock_does_not_spend_the_agents_timeout() {
-    let (_guard, root) = hall_with_agent("runtime: host\ntool: claude\n");
-    add_agent(
-        &root,
-        "second",
-        "runtime: host\ntool: claude\ntimeout: 1s\n",
-    );
+    let (_guard, root) = hall_with_agent("runtime: host\ntool: claude\ntimeout: 1s\n");
     let fake = HostFake::new(&root);
+    let lock = Layout::at(root.clone()).tool_lock("claude");
+    fs::ensure_dir(lock.parent().unwrap()).unwrap();
+    let held = fs::lock_exclusive(&lock).unwrap();
 
-    let first = spawn_timeline_run(&root, &fake, "nightly", "2.5", "");
-    wait_for_timeline(&fake, 1);
-    let second = spawn_timeline_run(&root, &fake, "second", "", "");
+    // The tool never ends by itself, so once it has the lock the run lasts its
+    // whole timeout. A busy machine makes that longer, never shorter.
+    let run = spawn_timeline_run(&root, &fake, "nightly", "20", "");
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    let released = std::time::Instant::now();
+    drop(held);
 
-    assert_eq!(first.join().unwrap().outcome, AgentRunOutcome::Succeeded);
-    let second = second.join().unwrap();
-    assert_eq!(
-        second.outcome,
-        AgentRunOutcome::Succeeded,
-        "{}",
-        second.output
-    );
+    assert_eq!(run.join().unwrap().outcome, AgentRunOutcome::TimedOut);
+    assert!(released.elapsed() >= std::time::Duration::from_secs(1));
 }
 
 #[test]

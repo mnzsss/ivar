@@ -43,6 +43,14 @@ impl Layout {
         self.feedback_dir().join(format!("{id}.md"))
     }
 
+    /// `<hall>/.ivar/context/graph-hint/` — one empty file per agent that needs
+    /// no graph hint, for agents outside any session. A session keeps its own
+    /// under its view dir. Local, ignored by the `.ivar/*` line.
+    #[must_use]
+    pub fn graph_hint_dir(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("context").join("graph-hint")
+    }
+
     /// `<hall>/.ivar/locks/repos/<repo>.lock` — held while the default
     /// worktree of `repo` is fetched and fast-forwarded. Outside
     /// [`Self::repo_dir`] on purpose: that directory is writable in a

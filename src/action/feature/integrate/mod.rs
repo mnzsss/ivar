@@ -70,7 +70,7 @@ const INTEGRATE_LOCK: &str = "integrate.lock";
 pub(crate) fn parent_integration_lock(
     layout: &Layout,
     parent: &FeatureName,
-) -> Result<std::fs::File, Failure> {
+) -> Result<fs::Lock, Failure> {
     Ok(fs::lock_exclusive(
         &layout.feature_dir(parent).join(INTEGRATE_LOCK),
     )?)

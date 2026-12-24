@@ -35,7 +35,10 @@ codex -s read-only -m <model> -c review_model=<model> [-c model_reasoning_effort
   value beats the file. Never edit the user's `config.toml`.
 - The axis prompt carries the same criteria as any other reviewer's: the Standards or the Spec
   text of the skill's Phase 3 and the same `Memory refs`, so a `codex-cli` review judges what
-  an inherited one would.
+  an inherited one would. It also asks for the graph check of Phase 3 step 1: `graph_explore`
+  (the hall's ivar MCP tool), or `ivar graph explore <query>` without it, before any grep, with
+  the worktree path in the query: the path picks the tree, not the working directory. Grep alone
+  is right only when neither answers in the read-only sandbox.
 - The axis prompt names the diff against each promoted repo's effective base, not the default
   branch: read `repos[].base` of `ivar feature status <feature> --json` (the field is `base` on
   each entry of `repos`, next to its `worktree`) and write `git diff <base>...HEAD` plus

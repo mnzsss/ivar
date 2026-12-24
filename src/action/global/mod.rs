@@ -113,7 +113,7 @@ pub struct Global {
     /// recognised today even if the home has another name now.
     home: Utf8PathBuf,
     /// Held by a command that changes the skills; released on drop.
-    _lock: Option<std::fs::File>,
+    _lock: Option<fs::Lock>,
 }
 
 impl Global {

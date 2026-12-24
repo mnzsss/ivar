@@ -116,7 +116,7 @@ fn server_file(layout: &Layout, server: &str, extension: &str) -> Utf8PathBuf {
 /// # Errors
 ///
 /// Returns [`Failure`] if the lock file cannot be created or locked.
-pub fn lock_server(layout: &Layout, server: &str) -> Result<std::fs::File, Failure> {
+pub fn lock_server(layout: &Layout, server: &str) -> Result<fs::Lock, Failure> {
     fs::ensure_dir(&layout.mcp_tokens_dir())?;
     Ok(fs::lock_exclusive(&server_file(layout, server, "lock"))?)
 }

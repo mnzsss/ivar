@@ -110,7 +110,14 @@ fn an_unfilled_number_marker_is_flagged() {
 #[test]
 fn readers_without_a_code_block_are_flagged() {
     let text = packet_text(FILES, "").replace("  ```\n  src/lib.rs:12:thing\n  ```\n", "");
-    assert_eq!(codes_of(text), [READERS_WITHOUT_OUTPUT]);
+    let findings = lint("", &[source("01-thing.md", text)], Some(&tree())).unwrap();
+    let [finding] = findings.as_slice() else {
+        panic!("expected one finding, was: {findings:?}");
+    };
+    assert_eq!(finding.code, READERS_WITHOUT_OUTPUT);
+    for tool in ["`graph_explore`", "`git grep -n`"] {
+        assert!(finding.message.contains(tool), "{}", finding.message);
+    }
 }
 
 #[test]

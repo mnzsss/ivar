@@ -17,12 +17,19 @@ on:
 permissions:
   contents: read
 
-# Only PR runs cancel in-progress: release-plz.yml publishes from the ci run
-# on main, so a cancelled main run would leave that commit unpublished until
-# the next push.
+# A new commit cancels the run of the one before it, on a pull request and on
+# main. Every run on main tests the whole tree, so the last one covers the
+# others. The commit that merging the release PR creates has a group of its
+# own: release-plz publishes only from that commit (`release_always = false`),
+# so no later run can publish it instead.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: >-
+    ci-${{
+      github.event.pull_request.number ||
+      (startsWith(github.event.head_commit.message, 'chore: release v') && github.sha) ||
+      github.ref
+    }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
