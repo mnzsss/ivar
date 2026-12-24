@@ -73,21 +73,21 @@ pub fn detach(ctx: &super::Ctx, input: &DetachInput) -> Outcome<GlobalChange> {
         );
     };
     let versions = global.versions()?;
-    let content = changed
-        .get(id)
-        .cloned()
-        .or_else(|| {
-            let sha = source.sha.as_ref()?;
-            versions
-                .iter()
-                .find(|version| {
-                    version.id == *id
-                        && version.commit == *sha
-                        && version.path.as_deref() == Some(source.path.as_str())
-                })
-                .map(|version| version.dir.clone())
-        })
-        .ok_or_else(|| not_downloaded(id))?;
+    let pinned = versions.iter().find(|version| {
+        source
+            .sha
+            .as_ref()
+            .is_some_and(|sha| version.commit == *sha)
+            && version.id == *id
+            && version.path.as_deref() == Some(source.path.as_str())
+    });
+    let edited = pinned.is_some_and(|version| changed.get(id) == Some(&version.dir));
+    let content = if edited {
+        changed.get(id).cloned()
+    } else {
+        pinned.map(|version| version.dir.clone())
+    }
+    .ok_or_else(|| not_downloaded(id))?;
     let chosen_commit = versions
         .iter()
         .find(|version| version.dir == content)
@@ -97,7 +97,7 @@ pub fn detach(ctx: &super::Ctx, input: &DetachInput) -> Outcome<GlobalChange> {
             .fix(FixAction::unsafe_("skill.global.drop_changes", format!("Write it again, or delete `{content}` to drop the changes and run `ivar skill sync -g`."))));
     };
     let header = detached_header(&raw, id, pointer.description.as_deref())?;
-    install_copy(&global, id, &content, &header, changed.contains_key(id))?;
+    install_copy(&global, id, &content, &header, edited)?;
     if let Some(commit) = chosen_commit {
         global.discard(id, &commit)?;
     }
