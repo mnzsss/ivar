@@ -121,6 +121,7 @@ fn doctor_handles_an_empty_hall() {
 #[test]
 fn the_human_surface_reports_problems_with_fixes() {
     let outcome = DoctorOutcome {
+        global: None,
         root: Utf8PathBuf::from("/hall"),
         count: 1,
         problems: vec![
@@ -146,6 +147,7 @@ fn the_human_surface_reports_problems_with_fixes() {
 #[test]
 fn the_human_surface_reports_clean_state() {
     let outcome = DoctorOutcome {
+        global: None,
         root: Utf8PathBuf::from("/hall"),
         count: 0,
         problems: Vec::new(),

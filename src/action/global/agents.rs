@@ -358,7 +358,7 @@ fn name_taken(id: &str, path: &Utf8Path) -> Issue {
     }
 }
 
-fn folder_failed(dir: &Utf8Path, error: fs::Error) -> Issue {
+pub(super) fn folder_failed(dir: &Utf8Path, error: fs::Error) -> Issue {
     Issue {
         code: "skill.global.folder_failed",
         subject: dir.to_string(),

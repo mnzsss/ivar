@@ -8,8 +8,8 @@ use crate::action::skill::{
 /// The `ivar skill` surface: the hall's shared skills directory.
 #[derive(Debug, Subcommand)]
 pub enum SkillCommand {
-    /// List the skills in the hall's shared skills directory.
-    List,
+    /// List the skills in the hall's shared skills directory, and the global ones.
+    List(ScopeArgs),
     /// Scaffold a SKILL.md and refresh open sessions according to their profiles.
     ///
     /// Name the task so an agent can identify it from the name alone.
@@ -47,13 +47,14 @@ pub enum SkillCommand {
     /// warning and never changes the exit code.
     Sync,
     /// Show skill installation state — which are external, authored, or stale.
-    Status,
+    Status(ScopeArgs),
     /// Health diagnostics for skills: find broken links, missing refs, and
     /// suggest fix_actions. A hand-made hall-root link into `.ivar/skills` is
     /// reported as `skill.root_link_unmanaged`: it exposes the skill to every
     /// profile. With `skills.expose_at_root` on, the links ivar manages are not
-    /// reported, and a missing one is `skill.root_link_missing`.
-    Doctor,
+    /// reported, and a missing one is `skill.root_link_missing`. The problems
+    /// of the global skills are listed too, after the hall's.
+    Doctor(ScopeArgs),
 }
 
 /// Which skills a command acts on.

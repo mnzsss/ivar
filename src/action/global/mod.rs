@@ -5,11 +5,13 @@ mod add;
 mod agents;
 mod change;
 mod detach;
+mod doctor;
 mod downloads;
 mod init;
 mod issue;
 mod manage;
 mod update;
+mod view;
 
 use camino::Utf8PathBuf;
 
@@ -25,10 +27,15 @@ pub use add::add;
 pub use agents::AgentFolder;
 pub use change::{Change, ChangedSkill, GlobalChange};
 pub use detach::detach;
+pub use doctor::{DoctorOutcome as GlobalDoctorOutcome, doctor, problems_beside_hall};
 pub use init::{GlobalInitInput, GlobalInitOutcome, init as initialize};
 pub use issue::Issue;
 pub use manage::{RemoveInput, create, disable, enable, remove};
 pub use update::update;
+pub use view::{
+    GlobalEntry, GlobalList, GlobalStatus, GlobalView, State, list, status, status_beside_hall,
+    view_beside_hall,
+};
 
 const WAITING: &str = "waiting for another command that is changing the global skills";
 

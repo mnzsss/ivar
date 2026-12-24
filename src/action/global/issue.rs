@@ -37,3 +37,42 @@ impl Issue {
         }
     }
 }
+
+impl From<Issue> for crate::domain::finding::Finding {
+    fn from(issue: Issue) -> Self {
+        crate::domain::finding::Finding::new(issue.code, issue.subject, issue.what, issue.fix)
+    }
+}
+
+impl Issue {
+    pub(super) fn unreadable(id: &str, dir: &Utf8Path, reason: &str) -> Self {
+        Self {
+            code: "skill.unreadable",
+            subject: id.to_owned(),
+            what: format!("global skill `{id}` cannot be used: {reason}"),
+            fix: format!("Fix `{dir}/SKILL.md`, or run `{}`", command("remove", id)),
+        }
+    }
+    pub(super) fn unpinned(id: &str, repo: &str) -> Self {
+        Self { code: "skill.global.unpinned", subject: id.into(), what: format!("`{id}` does not say which version of {repo} it is"), fix: "Run `ivar skill sync -g` to install the current one and record it for every machine".into() }
+    }
+    pub(super) fn not_downloaded(id: &str) -> Self {
+        Self {
+            code: "skill.global.not_downloaded",
+            subject: id.into(),
+            what: format!("the version of `{id}` the repository asks for is not on this machine"),
+            fix: "Run `ivar skill sync -g` to download it".into(),
+        }
+    }
+}
+
+impl Issue {
+    pub(super) fn link_stale(path: &Utf8Path) -> Self {
+        Self {
+            code: "skill.global.link_stale",
+            subject: path.to_string(),
+            what: format!("`{path}` is not what the global skills ask for"),
+            fix: "Run `ivar skill sync -g` to put it right".into(),
+        }
+    }
+}
