@@ -38,6 +38,79 @@ fn text(change: &GlobalChange) -> String {
     String::from_utf8(out).unwrap()
 }
 
+#[test]
+fn an_interrupted_global_removal_finishes_from_its_staged_pointer() {
+    let machine = crate::action::global::fixture::Machine::new();
+    crate::action::global::add(
+        &machine.ctx,
+        &crate::action::global::fixture::from("owner/toolkit", Some("skills/lint")),
+    )
+    .unwrap();
+    let layout = machine.layout();
+    crate::infra::fs::ensure_dir(&layout.staging()).unwrap();
+    crate::infra::fs::rename(
+        &layout.skill("lint"),
+        &layout.staging().join("removed-lint"),
+    )
+    .unwrap();
+
+    remove(
+        &machine.ctx,
+        &RemoveInput {
+            skill: "lint".to_owned(),
+        },
+    )
+    .unwrap();
+
+    assert!(machine.reads("lint").is_none());
+    assert!(
+        crate::infra::fs::read_dir(&layout.all_downloads())
+            .unwrap_or_default()
+            .is_empty()
+    );
+    assert_eq!(
+        remove(
+            &machine.ctx,
+            &RemoveInput {
+                skill: "lint".to_owned()
+            }
+        )
+        .unwrap_err()
+        .code,
+        "skill.not_found"
+    );
+}
+
+#[test]
+fn a_changed_global_version_blocks_removal_without_mutating_it() {
+    let machine = crate::action::global::fixture::Machine::new();
+    crate::action::global::add(
+        &machine.ctx,
+        &crate::action::global::fixture::from("owner/toolkit", Some("skills/lint")),
+    )
+    .unwrap();
+    let layout = machine.layout();
+    crate::infra::fs::write_text(
+        &layout
+            .download("lint", crate::action::global::fixture::OLD)
+            .join("rules.md"),
+        "edited",
+    )
+    .unwrap();
+
+    let failure = remove(
+        &machine.ctx,
+        &RemoveInput {
+            skill: "lint".to_owned(),
+        },
+    )
+    .unwrap_err();
+
+    assert_eq!(failure.code, "skill.global.changed");
+    assert!(layout.skill("lint").exists());
+    assert!(machine.reads("lint").is_some());
+}
+
 fn link_origin(ctx: &Ctx) {
     let input = GlobalInitInput {
         origin: Some("backup.git".to_owned()),

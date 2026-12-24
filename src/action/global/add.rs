@@ -101,7 +101,14 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<GlobalChange> {
         global.write_pointer(id.as_str(), &external)?;
         changed.push(id.clone());
     }
-    global.finish(Change::Added, Done { changed, unchanged })
+    global.finish(
+        Change::Added,
+        Done {
+            changed,
+            unchanged,
+            ..Done::default()
+        },
+    )
 }
 
 #[cfg(test)]

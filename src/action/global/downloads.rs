@@ -1,15 +1,224 @@
 //! Keep the immutable content named by a global skill pointer.
 
-use camino::Utf8Path;
+use std::collections::BTreeMap;
+
+use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::skill::download::Downloads;
-use crate::domain::skill::ExternalRef;
+use crate::domain::skill::is_commit;
+use crate::domain::skill::{ExternalRef, Source};
 use crate::error::Failure;
 use crate::infra::{fs, hash};
+
+#[derive(Default)]
+pub(super) struct GitHub {
+    pub(super) downloads: Downloads,
+    heads: BTreeMap<(String, String), Result<String, Failure>>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Version {
+    pub(super) id: String,
+    pub(super) commit: String,
+    pub(super) dir: Utf8PathBuf,
+    pub(super) path: Option<String>,
+    pub(super) changed: bool,
+}
 
 use super::Global;
 
 impl Global {
+    pub(super) fn versions(&self) -> Result<Vec<Version>, Failure> {
+        let mut result = Vec::new();
+        let root = self.layout.all_downloads();
+        match fs::read_symlink(&root)? {
+            fs::SymlinkTarget::Absent => return Ok(result),
+            fs::SymlinkTarget::Target(_) => return Ok(result),
+            fs::SymlinkTarget::NotASymlink => {}
+        }
+        for id_dir in fs::read_dir(&root)? {
+            let id = id_dir.file_name().unwrap_or_default().to_owned();
+            if !fs::is_real_dir(&id_dir).unwrap_or(false) {
+                continue;
+            }
+            for entry in fs::read_dir(&id_dir)? {
+                let commit = entry.file_name().unwrap_or_default().to_owned();
+                if !is_commit(&commit) || !fs::is_real_dir(&entry).unwrap_or(false) {
+                    continue;
+                }
+                let hash_file = id_dir.join(format!("{commit}.hash"));
+                let recorded =
+                    if fs::read_symlink(&hash_file).ok() == Some(fs::SymlinkTarget::NotASymlink) {
+                        fs::read_text(&hash_file).ok().flatten()
+                    } else {
+                        None
+                    };
+                let mut lines = recorded.as_deref().unwrap_or("").lines();
+                let expected = lines.next();
+                let path = lines.next().map(str::to_owned);
+                let changed = if fs::links_stay_inside(&entry).is_err() {
+                    true
+                } else if let Some(want) = expected {
+                    !matches!(hash::contents(&entry), Ok(actual) if want == actual)
+                } else {
+                    true
+                };
+                result.push(Version {
+                    id: id.clone(),
+                    commit,
+                    dir: entry,
+                    path,
+                    changed,
+                });
+            }
+        }
+        result.sort_by(|a, b| (&a.id, &a.commit).cmp(&(&b.id, &b.commit)));
+        Ok(result)
+    }
+
+    pub(super) fn changed(&self) -> Result<BTreeMap<String, Utf8PathBuf>, Failure> {
+        let mut changed = BTreeMap::new();
+        let versions = self.versions()?;
+        if let Ok(skills) = self.skills() {
+            for skill in skills.skills {
+                if let Source::External(source) = skill.source
+                    && let Some(sha) = source.sha
+                    && let Some(version) = versions.iter().find(|version| {
+                        version.changed
+                            && self.same_download_id(&skill.id.to_string(), &version.id)
+                            && version.commit == sha
+                    })
+                {
+                    changed.insert(skill.id.to_string(), version.dir.clone());
+                }
+            }
+        }
+        for version in versions.into_iter().filter(|version| version.changed) {
+            changed.entry(version.id).or_insert(version.dir);
+        }
+        Ok(changed)
+    }
+
+    pub(super) fn repin(&self, id: &str, source: &ExternalRef) -> Result<(), Failure> {
+        let file = self.layout.skill(id).join("SKILL.md");
+        let Some(text) = fs::read_text(&file)? else {
+            return Err(Failure::blocked(
+                "skill.missing_file",
+                format!("the folder of skill `{id}` has no SKILL.md"),
+            ));
+        };
+        let text = crate::store::global::repin(&text, source).map_err(Failure::from)?;
+        let stage = fs::TempDir::new_in(&self.layout.staging())?;
+        fs::write_text(&stage.path().join("SKILL.md"), &text)?;
+        fs::rename(&stage.path().join("SKILL.md"), &file)?;
+        Ok(())
+    }
+
+    pub(super) fn follow(
+        &self,
+        ctx: &super::Ctx,
+        github: &mut GitHub,
+        id: &str,
+        source: &ExternalRef,
+    ) -> Result<Option<ExternalRef>, Failure> {
+        let key = (source.repo.clone(), source.git_ref.clone());
+        let commit = github
+            .heads
+            .entry(key)
+            .or_insert_with(|| ctx.resolve_commit(&source.repo, &source.git_ref))
+            .clone()?;
+        self.download(ctx, &mut github.downloads, id, source, &commit)?;
+        if source.sha.as_deref() == Some(&commit) {
+            return Ok(None);
+        }
+        let mut next = source.clone();
+        next.sha = Some(commit);
+        Ok(Some(next))
+    }
+
+    pub(super) fn discard(&self, id: &str, commit: &str) -> Result<(), Failure> {
+        let dir = self.layout.download(id, commit);
+        let stage = fs::TempDir::new_in(&self.layout.staging())?;
+        if fs::read_symlink(&dir)? != fs::SymlinkTarget::Absent {
+            fs::rename(&dir, &stage.path().join("version"))?;
+        }
+        let _ = fs::remove_path(&self.layout.download_hash(id, commit));
+        let _ = fs::remove_empty_dir(&self.layout.downloads(id));
+        Ok(())
+    }
+
+    pub(super) fn prune(&self) -> Result<(), Failure> {
+        let versions = self.versions()?;
+        let (plans, _) = self.plan_agents()?;
+        if plans.iter().any(|(_, p)| p.is_err()) {
+            return Ok(());
+        }
+        let Some(agent_used) = self.agent_versions() else {
+            return Ok(());
+        };
+        let skills = self.skills()?;
+        for v in versions {
+            let mut in_use = skills
+                .unreadable
+                .iter()
+                .any(|(id, _)| self.same_download_id(id, &v.id));
+            for skill in &skills.skills {
+                if !self.same_download_id(skill.id.as_str(), &v.id) {
+                    continue;
+                }
+                match &skill.source {
+                    Source::External(source) => {
+                        in_use |= source.sha.as_deref().is_none_or(|sha| sha == v.commit)
+                    }
+                    Source::Authored => {}
+                }
+            }
+            in_use |= agent_used
+                .iter()
+                .any(|(id, commit)| self.same_download_id(id, &v.id) && commit == &v.commit);
+            if !v.changed && !in_use {
+                self.discard(&v.id, &v.commit)?;
+            }
+        }
+        self.prune_orphan_hashes()?;
+        Ok(())
+    }
+
+    fn prune_orphan_hashes(&self) -> Result<(), Failure> {
+        let root = self.layout.all_downloads();
+        if !fs::is_real_dir(&root).unwrap_or(false) {
+            return Ok(());
+        }
+        for id_dir in fs::read_dir(&root)? {
+            if !fs::is_real_dir(&id_dir).unwrap_or(false) {
+                continue;
+            }
+            let id = id_dir.file_name().unwrap_or_default();
+            let entries = fs::read_dir(&id_dir)?;
+            for entry in entries {
+                let Some(name) = entry.file_name() else {
+                    continue;
+                };
+                let Some(commit) = name.strip_suffix(".hash") else {
+                    continue;
+                };
+                if crate::domain::skill::is_commit(commit)
+                    && fs::read_symlink(&self.layout.download(id, commit))?
+                        == fs::SymlinkTarget::Absent
+                {
+                    fs::remove_path(&entry)?;
+                }
+            }
+            let _ = fs::remove_empty_dir(&id_dir);
+        }
+        Ok(())
+    }
+
+    fn same_download_id(&self, left: &str, right: &str) -> bool {
+        fs::is_same_entry(&self.layout.downloads(left), &self.layout.downloads(right))
+            .unwrap_or(false)
+    }
+
     pub(super) fn download(
         &self,
         ctx: &super::Ctx,
@@ -126,3 +335,7 @@ fn unsafe_download(id: &str, path: &Utf8Path, reason: &str) -> Failure {
         format!("could not copy skill `{id}`: downloaded path `{path}` {reason}"),
     )
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/downloads.rs"]
+mod tests;

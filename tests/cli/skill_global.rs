@@ -40,6 +40,18 @@ impl Machine {
 }
 
 #[test]
+fn update_and_remove_take_the_global_flag() {
+    let machine = Machine::new();
+    machine.create("own").assert().success();
+    machine.ivar(&["skill", "update", "-g"]).assert().success();
+    machine
+        .ivar(&["skill", "remove", "-g", "own"])
+        .assert()
+        .success();
+    assert!(!machine.installed("own").exists());
+}
+
+#[test]
 fn init_sets_the_machine_up_and_never_shows_a_credential() {
     let machine = Machine::new();
     machine

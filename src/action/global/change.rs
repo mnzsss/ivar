@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::domain::provider::Provider;
 use crate::error::{Outcome, Report, Warning, WriteHuman};
 use crate::git::linked;
+use crate::infra::fs;
 
 use super::{Global, word};
 
@@ -18,6 +19,8 @@ use super::{Global, word};
 pub enum Change {
     Created,
     Added,
+    Updated,
+    Removed,
     Enabled,
     Disabled,
 }
@@ -26,7 +29,10 @@ impl Change {
     /// Whether the change is in the repository, which other machines only get
     /// once it is sent. A choice of this machine is not.
     fn is_in_repository(self) -> bool {
-        matches!(self, Self::Created | Self::Added)
+        matches!(
+            self,
+            Self::Created | Self::Added | Self::Updated | Self::Removed
+        )
     }
 }
 
@@ -47,6 +53,8 @@ pub struct GlobalChange {
     /// The skills that were already as asked.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unchanged: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<String>,
     pub providers: BTreeSet<Provider>,
     /// Whether the repository has a change no other machine has.
     pub unsent: bool,
@@ -57,6 +65,8 @@ impl WriteHuman for GlobalChange {
         let (verb, state) = match self.change {
             Change::Created => ("Created", "created"),
             Change::Added => ("Added", "added"),
+            Change::Updated => ("Updated", "updated"),
+            Change::Removed => ("Removed", "removed"),
             Change::Enabled => ("Enabled", "enabled"),
             Change::Disabled => ("Disabled", "disabled"),
         };
@@ -70,10 +80,27 @@ impl WriteHuman for GlobalChange {
             } else {
                 if self.change == Change::Added {
                     writeln!(w, "Added global skill `{}`.", skill.id)?;
+                } else if self.change == Change::Updated {
+                    writeln!(w, "Updated global skill `{}`.", skill.id)?;
+                } else if self.change == Change::Removed {
+                    writeln!(w, "Removed global skill `{}`.", skill.id)?;
                 } else {
                     writeln!(w, "{verb} global skill `{}` on this machine.", skill.id)?;
                 }
             }
+        }
+        for id in &self.added {
+            writeln!(w, "Added global skill `{id}`, new in a category you chose.")?;
+        }
+        if self.change == Change::Updated && self.skills.is_empty() && self.unchanged.is_empty() {
+            writeln!(w, "No global skill was updated.")?;
+        }
+        if self.change == Change::Updated && !self.unchanged.is_empty() {
+            writeln!(
+                w,
+                "{} global skill(s) already up to date.",
+                self.unchanged.len()
+            )?;
         }
         for id in &self.unchanged {
             if self.change == Change::Added {
@@ -82,7 +109,7 @@ impl WriteHuman for GlobalChange {
                 writeln!(w, "Global skill `{id}` is already {state}.")?;
             }
         }
-        if !self.skills.is_empty() {
+        if !self.skills.is_empty() || !self.added.is_empty() {
             let agents = self
                 .providers
                 .iter()
@@ -109,6 +136,8 @@ impl WriteHuman for GlobalChange {
 pub(super) struct Done {
     pub(super) changed: Vec<String>,
     pub(super) unchanged: Vec<String>,
+    pub(super) added: Vec<String>,
+    pub(super) warnings: Vec<Warning>,
 }
 
 impl Global {
@@ -122,11 +151,13 @@ impl Global {
     pub(super) fn finish(self, change: Change, done: Done) -> Outcome<GlobalChange> {
         let issues = self.link()?;
         let named = |id: &str| done.changed.iter().chain(&done.unchanged).any(|n| n == id);
-        let mut warnings: Vec<Warning> = issues
-            .into_iter()
-            .filter(|issue| issue.code == "skill.global.folder_failed" || named(&issue.subject))
-            .map(Warning::from)
-            .collect();
+        let mut warnings: Vec<Warning> = done.warnings;
+        warnings.extend(
+            issues
+                .into_iter()
+                .filter(|issue| issue.code == "skill.global.folder_failed" || named(&issue.subject))
+                .map(Warning::from),
+        );
         if change == Change::Enabled {
             // `link` makes no link for a skill it cannot read, so without this
             // the output would say that all went well.
@@ -136,7 +167,7 @@ impl Global {
             }
         }
         let unsent = change.is_in_repository()
-            && !done.changed.is_empty()
+            && (!done.changed.is_empty() || !done.added.is_empty())
             // The skill exists by now: an error here is for `sync` to show.
             && !matches!(linked::origin(&self.layout.repo()), Ok(None));
         let skills = done
@@ -147,12 +178,28 @@ impl Global {
                 id,
             })
             .collect();
+        let added = done.added;
+        if let Err(error) = self.prune() {
+            warnings
+                .push(Warning::new(error.code, self.layout.all_downloads(), error.what).advisory());
+        }
+        if let Ok(entries) = fs::read_dir(&self.layout.staging()) {
+            for entry in entries {
+                if entry
+                    .file_name()
+                    .is_some_and(|name| name.starts_with("removed-"))
+                {
+                    let _ = fs::remove_path(&entry);
+                }
+            }
+        }
         Ok(Report::with_warnings(
             GlobalChange {
                 root: self.layout.root().to_path_buf(),
                 change,
                 skills,
                 unchanged: done.unchanged,
+                added,
                 providers: self.config.providers.clone(),
                 unsent,
             },

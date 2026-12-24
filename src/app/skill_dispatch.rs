@@ -70,12 +70,18 @@ pub(super) fn dispatch_skill(
             respond(global::add(ctx, &args.into()), json, stdout, stderr)
         }
         SkillCommand::Add(args) => respond(skill_add::add(ctx, &args.into()), json, stdout, stderr),
+        SkillCommand::Update(args) if args.scope.global => {
+            respond(global::update(ctx, &args.into()), json, stdout, stderr)
+        }
         SkillCommand::Update(args) => respond(
             skill_update::update(ctx, &args.into()),
             json,
             stdout,
             stderr,
         ),
+        SkillCommand::Remove(args) if args.scope.global => {
+            respond(global::remove(ctx, &args.into()), json, stdout, stderr)
+        }
         SkillCommand::Remove(args) => respond(
             skill_remove::remove(ctx, &args.into()),
             json,

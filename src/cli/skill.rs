@@ -115,6 +115,8 @@ pub struct SkillAddArgs {
 pub struct SkillUpdateArgs {
     /// Which external skills to update; updates all when omitted.
     pub skills: Vec<String>,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
 }
 
 /// Arguments for `ivar skill remove`.
@@ -122,6 +124,8 @@ pub struct SkillUpdateArgs {
 pub struct SkillRemoveArgs {
     /// The skill's id to remove.
     pub skill: String,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
 }
 
 /// Arguments for `ivar skill detach`.
@@ -171,15 +175,21 @@ impl From<SkillAddArgs> for skill_add::AddInput {
 
 impl From<SkillUpdateArgs> for skill_update::UpdateInput {
     fn from(args: SkillUpdateArgs) -> Self {
-        let SkillUpdateArgs { skills } = args;
+        let SkillUpdateArgs { skills, scope: _ } = args;
         Self { skills }
     }
 }
 
 impl From<SkillRemoveArgs> for skill_remove::RemoveInput {
     fn from(args: SkillRemoveArgs) -> Self {
-        let SkillRemoveArgs { skill } = args;
+        let SkillRemoveArgs { skill, scope: _ } = args;
         Self { skill }
+    }
+}
+
+impl From<SkillRemoveArgs> for crate::action::global::RemoveInput {
+    fn from(args: SkillRemoveArgs) -> Self {
+        Self { skill: args.skill }
     }
 }
 

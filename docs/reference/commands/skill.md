@@ -52,6 +52,10 @@ Update external skills to their tracked ref
 | --- | --- | --- |
 | `skills` | no | Which external skills to update; updates all when omitted |
 
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--global` / `-g` |  |  | Act on the global skills instead of a hall's: yours, in every folder of this machine |
+
 
 ## `ivar skill remove`
 
@@ -60,6 +64,10 @@ Remove a skill from the hall's shared skills directory
 | argument | required | description |
 | --- | --- | --- |
 | `skill` | yes | The skill's id to remove |
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--global` / `-g` |  |  | Act on the global skills instead of a hall's: yours, in every folder of this machine |
 
 
 ## `ivar skill detach`

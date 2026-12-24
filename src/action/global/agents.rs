@@ -24,6 +24,41 @@ pub struct AgentFolder {
 pub(super) type FolderPlan = (Utf8PathBuf, Result<LinkPlan, fs::Error>);
 
 impl Global {
+    pub(super) fn has_global_agent_link(&self, id: &str) -> bool {
+        self.agent_folders().iter().any(|folder| match read_folder(&folder.dir) {
+            Ok(found) => matches!(found.get(id), Some(Found::Link(target)) if target.starts_with(self.layout.root())),
+            Err(_) => true,
+        })
+    }
+
+    pub(super) fn agent_versions(&self) -> Option<Vec<(String, String)>> {
+        let mut used = Vec::new();
+        for folder in self.agent_folders() {
+            let found = match read_folder(&folder.dir) {
+                Ok(found) => found,
+                Err(_) => return None,
+            };
+            for (_name, item) in found {
+                let Found::Link(target) = item else {
+                    continue;
+                };
+                if !target.starts_with(self.layout.all_downloads()) {
+                    continue;
+                }
+                let Some(commit) = target
+                    .file_name()
+                    .filter(|commit| crate::domain::skill::is_commit(commit))
+                else {
+                    continue;
+                };
+                if let Some(id) = target.parent().and_then(Utf8Path::file_name) {
+                    used.push((id.to_owned(), commit.to_owned()));
+                }
+            }
+        }
+        Some(used)
+    }
+
     /// The folders of the agents. Two that lead to the same place are one,
     /// chosen if any agent of it is.
     #[must_use]
@@ -124,17 +159,38 @@ impl Global {
     fn wanted(&self, skills: &GlobalSkills) -> (BTreeMap<String, Wanted>, Vec<Issue>) {
         let mut wanted = BTreeMap::new();
         let mut issues = Vec::new();
+        let changed = self.changed().unwrap_or_default();
         for skill in &skills.skills {
             let id = skill.id.as_str();
             if self.config.disabled.contains(id) {
                 continue;
             }
-            let Some(content) = self.layout.content(skill) else {
+            let altered = changed.get(id);
+            let Some(content) = altered.cloned().or_else(|| self.layout.content(skill)) else {
                 wanted.insert(id.to_owned(), Wanted::AsItIs);
                 continue;
             };
             match inside(&content) {
-                Inside::Yes => wanted.insert(id.to_owned(), Wanted::Link(content)),
+                Inside::Yes => {
+                    let matching = match &skill.source {
+                        crate::domain::skill::Source::External(source) => {
+                            source
+                                .sha
+                                .as_deref()
+                                .is_some_and(|sha| self.layout.download(id, sha) == content)
+                                && self.versions().unwrap_or_default().iter().any(|v| {
+                                    v.id == id
+                                        && v.dir == content
+                                        && v.path.as_deref() == Some(source.path.as_str())
+                                })
+                        }
+                        _ => false,
+                    };
+                    if altered.is_some() && !matching {
+                        issues.push(Issue::changed(id, &content));
+                    }
+                    wanted.insert(id.to_owned(), Wanted::Link(content))
+                }
                 Inside::Missing => wanted.insert(id.to_owned(), Wanted::AsItIs),
                 Inside::No(why) => {
                     issues.push(unsafe_link(id, &why));
@@ -149,6 +205,15 @@ impl Global {
             }
             if matches!(inside(&self.layout.skill(name)), Inside::Yes) {
                 wanted.insert(name.clone(), Wanted::AsItIs);
+            }
+        }
+        for (id, dir) in changed {
+            if !skills.skills.iter().any(|skill| skill.id.as_str() == id)
+                && !self.config.disabled.contains(&id)
+                && matches!(inside(&dir), Inside::Yes)
+            {
+                issues.push(Issue::changed(&id, &dir));
+                wanted.insert(id, Wanted::Link(dir));
             }
         }
         (wanted, issues)
