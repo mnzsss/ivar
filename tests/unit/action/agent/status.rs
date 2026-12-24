@@ -300,6 +300,10 @@ fn status_neither_takes_nor_waits_for_the_agents_lock() {
     let layout = Layout::at(root.clone());
     let me = std::process::id();
     record(&root, me, crate::infra::proc::start_time(me));
+    // A run that starts while status holds the lock can be recorded as
+    // skipped. Taking the lock creates its file.
+    assert!(matches!(alpha_run(&root), RunState::Running { .. }));
+    assert!(!layout.agent_lock("alpha").exists());
     // A run holds the lock for as long as it goes on; status reports it
     // without waiting for it.
     let held = crate::infra::fs::try_lock_exclusive(&layout.agent_lock("alpha"))
@@ -313,48 +317,6 @@ fn status_neither_takes_nor_waits_for_the_agents_lock() {
             .unwrap()
             .is_some()
     );
-}
-
-#[test]
-fn a_run_that_starts_while_status_is_queried_is_never_skipped() {
-    use crate::action::agent::run::{RunInput, run};
-    use crate::domain::agent::receipt::AgentRunOutcome;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    let (_guard, root) = hall_with_alpha();
-    // No secret `NEEDED` exists, so each run takes the lock, is blocked and
-    // releases it, with no container started.
-    std::fs::write(
-        root.join("agents/alpha.md"),
-        "---\nschedule: \"0 9 * * *\"\ntool: codex\nsecrets: [NEEDED]\n---\n",
-    )
-    .unwrap();
-    let stop = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        let querier = scope.spawn(|| {
-            let mut queries = 0_u32;
-            while !stop.load(Ordering::Relaxed) {
-                alpha_run(&root);
-                queries += 1;
-            }
-            queries
-        });
-        for _ in 0..25 {
-            let receipt = run(
-                &Ctx::new(root.clone()),
-                RunInput {
-                    name: "alpha".into(),
-                    trigger: Trigger::Manual,
-                },
-            )
-            .unwrap()
-            .value;
-            assert_eq!(receipt.outcome, AgentRunOutcome::Blocked, "{receipt:?}");
-        }
-        stop.store(true, Ordering::Relaxed);
-        assert!(querier.join().unwrap() > 0);
-    });
-    assert_eq!(alpha_run(&root), RunState::Idle);
 }
 
 fn status_after_sync(
