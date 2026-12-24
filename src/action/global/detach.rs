@@ -84,10 +84,12 @@ pub fn detach(ctx: &super::Ctx, input: &DetachInput) -> Outcome<GlobalChange> {
     // `changed` is keyed by skill id, so it remains the user's intended
     // content even after sync repins or removes the repository pointer.
     let edited = changed.get(id);
-    let content = edited
+    let found = edited
         .cloned()
-        .or_else(|| pinned.map(|version| version.dir.clone()))
-        .ok_or_else(|| not_downloaded(id))?;
+        .or_else(|| pinned.map(|version| version.dir.clone()));
+    let Some(content) = found else {
+        return Err(missing_content(&global, id)?);
+    };
     let chosen_commit = versions
         .iter()
         .find(|version| version.dir == content)
@@ -259,6 +261,16 @@ fn with_name(raw: &str, id: &str, description: Option<&str>) -> Result<String, F
             .map_err(Failure::from);
     }
     Ok(text)
+}
+
+/// Why `id` has no content to detach. `versions` passes over a folder it
+/// cannot list, so for this skill, which needs it, the disk is asked again.
+fn missing_content(global: &Global, id: &str) -> Result<Failure, Failure> {
+    let folder = global.layout.downloads(id);
+    if fs::read_symlink(&folder)? != fs::SymlinkTarget::Absent {
+        fs::read_dir(&folder)?;
+    }
+    Ok(not_downloaded(id))
 }
 
 fn not_downloaded(id: &str) -> Failure {

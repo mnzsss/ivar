@@ -112,6 +112,8 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<GlobalChange> {
     if present {
         crate::infra::fs::ensure_dir(&global.layout.staging())?;
         let staged = global.layout.staging().join(format!("removed-{id}"));
+        // What is there is from a removal the person already asked for.
+        crate::infra::fs::remove_path(&staged)?;
         crate::infra::fs::rename(&global.layout.skill(id), &staged)?;
     }
     global.forget_disabled(&[id.to_owned()])?;

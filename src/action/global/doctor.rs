@@ -123,3 +123,7 @@ pub fn problems_beside_hall<'a>(
     }
     Some(findings)
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/doctor.rs"]
+mod tests;
