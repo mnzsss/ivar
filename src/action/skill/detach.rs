@@ -17,8 +17,6 @@ use crate::infra::frontmatter;
 use crate::infra::fs;
 use crate::store::skill;
 
-use super::super::discover_hall;
-
 #[derive(Debug, Clone)]
 pub struct DetachInput {
     pub skill: String,
@@ -40,11 +38,11 @@ impl WriteHuman for DetachOutcome {
 }
 
 pub fn detach(ctx: &Ctx, input: &DetachInput) -> Outcome<DetachOutcome> {
-    let layout = discover_hall(ctx)?;
+    let layout = crate::action::global::hall_to_change(ctx, "detach")?;
 
     // Find the skill in either root — no flag, see `enumerate::resolve`.
     let Some((skill_dir, root)) = super::enumerate::resolve(&layout, &input.skill)? else {
-        return Err(super::skill_not_found(&layout, &input.skill));
+        return Err(super::skill_not_found(ctx, &layout, "detach", &input.skill));
     };
 
     let Some(skill) = skill::parse_skill(skill_dir.clone(), root).map_err(|e| {

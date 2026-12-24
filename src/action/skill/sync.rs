@@ -40,7 +40,7 @@ use crate::store::manifest::Manifest;
 use crate::store::render::{self, Error as RenderError};
 use crate::store::skill;
 
-use super::super::{discover_hall, read_manifest};
+use super::super::read_manifest;
 use super::enumerate;
 use super::exclude::{exclude_before_linking, exclude_file, recorded_paths, write_exclude};
 use super::root_links::{build_root_targets, exposed_skills, exposed_targets, is_ours};
@@ -72,7 +72,7 @@ impl WriteHuman for SyncOutcome {
 /// Offline-only — no remote fetch. Returns a [`Report`] containing the number
 /// of steps executed and any per-step warnings.
 pub fn sync(ctx: &Ctx) -> Outcome<SyncOutcome> {
-    let layout = discover_hall(ctx)?;
+    let layout = crate::action::global::hall_to_change(ctx, "sync")?;
     let manifest = read_manifest(&layout)?;
     let mut warnings = Vec::new();
     warnings.extend(super::profile_filter_warnings(&manifest));

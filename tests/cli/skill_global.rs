@@ -242,3 +242,143 @@ fn global_list_and_status_do_not_create_a_home_layout() {
         .stdout(predicate::str::contains("No global skills"));
     assert!(!machine.home.path().join(".ivar").exists());
 }
+
+#[test]
+fn outside_a_hall_reading_shows_global_skills_and_changing_asks_for_the_flag() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    machine
+        .ivar(&["skill", "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("notes"));
+    machine
+        .ivar(&["skill", "status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("notes"));
+    machine.ivar(&["skill", "doctor"]).assert().success();
+    machine
+        .ivar(&["skill", "remove", "notes"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--global"));
+    assert!(machine.installed("notes").join("SKILL.md").is_file());
+}
+
+#[test]
+fn a_global_only_name_in_a_hall_suggests_the_ready_global_command() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    let hall = machine.home.path().join("hall");
+    machine
+        .ivar(&["init", "hall", "--provider", "claude-code"])
+        .assert()
+        .success();
+    machine
+        .ivar(&["skill", "remove", "notes"])
+        .current_dir(&hall)
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("ivar skill remove -g notes"));
+    assert!(machine.installed("notes").join("SKILL.md").is_file());
+}
+
+#[test]
+fn outside_a_hall_json_reads_use_the_global_shape() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    for verb in ["list", "status", "doctor"] {
+        let output = machine
+            .ivar(&["skill", verb, "--json"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(value["ok"], true);
+        assert_eq!(
+            value["root"],
+            machine.home.path().join(".ivar/global").to_str().unwrap()
+        );
+    }
+}
+
+#[test]
+fn every_outside_hall_change_names_global_scope_without_creating_a_hall() {
+    let machine = Machine::new();
+    for args in [
+        vec!["skill", "create", "notes", "--description", "Use it."],
+        vec!["skill", "add", "owner/toolkit"],
+        vec!["skill", "update", "notes"],
+        vec!["skill", "remove", "notes"],
+        vec!["skill", "detach", "notes"],
+        vec!["skill", "enable", "notes"],
+        vec!["skill", "disable", "notes"],
+        vec!["skill", "sync"],
+    ] {
+        machine
+            .ivar(&args)
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("--global"));
+    }
+    assert!(!machine.home.path().join(".ivar").exists());
+}
+
+#[test]
+fn hall_options_do_not_offer_global_scope() {
+    let machine = Machine::new();
+    machine
+        .ivar(&[
+            "skill",
+            "create",
+            "notes",
+            "--description",
+            "Use it.",
+            "--hall",
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--global").not());
+    machine
+        .ivar(&["skill", "add", "owner/toolkit", "--repos", "api"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--global").not());
+}
+
+#[test]
+fn update_of_a_global_only_name_warns_with_the_global_command() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    let hall = machine.home.path().join("hall");
+    machine
+        .ivar(&["init", "hall", "--provider", "claude-code"])
+        .assert()
+        .success();
+    machine
+        .ivar(&["skill", "update", "notes"])
+        .current_dir(&hall)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("ivar skill update -g notes"));
+    assert!(machine.installed("notes").join("SKILL.md").is_file());
+}
+
+#[test]
+fn global_remove_suggestions_are_not_safe_to_run_automatically() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    let output = machine
+        .ivar(&["skill", "remove", "notes", "--json"])
+        .assert()
+        .code(2)
+        .get_output()
+        .stdout
+        .clone();
+    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(value["fix_actions"][1]["safe"], false);
+    assert!(value["fix_actions"][1]["command"].is_null());
+}

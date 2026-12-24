@@ -59,7 +59,9 @@ pub(super) fn dispatch_skill(
     stderr: &mut impl io::Write,
 ) -> ExitCode {
     match cmd {
-        SkillCommand::List(args) if args.global => respond(global::list(ctx), json, stdout, stderr),
+        SkillCommand::List(args) if global::shows_global(ctx, args.global) => {
+            respond(global::list(ctx), json, stdout, stderr)
+        }
         SkillCommand::List(_) => respond(skill_list::list(ctx), json, stdout, stderr),
         SkillCommand::Create(args) if args.scope.global => {
             respond(global::create(ctx, &args.into()), json, stdout, stderr)
@@ -117,11 +119,11 @@ pub(super) fn dispatch_skill(
             stderr,
         ),
         SkillCommand::Sync => respond(skill_sync::sync(ctx), json, stdout, stderr),
-        SkillCommand::Status(args) if args.global => {
+        SkillCommand::Status(args) if global::shows_global(ctx, args.global) => {
             respond(global::status(ctx), json, stdout, stderr)
         }
         SkillCommand::Status(_) => respond(skill_status::status(ctx), json, stdout, stderr),
-        SkillCommand::Doctor(args) if args.global => {
+        SkillCommand::Doctor(args) if global::shows_global(ctx, args.global) => {
             respond(global::doctor(ctx), json, stdout, stderr)
         }
         SkillCommand::Doctor(_) => respond(skill_doctor::doctor(ctx), json, stdout, stderr),

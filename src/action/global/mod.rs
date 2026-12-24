@@ -10,6 +10,7 @@ mod downloads;
 mod init;
 mod issue;
 mod manage;
+mod scope;
 mod update;
 mod view;
 
@@ -31,6 +32,8 @@ pub use doctor::{DoctorOutcome as GlobalDoctorOutcome, doctor, problems_beside_h
 pub use init::{GlobalInitInput, GlobalInitOutcome, init as initialize};
 pub use issue::Issue;
 pub use manage::{RemoveInput, create, disable, enable, remove};
+pub(crate) use scope::global_fix;
+pub use scope::{global_command, hall_to_change, shows_global};
 pub use update::update;
 pub use view::{
     GlobalEntry, GlobalList, GlobalStatus, GlobalView, State, list, status, status_beside_hall,
