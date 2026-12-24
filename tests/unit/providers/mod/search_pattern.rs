@@ -201,3 +201,38 @@ fn a_non_code_dir_counts_only_as_the_first_path_component() {
     assert_eq!(bash_search("rg foo build/x"), None);
     assert_eq!(bash_search("rg foo ./build/x"), None);
 }
+
+/// `git grep` is the proof a task packet asks for after a graph query, so it
+/// must not enter the search misses that `ivar graph misses` reports.
+#[test]
+fn git_grep_is_recognised_without_becoming_a_recorded_search() {
+    for command in [
+        "git grep -n foo",
+        "git -C repo --no-pager grep foo",
+        "cd repo && git grep foo | head",
+    ] {
+        assert!(providers::search::runs_git_grep(command), "{command}");
+        assert_eq!(bash_search(command), None, "{command}");
+    }
+    for command in [
+        "git log --grep=foo",
+        "git -C grep status",
+        "echo git grep foo",
+        "cat x | git grep foo",
+    ] {
+        assert!(!providers::search::runs_git_grep(command), "{command}");
+    }
+}
+
+#[test]
+fn a_graph_query_through_the_cli_is_recognised_anywhere_in_a_command() {
+    for command in [
+        "ivar graph explore foo",
+        "cd repo && ivar graph affected --base main | head",
+    ] {
+        assert!(providers::search::runs_ivar_graph(command), "{command}");
+    }
+    for command in ["ivar memory query graph", "echo ivar graph explore foo"] {
+        assert!(!providers::search::runs_ivar_graph(command), "{command}");
+    }
+}

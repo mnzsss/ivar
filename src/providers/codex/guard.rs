@@ -15,6 +15,8 @@ struct CodexHookInput {
     tool_input: serde_json::Value,
     cwd: Option<Utf8PathBuf>,
     session_id: Option<String>,
+    /// The thread of a spawned subagent, whose `session_id` is its root's.
+    agent_id: Option<String>,
     tool_use_id: Option<String>,
 }
 
@@ -48,7 +50,7 @@ pub(crate) fn parse_tool_request(
         targets,
         writes,
         input: input.tool_input,
-        agent: input.session_id,
+        agent: input.agent_id.or(input.session_id),
         call_id: input.tool_use_id,
     };
     Ok((req, input.cwd))
