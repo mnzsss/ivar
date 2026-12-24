@@ -37,9 +37,9 @@ fn a_session_is_let_into_the_folders_of_the_chosen_agents_only() {
     let roots = folders_to_write(&ctx).unwrap();
     assert_eq!(
         roots,
-        [home.join(".ivar/global"), home.join(".claude/skills")]
+        [home.join(".ivar/global/repo/skills"), home.join(".claude/skills")]
     );
-    assert!(home.join(".ivar/global").is_dir());
+    assert!(home.join(".ivar/global/repo/skills").is_dir());
     assert!(home.join(".claude/skills").is_dir());
     assert!(!home.join(Provider::Codex.user_skills_dir()).exists());
 }
@@ -65,7 +65,7 @@ fn a_link_in_the_place_of_an_agents_folder_is_let_in_only_to_another_agents_fold
     global.config.providers = BTreeSet::from([Provider::ClaudeCode]);
     store::write_config(&global.layout, &global.config).unwrap();
     drop(global);
-    assert_eq!(folders_to_write(&ctx).unwrap(), [home.join(".ivar/global")]);
+    assert_eq!(folders_to_write(&ctx).unwrap(), [home.join(".ivar/global/repo/skills")]);
 
     fs::remove_file(&claude).unwrap();
     let agents = home.join(Provider::Codex.user_skills_dir());
@@ -73,7 +73,7 @@ fn a_link_in_the_place_of_an_agents_folder_is_let_in_only_to_another_agents_fold
     symlink(&agents, &claude).unwrap();
     assert_eq!(
         folders_to_write(&ctx).unwrap(),
-        [home.join(".ivar/global"), agents]
+        [home.join(".ivar/global/repo/skills"), agents]
     );
 }
 
@@ -90,7 +90,7 @@ fn a_folder_that_cannot_be_made_does_not_close_the_others() {
     assert_eq!(
         folders_to_write(&ctx).unwrap(),
         [
-            home.join(".ivar/global"),
+            home.join(".ivar/global/repo/skills"),
             home.join(Provider::Codex.user_skills_dir())
         ]
     );

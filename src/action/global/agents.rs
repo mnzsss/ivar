@@ -24,14 +24,19 @@ pub struct AgentFolder {
 /// Landlock rules are created.
 pub fn folders_to_write(ctx: &crate::action::Ctx) -> Result<Vec<Utf8PathBuf>, Failure> {
     let global = Global::read(ctx)?;
-    fs::ensure_dir(global.layout.root()).map_err(Failure::from)?;
-    let root = fs::canonicalize(global.layout.root()).map_err(Failure::from)?;
+    let skills = global.layout.skills();
+    let authored = if matches!(fs::read_symlink(&skills), Ok(fs::SymlinkTarget::Target(_))) {
+        None
+    } else {
+        fs::ensure_dir(&skills).map_err(Failure::from)?;
+        Some(fs::canonicalize(&skills).map_err(Failure::from)?)
+    };
     let known: Vec<Utf8PathBuf> = Provider::SELECTABLE
         .iter()
         .map(|provider| global.home.join(provider.user_skills_dir()))
         .map(known_agent_folder)
         .collect();
-    let mut result = vec![root];
+    let mut result: Vec<Utf8PathBuf> = authored.into_iter().collect();
     for folder in global
         .agent_folders()
         .into_iter()
