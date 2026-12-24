@@ -1,0 +1,407 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use camino::{Utf8Path, Utf8PathBuf};
+
+use super::*;
+use crate::action::global::fixture::{Machine, bare, commit_to, paste, skill_text};
+use crate::action::global::sync::{described, sync};
+use crate::error::Warning;
+use crate::infra::fs;
+use crate::test_support::{canonical_temp_dir, git};
+
+const FILE: &str = "100644";
+const LINK: &str = "120000";
+
+fn repository() -> (tempfile::TempDir, Utf8PathBuf) {
+    let (guard, root) = canonical_temp_dir();
+    let remote = bare(&root);
+    (guard, remote)
+}
+
+fn linked(remote: &Utf8Path) -> Machine {
+    let machine = Machine::in_folder("my home");
+    machine.link(remote);
+    machine
+}
+
+fn run(machine: &Machine) {
+    sync(&machine.ctx).unwrap();
+}
+
+fn refused(machine: &Machine) -> Failure {
+    sync(&machine.ctx).unwrap_err()
+}
+
+fn command_of(failure: &Failure, index: usize) -> String {
+    failure.fix_actions[index].command.clone().unwrap()
+}
+
+/// Everything a refusal must leave as it was.
+fn state(machine: &Machine) -> (Option<String>, Vec<Utf8PathBuf>, Vec<String>) {
+    let skills = machine.layout().skills();
+    let mut files = Vec::new();
+    for entry in fs::read_dir(&skills).unwrap() {
+        files.push(entry);
+    }
+    let links = fs::read_dir(&machine.home.join(".claude/skills"))
+        .unwrap_or_default()
+        .iter()
+        .map(|link| format!("{link}: {:?}", fs::read_symlink(link).unwrap()))
+        .collect();
+    (machine.head(), files, links)
+}
+
+fn separates_case(dir: &Utf8Path) -> bool {
+    fs::write_text(&dir.join("case-probe"), "").unwrap();
+    let separates = !fs::exists(&dir.join("CASE-PROBE")).unwrap();
+    fs::remove_path(&dir.join("case-probe")).unwrap();
+    separates
+}
+
+#[test]
+fn names_this_disk_takes_for_one_are_refused_before_anything_changes() {
+    for merging in [false, true] {
+        let (_guard, remote) = repository();
+        let machine = linked(&remote);
+        machine.write("audit", "one");
+        run(&machine);
+        if merging {
+            machine.write("audit", "two");
+        }
+        let (upper, lower) = (skill_text("Notes", "up"), skill_text("notes", "low"));
+        commit_to(
+            &remote,
+            &[
+                (FILE, "skills/audit/SKILL.md", &skill_text("audit", "one")),
+                (FILE, "skills/Notes/SKILL.md", &upper),
+                (FILE, "skills/notes/SKILL.md", &lower),
+            ],
+        );
+        let repo = machine.layout().repo();
+        // A disk that separates the two is made to answer like one that does
+        // not: the sync asks it for `.git` under another case.
+        let separates = separates_case(&repo);
+        if separates {
+            fs::create_symlink(&repo.join(".git"), &repo.join(".GIT")).unwrap();
+        }
+        // The first refusal commits what changed here; the next one nothing.
+        refused(&machine);
+        let before = state(&machine);
+
+        let failure = refused(&machine);
+
+        assert_eq!(failure.code, "skill.global.same_name", "{merging}");
+        assert_eq!(
+            failure.what,
+            "this disk cannot tell these names apart: `skills/Notes` and `skills/notes`"
+        );
+        assert_eq!(
+            failure.expected.as_deref(),
+            Some("names that differ by more than upper and lower case")
+        );
+        assert_eq!(failure.actual.as_deref(), Some(UNTOUCHED));
+        assert_eq!(
+            failure.fix_actions[0].what,
+            format!(
+                "Rename all but one of each set of names: in `{repo}` when only this machine has it, otherwise in the repository. Then sync again."
+            )
+        );
+        assert_eq!(state(&machine), before, "{merging}");
+        if separates {
+            fs::remove_path(&repo.join(".GIT")).unwrap();
+            run(&machine);
+            assert_eq!(machine.reads("Notes"), Some(upper));
+            assert_eq!(machine.reads("notes"), Some(lower));
+        }
+    }
+}
+
+#[test]
+fn a_rename_that_only_changes_the_case_arrives() {
+    let (_guard, remote) = repository();
+    let machine = linked(&remote);
+    machine.write("notes", "one");
+    run(&machine);
+    // Only `skills/Notes` stays in the tree of the next commit.
+    let text = skill_text("Notes", "one");
+    commit_to(&remote, &[(FILE, "skills/Notes/SKILL.md", &text)]);
+
+    let result = sync(&machine.ctx).unwrap().value;
+
+    assert_eq!(
+        described(&result.received),
+        "Notes (added), notes (removed)"
+    );
+    assert_eq!(machine.reads("Notes"), Some(text));
+    let next = sync(&machine.ctx).unwrap().value;
+    assert!(next.received.is_empty() && next.sent.is_empty());
+}
+
+#[test]
+fn a_repository_whose_skills_is_not_a_folder_is_refused() {
+    for mode in [LINK, FILE] {
+        for sending in [false, true] {
+            let (_guard, remote) = repository();
+            commit_to(&remote, &[(mode, "skills", "elsewhere")]);
+            let machine = linked(&remote);
+            if sending {
+                machine.write("notes", "one");
+            }
+
+            let failure = refused(&machine);
+
+            assert_eq!(failure.code, "skill.global.not_a_folder", "{mode}");
+            assert_eq!(
+                failure.fix_actions[0].what,
+                "Make `skills` a folder in the repository, then sync again."
+            );
+            assert_eq!(machine.keeps("notes").is_some(), sending);
+        }
+    }
+}
+
+/// Here `notes` got a new file; in the repository it became a file.
+fn folder_against_file() -> (tempfile::TempDir, Machine, Machine, Failure) {
+    let (guard, remote) = repository();
+    let (here, there) = (linked(&remote), linked(&remote));
+    here.write("notes", "one");
+    run(&here);
+    run(&there);
+    fs::remove_path(&there.layout().skill("notes")).unwrap();
+    fs::write_text(&there.layout().skill("notes"), "a file now").unwrap();
+    run(&there);
+    fs::write_text(&here.layout().skill("notes/rules.md"), "rules").unwrap();
+    let failure = refused(&here);
+    (guard, here, there, failure)
+}
+
+#[test]
+fn a_folder_and_a_file_of_one_name_are_a_conflict_with_commands_that_work() {
+    let (_guard, here, _there, failure) = folder_against_file();
+    assert_eq!(failure.code, "skill.global.conflict");
+    assert_eq!(
+        failure.what,
+        "changed on this machine and in the repository: notes"
+    );
+    paste(&command_of(&failure, 0));
+    run(&here);
+    assert_eq!(
+        fs::read_text(&here.layout().skill("notes")).unwrap(),
+        Some("a file now".to_owned())
+    );
+
+    let (_guard, here, there, failure) = folder_against_file();
+    for index in [0, 1] {
+        paste(&command_of(&failure, index));
+        run(&here);
+    }
+    run(&there);
+    for machine in [&here, &there] {
+        assert_eq!(machine.keeps("notes"), Some(skill_text("notes", "one")));
+        assert_eq!(
+            fs::read_text(&machine.layout().skill("notes/rules.md")).unwrap(),
+            Some("rules".to_owned())
+        );
+    }
+}
+
+#[test]
+fn a_commit_this_disk_cannot_hold_changes_nothing_here() {
+    let (_guard, remote) = repository();
+    let machine = linked(&remote);
+    machine.write("notes", "one");
+    run(&machine);
+    let before = state(&machine);
+    let long = format!("skills/{}/SKILL.md", "a".repeat(300));
+    commit_to(
+        &remote,
+        &[
+            (FILE, "skills/notes/SKILL.md", &skill_text("notes", "two")),
+            (FILE, &long, "text"),
+        ],
+    );
+
+    refused(&machine);
+
+    assert_eq!(state(&machine), before);
+    assert_eq!(machine.reads("notes"), Some(skill_text("notes", "one")));
+}
+
+#[test]
+fn a_suggested_command_touches_only_the_skill_it_names() {
+    let (_guard, remote) = repository();
+    let (here, there) = (linked(&remote), linked(&remote));
+    here.write("no*", "one");
+    here.write("notes", "one");
+    run(&here);
+    run(&there);
+    there.write("no*", "there");
+    run(&there);
+    here.write("no*", "here");
+    let failure = refused(&here);
+    assert_eq!(
+        failure.what,
+        "changed on this machine and in the repository: no*"
+    );
+    here.write("notes", "an edit");
+
+    for index in [0, 1] {
+        paste(&command_of(&failure, index));
+        assert_eq!(here.keeps("notes"), Some(skill_text("notes", "an edit")));
+    }
+}
+
+type Told = (&'static str, String, String, bool);
+
+fn told(warning: Warning) -> Told {
+    let advisory = warning.is_advisory();
+    (warning.code, warning.subject, warning.what, advisory)
+}
+
+fn own_repository(id: &str, folder: &Utf8Path) -> Told {
+    told(Warning::new(
+        "skill.global.own_repository",
+        id,
+        format!(
+            "`{id}` is a git repository of its own, so it stays on this machine. To send it, delete `{folder}/.git`"
+        ),
+    ))
+}
+
+#[test]
+fn a_skill_that_is_a_repository_of_its_own_does_not_stop_the_others() {
+    let (_guard, remote) = repository();
+    let machine = linked(&remote);
+    for id in ["audit", "committed", "empty", "pointed"] {
+        machine.write(id, "one");
+    }
+    let layout = machine.layout();
+    git(&layout.skill("empty"), &["init", "-q"]);
+    let committed = layout.skill("committed");
+    git(&committed, &["init", "-q"]);
+    git(&committed, &["add", "-A"]);
+    git(&committed, &["commit", "-qm", "x"]);
+    fs::write_text(&layout.skill("pointed/.git"), "gitdir: /nonexistent\n").unwrap();
+    let project = machine.home.join("project");
+    fs::ensure_dir(&project).unwrap();
+    git(&project, &["init", "-q"]);
+    fs::create_symlink(&project, &layout.skill("linked")).unwrap();
+
+    let result = sync(&machine.ctx).unwrap();
+
+    let expected =
+        ["committed", "empty", "pointed"].map(|id| own_repository(id, &layout.skill(id)));
+    let warned = result
+        .warnings
+        .into_iter()
+        .filter(|warning| warning.code == "skill.global.own_repository")
+        .map(told)
+        .collect::<Vec<_>>();
+    assert_eq!(warned, expected);
+    assert_eq!(described(&result.value.sent), "audit (added)");
+    let sent = crate::git::linked::files(&layout.repo(), "HEAD").unwrap();
+    assert_eq!(sent, ["skills/audit/SKILL.md", "skills/linked"]);
+
+    let (_guard, remote) = repository();
+    let machine = linked(&remote);
+    machine.write("notes", "one");
+    let skills = machine.layout().skills();
+    git(&skills, &["init", "-q"]);
+
+    let result = sync(&machine.ctx).unwrap();
+
+    let warned = result.warnings.into_iter().map(told).collect::<Vec<_>>();
+    assert_eq!(warned, [own_repository("skills", &skills)]);
+    assert!(result.value.sent.is_empty());
+}
+
+/// Make `dir` a repository, with one file and, if asked, a commit of it.
+fn nest(dir: &Utf8Path, committed: bool) {
+    fs::ensure_dir(dir).unwrap();
+    fs::write_text(&dir.join("file.md"), "nested").unwrap();
+    git(dir, &["init", "-q"]);
+    if committed {
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-qm", "x"]);
+    }
+}
+
+#[test]
+fn a_skill_holding_a_repository_does_not_stop_the_others() {
+    let (_guard, remote) = repository();
+    let machine = linked(&remote);
+    for id in ["audit", "committed", "empty", "ignored"] {
+        machine.write(id, "one");
+    }
+    let layout = machine.layout();
+    let committed = layout.skill("committed").join("vendor");
+    let empty = layout.skill("empty").join("deep/vendor");
+    nest(&committed, true);
+    nest(&empty, false);
+    nest(&layout.skill("ignored").join("vendor"), false);
+    fs::write_text(&layout.skill("ignored").join(".gitignore"), "vendor/\n").unwrap();
+
+    let result = sync(&machine.ctx).unwrap();
+
+    let expected = [("committed", &committed), ("empty", &empty)].map(|(id, folder)| {
+        told(Warning::new(
+            "skill.global.own_repository",
+            id,
+            format!(
+                "`{id}` holds a git repository in `{folder}`, so it stays on this machine. To send it, delete `{folder}/.git`"
+            ),
+        ))
+    });
+    let warned = result.warnings.into_iter().map(told).collect::<Vec<_>>();
+    assert_eq!(warned, expected);
+    assert_eq!(
+        described(&result.value.sent),
+        "audit (added), ignored (added)"
+    );
+}
+
+#[test]
+fn a_repository_inside_a_shared_skill_is_refused() {
+    for committed in [false, true] {
+        let (_guard, remote) = repository();
+        let machine = linked(&remote);
+        machine.write("notes", "one");
+        run(&machine);
+        let folder = machine.layout().skill("notes").join("vendor");
+        nest(&folder, committed);
+        let before = state(&machine);
+
+        let failure = refused(&machine);
+
+        assert_eq!(failure.code, "skill.global.nested_repository");
+        assert_eq!(
+            failure.what,
+            format!("git repositories inside skills that are already shared: `{folder}`")
+        );
+        assert_eq!(state(&machine), before, "{committed}");
+        fs::remove_path(&folder.join(".git")).unwrap();
+        let result = sync(&machine.ctx).unwrap().value;
+        assert_eq!(described(&result.sent), "notes (updated)");
+    }
+}
+
+#[test]
+fn a_conflict_outside_the_skills_is_left_to_the_person() {
+    let machine = Machine::new();
+    let global = Global::read(&machine.ctx).unwrap();
+    let paths = [
+        "skills/notes/SKILL.md",
+        "README.md",
+        "skills/notes/rules.md",
+    ]
+    .map(Utf8PathBuf::from);
+
+    let failure = global.conflict("abc", &paths);
+
+    assert_eq!(
+        failure.what,
+        "changed on this machine and in the repository: notes, README.md"
+    );
+    assert_eq!(failure.fix_actions.len(), 1);
+    assert_eq!(failure.fix_actions[0].command, None);
+}

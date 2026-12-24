@@ -1,8 +1,10 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use crate::action::Ctx;
-use crate::action::global::fixture::Machine;
-use crate::action::global::{hall_to_change, shows_global};
+use crate::action::global::fixture::{Machine, from};
+use crate::action::global::{global_command, hall_to_change, shows_global};
+use crate::infra::fs;
+use crate::store::layout::Layout;
 use crate::test_support::canonical_temp_dir;
 
 #[test]
@@ -42,4 +44,59 @@ fn global_commands_quote_names_and_mark_removal_as_unsafe() {
     );
     assert!(!super::global_fix("remove", "ivar skill remove -g notes".to_owned()).safe);
     assert!(super::global_fix("disable", "ivar skill disable -g notes".to_owned()).safe);
+}
+
+#[test]
+fn a_skill_kept_with_changes_comes_only_with_the_commands_that_take_it() {
+    let machine = Machine::new();
+    crate::action::global::add(&machine.ctx, &from("owner/toolkit", Some("skills/lint"))).unwrap();
+    machine.edit("lint", "rules.md", "edited");
+    fs::remove_path(&machine.layout().skill("lint")).unwrap();
+
+    for verb in ["detach", "enable", "disable"] {
+        assert_eq!(
+            global_command(&machine.ctx, verb, "lint"),
+            Some(format!("ivar skill {verb} -g lint"))
+        );
+    }
+    for verb in ["remove", "update"] {
+        assert_eq!(global_command(&machine.ctx, verb, "lint"), None);
+    }
+}
+
+#[test]
+fn a_name_nobody_has_is_answered_as_before() {
+    let machine = Machine::new();
+    let (_hall, ctx) = machine.hall();
+    let layout = Layout::at(ctx.cwd.clone());
+    fs::ensure_dir(machine.layout().root()).unwrap();
+    fs::write_text(&machine.layout().config(), "{").unwrap();
+
+    for ctx in [Ctx::new(ctx.cwd.clone()), ctx] {
+        let failure = crate::action::skill::remove::remove(
+            &ctx,
+            &crate::action::skill::remove::RemoveInput {
+                skill: "nobody".to_owned(),
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(failure.code, "skill.not_found");
+        assert_eq!(
+            failure.actual,
+            Some(format!(
+                "no directory at `{}` or `{}`",
+                layout.hall_skills_local().join("nobody"),
+                layout.hall_skills().join("nobody")
+            ))
+        );
+        assert_eq!(
+            failure
+                .fix_actions
+                .iter()
+                .map(|fix| fix.code)
+                .collect::<Vec<_>>(),
+            ["skill.list"]
+        );
+    }
 }

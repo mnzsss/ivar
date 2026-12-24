@@ -1,8 +1,10 @@
 //! Read-only global skill diagnostics.
+use super::downloads::Scan;
 use super::{Global, Issue, command};
 use crate::action::Ctx;
 use crate::domain::finding::Finding;
 use crate::error::{Outcome, Report, Warning, WriteHuman};
+use crate::store::global::GlobalSkills;
 use camino::Utf8PathBuf;
 use serde::Serialize;
 use std::io;
@@ -34,11 +36,16 @@ impl WriteHuman for DoctorOutcome {
 pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
     let global = Global::read(ctx)?;
     let skills = global.skills()?;
+    let scan = global.scan(&skills)?;
+    Ok(Report::new(examine(&global, &skills, &scan)))
+}
+
+fn examine(global: &Global, skills: &GlobalSkills, scan: &Scan) -> DoctorOutcome {
     let mut problems = Vec::new();
-    for (id, reason) in skills.unreadable {
-        problems.push(Issue::unreadable(&id, &global.layout.skill(&id), &reason).into());
+    for (id, reason) in &skills.unreadable {
+        problems.push(Issue::unreadable(id, &global.layout.skill(id), reason).into());
     }
-    let changed = global.changed()?;
+    let changed = scan.changed(skills);
     for (id, dir) in &changed {
         problems.push(Issue::changed(id, dir).into());
     }
@@ -51,6 +58,7 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
             {
                 problems.push(Issue::unpinned(skill.id.as_str(), &source.repo).into());
             } else if !changed.contains_key(skill.id.as_str())
+                && !scan.unread.contains_key(skill.id.as_str())
                 && global
                     .layout
                     .content(skill)
@@ -60,7 +68,7 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
             }
         }
     }
-    let (plans, agent_issues) = global.plan_agents()?;
+    let (plans, agent_issues) = global.plan_for(skills, scan);
     problems.extend(
         agent_issues
             .into_iter()
@@ -82,11 +90,11 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
         }
     }
     let count = problems.len() as u64;
-    Ok(Report::new(DoctorOutcome {
+    DoctorOutcome {
         root: global.layout.root().to_path_buf(),
         count,
         problems,
-    }))
+    }
 }
 pub fn problems_beside_hall<'a>(
     ctx: &Ctx,
@@ -94,8 +102,13 @@ pub fn problems_beside_hall<'a>(
     warnings: &mut Vec<Warning>,
 ) -> Option<Vec<Finding>> {
     let hall = hall.into_iter().collect::<std::collections::BTreeSet<_>>();
-    let mut findings = match doctor(ctx) {
-        Ok(report) => report.value.problems,
+    let read = Global::read(ctx).and_then(|global| {
+        let skills = global.skills()?;
+        let scan = global.scan(&skills)?;
+        Ok((global, skills, scan))
+    });
+    let (global, skills, scan) = match read {
+        Ok(read) => read,
         Err(failure) if failure.code == "skill.global.no_home" => return None,
         Err(failure) => {
             warnings.push(
@@ -109,11 +122,9 @@ pub fn problems_beside_hall<'a>(
             return None;
         }
     };
-    let global = match Global::read(ctx).and_then(|global| global.view()) {
-        Ok(view) => view,
-        Err(_) => return Some(findings),
-    };
-    for skill in global.skills.iter().filter(|skill| {
+    let mut findings = examine(&global, &skills, &scan).problems;
+    let (view, _) = global.view_of(&skills, &scan);
+    for skill in view.skills.iter().filter(|skill| {
         skill.enabled
             && skill.state != crate::action::global::State::Unsafe
             && hall.contains(skill.id.as_str())
@@ -123,3 +134,7 @@ pub fn problems_beside_hall<'a>(
     }
     Some(findings)
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/doctor.rs"]
+mod tests;

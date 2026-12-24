@@ -25,7 +25,7 @@ use super::root_links::{RootLink, classify_root_link, is_ours, old_copy_message,
 pub struct DoctorOutcome {
     /// The hall root this ran against.
     pub root: Utf8PathBuf,
-    /// Number of problems found.
+    /// Number of problems of the hall; `global` is not in it.
     pub count: u64,
     /// Every problem with its fix action.
     pub problems: Vec<Finding>,
@@ -113,7 +113,7 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
         hall_names.iter().map(String::as_str),
         &mut warnings,
     );
-    let count = (problems.len() + global.as_ref().map_or(0, Vec::len)) as u64;
+    let count = problems.len() as u64;
     Ok(Report::with_warnings(
         DoctorOutcome {
             root: layout.root().to_path_buf(),

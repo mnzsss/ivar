@@ -289,14 +289,19 @@ pub fn is_dir(path: &Utf8Path) -> Result<bool, Error> {
     }
 }
 
-/// Whether `path` is a directory itself, not a symlink to one. `false` if absent.
+/// Whether `path` is a directory itself, not a symlink to one. `false` if absent,
+/// which a path below a file is too.
 /// # Errors
 ///
 /// Returns [`Error`] if `path`'s metadata cannot be read.
 pub fn is_real_dir(path: &Utf8Path) -> Result<bool, Error> {
     match fs_err::symlink_metadata(path.as_std_path()) {
         Ok(metadata) => Ok(metadata.is_dir()),
-        Err(source) if is_not_found(&source) => Ok(false),
+        Err(source)
+            if is_not_found(&source) || source.kind() == std::io::ErrorKind::NotADirectory =>
+        {
+            Ok(false)
+        }
         Err(source) => Err(Error::Metadata {
             path: path.to_owned(),
             source,

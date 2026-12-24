@@ -81,36 +81,6 @@ fn an_interrupted_global_removal_finishes_from_its_staged_pointer() {
     );
 }
 
-#[test]
-fn a_changed_global_version_blocks_removal_without_mutating_it() {
-    let machine = crate::action::global::fixture::Machine::new();
-    crate::action::global::add(
-        &machine.ctx,
-        &crate::action::global::fixture::from("owner/toolkit", Some("skills/lint")),
-    )
-    .unwrap();
-    let layout = machine.layout();
-    crate::infra::fs::write_text(
-        &layout
-            .download("lint", crate::action::global::fixture::OLD)
-            .join("rules.md"),
-        "edited",
-    )
-    .unwrap();
-
-    let failure = remove(
-        &machine.ctx,
-        &RemoveInput {
-            skill: "lint".to_owned(),
-        },
-    )
-    .unwrap_err();
-
-    assert_eq!(failure.code, "skill.global.changed");
-    assert!(layout.skill("lint").exists());
-    assert!(machine.reads("lint").is_some());
-}
-
 fn link_origin(ctx: &Ctx) {
     let input = GlobalInitInput {
         origin: Some("backup.git".to_owned()),
@@ -372,5 +342,132 @@ fn a_broken_repository_does_not_undo_a_change() {
     assert_eq!(
         report.value.providers,
         BTreeSet::from([Provider::ClaudeCode])
+    );
+}
+
+#[test]
+fn a_skill_made_again_after_an_interrupted_removal_is_removed() {
+    let machine = crate::action::global::fixture::Machine::new();
+    create(&machine.ctx, &new("notes", false)).unwrap();
+    let layout = machine.layout();
+    let left = layout.staging().join("removed-notes");
+    crate::infra::fs::ensure_dir(&left).unwrap();
+    crate::infra::fs::write_text(&left.join("SKILL.md"), "old").unwrap();
+
+    remove(
+        &machine.ctx,
+        &RemoveInput {
+            skill: "notes".to_owned(),
+        },
+    )
+    .unwrap();
+
+    assert!(machine.reads("notes").is_none());
+    assert!(machine.keeps("notes").is_none());
+    assert!(
+        crate::infra::fs::read_dir(&layout.staging())
+            .unwrap_or_default()
+            .is_empty()
+    );
+}
+
+fn without_a_pointer() -> crate::action::global::fixture::Machine {
+    let machine = crate::action::global::fixture::Machine::new();
+    crate::action::global::add(
+        &machine.ctx,
+        &crate::action::global::fixture::from("owner/toolkit", Some("skills/lint")),
+    )
+    .unwrap();
+    fs::remove_path(&machine.layout().skill("lint")).unwrap();
+    machine
+}
+
+fn removal(id: &str) -> RemoveInput {
+    RemoveInput {
+        skill: id.to_owned(),
+    }
+}
+
+#[test]
+fn a_removed_skill_leaves_the_repository_the_agent_and_no_choice_behind() {
+    let machine = crate::action::global::fixture::Machine::new();
+    machine.author("notes");
+    disable(&machine.ctx, &named("notes")).unwrap();
+
+    remove(&machine.ctx, &removal("notes")).unwrap();
+
+    assert!(machine.keeps("notes").is_none());
+    assert_eq!(
+        fs::read_symlink(&machine.installed("notes")).unwrap(),
+        fs::SymlinkTarget::Absent
+    );
+    assert!(
+        Global::read(&machine.ctx)
+            .unwrap()
+            .config
+            .disabled
+            .is_empty()
+    );
+
+    machine.author("notes");
+    assert!(machine.reads("notes").is_some());
+}
+
+#[test]
+fn a_removal_that_was_interrupted_is_finished() {
+    let machine = without_a_pointer();
+
+    remove(&machine.ctx, &removal("lint")).unwrap();
+
+    assert_eq!(
+        fs::read_symlink(&machine.installed("lint")).unwrap(),
+        fs::SymlinkTarget::Absent
+    );
+    assert!(
+        !machine
+            .layout()
+            .download("lint", crate::action::global::fixture::OLD)
+            .exists()
+    );
+    let again = remove(&machine.ctx, &removal("lint")).unwrap_err();
+    assert_eq!(again.code, "skill.not_found");
+}
+
+#[test]
+fn changes_kept_without_a_pointer_are_not_removed() {
+    let machine = without_a_pointer();
+    machine.edit("lint", "rules.md", "edited");
+
+    let error = remove(&machine.ctx, &removal("lint")).unwrap_err();
+
+    assert_eq!(error.code, "skill.global.changed");
+    assert!(machine.reads("lint").is_some());
+    assert_eq!(
+        fs::read_text(&machine.installed("lint").join("rules.md"))
+            .unwrap()
+            .as_deref(),
+        Some("edited")
+    );
+}
+
+#[test]
+fn a_skill_kept_with_changes_can_be_turned_off_and_on() {
+    let machine = without_a_pointer();
+    machine.edit("lint", "rules.md", "edited");
+
+    disable(&machine.ctx, &named("lint")).unwrap();
+    assert_eq!(
+        fs::read_symlink(&machine.installed("lint")).unwrap(),
+        fs::SymlinkTarget::Absent
+    );
+
+    enable(&machine.ctx, &named("lint")).unwrap();
+    assert!(machine.reads("lint").is_some());
+    assert!(
+        Global::read(&machine.ctx)
+            .unwrap()
+            .config
+            .disabled
+            .is_empty()
     );
 }

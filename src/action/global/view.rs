@@ -12,9 +12,11 @@ use crate::domain::provider::Provider;
 use crate::domain::skill::{ExternalRef, Source, is_commit};
 use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::infra::fs;
+use crate::store::global::GlobalSkills;
 
+use super::downloads::{Scan, Version};
 use super::sync::{Moved, described};
-use super::{Global, command, downloads::Version};
+use super::{Global, Issue, command};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GlobalView {
@@ -65,13 +67,20 @@ impl GlobalStatus {
 }
 
 impl Global {
-    pub(super) fn view(&self) -> Result<GlobalView, Failure> {
+    /// The skills, and why any of them is unreadable for its download.
+    pub(super) fn view(&self) -> Result<(GlobalView, Vec<Warning>), Failure> {
         let found = self.skills()?;
-        let versions = self.versions()?;
-        let changed = self.changed()?;
+        let scan = self.scan(&found)?;
+        Ok(self.view_of(&found, &scan))
+    }
+
+    /// [`Global::view`] for a command that already read the skills and their
+    /// downloads.
+    pub(super) fn view_of(&self, found: &GlobalSkills, scan: &Scan) -> (GlobalView, Vec<Warning>) {
+        let changed = scan.changed(found);
         let mut entries = Vec::new();
         for skill in &found.skills {
-            entries.push(self.entry(skill, &changed, &versions));
+            entries.push(self.entry(skill, &changed, &scan.versions));
         }
         for (id, _) in &found.unreadable {
             entries.push(GlobalEntry {
@@ -81,6 +90,20 @@ impl Global {
                 enabled: !self.config.disabled.contains(id),
                 state: State::Unreadable,
             });
+        }
+        let unread = self.unread_in_use(found, scan);
+        for id in unread.keys() {
+            if let Some(entry) = entries.iter_mut().find(|item| &item.id == id) {
+                entry.state = State::Unreadable;
+            } else {
+                entries.push(GlobalEntry {
+                    id: id.clone(),
+                    description: String::new(),
+                    source: None,
+                    enabled: !self.config.disabled.contains(id),
+                    state: State::Unreadable,
+                });
+            }
         }
         for (id, dir) in &changed {
             if entries.iter().any(|item| &item.id == id) {
@@ -100,11 +123,18 @@ impl Global {
             });
         }
         entries.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(GlobalView {
+        let view = GlobalView {
             root: self.layout.root().to_path_buf(),
             providers: self.config.providers.clone(),
             skills: entries,
-        })
+        };
+        let warnings = unread
+            .iter()
+            .map(|(id, failure)| {
+                Issue::download_unreadable(id, &self.layout.downloads(id), failure).into()
+            })
+            .collect();
+        (view, warnings)
     }
 
     fn entry(
@@ -172,12 +202,16 @@ struct Meta {
 }
 
 pub fn list(ctx: &Ctx) -> Outcome<GlobalList> {
-    Ok(Report::new(GlobalList(Global::read(ctx)?.view()?)))
+    let global = Global::read(ctx)?;
+    let (view, warnings) = global.view()?;
+    Ok(Report::with_warnings(GlobalList(view), warnings))
 }
 pub fn status(ctx: &Ctx) -> Outcome<GlobalStatus> {
     let global = Global::read(ctx)?;
-    let (status, warning) = global.with_pending(global.view()?);
-    Ok(Report::with_warnings(status, warning.into_iter().collect()))
+    let (view, mut warnings) = global.view()?;
+    let (status, warning) = global.with_pending(view);
+    warnings.extend(warning);
+    Ok(Report::with_warnings(status, warnings))
 }
 
 impl Global {
@@ -223,13 +257,14 @@ fn beside_hall<'a>(
             return None;
         }
     };
-    let view = match global.view() {
-        Ok(view) => view,
+    let (view, unread) = match global.view() {
+        Ok(viewed) => viewed,
         Err(failure) => {
             warnings.push(unreadable(&failure));
             return None;
         }
     };
+    warnings.extend(unread.into_iter().map(Warning::advisory));
     let names: BTreeSet<&str> = hall.into_iter().collect();
     let duplicates: Vec<_> = view
         .skills

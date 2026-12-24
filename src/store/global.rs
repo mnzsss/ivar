@@ -70,10 +70,6 @@ pub fn pointer(
 /// # Errors
 ///
 /// Returns [`FrontmatterError`](crate::infra::frontmatter::FrontmatterError) if the header cannot be rewritten.
-///
-/// # Errors
-///
-/// Returns [`FrontmatterError`](crate::infra::frontmatter::FrontmatterError) if the header cannot be rewritten.
 pub fn repin(
     text: &str,
     source: &ExternalRef,

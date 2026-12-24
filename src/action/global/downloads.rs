@@ -9,6 +9,7 @@ use crate::domain::skill::is_commit;
 use crate::domain::skill::{ExternalRef, Source};
 use crate::error::Failure;
 use crate::infra::{fs, hash};
+use crate::store::global::GlobalSkills;
 
 #[derive(Default)]
 pub(super) struct GitHub {
@@ -27,24 +28,109 @@ pub(super) struct Version {
 
 use super::Global;
 
+/// What `downloads/` holds. Reading it hashes every version, so a command
+/// reads it once and passes it on, and again only after changing what is there.
+#[derive(Default)]
+pub(super) struct Scan {
+    pub(super) versions: Vec<Version>,
+    /// The skills whose folder of `downloads/` could not be read, and why.
+    /// Nothing is known about their versions, so a command that needs one of
+    /// them must report this rather than act as if it were not there.
+    pub(super) unread: BTreeMap<String, Failure>,
+}
+
+impl Scan {
+    /// The changed content of each skill that has some: the pinned version if
+    /// that one is changed, else the first changed one.
+    pub(super) fn changed(&self, skills: &GlobalSkills) -> BTreeMap<String, Utf8PathBuf> {
+        let mut changed = BTreeMap::new();
+        for skill in &skills.skills {
+            if let Source::External(source) = &skill.source
+                && let Some(sha) = &source.sha
+                && let Some(version) = self.versions.iter().find(|version| {
+                    version.changed && skill.id.as_str() == version.id && version.commit == *sha
+                })
+            {
+                changed.insert(skill.id.to_string(), version.dir.clone());
+            }
+        }
+        for version in self.versions.iter().filter(|version| version.changed) {
+            changed
+                .entry(version.id.clone())
+                .or_insert_with(|| version.dir.clone());
+        }
+        changed
+    }
+}
+
 impl Global {
-    pub(super) fn versions(&self) -> Result<Vec<Version>, Failure> {
+    /// The part of [`Scan::unread`] that something on this machine uses: a
+    /// skill of the repository, a choice to disable it, or an agent's link.
+    pub(super) fn unread_in_use(
+        &self,
+        skills: &GlobalSkills,
+        scan: &Scan,
+    ) -> BTreeMap<String, Failure> {
+        let mut unread = scan.unread.clone();
+        unread.retain(|id, _| {
+            skills.skills.iter().any(|skill| skill.id.as_str() == id)
+                || skills.unreadable.iter().any(|(name, _)| name == id)
+                || self.config.disabled.contains(id)
+                || self.links_into_downloads(id)
+        });
+        unread
+    }
+
+    /// Whether an agent has a link to a version of `id`.
+    pub(super) fn links_into_downloads(&self, id: &str) -> bool {
+        self.agent_versions()
+            .unwrap_or_default()
+            .iter()
+            .any(|(used, _)| self.same_download_id(used, id))
+    }
+
+    /// Read `downloads/`. `skills` says which skill each folder belongs to.
+    pub(super) fn scan(&self, skills: &GlobalSkills) -> Result<Scan, Failure> {
         let mut result = Vec::new();
+        let mut unread = BTreeMap::new();
         let root = self.layout.all_downloads();
         match fs::read_symlink(&root)? {
-            fs::SymlinkTarget::Absent => return Ok(result),
-            fs::SymlinkTarget::Target(_) => return Ok(result),
+            fs::SymlinkTarget::Absent | fs::SymlinkTarget::Target(_) => return Ok(Scan::default()),
             fs::SymlinkTarget::NotASymlink => {}
         }
+        let ids: Vec<String> = skills
+            .skills
+            .iter()
+            .map(|skill| skill.id.to_string())
+            .chain(skills.unreadable.iter().map(|(id, _)| id.clone()))
+            .collect();
         for id_dir in fs::read_dir(&root)? {
-            let id = id_dir.file_name().unwrap_or_default().to_owned();
+            let folder = id_dir.file_name().unwrap_or_default();
             if !fs::is_real_dir(&id_dir).unwrap_or(false) {
                 continue;
             }
-            for entry in fs::read_dir(&id_dir)? {
-                let commit = entry.file_name().unwrap_or_default().to_owned();
-                if !is_commit(&commit) || !fs::is_real_dir(&entry).unwrap_or(false) {
+            let id = owner(folder, &ids, |id| self.same_download_id(id, folder));
+            // One folder that cannot be read is not the others' problem, so
+            // it is set aside under its skill instead of stopping the scan.
+            let entries = match fs::read_dir(&id_dir) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    unread.insert(id.to_owned(), Failure::from(error));
                     continue;
+                }
+            };
+            for entry in entries {
+                let commit = entry.file_name().unwrap_or_default().to_owned();
+                if !is_commit(&commit) {
+                    continue;
+                }
+                match fs::is_real_dir(&entry) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) => {
+                        unread.insert(id.to_owned(), Failure::from(error));
+                        continue;
+                    }
                 }
                 let hash_file = id_dir.join(format!("{commit}.hash"));
                 let recorded =
@@ -64,39 +150,19 @@ impl Global {
                     true
                 };
                 result.push(Version {
-                    id: id.clone(),
+                    id: id.to_owned(),
+                    dir: self.layout.download(id, &commit),
                     commit,
-                    dir: entry,
                     path,
                     changed,
                 });
             }
         }
         result.sort_by(|a, b| (&a.id, &a.commit).cmp(&(&b.id, &b.commit)));
-        Ok(result)
-    }
-
-    pub(super) fn changed(&self) -> Result<BTreeMap<String, Utf8PathBuf>, Failure> {
-        let mut changed = BTreeMap::new();
-        let versions = self.versions()?;
-        if let Ok(skills) = self.skills() {
-            for skill in skills.skills {
-                if let Source::External(source) = skill.source
-                    && let Some(sha) = source.sha
-                    && let Some(version) = versions.iter().find(|version| {
-                        version.changed
-                            && self.same_download_id(&skill.id.to_string(), &version.id)
-                            && version.commit == sha
-                    })
-                {
-                    changed.insert(skill.id.to_string(), version.dir.clone());
-                }
-            }
-        }
-        for version in versions.into_iter().filter(|version| version.changed) {
-            changed.entry(version.id).or_insert(version.dir);
-        }
-        Ok(changed)
+        Ok(Scan {
+            versions: result,
+            unread,
+        })
     }
 
     pub(super) fn repin(&self, id: &str, source: &ExternalRef) -> Result<(), Failure> {
@@ -148,22 +214,20 @@ impl Global {
     }
 
     pub(super) fn prune(&self) -> Result<(), Failure> {
-        let versions = self.versions()?;
-        let (plans, _) = self.plan_agents()?;
+        let skills = self.skills()?;
+        let scan = self.scan(&skills)?;
+        let (plans, _) = self.plan_for(&skills, &scan);
         if plans.iter().any(|(_, p)| p.is_err()) {
             return Ok(());
         }
         let Some(agent_used) = self.agent_versions() else {
             return Ok(());
         };
-        let skills = self.skills()?;
-        for v in versions {
-            let mut in_use = skills
-                .unreadable
-                .iter()
-                .any(|(id, _)| self.same_download_id(id, &v.id));
+        let mut done = Ok(());
+        for v in scan.versions {
+            let mut in_use = skills.unreadable.iter().any(|(id, _)| *id == v.id);
             for skill in &skills.skills {
-                if !self.same_download_id(skill.id.as_str(), &v.id) {
+                if skill.id.as_str() != v.id {
                     continue;
                 }
                 match &skill.source {
@@ -177,11 +241,10 @@ impl Global {
                 .iter()
                 .any(|(id, commit)| self.same_download_id(id, &v.id) && commit == &v.commit);
             if !v.changed && !in_use {
-                self.discard(&v.id, &v.commit)?;
+                done = done.and(self.discard(&v.id, &v.commit));
             }
         }
-        self.prune_orphan_hashes()?;
-        Ok(())
+        done.and(self.prune_orphan_hashes())
     }
 
     fn prune_orphan_hashes(&self) -> Result<(), Failure> {
@@ -189,12 +252,15 @@ impl Global {
         if !fs::is_real_dir(&root).unwrap_or(false) {
             return Ok(());
         }
+        let mut done = Ok(());
         for id_dir in fs::read_dir(&root)? {
             if !fs::is_real_dir(&id_dir).unwrap_or(false) {
                 continue;
             }
             let id = id_dir.file_name().unwrap_or_default();
-            let entries = fs::read_dir(&id_dir)?;
+            let Ok(entries) = fs::read_dir(&id_dir) else {
+                continue;
+            };
             for entry in entries {
                 let Some(name) = entry.file_name() else {
                     continue;
@@ -202,16 +268,19 @@ impl Global {
                 let Some(commit) = name.strip_suffix(".hash") else {
                     continue;
                 };
-                if crate::domain::skill::is_commit(commit)
-                    && fs::read_symlink(&self.layout.download(id, commit))?
-                        == fs::SymlinkTarget::Absent
-                {
-                    fs::remove_path(&entry)?;
+                if !is_commit(commit) {
+                    continue;
                 }
+                let removed = match fs::read_symlink(&self.layout.download(id, commit)) {
+                    Ok(fs::SymlinkTarget::Absent) => fs::remove_path(&entry),
+                    Ok(_) => Ok(()),
+                    Err(error) => Err(error),
+                };
+                done = done.and(removed.map_err(Failure::from));
             }
             let _ = fs::remove_empty_dir(&id_dir);
         }
-        Ok(())
+        done
     }
 
     fn same_download_id(&self, left: &str, right: &str) -> bool {
@@ -320,6 +389,18 @@ impl Global {
         fs::rename(&skill, &self.layout.skill(id))?;
         Ok(())
     }
+}
+
+/// The skill a folder of `downloads/` belongs to, or else the folder's name.
+/// `same_entry` says whether `downloads/<id>` is that folder: a disk that
+/// ignores case has one folder for two spellings.
+fn owner<'a>(folder: &'a str, ids: &'a [String], same_entry: impl Fn(&str) -> bool) -> &'a str {
+    if ids.iter().any(|id| id == folder) {
+        return folder;
+    }
+    ids.iter()
+        .find(|id| same_entry(id))
+        .map_or(folder, String::as_str)
 }
 
 fn copy_failure(id: &str, error: fs::Error) -> Failure {
