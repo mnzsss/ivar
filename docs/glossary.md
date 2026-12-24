@@ -186,6 +186,10 @@ across the hall from `.ivar/skills/` and materialised into each harness's native
 location. **External** skills track a ref in another repo; **authored** ones are
 local. **Detaching** converts external to authored, one way.
 
+**Global skill** — a skill that belongs to you rather than a hall, available in
+every folder on this machine through commands with `-g`. See the [global skills
+guide](guides/global-skills.md).
+
 **Script** — a `.sh` or `.py` file in `.ivar/scripts/`, committed to the hall and
 shared with the team, that automates a task. A comment header right after the
 shebang carries a required `description:` and `usage:` and an optional `env:`

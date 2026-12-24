@@ -174,6 +174,7 @@ The binary makes network requests in these cases, none of them to an ivar server
   calls and token refreshes that `ivar mcp proxy` makes to each HTTP server on
   your harness's behalf;
 - the GitHub API, to fetch external skills;
+- `git`, to exchange global skills with the connected repository in `ivar skill sync -g`;
 - scheduled agents: it pulls the ivar agent images from GHCR, lets an agent
   reach the domains it lists, and POSTs to an agent's `notify` URL, or to
   `api.telegram.org` for `notify: telegram:<chat_id>`; a
@@ -244,6 +245,7 @@ Codex loads a project's `.codex/` only from a git repository you have trusted, a
 - [Getting started](docs/getting-started.md) — join or create a Hall.
 - [Day to day](docs/guides/day-to-day.md) — feature → promote → session → deliver.
 - [Planning and execution](docs/guides/planning-and-execution.md) — SPDD and Run Receipts.
+- [Global skills](docs/guides/global-skills.md) — keep your skills in sync across machines.
 - [Command reference](docs/reference/commands.md) — the complete CLI surface.
 - [Documentation index](docs/README.md) — everything else.
 

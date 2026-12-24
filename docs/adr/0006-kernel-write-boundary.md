@@ -75,6 +75,9 @@ the sandbox explicitly grants write rights to paths required for normal tool ope
   `ivar skill update` assemble a skill there and then move it into `.ivar/skills/` or
   `.ivar/skills-local/`, so they work inside a session. The grant is not part of the
   `WritableSet`, so `ivar guard` still refuses a file tool on it.
+- Global skills: `~/.ivar/global/` and each chosen agent's home skills folder,
+  for commands with `-g` to work inside a session. Accepted consequences are in
+  [ADR-0020](0020-global-skills-in-a-git-folder-of-the-person.md).
 
 ### D4 — Advisory hook demoted to diagnostic role
 

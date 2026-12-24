@@ -53,6 +53,9 @@ mod doctor_skill_text;
 #[path = "static_checks/docs_reference.rs"]
 mod docs_reference;
 
+#[path = "static_checks/global_skills_docs.rs"]
+mod global_skills_docs;
+
 #[path = "static_checks/execute_skill_text.rs"]
 mod execute_skill_text;
 
