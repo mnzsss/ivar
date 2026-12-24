@@ -316,11 +316,7 @@ fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
         }
     }
     for path in tracked.iter().filter(|path| path.starts_with("skills/")) {
-        let name = path
-            .components()
-            .nth(1)
-            .map(|part| part.as_str().to_owned());
-        if let Some(name) = name {
+        if let Some(name) = skill_of(path) {
             let relative = Utf8PathBuf::from("skills").join(name);
             if !paths.contains(&relative) {
                 paths.push(relative);
@@ -404,6 +400,12 @@ fn external(skill: &GlobalSkill) -> Option<&crate::domain::skill::ExternalRef> {
         _ => None,
     }
 }
+/// The skill a path under `skills/` belongs to.
+fn skill_of(path: &Utf8Path) -> Option<&str> {
+    let rest = path.as_str().strip_prefix("skills/")?;
+    let (id, _) = rest.split_once('/').unwrap_or((rest, ""));
+    (!id.is_empty()).then_some(id)
+}
 fn skills_at(repo: &Utf8Path, commit: Option<&str>) -> Result<Skills, Failure> {
     let Some(commit) = commit else {
         return Ok(Skills::new());
@@ -484,34 +486,25 @@ impl Global {
         repo: &Utf8Path,
         head: Option<&str>,
     ) -> Result<(), Failure> {
+        // A `.git` straight in `skills/` makes the sync commit nothing, so
+        // nothing without a commit is waiting to be sent.
+        if fs::exists(&self.layout.skills().join(".git"))? {
+            return Ok(());
+        }
         let tracked = head
             .map(|commit| linked::files(repo, commit))
             .transpose()?
             .unwrap_or_default();
-        // A `.git` straight in `skills/` makes the sync send nothing, so no
-        // skill is held back by name there.
-        let kept = if fs::exists(&self.layout.skills().join(".git"))? {
-            BTreeSet::new()
-        } else {
-            self.kept_here(&tracked)?
-        };
+        let kept = self.kept_here(&tracked)?;
         for path in git::System.changed_paths(repo)? {
-            let Some((id, _)) = path
-                .as_str()
-                .strip_prefix("skills/")
-                .and_then(|rest| rest.split_once('/'))
-            else {
+            let Some(id) = skill_of(&path) else {
                 continue;
             };
-            if id.is_empty()
-                || id.starts_with('.')
-                || kept.contains(id)
-                || path.file_name() == Some(".env")
-            {
+            if id.starts_with('.') || kept.contains(id) || path.file_name() == Some(".env") {
                 continue;
             }
             let dir = self.layout.skills().join(id);
-            let present = fs::is_real_dir(&dir)? && !hash::holds_nothing(&dir).unwrap_or(false);
+            let present = fs::is_real_dir(&dir)? && !hash::holds_nothing(&dir)?;
             if present {
                 here.insert(id.to_owned(), UNCOMMITTED.to_owned());
             } else {
