@@ -88,6 +88,9 @@ pub(super) fn dispatch_skill(
             stdout,
             stderr,
         ),
+        SkillCommand::Detach(args) if args.scope.global => {
+            respond(global::detach(ctx, &args.into()), json, stdout, stderr)
+        }
         SkillCommand::Detach(args) => respond(
             skill_detach::detach(ctx, &args.into()),
             json,
