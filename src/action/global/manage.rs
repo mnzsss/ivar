@@ -13,8 +13,9 @@ use crate::action::skill::{create::CreateInput, toggle::ToggleInput};
 /// Make a skill in the global repository and give it to the agents.
 ///
 /// The skill is put together in `staging/` and moves into place with one
-/// `rename`, so no agent sees half of it. A `rename` also fails where
-/// something appeared meanwhile, and so never replaces what a person put there.
+/// `rename`, so no agent sees half of it. The write lock and the check for the
+/// name keep others out; a `rename` still replaces an empty folder that
+/// appeared in between, which is the one case it does not refuse.
 pub fn create(ctx: &Ctx, input: &CreateInput) -> Outcome<GlobalChange> {
     refuse_hall_options(&[("--hall", input.hall)])?;
     let id = RepoName::new(&input.id)?;
@@ -42,8 +43,13 @@ pub fn create(ctx: &Ctx, input: &CreateInput) -> Outcome<GlobalChange> {
         &frontmatter::replace("\n", &header)?,
     )?;
     // What was chosen for an older skill of this name is not about this one.
+    let before = global.config.clone();
     global.forget_disabled(&[id.as_str().to_owned()])?;
-    fs::rename(staged.path(), &dir)?;
+    if let Err(failure) = fs::rename(staged.path(), &dir) {
+        // No skill was made, so the earlier choice for this name stays.
+        let _ = global.configure(before);
+        return Err(failure.into());
+    }
     global.finish(
         Change::Created,
         Done {
