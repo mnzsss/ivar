@@ -25,6 +25,7 @@ pub mod discovery;
 pub mod execute;
 pub mod feature;
 pub mod feedback;
+pub mod global;
 pub mod graph;
 pub mod hall;
 pub mod mcp;

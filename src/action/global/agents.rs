@@ -1,0 +1,288 @@
+//! The folders of the agents, and the links in them.
+
+use std::collections::BTreeMap;
+
+use camino::{Utf8Path, Utf8PathBuf};
+
+use crate::domain::global::{Found, LinkPlan, LinkStep, Wanted, plan_links};
+use crate::domain::provider::Provider;
+use crate::error::Failure;
+use crate::infra::fs;
+use crate::store::global::GlobalSkills;
+
+use super::{Global, Issue};
+
+/// A folder an agent reads skills from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentFolder {
+    pub dir: Utf8PathBuf,
+    /// Whether an agent that leads here was chosen.
+    pub chosen: bool,
+}
+
+/// What one folder needs, or why it could not be looked at.
+pub(super) type FolderPlan = (Utf8PathBuf, Result<LinkPlan, fs::Error>);
+
+impl Global {
+    /// The folders of the agents. Two that lead to the same place are one,
+    /// chosen if any agent of it is.
+    #[must_use]
+    pub fn agent_folders(&self) -> Vec<AgentFolder> {
+        let mut folders: Vec<(Utf8PathBuf, AgentFolder)> = Vec::new();
+        for provider in Provider::SELECTABLE {
+            let dir = self.home.join(provider.user_skills_dir());
+            let real = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+            let chosen = self.config.providers.contains(&provider);
+            match folders.iter_mut().find(|(known, _)| *known == real) {
+                Some((_, folder)) => folder.chosen |= chosen,
+                None => folders.push((real, AgentFolder { dir, chosen })),
+            }
+        }
+        folders.into_iter().map(|(_, folder)| folder).collect()
+    }
+
+    /// Make the folder of each chosen agent equal to the skills on disk, and
+    /// take the links of ivar out of the others. What could not be done comes
+    /// back as issues; one skill or agent never stops the others.
+    ///
+    /// Only call this on a `Global` opened with [`Global::write`]: it changes
+    /// the folders of the agents, and the lock is what keeps two commands
+    /// from doing so at once.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Failure`] only if the skills cannot be listed: without the
+    /// list, any change would remove links for nothing.
+    pub fn link(&self) -> Result<Vec<Issue>, Failure> {
+        let (plans, mut issues) = self.plan_agents()?;
+        for (dir, plan) in plans {
+            let failed = match plan {
+                Ok(plan) => apply(&dir, &plan).err(),
+                Err(error) => Some(error),
+            };
+            if let Some(error) = failed {
+                issues.push(folder_failed(&dir, error));
+            }
+        }
+        Ok(issues)
+    }
+
+    /// What each folder needs, without changing anything on disk. The issues
+    /// are the skills a link takes away, then one for each name something of
+    /// the person holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Failure`] if the skills cannot be listed.
+    pub(super) fn plan_agents(&self) -> Result<(Vec<FolderPlan>, Vec<Issue>), Failure> {
+        let skills = self.skills()?;
+        let (wanted, mut issues) = self.wanted(&skills);
+        let nothing = BTreeMap::new();
+        let mut plans = Vec::new();
+        for folder in self.agent_folders() {
+            let wanted = if folder.chosen { &wanted } else { &nothing };
+            let plan = read_folder(&folder.dir).map(|mut found| {
+                let names: Vec<String> = found.keys().cloned().collect();
+                claim_names(&mut found, wanted.keys(), |name| {
+                    held_by(&folder.dir, &names, name)
+                });
+                plan_links(self.layout.root(), wanted, &found)
+            });
+            plans.push((folder.dir, plan));
+        }
+        for (dir, plan) in &plans {
+            for name in plan.iter().flat_map(|plan| &plan.taken) {
+                issues.push(name_taken(name, &dir.join(name)));
+            }
+        }
+        Ok((plans, issues))
+    }
+
+    /// What every chosen agent should have, and the skills that cannot be
+    /// installed.
+    fn wanted(&self, skills: &GlobalSkills) -> (BTreeMap<String, Wanted>, Vec<Issue>) {
+        let mut wanted = BTreeMap::new();
+        let mut issues = Vec::new();
+        for skill in &skills.skills {
+            let id = skill.id.as_str();
+            if self.config.disabled.contains(id) {
+                continue;
+            }
+            let Some(content) = self.layout.content(skill) else {
+                wanted.insert(id.to_owned(), Wanted::AsItIs);
+                continue;
+            };
+            match inside(&content) {
+                Inside::Yes => wanted.insert(id.to_owned(), Wanted::Link(content)),
+                Inside::Missing => wanted.insert(id.to_owned(), Wanted::AsItIs),
+                Inside::No(why) => {
+                    issues.push(unsafe_link(id, &why));
+                    None
+                }
+            };
+        }
+        // A skill whose SKILL.md an edit broke keeps the link it had.
+        for (name, _) in &skills.unreadable {
+            if self.config.disabled.contains(name) {
+                continue;
+            }
+            if matches!(inside(&self.layout.skill(name)), Inside::Yes) {
+                wanted.insert(name.clone(), Wanted::AsItIs);
+            }
+        }
+        (wanted, issues)
+    }
+}
+
+enum Inside {
+    /// A real folder, and no link of it leaves it.
+    Yes,
+    /// Nothing there: not on this machine yet.
+    Missing,
+    /// Not safe to link, and why.
+    No(UnsafeCause),
+}
+
+enum UnsafeCause {
+    Escapes(Utf8PathBuf),
+    Other(String),
+}
+
+fn inside(dir: &Utf8Path) -> Inside {
+    match fs::read_symlink(dir) {
+        Ok(fs::SymlinkTarget::Absent) => return Inside::Missing,
+        Ok(fs::SymlinkTarget::NotASymlink) => {}
+        Ok(fs::SymlinkTarget::Target(_)) => {
+            return Inside::No(UnsafeCause::Other("it is a link, not a folder".to_owned()));
+        }
+        Err(error) => return Inside::No(UnsafeCause::Other(Failure::from(error).what)),
+    }
+    match fs::is_real_dir(dir) {
+        Ok(true) => {}
+        Ok(false) => return Inside::No(UnsafeCause::Other("it is not a folder".to_owned())),
+        Err(error) => return Inside::No(UnsafeCause::Other(Failure::from(error).what)),
+    }
+    match fs::links_stay_inside(dir) {
+        Ok(()) => Inside::Yes,
+        Err(fs::Error::EscapingLink { path }) => Inside::No(UnsafeCause::Escapes(path)),
+        Err(error) => Inside::No(UnsafeCause::Other(Failure::from(error).what)),
+    }
+}
+
+/// What a folder has, by name. Empty when it does not exist.
+fn read_folder(dir: &Utf8Path) -> Result<BTreeMap<String, Found>, fs::Error> {
+    let mut found = BTreeMap::new();
+    if !matches!(fs::exists(dir), Ok(true)) {
+        // Whether it is absent, or sits below a file, the first change says why.
+        return Ok(found);
+    }
+    for entry in fs::read_dir(dir)? {
+        let name = entry.file_name().unwrap_or_default().to_owned();
+        match fs::read_symlink(&entry)? {
+            fs::SymlinkTarget::Absent => {}
+            fs::SymlinkTarget::NotASymlink => {
+                found.insert(name, Found::Other);
+            }
+            fs::SymlinkTarget::Target(target) => {
+                found.insert(name, Found::Link(target));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Which of `names` is the entry that `<dir>/<name>` reaches. On a disk that
+/// ignores case that is another spelling of the same name; elsewhere there
+/// is nothing at `<dir>/<name>` and so no answer.
+fn held_by(dir: &Utf8Path, names: &[String], name: &str) -> Option<String> {
+    let here = dir.join(name);
+    if matches!(
+        fs::read_symlink(&here),
+        Ok(fs::SymlinkTarget::Absent) | Err(_)
+    ) {
+        return None;
+    }
+    names
+        .iter()
+        .find(|known| fs::is_same_entry(&dir.join(known.as_str()), &here).unwrap_or(false))
+        .cloned()
+}
+
+/// Let the disk decide whether two names are one: an entry of `found` that
+/// `holder` says is the one at a wanted name moves to that name. Something of
+/// the person then shows up as taken, and a link of ivar is replaced without
+/// the old name being unlinked afterwards.
+fn claim_names<'a>(
+    found: &mut BTreeMap<String, Found>,
+    wanted: impl Iterator<Item = &'a String>,
+    holder: impl Fn(&str) -> Option<String>,
+) {
+    for name in wanted {
+        if found.contains_key(name) {
+            continue;
+        }
+        if let Some(old) = holder(name)
+            && let Some(entry) = found.remove(&old)
+        {
+            found.insert(name.clone(), entry);
+        }
+    }
+}
+
+/// Do every step, whatever happens to the one before. The first error is the
+/// one that is reported.
+fn apply(dir: &Utf8Path, plan: &LinkPlan) -> Result<(), fs::Error> {
+    let mut first = None;
+    for step in &plan.steps {
+        let done = match step {
+            LinkStep::Link { name, target } => {
+                fs::ensure_dir(dir).and_then(|()| fs::replace_symlink(target, &dir.join(name)))
+            }
+            LinkStep::Unlink { name } => fs::remove_file(&dir.join(name)),
+        };
+        if let Err(error) = done {
+            first.get_or_insert(error);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
+fn unsafe_link(id: &str, cause: &UnsafeCause) -> Issue {
+    let why = match cause {
+        UnsafeCause::Escapes(path) => format!("the link `{path}` leads outside the skill"),
+        UnsafeCause::Other(cause) => cause.clone(),
+    };
+    Issue {
+        code: "skill.global.unsafe_link",
+        subject: id.to_owned(),
+        what: format!("`{id}` is not installed: {why}"),
+        fix: "Put what the link points to inside the skill".to_owned(),
+    }
+}
+
+fn name_taken(id: &str, path: &Utf8Path) -> Issue {
+    Issue {
+        code: "skill.global.name_taken",
+        subject: id.to_owned(),
+        what: format!(
+            "`{path}` is something ivar did not install, so it stays and this agent does not get the global skill"
+        ),
+        fix: "Move or remove it, then run `ivar skill sync -g`".to_owned(),
+    }
+}
+
+fn folder_failed(dir: &Utf8Path, error: fs::Error) -> Issue {
+    Issue {
+        code: "skill.global.folder_failed",
+        subject: dir.to_string(),
+        what: format!(
+            "could not update the skills in `{dir}`: {}",
+            Failure::from(error).what
+        ),
+        fix: "Run `ivar skill sync -g` once the folder can be written, outside a session if one is open".to_owned(),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/agents.rs"]
+mod tests;
