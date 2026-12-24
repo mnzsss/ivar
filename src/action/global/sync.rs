@@ -450,7 +450,77 @@ fn repository_busy(reason: &str) -> Failure {
     ))
 }
 
+/// Stands for a skill that changed after the last commit: it is not a git
+/// object id, so it equals no id from any commit.
+const UNCOMMITTED: &str = "not committed";
+
 impl Global {
+    /// What a sync would send, from what git already holds on this machine.
+    /// `None` while no repository is linked.
+    pub(super) fn pending(&self) -> Result<Option<Moved>, Failure> {
+        let repo = self.layout.repo();
+        if !linked::is_repository(&repo)? || linked::origin(&repo)?.is_none() {
+            return Ok(None);
+        }
+        let head = linked::commit(&repo, "HEAD")?;
+        let remote = linked::commit(&repo, linked::REMOTE_HEAD)?;
+        let common = match (head.as_deref(), remote.as_deref()) {
+            (Some(head), Some(remote)) => linked::common_ancestor(&repo, head, remote)?,
+            _ => None,
+        };
+        let there = self.skills_at(common.as_deref())?;
+        let theirs = self.skills_at(remote.as_deref())?;
+        let mut here = self.skills_at(head.as_deref())?;
+        self.correct(&mut here, &repo, head.as_deref())?;
+        let mut waiting = moved(&there, &here);
+        waiting.retain(|id, _| here.get(id) != theirs.get(id));
+        Ok(Some(waiting))
+    }
+
+    /// Fold what has no commit yet into `here`, the way a sync would commit it.
+    fn correct(
+        &self,
+        here: &mut Skills,
+        repo: &Utf8Path,
+        head: Option<&str>,
+    ) -> Result<(), Failure> {
+        let tracked = head
+            .map(|commit| linked::files(repo, commit))
+            .transpose()?
+            .unwrap_or_default();
+        // A `.git` straight in `skills/` makes the sync send nothing, so no
+        // skill is held back by name there.
+        let kept = if fs::exists(&self.layout.skills().join(".git"))? {
+            BTreeSet::new()
+        } else {
+            self.kept_here(&tracked)?
+        };
+        for path in git::System.changed_paths(repo)? {
+            let Some((id, _)) = path
+                .as_str()
+                .strip_prefix("skills/")
+                .and_then(|rest| rest.split_once('/'))
+            else {
+                continue;
+            };
+            if id.is_empty()
+                || id.starts_with('.')
+                || kept.contains(id)
+                || path.file_name() == Some(".env")
+            {
+                continue;
+            }
+            let dir = self.layout.skills().join(id);
+            let present = fs::is_real_dir(&dir)? && !hash::holds_nothing(&dir).unwrap_or(false);
+            if present {
+                here.insert(id.to_owned(), UNCOMMITTED.to_owned());
+            } else {
+                here.remove(id);
+            }
+        }
+        Ok(())
+    }
+
     fn skills_at(&self, commit: Option<&str>) -> Result<Skills, Failure> {
         skills_at(&self.layout.repo(), commit)
     }
@@ -475,3 +545,7 @@ impl Global {
 #[cfg(test)]
 #[path = "../../../tests/unit/action/global/sync.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/pending.rs"]
+mod pending_tests;

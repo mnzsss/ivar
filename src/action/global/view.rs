@@ -13,6 +13,7 @@ use crate::domain::skill::{ExternalRef, Source, is_commit};
 use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::infra::fs;
 
+use super::sync::{Moved, described};
 use super::{Global, command, downloads::Version};
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,11 +52,15 @@ pub struct GlobalList(pub GlobalView);
 pub struct GlobalStatus {
     #[serde(flatten)]
     pub view: GlobalView,
+    /// What a sync would send; absent while no repository is linked, or when
+    /// git could not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<Moved>,
 }
 
 impl GlobalStatus {
     pub fn is_empty(&self) -> bool {
-        self.view.skills.is_empty()
+        self.view.skills.is_empty() && self.pending.as_ref().is_none_or(Moved::is_empty)
     }
 }
 
@@ -170,9 +175,31 @@ pub fn list(ctx: &Ctx) -> Outcome<GlobalList> {
     Ok(Report::new(GlobalList(Global::read(ctx)?.view()?)))
 }
 pub fn status(ctx: &Ctx) -> Outcome<GlobalStatus> {
-    Ok(Report::new(GlobalStatus {
-        view: Global::read(ctx)?.view()?,
-    }))
+    let global = Global::read(ctx)?;
+    let (status, warning) = global.with_pending(global.view()?);
+    Ok(Report::with_warnings(status, warning.into_iter().collect()))
+}
+
+impl Global {
+    /// The skills and what is not sent yet. A git failure costs only the
+    /// second, so it comes back as a warning beside the status.
+    fn with_pending(&self, view: GlobalView) -> (GlobalStatus, Option<Warning>) {
+        let (pending, warning) = match self.pending() {
+            Ok(pending) => (pending, None),
+            Err(failure) => (
+                None,
+                Some(
+                    Warning::new(
+                        "skill.global.pending_unknown",
+                        "global",
+                        format!("what is not sent yet could not be read: {}", failure.what),
+                    )
+                    .advisory(),
+                ),
+            ),
+        };
+        (GlobalStatus { view, pending }, warning)
+    }
 }
 
 pub fn view_beside_hall<'a>(
@@ -180,18 +207,26 @@ pub fn view_beside_hall<'a>(
     hall: impl IntoIterator<Item = &'a str>,
     warnings: &mut Vec<Warning>,
 ) -> Option<GlobalView> {
-    let view = match Global::read(ctx).and_then(|global| global.view()) {
-        Ok(view) => view,
+    beside_hall(ctx, hall, warnings).map(|(_, view)| view)
+}
+
+fn beside_hall<'a>(
+    ctx: &Ctx,
+    hall: impl IntoIterator<Item = &'a str>,
+    warnings: &mut Vec<Warning>,
+) -> Option<(Global, GlobalView)> {
+    let global = match Global::read(ctx) {
+        Ok(global) => global,
         Err(failure) if failure.code == "skill.global.no_home" => return None,
         Err(failure) => {
-            warnings.push(
-                Warning::new(
-                    "skill.global.unreadable",
-                    "global",
-                    format!("the global skills could not be read: {}", failure.what),
-                )
-                .advisory(),
-            );
+            warnings.push(unreadable(&failure));
+            return None;
+        }
+    };
+    let view = match global.view() {
+        Ok(view) => view,
+        Err(failure) => {
+            warnings.push(unreadable(&failure));
             return None;
         }
     };
@@ -205,7 +240,16 @@ pub fn view_beside_hall<'a>(
     for id in duplicates {
         warnings.push(Warning::new("skill.duplicate_name", &id, format!("`{id}` is a skill of this hall and a global one, and each agent has its own rule for which of the two it uses. `{}` leaves only the hall's", command("disable", &id))).advisory());
     }
-    Some(view)
+    Some((global, view))
+}
+
+fn unreadable(failure: &Failure) -> Warning {
+    Warning::new(
+        "skill.global.unreadable",
+        "global",
+        format!("the global skills could not be read: {}", failure.what),
+    )
+    .advisory()
 }
 
 pub fn status_beside_hall<'a>(
@@ -213,7 +257,10 @@ pub fn status_beside_hall<'a>(
     hall: impl IntoIterator<Item = &'a str>,
     warnings: &mut Vec<Warning>,
 ) -> Option<GlobalStatus> {
-    view_beside_hall(ctx, hall, warnings).map(|view| GlobalStatus { view })
+    let (global, view) = beside_hall(ctx, hall, warnings)?;
+    let (status, warning) = global.with_pending(view);
+    warnings.extend(warning);
+    Some(status)
 }
 
 impl WriteHuman for GlobalList {
@@ -223,7 +270,7 @@ impl WriteHuman for GlobalList {
 }
 impl WriteHuman for GlobalStatus {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        write_status(&self.view, w)
+        write_status(self, w)
     }
 }
 fn write_list(view: &GlobalView, w: &mut impl io::Write) -> io::Result<()> {
@@ -248,7 +295,22 @@ fn write_list(view: &GlobalView, w: &mut impl io::Write) -> io::Result<()> {
     }
     crate::infra::table::write(w, &table)
 }
-fn write_status(view: &GlobalView, w: &mut impl io::Write) -> io::Result<()> {
+fn write_status(status: &GlobalStatus, w: &mut impl io::Write) -> io::Result<()> {
+    write_skills(&status.view, w)?;
+    match status
+        .pending
+        .as_ref()
+        .filter(|pending| !pending.is_empty())
+    {
+        Some(pending) => writeln!(
+            w,
+            "Not sent yet: {}. `ivar skill sync -g` sends it.",
+            described(pending)
+        ),
+        None => Ok(()),
+    }
+}
+fn write_skills(view: &GlobalView, w: &mut impl io::Write) -> io::Result<()> {
     if view.skills.is_empty() {
         return writeln!(
             w,

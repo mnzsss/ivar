@@ -45,12 +45,7 @@ pub struct StatusOutcome {
 
 impl WriteHuman for StatusOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        if self.skills.is_empty()
-            && self
-                .global
-                .as_ref()
-                .is_none_or(|g| g.view.skills.is_empty())
-        {
+        if self.skills.is_empty() && self.global.as_ref().is_none_or(|g| g.is_empty()) {
             writeln!(w, "No skills in {}.", self.root)?;
             return Ok(());
         }
