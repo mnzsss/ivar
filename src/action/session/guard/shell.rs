@@ -72,7 +72,7 @@ pub(super) fn check(
             .any(|token| matches!(token, Token::Word(raw, _) if contains_substitution(raw)));
         let words: Vec<_> = words.iter().map(Cow::as_ref).collect();
         if words.first() == Some(&"cd")
-            && let Some(target) = words.iter().skip(1).find(|w| !w.starts_with('-'))
+            && let Some(target) = cd_target(words.get(1..).unwrap_or_default())
         {
             dir = dir.join(target);
         }
@@ -110,6 +110,21 @@ pub(super) fn check(
         }
     }
     None
+}
+
+/// The directory a `cd` with these arguments goes to. Options come first and
+/// `--` ends them, so the word after it is the target whatever it starts with.
+/// A lone `-` means the previous directory, which is not known here.
+fn cd_target<'a>(args: &[&'a str]) -> Option<&'a str> {
+    let mut args = args.iter().copied();
+    loop {
+        match args.next()? {
+            "--" => return args.next(),
+            "-" => return None,
+            arg if arg.starts_with('-') => {}
+            arg => return Some(arg),
+        }
+    }
 }
 
 /// `NAME=value` with `NAME` a shell identifier.
@@ -176,15 +191,16 @@ fn expand_home<'a>(word: Cow<'a, str>, home: Option<&Utf8Path>) -> Cow<'a, str> 
 }
 
 /// The words of a segment that holds a substitution, read from its raw text.
-/// Each is compared whole and by what follows its last `$(`, `(` or backtick.
+/// Each is compared whole and by every fragment between `(` and backticks.
 fn raw_candidates(segment: &str, home: Option<&Utf8Path>) -> Vec<String> {
     let mut candidates = Vec::new();
     for raw in segment.split_whitespace() {
         let raw: String = raw.chars().filter(|c| !matches!(c, '\'' | '"')).collect();
         let raw = raw.trim_end_matches([')', '`']);
-        let inner = raw.rsplit(['(', '`']).next().unwrap_or(raw);
-        for form in [raw, inner] {
-            let form = form.trim_start_matches(['>', '<']);
+        for form in std::iter::once(raw).chain(raw.split(['(', '`'])) {
+            let form = form
+                .trim_start_matches(['>', '<'])
+                .trim_end_matches([')', '`']);
             candidates.push(expand_home(form.into(), home).into_owned());
         }
     }
@@ -203,19 +219,21 @@ fn touched_checkout(
         (word.contains('/') || word.starts_with('.')).then(|| inside(&dir.join(word)))?
     };
     // Variables that only keep a value do not reach the path it holds.
-    let keeps = words
-        .iter()
-        .find(|w| !is_env_assignment(w))
-        .is_some_and(|program| {
-            ["export", "local", "declare", "typeset", "readonly", "alias"].contains(program)
-        });
+    let keeps = || {
+        words
+            .iter()
+            .find(|w| !is_env_assignment(w))
+            .is_some_and(|program| {
+                ["export", "local", "declare", "typeset", "readonly", "alias"].contains(program)
+            })
+    };
     inside(dir).or_else(|| {
         words.iter().find_map(|word| {
             let word = word.trim_start_matches(['>', '<']);
             names(word).or_else(|| {
                 // A heredoc body is one word of many lines: not a value.
                 let (name, value) = word.split_once('=').filter(|_| !word.contains('\n'))?;
-                let counts = name.starts_with('-') || (is_env_assignment(word) && !keeps);
+                let counts = name.starts_with('-') || (is_env_assignment(word) && !keeps());
                 counts
                     .then(|| names(&expand_home(value.into(), home)))
                     .flatten()

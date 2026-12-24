@@ -112,6 +112,8 @@ fn a_checkout_glued_to_a_substitution_is_seen() {
         format!("echo $(cat {REPO}/VERSION)"),
         format!("echo $(cat ~/{})", s.under_home("VERSION")),
         format!("for f in a; do cat ~/{}; done", s.under_home("VERSION")),
+        format!("echo $(cat {REPO}/VERSION; echo $(x))"),
+        format!("echo $(touch {REPO}/x; echo `y`)"),
     ] {
         assert!(s.denied(&command), "{command}");
     }
@@ -123,6 +125,7 @@ fn an_option_of_cd_does_not_hide_the_folder() {
     for command in [
         format!("cd -P {REPO} && touch x"),
         format!("cd -- {REPO} && touch x"),
+        format!("cd -L -- {REPO} && touch x"),
         format!("cd -P ~/{}/{REPO} && touch x", s.hall),
     ] {
         assert!(s.denied(&command), "{command}");
