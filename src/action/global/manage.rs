@@ -20,7 +20,6 @@ pub fn create(ctx: &Ctx, input: &CreateInput) -> Outcome<GlobalChange> {
     refuse_hall_options(&[("--hall", input.hall)])?;
     let id = RepoName::new(&input.id)?;
     let mut global = Global::write(ctx)?;
-    global.skills()?;
     // Refuses a `skills/` that is a link, before anything is written in it.
     global.skills()?;
     let dir = global.layout.skill(id.as_str());
