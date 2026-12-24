@@ -8,6 +8,7 @@ use super::*;
 use crate::action::global::fixture::{Hook, Machine, NEW, OLD, bare, from, write_skill};
 use crate::action::skill::toggle::ToggleInput;
 use crate::infra::fs;
+use crate::store::layout::GlobalLayout;
 use crate::test_support::{canonical_temp_dir, write_executable};
 
 pub(super) const SENDING: &str = "sending the global skills";
@@ -251,6 +252,65 @@ fn what_arrived_before_a_lost_race_is_told() {
         moves(&[("first", Change::Added), ("second", Change::Added)])
     );
     assert_eq!(result.sent, moves(&[("audit", Change::Added)]));
+}
+
+/// Sync `a`, and have `b` change its skills and send that just before the
+/// first push.
+fn raced_with(p: &Pair, change: impl Fn(&GlobalLayout) + Send + Sync + 'static) -> GlobalSync {
+    p.a.write("audit", "one");
+    let (other, layout) = (p.b.ctx.clone(), p.b.layout());
+    let ctx = Hook::ctx(&p.a.ctx, move |step, count| {
+        if step == SENDING && count == 1 {
+            change(&layout);
+            sync(&other).unwrap();
+        }
+    });
+    sync(&ctx).unwrap().value
+}
+
+#[test]
+fn a_skill_new_here_that_changes_between_rounds_is_told_as_added() {
+    let p = pair();
+    p.b.write("first", "one");
+    run(&p.b);
+
+    let result = raced_with(&p, |layout| write_skill(layout, "first", "two"));
+
+    assert_eq!(result.received, moves(&[("first", Change::Added)]));
+    assert!(p.a.reads("first").unwrap().contains("two"));
+}
+
+#[test]
+fn a_skill_that_comes_and_goes_between_rounds_is_not_told() {
+    let p = pair();
+    p.b.write("first", "one");
+    run(&p.b);
+
+    let result = raced_with(&p, |layout| {
+        fs::remove_path(&layout.skill("first")).unwrap()
+    });
+
+    assert_eq!(result.received, Moved::new());
+    assert_eq!(p.a.reads("first"), None);
+}
+
+#[test]
+fn a_skill_removed_and_brought_back_between_rounds_is_told_by_what_is_left() {
+    for (text, expected) in [
+        ("two", moves(&[("notes", Change::Updated)])),
+        ("one", Moved::new()),
+    ] {
+        let p = pair();
+        p.a.write("notes", "one");
+        run(&p.a);
+        run(&p.b);
+        fs::remove_path(&p.b.layout().skill("notes")).unwrap();
+        run(&p.b);
+
+        let result = raced_with(&p, move |layout| write_skill(layout, "notes", text));
+
+        assert_eq!(result.received, expected, "{text}");
+    }
 }
 
 #[test]

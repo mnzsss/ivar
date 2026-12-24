@@ -17,6 +17,37 @@ const ATTEMPTS: usize = 3;
 pub(super) type Moved = BTreeMap<String, Change>;
 type Skills = BTreeMap<String, String>;
 
+/// The skills that arrived over all the rounds of a sync.
+#[derive(Default)]
+struct Arrived {
+    ids: BTreeSet<String>,
+    /// Those of `ids` this machine had, as they were before the first arrival.
+    first: Skills,
+    /// Those of `ids` still here, as the last arrival left them.
+    last: Skills,
+}
+
+impl Arrived {
+    fn record(&mut self, old: &Skills, next: &Skills) {
+        for id in moved(old, next).into_keys() {
+            if self.ids.insert(id.clone())
+                && let Some(tree) = old.get(&id)
+            {
+                self.first.insert(id.clone(), tree.clone());
+            }
+            match next.get(&id) {
+                Some(tree) => self.last.insert(id, tree.clone()),
+                None => self.last.remove(&id),
+            };
+        }
+    }
+
+    /// What changed in the end, whatever happened between the rounds.
+    fn received(&self) -> Moved {
+        moved(&self.first, &self.last)
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct GlobalSync {
     pub root: Utf8PathBuf,
@@ -63,7 +94,7 @@ pub fn sync(ctx: &super::Ctx) -> Outcome<GlobalSync> {
     let mut global = Global::write(ctx)?;
     let repo = global.layout.repo();
     let origin = linked::origin(&repo)?;
-    let mut received = Moved::new();
+    let mut arrived = Arrived::default();
     let mut sent = Moved::new();
     let mut warnings = Vec::new();
     if let Some(origin) = origin.as_deref() {
@@ -76,8 +107,8 @@ pub fn sync(ctx: &super::Ctx) -> Outcome<GlobalSync> {
                 attempt,
             };
             let outcome =
-                run_attempt(ctx, &mut global, &round, &mut received).map_err(|failure| {
-                    if attempt > 0 && !received.is_empty() {
+                run_attempt(ctx, &mut global, &round, &mut arrived).map_err(|failure| {
+                    if attempt > 0 && !arrived.received().is_empty() {
                         after_receiving(failure)
                     } else {
                         failure
@@ -96,7 +127,7 @@ pub fn sync(ctx: &super::Ctx) -> Outcome<GlobalSync> {
     let report = GlobalSync {
         root: global.layout.root().to_path_buf(),
         origin: origin.as_deref().map(hide_credentials),
-        received,
+        received: arrived.received(),
         sent,
         providers: global.config.providers.clone(),
     };
@@ -112,13 +143,13 @@ struct Round<'a> {
 }
 
 /// One round: take what the repository has and send what it lacks. `None`
-/// asks for another one. What arrives goes into `received` at once, as it
+/// asks for another one. What arrives goes into `arrived` at once, as it
 /// stays installed whatever happens next.
 fn run_attempt(
     ctx: &super::Ctx,
     global: &mut Global,
     round: &Round<'_>,
-    received: &mut Moved,
+    arrived: &mut Arrived,
 ) -> Result<Option<(Moved, Vec<Warning>)>, Failure> {
     let repo = global.layout.repo();
     // Refuses a `skills/` that is a link, before anything is committed from it.
@@ -129,7 +160,7 @@ fn run_attempt(
     })?;
     let head = linked::commit(&repo, "HEAD")?;
     let theirs = linked::commit(&repo, linked::REMOTE_HEAD)?;
-    let Some(got) = receive(
+    let Some((old, next)) = receive(
         global,
         &repo,
         head.as_deref(),
@@ -139,7 +170,7 @@ fn run_attempt(
     else {
         return Ok(None);
     };
-    received.extend(got);
+    arrived.record(&old, &next);
     let after = skills_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?;
     clean_removed(global, round.before, &after);
     let mut warnings = Vec::new();
@@ -195,10 +226,10 @@ fn receive(
     head: Option<&str>,
     theirs: Option<&str>,
     attempt: usize,
-) -> Result<Option<Moved>, Failure> {
-    let mut received = Moved::new();
+) -> Result<Option<(Skills, Skills)>, Failure> {
+    let unmoved = (Skills::new(), Skills::new());
     let Some(theirs) = theirs else {
-        return Ok(Some(received));
+        return Ok(Some(unmoved));
     };
     let theirs_files = linked::files(repo, theirs)?;
     if conflict::skills_path(&theirs_files) {
@@ -210,7 +241,7 @@ fn receive(
     if let Some(head) = head {
         let common = linked::common_ancestor(repo, head, theirs)?;
         if common.as_deref() == Some(theirs) {
-            return Ok(Some(received));
+            return Ok(Some(unmoved));
         }
         if common.is_none() {
             let ours = skills_at(repo, Some(head))?;
@@ -245,8 +276,8 @@ fn receive(
         }
         return Ok(None);
     }
-    received.extend(moved(&old, &global.skills_at(Some(&next))?));
-    Ok(Some(received))
+    let new = global.skills_at(Some(&next))?;
+    Ok(Some((old, new)))
 }
 
 /// Put together, in a worktree of its own, the commit this machine moves to:
