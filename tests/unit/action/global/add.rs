@@ -1,10 +1,14 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use crate::action::confirm::fixed_select;
-use crate::action::global::{Change, add};
+use camino::Utf8PathBuf;
+
+use crate::action::Ctx;
+use crate::action::confirm::{Confirm, SelectOption, fixed_select};
+use crate::action::global::{Change, Global, add};
+use crate::error::Failure;
 use crate::infra::fs;
 
-use super::super::fixture::{Machine, OLD, from};
+use super::super::fixture::{Machine, OLD, external, from, pack, upstream_skill};
 
 #[test]
 fn a_skill_is_a_pointer_in_the_repository_and_whole_in_the_agent() {
@@ -188,4 +192,120 @@ fn a_skill_that_comes_back_is_enabled() {
             .disabled
             .contains("lint")
     );
+}
+
+/// A repository whose skill differs from `notes` only in case.
+fn shouting(_: &str, commit: &str) -> Result<Vec<u8>, Failure> {
+    pack(|base| upstream_skill(&base.join("skills/Notes"), "Notes", commit))
+}
+
+#[test]
+fn a_name_the_disk_takes_for_another_one_stays() {
+    let mut machine = Machine::new();
+    machine.author("notes");
+    let own = machine.keeps("notes");
+    let one_folder = machine.layout().skill("Notes").exists();
+    machine.ctx = machine.ctx.clone().with_tarball_fetcher(shouting);
+
+    let report = add(&machine.ctx, &from("owner/shouting", None)).unwrap();
+
+    let added = report
+        .value
+        .skills
+        .iter()
+        .map(|s| s.id.as_str())
+        .collect::<Vec<_>>();
+    if one_folder {
+        assert_eq!(report.value.unchanged, ["Notes"]);
+        assert!(added.is_empty());
+    } else {
+        assert_eq!(added, ["Notes"]);
+    }
+    assert_eq!(machine.keeps("notes"), own);
+}
+
+/// Creates `lint` while it is being asked, and picks every option.
+#[derive(Debug)]
+struct CreatesMeanwhile(Ctx);
+
+impl Confirm for CreatesMeanwhile {
+    fn confirm(&self, _: &str, _: Option<&str>) -> Result<bool, Failure> {
+        Ok(true)
+    }
+
+    fn select_many(&self, _: &str, options: &[SelectOption]) -> Result<Vec<usize>, Failure> {
+        crate::action::global::create(
+            &self.0,
+            &crate::action::skill::create::CreateInput {
+                id: "lint".to_owned(),
+                description: "mine".to_owned(),
+                hall: false,
+            },
+        )?;
+        Ok((0..options.len()).collect())
+    }
+
+    fn select_one(&self, _: &str, _: &[SelectOption]) -> Result<Option<usize>, Failure> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn a_name_taken_while_the_person_chooses_stays() {
+    let mut machine = Machine::new();
+    let meanwhile = CreatesMeanwhile(machine.ctx.clone());
+    machine.ctx = machine
+        .ctx
+        .clone()
+        .with_confirm(std::sync::Arc::new(meanwhile));
+
+    let report = add(&machine.ctx, &from("owner/toolkit", None)).unwrap();
+
+    assert_eq!(report.value.unchanged, ["lint"]);
+    let kept = machine.keeps("lint").unwrap();
+    assert!(
+        kept.contains("description: mine") && !kept.contains("source:"),
+        "{kept}"
+    );
+    assert!(machine.keeps("fmt").unwrap().contains("source:"));
+}
+
+#[test]
+fn a_pointer_never_replaces_what_is_there() {
+    let machine = Machine::new();
+    let global = Global::write(&machine.ctx).unwrap();
+    fs::ensure_dir(&global.layout.staging()).unwrap();
+    let folder = global.layout.skill("lint");
+    fs::ensure_dir(&folder).unwrap();
+    fs::write_text(&folder.join("ideas.md"), "keep").unwrap();
+
+    assert!(global.write_pointer("lint", &external()).is_err());
+
+    assert_eq!(fs::read_dir(&folder).unwrap(), [folder.join("ideas.md")]);
+    assert_eq!(
+        fs::read_text(&folder.join("ideas.md")).unwrap().as_deref(),
+        Some("keep")
+    );
+}
+
+/// A repository with a skill that has a link to its own folder.
+fn spinning(_: &str, commit: &str) -> Result<Vec<u8>, Failure> {
+    pack(|base| {
+        let skill = base.join("skills/spin");
+        upstream_skill(&skill, "spin", commit);
+        fs::create_symlink(&Utf8PathBuf::from("."), &skill.join("again")).unwrap();
+    })
+}
+
+#[test]
+fn a_skill_that_links_to_itself_says_why_it_cannot_be_copied() {
+    let mut machine = Machine::new();
+    machine.ctx = machine.ctx.clone().with_tarball_fetcher(spinning);
+
+    let error = add(&machine.ctx, &from("owner/spinning", None)).unwrap_err();
+
+    assert_eq!(error.code, "skill.add.copy_failed");
+    assert!(error.what.contains("`spin`"), "{}", error.what);
+    assert!(error.what.contains("loop"), "{}", error.what);
+    assert!(machine.keeps("spin").is_none());
 }
