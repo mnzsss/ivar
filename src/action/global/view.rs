@@ -14,7 +14,7 @@ use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::infra::fs;
 use crate::store::global::GlobalSkills;
 
-use super::downloads::{Scan, Version};
+use super::downloads::Scan;
 use super::sync::{Moved, described};
 use super::{Global, Issue, command};
 
@@ -80,7 +80,7 @@ impl Global {
         let changed = scan.changed(found);
         let mut entries = Vec::new();
         for skill in &found.skills {
-            entries.push(self.entry(skill, &changed, &scan.versions));
+            entries.push(self.entry(skill, &changed, scan));
         }
         for (id, _) in &found.unreadable {
             entries.push(GlobalEntry {
@@ -141,7 +141,7 @@ impl Global {
         &self,
         skill: &GlobalSkill,
         changed: &std::collections::BTreeMap<String, Utf8PathBuf>,
-        versions: &[Version],
+        scan: &Scan,
     ) -> GlobalEntry {
         let id = skill.id.as_str();
         let source = match &skill.source {
@@ -165,7 +165,9 @@ impl Global {
             Some(ref dir) if changed.get(id).is_some_and(|changed| changed == dir) => {
                 State::Changed
             }
-            Some(ref dir) if matches!(&skill.source, Source::External(s) if !versions.iter().any(|v| &v.dir == dir && v.path.as_deref() == Some(s.path.as_str()))) => {
+            Some(_)
+                if matches!(skill.source, Source::External(_)) && scan.pinned(skill).is_none() =>
+            {
                 State::Missing
             }
             Some(_) => State::Ready,

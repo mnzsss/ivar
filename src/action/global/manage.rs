@@ -8,7 +8,7 @@ use crate::domain::skill::SkillFrontmatter;
 
 use super::change::{Change, Done, GlobalChange};
 use super::{Ctx, Global, not_found, refuse_hall_options};
-use crate::action::skill::{create::CreateInput, toggle::ToggleInput};
+use crate::action::skill::{create::CreateInput, remove::RemoveInput, toggle::ToggleInput};
 
 /// Make a skill in the global repository and give it to the agents.
 ///
@@ -70,11 +70,6 @@ pub fn disable(ctx: &Ctx, input: &ToggleInput) -> Outcome<GlobalChange> {
     toggle(ctx, input, Change::Disabled)
 }
 
-#[derive(Debug, Clone)]
-pub struct RemoveInput {
-    pub skill: String,
-}
-
 pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<GlobalChange> {
     let id = input.skill.as_str();
     let mut global = Global::write(ctx)?;
@@ -104,12 +99,11 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<GlobalChange> {
             format!("Delete `{dir}` to drop the changes, then run the command again."),
         )));
     }
-    let present = skills.get(id).is_some() || skills.unreadable.iter().any(|(name, _)| name == id);
+    let present = skills.has(id);
     let residual = scan.versions.iter().any(|v| v.id == id)
         || global.config.disabled.contains(id)
         || global.has_global_agent_link(id)
-        || crate::infra::fs::read_symlink(&global.layout.staging().join(format!("removed-{id}")))?
-            != crate::infra::fs::SymlinkTarget::Absent;
+        || global.removal_is_pending(id)?;
     if !present && !residual {
         return Err(super::not_found(id));
     }
@@ -140,7 +134,7 @@ fn toggle(ctx: &Ctx, input: &ToggleInput, change: Change) -> Outcome<GlobalChang
     let changed = scan.changed(&skills);
     let mut config = global.config.clone();
     // The choice can outlive the folder, and then it can still be undone.
-    if !global.taken(id)?
+    if !skills.has(id)
         && !changed.contains_key(id)
         && !scan.unread.contains_key(id)
         && !(enable && config.disabled.contains(id))
@@ -168,6 +162,20 @@ fn toggle(ctx: &Ctx, input: &ToggleInput, change: Change) -> Outcome<GlobalChang
         }
     };
     global.finish(change, done)
+}
+
+impl Global {
+    /// Whether an interrupted removal of `id` left its folder in `staging/`.
+    fn removal_is_pending(&self, id: &str) -> Result<bool, Failure> {
+        let staging = self.layout.staging();
+        if !fs::is_real_dir(&staging)? {
+            return Ok(false);
+        }
+        let staged = format!("removed-{id}");
+        Ok(fs::read_dir(&staging)?
+            .iter()
+            .any(|entry| entry.file_name() == Some(staged.as_str())))
+    }
 }
 
 #[cfg(test)]

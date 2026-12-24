@@ -3,10 +3,9 @@
 use super::*;
 use crate::action::global::change::{Change, Done};
 use crate::action::global::fixture::{Machine, NEW, OLD, external, from};
-use crate::action::global::{
-    RemoveInput, State, add, detach, doctor, list, remove, status, update,
-};
+use crate::action::global::{State, add, detach, doctor, list, remove, status, update};
 use crate::action::skill::detach::DetachInput;
+use crate::action::skill::remove::RemoveInput;
 use crate::action::skill::update::UpdateInput;
 
 /// Put a version no skill uses in `downloads/<id>/`, as it was downloaded.

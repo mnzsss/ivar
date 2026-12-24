@@ -100,3 +100,29 @@ fn a_name_nobody_has_is_answered_as_before() {
         );
     }
 }
+
+#[test]
+fn a_global_skill_with_a_broken_header_is_suggested_too() {
+    let machine = Machine::new();
+    let (_hall, ctx) = machine.hall();
+    fs::ensure_dir(&machine.layout().skill("broken")).unwrap();
+    fs::write_text(&machine.layout().skill("broken/SKILL.md"), "no header").unwrap();
+
+    let failure = crate::action::skill::remove::remove(
+        &ctx,
+        &crate::action::skill::remove::RemoveInput {
+            skill: "broken".to_owned(),
+        },
+    )
+    .unwrap_err();
+
+    let commands: Vec<_> = failure
+        .fix_actions
+        .iter()
+        .filter_map(|fix| fix.command.as_deref())
+        .collect();
+    assert!(
+        commands.contains(&"ivar skill remove -g broken"),
+        "{commands:?}"
+    );
+}

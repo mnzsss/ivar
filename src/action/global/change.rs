@@ -7,11 +7,13 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
 use crate::domain::provider::Provider;
-use crate::error::{Outcome, Report, Warning, WriteHuman};
+use crate::domain::skill::Source;
+use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::git::linked;
 use crate::infra::fs;
+use crate::store::global::GlobalSkills;
 
-use super::{Global, word};
+use super::{Global, Issue, word};
 
 /// What a command did to the skills it named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -122,7 +124,13 @@ impl WriteHuman for GlobalChange {
                 self.unchanged.len()
             )?;
         }
-        for id in &self.unchanged {
+        // An update only counts them, above.
+        let listed: &[String] = if self.change == Change::Updated {
+            &[]
+        } else {
+            &self.unchanged
+        };
+        for id in listed {
             if self.change == Change::Added {
                 writeln!(w, "Skipped `{id}`: a global skill already has this name.")?;
             } else if self.change == Change::Detached {
@@ -172,7 +180,13 @@ impl Global {
     /// warning and never undoes the change.
     pub(super) fn finish(self, change: Change, done: Done) -> Outcome<GlobalChange> {
         let issues = self.link()?;
-        let named = |id: &str| done.changed.iter().chain(&done.unchanged).any(|n| n == id);
+        let named = |id: &str| {
+            done.changed
+                .iter()
+                .chain(&done.unchanged)
+                .chain(&done.added)
+                .any(|n| n == id)
+        };
         let mut warnings: Vec<Warning> = done.warnings;
         warnings.extend(
             issues
@@ -187,6 +201,7 @@ impl Global {
             for (id, reason) in skills.unreadable.iter().filter(|(id, _)| named(id)) {
                 warnings.push(unreadable(id, reason, &self.layout.skill(id)));
             }
+            warnings.extend(self.not_here(&skills, named)?);
         }
         let unsent = change.is_in_repository()
             && (!done.changed.is_empty() || !done.added.is_empty())
@@ -227,6 +242,33 @@ impl Global {
             },
             warnings,
         ))
+    }
+}
+
+impl Global {
+    /// A warning for each named skill from GitHub whose content no agent can
+    /// get, because it is not on this machine.
+    fn not_here(
+        &self,
+        skills: &GlobalSkills,
+        named: impl Fn(&str) -> bool,
+    ) -> Result<Vec<Warning>, Failure> {
+        let scan = self.scan(skills)?;
+        let changed = scan.changed(skills);
+        Ok(skills
+            .skills
+            .iter()
+            .filter(|skill| matches!(skill.source, Source::External(_)))
+            .filter(|skill| {
+                let id = skill.id.as_str();
+                named(id)
+                    && !changed.contains_key(id)
+                    // The links already said why it cannot be read.
+                    && !scan.unread.contains_key(id)
+                    && scan.pinned(skill).is_none()
+            })
+            .map(|skill| Issue::not_downloaded(skill.id.as_str()).into())
+            .collect())
     }
 }
 

@@ -1,9 +1,10 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use crate::action::Ctx;
-use crate::action::global::fixture::{Machine, OLD, from};
+use crate::action::global::fixture::{Machine, OLD, bare, from};
 use crate::action::skill::create::CreateInput;
 use crate::action::skill::doctor::doctor;
+use crate::domain::finding::Severity;
 use crate::error::WriteHuman;
 use crate::infra::fs;
 use crate::store::layout::Layout;
@@ -101,4 +102,75 @@ fn everything_between_an_agent_and_a_skill_is_found() {
         ]
     );
     assert_eq!(outcome.count, 6);
+}
+
+#[test]
+fn a_pointer_that_moved_to_another_folder_has_no_content_here() {
+    let machine = Machine::new();
+    add(&machine, "skills/lint");
+    let pointer = machine.layout().skill("lint").join("SKILL.md");
+    let text = fs::read_text(&pointer).unwrap().unwrap();
+    fs::write_text(&pointer, &text.replace("skills/lint", "skills/fmt")).unwrap();
+
+    let outcome = crate::action::global::doctor(&machine.ctx).unwrap().value;
+
+    assert_eq!(
+        outcome.problems.iter().map(|p| p.code).collect::<Vec<_>>(),
+        ["skill.global.not_downloaded"]
+    );
+}
+
+#[test]
+fn what_would_stop_the_next_sync_is_a_problem() {
+    let (_guard, root) = canonical_temp_dir();
+    let machine = Machine::new();
+    machine.link(&bare(&root));
+    machine.author("notes");
+    crate::action::global::sync(&machine.ctx).unwrap();
+    let tool = machine.layout().skill("notes/tool");
+    fs::ensure_dir(&tool).unwrap();
+    crate::test_support::git(&tool, &["init", "--quiet"]);
+    fs::write_text(&tool.join("run.sh"), "echo").unwrap();
+
+    assert_told_as_sync_refuses(&machine, "skill.global.nested_repository");
+
+    fs::remove_path(&tool).unwrap();
+    machine.repo_git(&["checkout", "--quiet", "--detach"]);
+
+    assert_told_as_sync_refuses(&machine, "skill.global.repository_busy");
+}
+
+/// The only problem is the refusal of the next sync, in its own words.
+fn assert_told_as_sync_refuses(machine: &Machine, code: &str) {
+    let head = machine.head();
+    let problems = crate::action::global::doctor(&machine.ctx)
+        .unwrap()
+        .value
+        .problems;
+    assert_eq!(machine.head(), head);
+    let refusal = crate::action::global::sync(&machine.ctx).unwrap_err();
+    assert_eq!(refusal.code, code);
+    let told = problems
+        .iter()
+        .map(|p| {
+            (
+                p.code,
+                p.severity,
+                p.subject.as_str(),
+                p.message.as_str(),
+                p.fix.action.as_str(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let fix = refusal.fix_actions.first().unwrap();
+    assert_eq!(
+        told,
+        [(
+            refusal.code,
+            Severity::Warning,
+            "skills",
+            refusal.what.as_str(),
+            fix.what.as_str(),
+        )]
+    );
 }

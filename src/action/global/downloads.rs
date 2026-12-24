@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::skill::download::Downloads;
+use crate::domain::global::GlobalSkill;
 use crate::domain::skill::is_commit;
 use crate::domain::skill::{ExternalRef, Source};
 use crate::error::Failure;
@@ -61,6 +62,20 @@ impl Scan {
         }
         changed
     }
+
+    /// The version a pointer names: its commit, taken from its folder. `None`
+    /// for a skill of the person's own.
+    pub(super) fn pinned(&self, skill: &GlobalSkill) -> Option<&Version> {
+        let Source::External(source) = &skill.source else {
+            return None;
+        };
+        let sha = source.sha.as_deref()?;
+        self.versions.iter().find(|version| {
+            version.id == skill.id.as_str()
+                && version.commit == sha
+                && version.path.as_deref() == Some(source.path.as_str())
+        })
+    }
 }
 
 impl Global {
@@ -73,10 +88,7 @@ impl Global {
     ) -> BTreeMap<String, Failure> {
         let mut unread = scan.unread.clone();
         unread.retain(|id, _| {
-            skills.skills.iter().any(|skill| skill.id.as_str() == id)
-                || skills.unreadable.iter().any(|(name, _)| name == id)
-                || self.config.disabled.contains(id)
-                || self.links_into_downloads(id)
+            skills.has(id) || self.config.disabled.contains(id) || self.links_into_downloads(id)
         });
         unread
     }

@@ -64,7 +64,9 @@ impl Global {
                 continue;
             }
             let dir = self.layout.skills().join(id);
-            let present = fs::is_real_dir(&dir)? && !hash::holds_nothing(&dir)?;
+            // What cannot be looked into counts as content: saying too much is
+            // waiting is better than hiding what is.
+            let present = fs::is_real_dir(&dir)? && !hash::holds_nothing(&dir).unwrap_or(false);
             if present {
                 here.insert(id.to_owned(), UNCOMMITTED.to_owned());
             } else {

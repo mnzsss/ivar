@@ -155,6 +155,30 @@ impl Global {
         Ok(kept)
     }
 
+    /// Put in `found` what a sync would refuse before a commit, without
+    /// writing anything. Only a repository with a linked address has a sync.
+    pub(super) fn sync_obstacles(&self, found: &mut Vec<Failure>) -> Result<(), Failure> {
+        let repo = self.layout.repo();
+        if !linked::is_repository(&repo)? || linked::origin(&repo)?.is_none() {
+            return Ok(());
+        }
+        if let Some(reason) = git::System.repo_state(&repo)?.skip_reason() {
+            found.push(repository_busy(reason, &repo));
+        }
+        let head = linked::commit(&repo, "HEAD")?;
+        let tracked = head
+            .map(|commit| linked::files(&repo, &commit))
+            .transpose()?
+            .unwrap_or_default();
+        match refuse_nested(&repo, &self.kept_here(&tracked)?) {
+            Err(failure) if failure.code == "skill.global.nested_repository" => {
+                found.push(failure);
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
     /// One warning for each thing [`Self::kept_here`] leaves out.
     pub(super) fn own_repositories(&self) -> Result<Vec<Warning>, Failure> {
         let repo = self.layout.repo();

@@ -124,6 +124,14 @@ impl GlobalSkills {
     pub fn get(&self, id: &str) -> Option<&GlobalSkill> {
         self.skills.iter().find(|skill| skill.id.as_str() == id)
     }
+
+    /// Whether `id` is exactly the name of a skill, one that cannot be read
+    /// included. The disk is not asked: it would take `Notes` for `notes`, or
+    /// `..` for a folder.
+    #[must_use]
+    pub fn has(&self, id: &str) -> bool {
+        self.get(id).is_some() || self.unreadable.iter().any(|(name, _)| name == id)
+    }
 }
 
 /// Read every skill in `dir`, sorted by id.
