@@ -247,3 +247,63 @@ fn an_update_replaces_the_whole_folder_and_keeps_the_source() {
     assert!(raw.contains("license: MIT\n"), "{raw}");
     assert!(staging_is_empty(&root));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_session_installs_a_skill_in_the_hall() {
+    use crate::action::session::guard::WritableSet;
+    use crate::action::session::sandbox::{Sandbox, landlock_available};
+    use crate::domain::name::SessionId;
+    use crate::domain::provider::Provider;
+
+    if !landlock_available() {
+        return;
+    }
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let id = SessionId::new("6f0c9d5f-0000-4000-8000-000000000039").unwrap();
+    let view_dir = layout.discovery_session(&id);
+    fs::ensure_dir(&view_dir).unwrap();
+    let set = WritableSet::from_discovery(&layout, &view_dir).unwrap();
+    let sandbox =
+        Sandbox::from_writable_set(&set, &layout, None, Provider::ClaudeCode, &id).unwrap();
+
+    let repo_root = root.join("downloaded");
+    let dir = repo_root.join("lint");
+    write(
+        &dir.join("SKILL.md"),
+        "---\nname: lint\ndescription: d\n---\nbody\n",
+    );
+    let source = ExternalRef {
+        repo: "owner/toolkit".to_owned(),
+        path: "lint".to_owned(),
+        git_ref: "main".to_owned(),
+        sha: None,
+        categories: Vec::new(),
+    };
+    let elsewhere = layout.ivar_dir().join("elsewhere.txt");
+    let skills_local = layout.hall_skills_local();
+    let (first, second, refused) = std::thread::spawn(move || {
+        sandbox.apply().unwrap();
+        let id = RepoName::new("lint").unwrap();
+        let downloaded = Downloaded {
+            id: &id,
+            repo_root: &repo_root,
+            dir: &dir,
+            description: None,
+            source: &source,
+            repos: None,
+        };
+        (
+            install(&layout, &skills_local, &downloaded).map(|_| ()),
+            install(&layout, &skills_local, &downloaded).map(|_| ()),
+            fs::write_text(&elsewhere, "x"),
+        )
+    })
+    .join()
+    .unwrap();
+
+    first.unwrap();
+    second.unwrap();
+    assert!(refused.is_err(), "a file outside the roots was writable");
+}
