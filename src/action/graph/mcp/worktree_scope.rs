@@ -15,6 +15,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use crate::action::graph::layer::ensure_layer_indexed;
 use crate::action::graph::query::find::{is_path_like, split_line_range};
 use crate::action::graph::watch::worker::base_commit_for;
+use crate::action::session::base_view;
 use crate::domain::feature::Feature;
 use crate::domain::name::FeatureName;
 use crate::infra::fs;
@@ -341,10 +342,12 @@ fn decide(
         };
     }
 
-    let Some((feature, base)) = promoted_feature(layout, located) else {
+    let owner =
+        promoted_feature(layout, located).or_else(|| viewing_feature(layout, located, &worktree));
+    let Some((feature, base)) = owner else {
         return Decision::Refuse(format!(
-            "Worktree `{}` of `{}` is not indexed: it is neither the repo's default checkout \
-             nor a promoted feature worktree. Read the file directly.",
+            "Worktree `{}` of `{}` is not indexed: it is not the repo's default checkout, a \
+             promoted feature worktree or the base a feature reads. Read the file directly.",
             located.branch, located.repo
         ));
     };
@@ -395,20 +398,22 @@ fn is_default_worktree(layout: &Layout, located: &Located) -> bool {
     })
 }
 
-/// The feature whose promotion owns this worktree, with the promotion's base.
-fn promoted_feature(layout: &Layout, located: &Located) -> Option<(String, Option<String>)> {
-    let features_dir = layout.features_dir();
-    if !fs::is_dir(&features_dir).ok()? {
-        return None;
-    }
-    let mut names: Vec<FeatureName> = fs::read_dir(&features_dir)
-        .ok()?
+/// The hall's features in name order, without the ones that cannot be read.
+fn features(layout: &Layout) -> impl Iterator<Item = Feature> {
+    let mut names: Vec<FeatureName> = fs::read_dir(&layout.features_dir())
+        .unwrap_or_default()
         .iter()
         .filter_map(|entry| entry.file_name().and_then(|n| FeatureName::new(n).ok()))
         .collect();
     names.sort();
-    names.into_iter().find_map(|name| {
-        let feature = Feature::read(layout, &name).ok().flatten()?;
+    names
+        .into_iter()
+        .filter_map(|name| Feature::read(layout, &name).ok().flatten())
+}
+
+/// The feature whose promotion owns this worktree, with the promotion's base.
+fn promoted_feature(layout: &Layout, located: &Located) -> Option<(String, Option<String>)> {
+    features(layout).find_map(|feature| {
         if feature.branch.as_str() != located.branch {
             return None;
         }
@@ -422,6 +427,28 @@ fn promoted_feature(layout: &Layout, located: &Located) -> Option<(String, Optio
             promotion.base.as_ref().map(|base| base.as_str().to_owned()),
         ))
     })
+}
+
+/// A feature whose sessions read this worktree as the base of a repo it has
+/// not promoted ([`base_view`]). A feature that promoted the repo is left out:
+/// its one layer for the repo is the promoted worktree.
+fn viewing_feature(
+    layout: &Layout,
+    located: &Located,
+    worktree: &Utf8Path,
+) -> Option<(String, Option<String>)> {
+    let manifest = Manifest::read(layout).ok().flatten()?;
+    let repo = manifest
+        .repos()
+        .iter()
+        .find(|repo| repo.name().as_str() == located.repo)?;
+    let feature = features(layout)
+        .filter(|feature| !feature.is_promoted(repo.name()))
+        .find(|feature| {
+            base_view::resolve_on_disk(layout, repo, feature)
+                .is_ok_and(|(_, viewed)| viewed == worktree)
+        })?;
+    Some((feature.name.to_string(), None))
 }
 
 /// A whitespace-delimited query token: the path between its edge characters.
