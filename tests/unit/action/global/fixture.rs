@@ -43,6 +43,27 @@ impl Machine {
         GlobalLayout::at(&self.home)
     }
 
+    pub(super) fn link(&self, remote: &camino::Utf8Path) {
+        crate::action::global::initialize(
+            &self.ctx,
+            &crate::action::global::GlobalInitInput {
+                origin: Some(remote.to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let repo = self.layout().repo();
+        for (key, value) in [
+            ("user.name", "Test User"),
+            ("user.email", "test@example.com"),
+        ] {
+            std::process::Command::new("git")
+                .args(["-C", repo.as_str(), "config", key, value])
+                .status()
+                .unwrap();
+        }
+    }
+
     pub(super) fn reads(&self, id: &str) -> Option<String> {
         fs::read_text(&self.home.join(".claude/skills").join(id).join("SKILL.md"))
             .ok()

@@ -151,3 +151,13 @@ fn contents_sees_hidden_files_and_through_links_but_not_what_programs_leave() {
     fs::write_text(&dir.join(".hidden"), "x").unwrap();
     assert_ne!(contents(&dir).unwrap(), through_the_link);
 }
+#[test]
+fn holds_nothing_ignores_program_entries_and_detects_written_files() {
+    let (_guard, root) = utf8_temp_dir();
+    let folder = root.join("skill");
+    fs::ensure_dir(&folder.join("__pycache__")).unwrap();
+    fs::write_text(&folder.join("__pycache__/x.pyc"), "x").unwrap();
+    assert!(holds_nothing(&folder).unwrap());
+    fs::write_text(&folder.join("late.md"), "x").unwrap();
+    assert!(!holds_nothing(&folder).unwrap());
+}
