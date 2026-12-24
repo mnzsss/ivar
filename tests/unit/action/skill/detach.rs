@@ -116,3 +116,25 @@ fn detach_removes_the_source_and_nothing_else() {
         "---\nname: pdf\nlicense: MIT\nallowed-tools: Read\n---\n\nBody.\n---\nend"
     );
 }
+
+#[test]
+fn a_skill_file_that_cannot_be_written_is_reported_with_the_cause() {
+    let (_guard, root) = seeded_hall();
+    write_external_skill(&root, "locked");
+    fs::chmod(&root.join(".ivar/skills/locked/SKILL.md"), 0o444).unwrap();
+
+    let failure = detach(
+        &Ctx::new(root),
+        &DetachInput {
+            skill: "locked".to_owned(),
+        },
+    )
+    .unwrap_err();
+
+    assert_eq!(failure.code, "skill.write_error");
+    assert!(
+        failure.what.contains("Permission denied"),
+        "{}",
+        failure.what
+    );
+}

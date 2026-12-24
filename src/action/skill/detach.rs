@@ -85,12 +85,8 @@ pub fn detach(ctx: &Ctx, input: &DetachInput) -> Outcome<DetachOutcome> {
         )
     })?;
 
-    fs::write_text(&skill_dir.join("SKILL.md"), &new_content).map_err(|e| {
-        Failure::failed(
-            "skill.write_error",
-            format!("could not update SKILL.md: {e}"),
-        )
-    })?;
+    fs::write_text(&skill_dir.join("SKILL.md"), &new_content)
+        .map_err(|e| Failure::failed("skill.write_error", Failure::from(e).what))?;
 
     Ok(Report::new(DetachOutcome {
         root: layout.root().to_path_buf(),
