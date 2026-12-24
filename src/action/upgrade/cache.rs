@@ -41,8 +41,8 @@ pub fn write(path: &Utf8Path, entry: &CacheEntry) -> bool {
 }
 
 /// Take the exclusive guard over the update-check files next to `path`, or
-/// `None` when it is busy or cannot be created. Dropping the file releases it.
-pub fn acquire(path: &Utf8Path) -> Option<std::fs::File> {
+/// `None` when it is busy or cannot be created.
+pub fn acquire(path: &Utf8Path) -> Option<fs::Lock> {
     fs::try_lock_exclusive(&path.with_file_name("update-check.lock"))
         .ok()
         .flatten()
@@ -50,7 +50,7 @@ pub fn acquire(path: &Utf8Path) -> Option<std::fs::File> {
 
 /// [`acquire`], retrying briefly while another process holds the guard.
 /// Guard holders never wait on the network, so a short bound is enough.
-pub fn acquire_wait(path: &Utf8Path) -> Option<std::fs::File> {
+pub fn acquire_wait(path: &Utf8Path) -> Option<fs::Lock> {
     const ATTEMPTS: u32 = 20;
     const PAUSE: std::time::Duration = std::time::Duration::from_millis(25);
     for attempt in 0..ATTEMPTS {

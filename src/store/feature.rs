@@ -121,13 +121,16 @@ impl Feature {
     }
 
     /// Take the lock every [`Feature::update`] of `name` serialises on,
-    /// held until the returned file drops. For a writer that replaces
+    /// held until the returned value drops. For a writer that replaces
     /// `feature.json` without `update`, such as `feature pull`.
     ///
     /// # Errors
     ///
     /// Returns [`Failure`] if the lock file cannot be created or locked.
-    pub(crate) fn lock(layout: &Layout, name: &FeatureName) -> Result<std::fs::File, Failure> {
+    pub(crate) fn lock(
+        layout: &Layout,
+        name: &FeatureName,
+    ) -> Result<crate::infra::fs::Lock, Failure> {
         let dir = layout.feature_dir(name);
         crate::infra::fs::ensure_dir(&dir)?;
         Ok(crate::infra::fs::lock_exclusive(&dir.join(LOCK_FILE))?)
