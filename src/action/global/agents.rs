@@ -10,6 +10,7 @@ use crate::error::Failure;
 use crate::infra::fs;
 use crate::store::global::GlobalSkills;
 
+use super::downloads::Scan;
 use super::{Global, Issue};
 
 /// A folder an agent reads skills from.
@@ -170,7 +171,19 @@ impl Global {
     /// Returns [`Failure`] if the skills cannot be listed.
     pub(super) fn plan_agents(&self) -> Result<(Vec<FolderPlan>, Vec<Issue>), Failure> {
         let skills = self.skills()?;
-        let (wanted, mut issues) = self.wanted(&skills);
+        // Downloads that cannot be listed leave the skills without versions.
+        let scan = self.scan(&skills).unwrap_or_default();
+        Ok(self.plan_for(&skills, &scan))
+    }
+
+    /// [`Global::plan_agents`] for a command that already read the skills and
+    /// their downloads.
+    pub(super) fn plan_for(
+        &self,
+        skills: &GlobalSkills,
+        scan: &Scan,
+    ) -> (Vec<FolderPlan>, Vec<Issue>) {
+        let (wanted, mut issues) = self.wanted(skills, scan);
         let nothing = BTreeMap::new();
         let mut plans = Vec::new();
         for folder in self.agent_folders() {
@@ -189,16 +202,16 @@ impl Global {
                 issues.push(name_taken(name, &dir.join(name)));
             }
         }
-        Ok((plans, issues))
+        (plans, issues)
     }
 
     /// What every chosen agent should have, and the skills that cannot be
     /// installed.
-    fn wanted(&self, skills: &GlobalSkills) -> (BTreeMap<String, Wanted>, Vec<Issue>) {
+    fn wanted(&self, skills: &GlobalSkills, scan: &Scan) -> (BTreeMap<String, Wanted>, Vec<Issue>) {
         let mut wanted = BTreeMap::new();
         let mut issues = Vec::new();
-        let changed = self.changed().unwrap_or_default();
-        let unread = self.unread_in_use(skills).unwrap_or_default();
+        let changed = scan.changed(skills);
+        let unread = self.unread_in_use(skills, scan);
         for (id, failure) in &unread {
             issues.push(Issue::download_unreadable(
                 id,
@@ -232,7 +245,7 @@ impl Global {
                                 .sha
                                 .as_deref()
                                 .is_some_and(|sha| self.layout.download(id, sha) == content)
-                                && self.versions().unwrap_or_default().iter().any(|v| {
+                                && scan.versions.iter().any(|v| {
                                     v.id == id
                                         && v.dir == content
                                         && v.path.as_deref() == Some(source.path.as_str())

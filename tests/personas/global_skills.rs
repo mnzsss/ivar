@@ -1,5 +1,7 @@
 //! Global skills survive an interrupted command.
 
+use std::os::unix::fs::PermissionsExt;
+
 use super::support::{home, run_ok};
 use crate::common::hall_root;
 
@@ -22,4 +24,59 @@ fn global_skill_made_again_after_an_interrupted_removal_is_removed() {
 
     assert!(!global.join("repo/skills/notes").exists());
     assert!(!left.exists());
+}
+
+#[test]
+fn an_unreadable_download_leaves_the_other_skills_and_its_agent_link_alone() {
+    let (_guard, root) = hall_root();
+    let home = home(&root);
+    std::fs::create_dir_all(&home).unwrap();
+    run_ok(
+        &root,
+        &["skill", "create", "notes", "-g", "--description", "Notes"],
+    );
+    let global = home.join(".ivar/global");
+    // A skill from GitHub as a sync leaves it, written by hand: a persona has
+    // no network.
+    let sha = "1111111111111111111111111111111111111111";
+    let pointer = global.join("repo/skills/lint");
+    std::fs::create_dir_all(&pointer).unwrap();
+    std::fs::write(
+        pointer.join("SKILL.md"),
+        format!(
+            "---\nname: lint\ndescription: Lint\nsource:\n  repo: owner/toolkit\n  \
+             path: skills/lint\n  ref: main\n  sha: '{sha}'\n---\n"
+        ),
+    )
+    .unwrap();
+    let downloads = global.join("downloads/lint");
+    std::fs::create_dir_all(downloads.join(sha)).unwrap();
+    std::fs::write(downloads.join(sha).join("SKILL.md"), "content").unwrap();
+    run_ok(&root, &["skill", "enable", "lint", "-g"]);
+    let link = home.join(".claude/skills/lint");
+    let linked = std::fs::read_link(&link).unwrap();
+
+    let chmod = |mode| {
+        std::fs::set_permissions(&downloads, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    chmod(0o000);
+    // Permissions do not stop root.
+    if std::fs::read_dir(&downloads).is_ok() {
+        chmod(0o755);
+        return;
+    }
+    let listed = run_ok(&root, &["skill", "list", "-g"]);
+    run_ok(&root, &["skill", "disable", "notes", "-g"]);
+    run_ok(&root, &["skill", "enable", "notes", "-g"]);
+    chmod(0o755);
+
+    assert!(listed.to_string().contains("notes"), "{listed}");
+    assert!(
+        listed
+            .to_string()
+            .contains("skill.global.download_unreadable"),
+        "{listed}"
+    );
+    assert!(home.join(".claude/skills/notes/SKILL.md").exists());
+    assert_eq!(std::fs::read_link(&link).unwrap(), linked);
 }

@@ -16,6 +16,11 @@ fn unused_version(layout: &crate::store::layout::GlobalLayout, id: &str) -> Utf8
     dir
 }
 
+fn changed(global: &Global) -> BTreeMap<String, Utf8PathBuf> {
+    let skills = global.skills().unwrap();
+    global.scan(&skills).unwrap().changed(&skills)
+}
+
 fn chmod(path: &Utf8Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
@@ -37,7 +42,7 @@ fn a_downloaded_skill_change_is_detected() {
     let global = Global::read(&machine.ctx).unwrap();
 
     assert_eq!(
-        global.changed().unwrap().get("lint"),
+        changed(&global).get("lint"),
         Some(&layout.download("lint", crate::action::global::fixture::OLD))
     );
 }
@@ -110,7 +115,7 @@ fn a_version_belongs_to_the_skill_the_disk_takes_it_for() {
     assert_eq!(states(), [("Lint".to_owned(), State::Ready)]);
     fs::write_text(&version.join("rules.md"), "edited").unwrap();
     assert_eq!(states(), [("Lint".to_owned(), State::Changed)]);
-    let changed = global.changed().unwrap();
+    let changed = changed(&global);
     assert_eq!(changed.keys().collect::<Vec<_>>(), ["Lint"]);
 }
 

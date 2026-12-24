@@ -80,10 +80,11 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<GlobalChange> {
     let mut global = Global::write(ctx)?;
     let skills = global.skills()?;
     // Changes in a folder that cannot be read would not be seen below.
-    if let Some(failure) = global.unread()?.remove(id) {
+    let mut scan = global.scan(&skills)?;
+    if let Some(failure) = scan.unread.remove(id) {
         return Err(failure);
     }
-    let changed = global.changed()?;
+    let changed = scan.changed(&skills);
     if let Some(dir) = changed.get(id) {
         return Err(crate::error::Failure::blocked(
             "skill.global.changed",
@@ -104,8 +105,7 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<GlobalChange> {
         )));
     }
     let present = skills.get(id).is_some() || skills.unreadable.iter().any(|(name, _)| name == id);
-    let versions = global.versions()?;
-    let residual = versions.iter().any(|v| v.id == id)
+    let residual = scan.versions.iter().any(|v| v.id == id)
         || global.config.disabled.contains(id)
         || global.has_global_agent_link(id)
         || crate::infra::fs::read_symlink(&global.layout.staging().join(format!("removed-{id}")))?
@@ -135,14 +135,14 @@ fn toggle(ctx: &Ctx, input: &ToggleInput, change: Change) -> Outcome<GlobalChang
     let mut global = Global::write(ctx)?;
     // The text is only compared, never made a path.
     let id = input.skill.as_str();
-    global.skills()?;
-    let changed = global.changed()?;
-    let unread = global.unread()?;
+    let skills = global.skills()?;
+    let scan = global.scan(&skills)?;
+    let changed = scan.changed(&skills);
     let mut config = global.config.clone();
     // The choice can outlive the folder, and then it can still be undone.
     if !global.taken(id)?
         && !changed.contains_key(id)
-        && !unread.contains_key(id)
+        && !scan.unread.contains_key(id)
         && !(enable && config.disabled.contains(id))
     {
         return Err(not_found(id));

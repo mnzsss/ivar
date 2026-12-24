@@ -470,19 +470,21 @@ fn settle(
             }
         }
     }
-    let live = global
-        .skills()?
+    let skills = global.skills()?;
+    let scan = global.scan(&skills)?;
+    let changed = scan.changed(&skills);
+    let live = skills
         .skills
         .into_iter()
         .map(|skill| skill.id.to_string())
         .collect::<BTreeSet<_>>();
-    let changed = global.changed()?.keys().cloned().collect::<BTreeSet<_>>();
-    let unread = global.unread()?;
     let removed = global
         .config
         .disabled
         .iter()
-        .filter(|id| !live.contains(*id) && !changed.contains(*id) && !unread.contains_key(*id))
+        .filter(|id| {
+            !live.contains(*id) && !changed.contains_key(*id) && !scan.unread.contains_key(*id)
+        })
         .cloned()
         .collect::<Vec<_>>();
     global.forget_disabled(&removed)?;

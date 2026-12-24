@@ -28,32 +28,57 @@ pub(super) struct Version {
 
 use super::Global;
 
-impl Global {
-    pub(super) fn versions(&self) -> Result<Vec<Version>, Failure> {
-        Ok(self.scan()?.0)
-    }
-
+/// What `downloads/` holds. Reading it hashes every version, so a command
+/// reads it once and passes it on, and again only after changing what is there.
+#[derive(Default)]
+pub(super) struct Scan {
+    pub(super) versions: Vec<Version>,
     /// The skills whose folder of `downloads/` could not be read, and why.
     /// Nothing is known about their versions, so a command that needs one of
     /// them must report this rather than act as if it were not there.
-    pub(super) fn unread(&self) -> Result<BTreeMap<String, Failure>, Failure> {
-        Ok(self.scan()?.1)
-    }
+    pub(super) unread: BTreeMap<String, Failure>,
+}
 
-    /// The part of [`Global::unread`] that something on this machine uses: a
+impl Scan {
+    /// The changed content of each skill that has some: the pinned version if
+    /// that one is changed, else the first changed one.
+    pub(super) fn changed(&self, skills: &GlobalSkills) -> BTreeMap<String, Utf8PathBuf> {
+        let mut changed = BTreeMap::new();
+        for skill in &skills.skills {
+            if let Source::External(source) = &skill.source
+                && let Some(sha) = &source.sha
+                && let Some(version) = self.versions.iter().find(|version| {
+                    version.changed && skill.id.as_str() == version.id && version.commit == *sha
+                })
+            {
+                changed.insert(skill.id.to_string(), version.dir.clone());
+            }
+        }
+        for version in self.versions.iter().filter(|version| version.changed) {
+            changed
+                .entry(version.id.clone())
+                .or_insert_with(|| version.dir.clone());
+        }
+        changed
+    }
+}
+
+impl Global {
+    /// The part of [`Scan::unread`] that something on this machine uses: a
     /// skill of the repository, a choice to disable it, or an agent's link.
     pub(super) fn unread_in_use(
         &self,
         skills: &GlobalSkills,
-    ) -> Result<BTreeMap<String, Failure>, Failure> {
-        let mut unread = self.unread()?;
+        scan: &Scan,
+    ) -> BTreeMap<String, Failure> {
+        let mut unread = scan.unread.clone();
         unread.retain(|id, _| {
             skills.skills.iter().any(|skill| skill.id.as_str() == id)
                 || skills.unreadable.iter().any(|(name, _)| name == id)
                 || self.config.disabled.contains(id)
                 || self.links_into_downloads(id)
         });
-        Ok(unread)
+        unread
     }
 
     /// Whether an agent has a link to a version of `id`.
@@ -64,22 +89,20 @@ impl Global {
             .any(|(used, _)| self.same_download_id(used, id))
     }
 
-    fn scan(&self) -> Result<(Vec<Version>, BTreeMap<String, Failure>), Failure> {
+    /// Read `downloads/`. `skills` says which skill each folder belongs to.
+    pub(super) fn scan(&self, skills: &GlobalSkills) -> Result<Scan, Failure> {
         let mut result = Vec::new();
         let mut unread = BTreeMap::new();
         let root = self.layout.all_downloads();
         match fs::read_symlink(&root)? {
-            fs::SymlinkTarget::Absent => return Ok((result, unread)),
-            fs::SymlinkTarget::Target(_) => return Ok((result, unread)),
+            fs::SymlinkTarget::Absent | fs::SymlinkTarget::Target(_) => return Ok(Scan::default()),
             fs::SymlinkTarget::NotASymlink => {}
         }
-        // A list that cannot be read leaves every folder with its own name.
-        let skills = self.skills().unwrap_or_default();
         let ids: Vec<String> = skills
             .skills
             .iter()
             .map(|skill| skill.id.to_string())
-            .chain(skills.unreadable.into_iter().map(|(id, _)| id))
+            .chain(skills.unreadable.iter().map(|(id, _)| id.clone()))
             .collect();
         for id_dir in fs::read_dir(&root)? {
             let folder = id_dir.file_name().unwrap_or_default();
@@ -136,28 +159,10 @@ impl Global {
             }
         }
         result.sort_by(|a, b| (&a.id, &a.commit).cmp(&(&b.id, &b.commit)));
-        Ok((result, unread))
-    }
-
-    pub(super) fn changed(&self) -> Result<BTreeMap<String, Utf8PathBuf>, Failure> {
-        let mut changed = BTreeMap::new();
-        let versions = self.versions()?;
-        if let Ok(skills) = self.skills() {
-            for skill in skills.skills {
-                if let Source::External(source) = skill.source
-                    && let Some(sha) = source.sha
-                    && let Some(version) = versions.iter().find(|version| {
-                        version.changed && skill.id.as_str() == version.id && version.commit == sha
-                    })
-                {
-                    changed.insert(skill.id.to_string(), version.dir.clone());
-                }
-            }
-        }
-        for version in versions.into_iter().filter(|version| version.changed) {
-            changed.entry(version.id).or_insert(version.dir);
-        }
-        Ok(changed)
+        Ok(Scan {
+            versions: result,
+            unread,
+        })
     }
 
     pub(super) fn repin(&self, id: &str, source: &ExternalRef) -> Result<(), Failure> {
@@ -209,17 +214,17 @@ impl Global {
     }
 
     pub(super) fn prune(&self) -> Result<(), Failure> {
-        let versions = self.versions()?;
-        let (plans, _) = self.plan_agents()?;
+        let skills = self.skills()?;
+        let scan = self.scan(&skills)?;
+        let (plans, _) = self.plan_for(&skills, &scan);
         if plans.iter().any(|(_, p)| p.is_err()) {
             return Ok(());
         }
         let Some(agent_used) = self.agent_versions() else {
             return Ok(());
         };
-        let skills = self.skills()?;
         let mut done = Ok(());
-        for v in versions {
+        for v in scan.versions {
             let mut in_use = skills.unreadable.iter().any(|(id, _)| *id == v.id);
             for skill in &skills.skills {
                 if skill.id.as_str() != v.id {

@@ -32,10 +32,9 @@ pub fn global_command(ctx: &Ctx, verb: &str, id: &str) -> Option<String> {
     let skills = global.skills().ok()?;
     let exists = skills.get(id).is_some();
     let changed = matches!(verb, "detach" | "enable" | "disable")
-        && (global
-            .changed()
-            .is_ok_and(|changed| changed.contains_key(id))
-            || global.unread().is_ok_and(|unread| unread.contains_key(id)));
+        && global.scan(&skills).is_ok_and(|scan| {
+            scan.changed(&skills).contains_key(id) || scan.unread.contains_key(id)
+        });
     (exists || changed).then(|| super::command(verb, id))
 }
 

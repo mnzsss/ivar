@@ -10,7 +10,7 @@ use crate::test_support::canonical_temp_dir;
 fn a_machine_that_never_had_global_skills_stays_without_any_file() {
     let (_guard, home) = canonical_temp_dir();
     let ctx = Ctx::new(home.clone()).with_home(Some(home.clone()));
-    let view = Global::read(&ctx).unwrap().view().unwrap();
+    let view = Global::read(&ctx).unwrap().view().unwrap().0;
     assert!(view.skills.is_empty());
     assert!(!home.join(".ivar").exists());
 }
