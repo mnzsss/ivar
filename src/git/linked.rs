@@ -1,8 +1,12 @@
 //! Link only this directory to a remote; naming its git dir prevents a parent
-//! repository from being mistaken for the global skills repository. Callers
-//! hold the global skills write lock while using these operations.
+//! repository from being mistaken for the global skills repository. Whoever
+//! changes the repository holds the global skills write lock; `ivar skill
+//! status -g` reads it without.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Duration,
+};
 
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -59,21 +63,7 @@ pub fn origin(dir: &Utf8Path) -> Result<Option<String>, Error> {
 pub fn link(dir: &Utf8Path, url: &str) -> Result<(), Error> {
     let command = git_in(dir).args(["init", "--quiet", "--initial-branch", FIRST_BRANCH]);
     exec::run(&command)?;
-    let info = dir.join(".git/info");
-    fs::ensure_dir(&info)?;
-    let exclude = info.join("exclude");
-    let old = if fs::exists(&exclude)? {
-        fs::read_text(&exclude)?.unwrap_or_default()
-    } else {
-        String::new()
-    };
-    let mut lines = old.lines().map(str::to_owned).collect::<Vec<_>>();
-    for entry in hash::LEFT_BY_PROGRAMS {
-        if !lines.iter().any(|line| line == entry) {
-            lines.push(entry.to_owned());
-        }
-    }
-    fs::write_text(&exclude, &format!("{}\n", lines.join("\n")))?;
+    exclude(dir, hash::LEFT_BY_PROGRAMS.map(str::to_owned))?;
     if github::is_github_https(url) {
         let check = git_in(dir).args(["config", "--local", "--get", "credential.helper"]);
         let output = proc::capture(&check)?;
@@ -95,6 +85,114 @@ pub fn link(dir: &Utf8Path, url: &str) -> Result<(), Error> {
         exec::run(&git_in(dir).args(["remote", "add", "origin", url]))?;
     }
     Ok(())
+}
+
+/// Add the lines that are missing to `.git/info/exclude`, the list of ignored
+/// files that no commit carries.
+fn exclude(dir: &Utf8Path, entries: impl IntoIterator<Item = String>) -> Result<(), Error> {
+    let info = dir.join(".git/info");
+    fs::ensure_dir(&info)?;
+    let file = info.join("exclude");
+    let mut text = fs::read_text(&file)?.unwrap_or_default();
+    let mut known = text.lines().map(str::to_owned).collect::<HashSet<_>>();
+    let new = entries
+        .into_iter()
+        .filter(|entry| known.insert(entry.clone()))
+        .collect::<Vec<_>>();
+    if new.is_empty() {
+        return Ok(());
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    for entry in new {
+        text.push_str(&entry);
+        text.push('\n');
+    }
+    // Whole or not at all: a lost line would let its file be sent.
+    fs::write_atomic(&file, text.as_bytes())?;
+    Ok(())
+}
+
+/// What git ignores in `dir`, from its root. A folder is one path, ending in
+/// `/`, only when a rule names it.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the worktree.
+pub fn ignored(dir: &Utf8Path) -> Result<Vec<String>, Error> {
+    // `ls-files --ignored --directory` would also name a folder that only
+    // holds ignored files, and that folder would then stay ignored for good.
+    let output = exec::run(&git_in(dir).args([
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--ignored=matching",
+        "--untracked-files=all",
+    ]))?;
+    Ok(output
+        .split('\0')
+        .filter_map(|record| record.strip_prefix("!! "))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Which of `paths` the rules of `worktree` ignore, whether they exist or not.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the rules.
+pub fn still_ignored(worktree: &Utf8Path, paths: &[String]) -> Result<HashSet<String>, Error> {
+    // `./` keeps a name that starts with `:` from being read as pathspec magic.
+    let input = paths
+        .iter()
+        .map(|path| format!("./{path}\0"))
+        .collect::<String>();
+    let command = exec::git()
+        .cwd(worktree)
+        .args(["check-ignore", "--no-index", "-z", "--stdin"])
+        .stdin(input);
+    let output = proc::capture(&command)?;
+    if !matches!(output.code, Some(0 | 1)) {
+        return Err(Error::Refused {
+            command: command.display(),
+            detail: output.diagnostic(),
+        });
+    }
+    Ok(output
+        .stdout
+        .split('\0')
+        .filter_map(|path| path.strip_prefix("./"))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Ignore these paths of `dir` on this machine, whatever its `.gitignore`
+/// files stop naming.
+///
+/// # Errors
+///
+/// Returns [`Error`] if the list cannot be read or written.
+pub fn go_on_ignoring<'a>(
+    dir: &Utf8Path,
+    paths: impl IntoIterator<Item = &'a str>,
+) -> Result<(), Error> {
+    exclude(dir, paths.into_iter().map(rule))
+}
+
+/// The line that ignores exactly `path`.
+fn rule(path: &str) -> String {
+    let mut line = String::from("/");
+    for character in path.chars() {
+        match character {
+            // A rule is one line of text: these can only be matched by any.
+            '\n' | '\r' | char::REPLACEMENT_CHARACTER => line.push('*'),
+            '*' | '?' | '[' | '\\' | ' ' => line.extend(['\\', character]),
+            _ => line.push(character),
+        }
+    }
+    line
 }
 
 /// Fetch origin without touching checked-out files, branches, or the index.

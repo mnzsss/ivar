@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::Ctx;
+use crate::action::global::Change;
+use crate::action::global::sync::{GlobalSync, Moved, sync};
 use crate::action::skill::add::AddInput;
 use crate::action::skill::create::CreateInput;
 use crate::domain::skill::ExternalRef;
@@ -350,4 +352,42 @@ impl Progress for Hook {
     fn clear(&self) {
         self.record("clear");
     }
+}
+
+/// Two machines linked to one empty repository.
+pub(super) struct Pair {
+    pub(super) _guard: tempfile::TempDir,
+    pub(super) remote: Utf8PathBuf,
+    pub(super) a: Machine,
+    pub(super) b: Machine,
+}
+
+pub(super) fn pair() -> Pair {
+    let (guard, root) = canonical_temp_dir();
+    let remote = bare(&root);
+    let (a, b) = (Machine::new(), Machine::new());
+    a.link(&remote);
+    b.link(&remote);
+    Pair {
+        _guard: guard,
+        remote,
+        a,
+        b,
+    }
+}
+
+pub(super) fn run(machine: &Machine) -> GlobalSync {
+    sync(&machine.ctx).unwrap().value
+}
+
+pub(super) fn moves(items: &[(&str, Change)]) -> Moved {
+    items.iter().map(|(id, c)| ((*id).to_owned(), *c)).collect()
+}
+
+/// Whether the disk that holds `dir` takes `a` and `A` for two names.
+pub(super) fn separates_case(dir: &Utf8Path) -> bool {
+    fs::write_text(&dir.join("case-probe"), "").unwrap();
+    let separates = !fs::exists(&dir.join("CASE-PROBE")).unwrap();
+    fs::remove_path(&dir.join("case-probe")).unwrap();
+    separates
 }

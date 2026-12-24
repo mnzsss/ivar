@@ -133,13 +133,19 @@ pub fn capture(command: &Command) -> Result<Output, Error> {
             let mut child = std_command
                 .spawn()
                 .map_err(|source| spawn_error(command, source))?;
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(text.as_bytes());
-                // `stdin` drops here, closing the pipe and signalling EOF.
-            }
-            child
-                .wait_with_output()
-                .map_err(|source| spawn_error(command, source))?
+            let stdin = child.stdin.take();
+            // Fed while the output is drained: a child that answers as it reads
+            // would otherwise fill its pipe and stop reading.
+            std::thread::scope(|scope| {
+                scope.spawn(move || {
+                    if let Some(mut stdin) = stdin {
+                        let _ = stdin.write_all(text.as_bytes());
+                        // `stdin` drops here, closing the pipe and signalling EOF.
+                    }
+                });
+                child.wait_with_output()
+            })
+            .map_err(|source| spawn_error(command, source))?
         }
         None => std_command
             .stdin(Stdio::null())

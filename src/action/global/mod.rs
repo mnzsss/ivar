@@ -13,6 +13,7 @@ mod init;
 mod issue;
 mod manage;
 mod pending;
+mod receive;
 mod scope;
 mod sync;
 mod update;

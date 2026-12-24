@@ -57,7 +57,11 @@ ivar skill sync -g
 
 `init` only connects it. `sync` is the only command that exchanges skills with the repository: it receives what other machines sent, downloads missing content, updates agents, and sends your changes. Use the same two commands on each machine. `ivar skill status -g` shows what still needs sending. ivar only reads and writes `skills/` in this repository.
 
-A skill removed on one machine leaves the others at their next sync. A downloaded skill edited on another machine stays until you decide. Chosen agents and disabled skills belong only to this machine. Git-ignored files, `.env` files and a skill that is itself a git repository are not sent.
+A skill removed on one machine leaves the others at their next sync. A downloaded skill edited on another machine stays until you decide. Chosen agents and disabled skills belong only to this machine.
+
+What git ignores, any file named `.env` and a skill that is itself a git repository are not sent. List other private files, such as `.env.local`, in a `.gitignore` inside the skill.
+
+A change from another machine never makes ivar send a file that git ignored here, even when the `.gitignore` that named it is gone. ivar goes on ignoring it on this machine, with a line in `~/.ivar/global/repo/.git/info/exclude`; delete that line to send the file. When the repository brings something to the place of an ignored file, sync stops and names it: move yours somewhere else, or delete it, and sync again. If a secret was ever sent, revoke it. Taking it out of the history does not last, because the next machine that syncs sends the old commits back.
 
 Git uses access you already have. For GitHub over HTTPS, ivar supplies the `gh` login first, then `GITHUB_TOKEN`, then `GH_TOKEN`. An address containing a password or token is refused because git would keep it in a file. Commits use your git name, hooks and signature.
 

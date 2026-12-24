@@ -2,11 +2,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8Path;
 
 use super::*;
 use crate::action::global::fixture::{
-    Hook, Machine, NEW, OLD, bare, commit_to, from, paste, skill_text, write_skill,
+    Hook, Machine, NEW, OLD, Pair, bare, commit_to, from, moves, pair, paste, run, skill_text,
+    write_skill,
 };
 use crate::action::skill::toggle::ToggleInput;
 use crate::infra::fs;
@@ -15,36 +16,6 @@ use crate::test_support::{canonical_temp_dir, write_executable};
 
 pub(super) const SENDING: &str = "sending the global skills";
 const FETCHING: &str = "fetching the global skills";
-
-/// Two machines linked to one empty repository.
-pub(super) struct Pair {
-    _guard: tempfile::TempDir,
-    pub(super) remote: Utf8PathBuf,
-    pub(super) a: Machine,
-    pub(super) b: Machine,
-}
-
-pub(super) fn pair() -> Pair {
-    let (guard, root) = canonical_temp_dir();
-    let remote = bare(&root);
-    let (a, b) = (Machine::new(), Machine::new());
-    a.link(&remote);
-    b.link(&remote);
-    Pair {
-        _guard: guard,
-        remote,
-        a,
-        b,
-    }
-}
-
-pub(super) fn run(machine: &Machine) -> GlobalSync {
-    sync(&machine.ctx).unwrap().value
-}
-
-pub(super) fn moves(items: &[(&str, Change)]) -> Moved {
-    items.iter().map(|(id, c)| ((*id).to_owned(), *c)).collect()
-}
 
 fn commits(remote: &Utf8Path) -> String {
     let out = std::process::Command::new("git")

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 
 use super::sync::skill_of;
 use super::{Global, word};
@@ -62,6 +62,33 @@ pub(super) fn same_name(pairs: &[(Utf8PathBuf, Utf8PathBuf)], repo: &str) -> Fai
     .expected("names that differ by more than upper and lower case")
     .actual(UNTOUCHED)
     .fix(FixAction::unsafe_("skill.global.rename_one", format!("Rename all but one of each set of names: in `{repo}` when only this machine has it, otherwise in the repository. Then sync again.")))
+}
+
+/// How many ignored files a refusal names before it only counts them.
+const NAMED: usize = 10;
+
+pub(super) fn ignored_file(paths: &[&Utf8Path], repo: &str) -> Failure {
+    let mut names = paths
+        .iter()
+        .take(NAMED)
+        .map(|path| format!("`{path}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if paths.len() > NAMED {
+        names = format!("{names} and {} more", paths.len() - NAMED);
+    }
+    Failure::blocked(
+        "skill.global.ignored_file",
+        format!("the repository now has files that git ignores on this machine: {names}"),
+    )
+    .expected("nothing of this machine alone in their place")
+    .actual(UNTOUCHED)
+    .fix(FixAction::unsafe_(
+        "skill.global.move_file",
+        format!(
+            "In `{repo}`, move each one somewhere else to keep it, or delete it. Then sync again."
+        ),
+    ))
 }
 
 pub(super) fn not_a_folder() -> Failure {

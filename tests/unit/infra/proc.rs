@@ -540,3 +540,12 @@ fn a_written_executable_spawns_while_other_threads_fork() {
         }
     });
 }
+
+#[test]
+fn a_child_that_answers_as_it_reads_gets_all_of_a_long_input() {
+    let text = "a line of input\n".repeat(100_000);
+
+    let output = capture(&Command::new("cat").stdin(text.clone())).unwrap();
+
+    assert_eq!(output.stdout, text.trim_end());
+}
