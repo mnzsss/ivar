@@ -206,23 +206,23 @@ fn a_folder_that_cannot_be_written_does_not_stop_the_other_agents() {
 
 #[test]
 fn a_link_already_right_is_not_made_again() {
+    use std::os::unix::fs::MetadataExt;
     let (_guard, home) = canonical_temp_dir();
     let global = open(&home, &[Provider::ClaudeCode]);
     add(&global, "notes");
     global.link().unwrap();
     let link = home.join(".claude/skills/notes");
-    let before = std::fs::symlink_metadata(&link)
-        .unwrap()
-        .modified()
-        .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    let before = (
+        std::fs::read_link(&link).unwrap(),
+        std::fs::symlink_metadata(&link).unwrap().ino(),
+    );
 
     global.link().unwrap();
 
-    let after = std::fs::symlink_metadata(&link)
-        .unwrap()
-        .modified()
-        .unwrap();
+    let after = (
+        std::fs::read_link(&link).unwrap(),
+        std::fs::symlink_metadata(&link).unwrap().ino(),
+    );
     assert_eq!(before, after);
 }
 

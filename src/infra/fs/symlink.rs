@@ -207,6 +207,9 @@ pub fn read_symlink(path: &Utf8Path) -> Result<SymlinkTarget, Error> {
 ///
 /// Returns [`Error::Metadata`] if either cannot be inspected for a reason
 /// other than being absent.
+///
+/// Without device and inode numbers (a non-unix target) no two names can be
+/// told to be one, so the answer is always `false`.
 #[cfg(unix)]
 pub fn is_same_entry(a: &Utf8Path, b: &Utf8Path) -> Result<bool, Error> {
     use std::os::unix::fs::MetadataExt;
@@ -223,6 +226,16 @@ pub fn is_same_entry(a: &Utf8Path, b: &Utf8Path) -> Result<bool, Error> {
         (Some(left), Some(right)) => left == right,
         _ => false,
     })
+}
+
+/// See the unix version: without inodes, nothing is known to be the same entry.
+///
+/// # Errors
+///
+/// Never fails.
+#[cfg(not(unix))]
+pub fn is_same_entry(_a: &Utf8Path, _b: &Utf8Path) -> Result<bool, Error> {
+    Ok(false)
 }
 
 #[cfg(test)]

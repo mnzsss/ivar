@@ -172,8 +172,8 @@ fn inside(dir: &Utf8Path) -> Inside {
 /// What a folder has, by name. Empty when it does not exist.
 fn read_folder(dir: &Utf8Path) -> Result<BTreeMap<String, Found>, fs::Error> {
     let mut found = BTreeMap::new();
-    if !matches!(fs::exists(dir), Ok(true)) {
-        // Whether it is absent, or sits below a file, the first change says why.
+    if !fs::exists(dir)? {
+        // Absent: the first change creates it.
         return Ok(found);
     }
     for entry in fs::read_dir(dir)? {
@@ -193,7 +193,8 @@ fn read_folder(dir: &Utf8Path) -> Result<BTreeMap<String, Found>, fs::Error> {
 
 /// Which of `names` is the entry that `<dir>/<name>` reaches. On a disk that
 /// ignores case that is another spelling of the same name; elsewhere there
-/// is nothing at `<dir>/<name>` and so no answer.
+/// is nothing at `<dir>/<name>` and so no answer. An entry that cannot be
+/// inspected is no answer either; the step that touches it reports why.
 fn held_by(dir: &Utf8Path, names: &[String], name: &str) -> Option<String> {
     let here = dir.join(name);
     if matches!(
