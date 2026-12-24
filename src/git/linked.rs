@@ -1,13 +1,18 @@
 //! Link only this directory to a remote; naming its git dir prevents a parent
-//! repository from being mistaken for the global skills repository.
+//! repository from being mistaken for the global skills repository. Callers
+//! hold the global skills write lock while using these operations.
 
-use camino::Utf8Path;
+use std::{collections::BTreeMap, time::Duration};
+
+use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::infra::{fs, github, hash, proc};
 
-use super::{Error, exec};
+use super::{Error, PushOutcome, Upstream, exec};
 
 const FIRST_BRANCH: &str = "main";
+pub const REMOTE_HEAD: &str = "refs/remotes/origin/HEAD";
+const FETCH_DEADLINE: Duration = Duration::from_secs(600);
 
 fn git_in(dir: &Utf8Path) -> proc::Command {
     exec::git()
@@ -89,6 +94,210 @@ pub fn link(dir: &Utf8Path, url: &str) -> Result<(), Error> {
     if origin(dir)?.is_none() {
         exec::run(&git_in(dir).args(["remote", "add", "origin", url]))?;
     }
+    Ok(())
+}
+
+/// Fetch origin without touching checked-out files, branches, or the index.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot fetch or identify a remote branch.
+pub fn fetch(dir: &Utf8Path) -> Result<(), Error> {
+    let command = git_in(dir).args(["fetch", "--prune", "--quiet", "origin"]);
+    exec::run_with_deadline(&command, FETCH_DEADLINE)?;
+    if commit(dir, REMOTE_HEAD)?.is_some() {
+        return Ok(());
+    }
+    let refs = exec::run(&git_in(dir).args([
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/remotes/origin/",
+    ]))?;
+    let branches = refs
+        .lines()
+        .filter_map(|r| r.strip_prefix("refs/remotes/origin/"))
+        .filter(|r| *r != "HEAD")
+        .collect::<Vec<_>>();
+    if branches.is_empty() {
+        return Ok(());
+    }
+    let command = git_in(dir).args(["ls-remote", "--symref", "origin", "HEAD"]);
+    let output = exec::run_with_deadline(&command, FETCH_DEADLINE)?;
+    let default = output.lines().find_map(|line| {
+        let (left, right) = line.split_once('\t')?;
+        (right == "HEAD")
+            .then(|| left.strip_prefix("ref: refs/heads/"))
+            .flatten()
+    });
+    let selected = default
+        .filter(|name| branches.contains(name))
+        .or_else(|| branches.first().copied().filter(|_| branches.len() == 1))
+        .or_else(|| branches.iter().copied().find(|name| *name == "main"));
+    let Some(branch) = selected else {
+        return Err(Error::Refused {
+            command: command.display(),
+            detail: format!("it has no default branch, only {}", branches.join(", ")),
+        });
+    };
+    exec::run(&git_in(dir).args([
+        "symbolic-ref",
+        REMOTE_HEAD,
+        &format!("refs/remotes/origin/{branch}"),
+    ]))?;
+    Ok(())
+}
+
+/// Push the checked-out commit to the branch followed by `REMOTE_HEAD`.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot resolve the followed branch or push.
+pub fn push(dir: &Utf8Path) -> Result<PushOutcome, Error> {
+    let command = git_in(dir).args(["symbolic-ref", "--quiet", REMOTE_HEAD]);
+    let output = proc::capture(&command)?;
+    let branch = match output.code {
+        Some(0) => output
+            .stdout
+            .trim()
+            .strip_prefix("refs/remotes/origin/")
+            .unwrap_or("main")
+            .to_owned(),
+        Some(1) => "main".to_owned(),
+        _ => {
+            return Err(Error::Refused {
+                command: command.display(),
+                detail: output.diagnostic(),
+            });
+        }
+    };
+    let upstream = Upstream {
+        remote: "origin".to_owned(),
+        branch_ref: format!("refs/heads/{branch}"),
+        name: format!("origin/{branch}"),
+    };
+    let result = exec::push_upstream(dir, &upstream)?;
+    if result == PushOutcome::Pushed {
+        exec::run(&git_in(dir).args([
+            "symbolic-ref",
+            REMOTE_HEAD,
+            &format!("refs/remotes/origin/{branch}"),
+        ]))?;
+    }
+    Ok(result)
+}
+
+fn query(command: &proc::Command) -> Result<Option<String>, Error> {
+    let output = proc::capture(command)?;
+    match output.code {
+        Some(0) => Ok(Some(output.stdout.trim().to_owned())),
+        Some(1) => Ok(None),
+        _ => Err(Error::Refused {
+            command: command.display(),
+            detail: output.diagnostic(),
+        }),
+    }
+}
+
+/// Resolve a revision to a commit id, or return `None` when it does not exist.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the repository.
+pub fn commit(dir: &Utf8Path, revision: &str) -> Result<Option<String>, Error> {
+    query(&git_in(dir).args([
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{revision}^{{commit}}"),
+    ]))
+}
+
+/// Find the latest commit shared by two histories.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the repository.
+pub fn common_ancestor(dir: &Utf8Path, a: &str, b: &str) -> Result<Option<String>, Error> {
+    query(&git_in(dir).args(["merge-base", a, b]))
+}
+
+/// List direct child folders and their tree ids in a commit.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the commit tree.
+pub fn folders(
+    dir: &Utf8Path,
+    revision: &str,
+    folder: &str,
+) -> Result<BTreeMap<String, String>, Error> {
+    let output = exec::run(&git_in(dir).args([
+        "ls-tree",
+        "-z",
+        "--full-tree",
+        revision,
+        &format!("{}/", folder.trim_end_matches('/')),
+    ]))?;
+    let mut result = BTreeMap::new();
+    for entry in output.split('\0').filter(|entry| !entry.is_empty()) {
+        let Some((metadata, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        let fields = metadata.split_whitespace().collect::<Vec<_>>();
+        if fields.as_slice().first() == Some(&"040000")
+            && fields.get(1) == Some(&"tree")
+            && let Some(id) = fields.get(2)
+        {
+            result.insert(
+                path.rsplit('/').next().unwrap_or(path).to_owned(),
+                (*id).to_owned(),
+            );
+        }
+    }
+    Ok(result)
+}
+
+/// List every file, link, and submodule path in a commit.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the tree or a path is not UTF-8.
+pub fn files(dir: &Utf8Path, revision: &str) -> Result<Vec<Utf8PathBuf>, Error> {
+    let output = exec::run(&git_in(dir).args([
+        "ls-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        "--full-tree",
+        revision,
+    ]))?;
+    output
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            Utf8PathBuf::from_path_buf(path.into()).map_err(|path| Error::NotUtf8 {
+                display: path.to_string_lossy().into_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Merge a commit, preserving an in-progress merge for the caller on conflict.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot merge the commit.
+pub fn merge(worktree: &Utf8Path, revision: &str, message: &str) -> Result<(), Error> {
+    exec::run(&exec::git().cwd(worktree).args([
+        "merge",
+        "--no-ff",
+        "--allow-unrelated-histories",
+        "--strategy-option",
+        "no-renames",
+        "-m",
+        message,
+        revision,
+    ]))?;
     Ok(())
 }
 
