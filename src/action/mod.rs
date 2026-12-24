@@ -218,6 +218,12 @@ impl Ctx {
         self
     }
 
+    /// The same context, using the user's actual home directory.
+    #[must_use]
+    pub fn with_user_home(self) -> Self {
+        self.with_home(crate::providers::user_home().ok())
+    }
+
     #[must_use]
     pub fn home(&self) -> Option<&Utf8Path> {
         self.home.as_deref()

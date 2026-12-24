@@ -163,6 +163,8 @@ mod script_list;
 #[path = "cli/shipped_commands.rs"]
 mod shipped_commands;
 
+#[path = "cli/skill_global.rs"]
+mod skill_global;
 #[path = "cli/skill_toggle.rs"]
 mod skill_toggle;
 

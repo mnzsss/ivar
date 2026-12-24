@@ -2,6 +2,7 @@
 //! linked into the folders of the agents.
 
 mod agents;
+mod init;
 mod issue;
 
 use camino::Utf8PathBuf;
@@ -15,9 +16,43 @@ use crate::store::layout::GlobalLayout;
 use super::Ctx;
 
 pub use agents::AgentFolder;
+pub use init::{GlobalInitInput, GlobalInitOutcome, init as initialize};
 pub use issue::Issue;
 
 const WAITING: &str = "waiting for another command that is changing the global skills";
+
+fn refuse_hall_options(options: &[(&str, bool)]) -> Result<(), Failure> {
+    let given = options
+        .iter()
+        .filter_map(|(name, set)| set.then_some(*name))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    if given.is_empty() {
+        return Ok(());
+    }
+    Err(Failure::blocked(
+        "skill.global.hall_option",
+        format!("{given} cannot be used with --global: a global skill belongs to no hall"),
+    )
+    .expected("one scope")
+    .actual(format!("--global with {given}"))
+    .fix(FixAction::safe(
+        "skill.global.choose_scope",
+        format!("Leave out {given} for the global skills, or --global for a hall."),
+    )))
+}
+
+fn word(text: &str) -> String {
+    if !text.is_empty()
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    {
+        text.to_owned()
+    } else {
+        crate::action::session::start::shell_quote(text)
+    }
+}
 
 /// The global skills of this machine, as one command sees them.
 #[derive(Debug)]
@@ -32,6 +67,15 @@ pub struct Global {
 }
 
 impl Global {
+    /// Replace this machine's provider choices while retaining disabled skills.
+    pub fn configure(&mut self, config: GlobalConfig) -> Result<(), Failure> {
+        if self.config != config {
+            store::write_config(&self.layout, &config)?;
+            self.config = config;
+        }
+        Ok(())
+    }
+
     /// Open the global skills to read them. Creates nothing and waits for
     /// nobody: every change arrives through one `rename`, so a reader sees
     /// the old or the new state of each skill.
