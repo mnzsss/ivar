@@ -245,6 +245,7 @@ fn evaluate(
         &targets,
         relative_denial,
         global_allow,
+        home,
     );
     global_skills::add_detach_guidance(&mut decision, global_skills.as_ref(), &targets);
     Ok(Evaluation {
@@ -263,6 +264,7 @@ fn decide_call(
     targets: &[Utf8PathBuf],
     relative_denial: Option<String>,
     global_allow: bool,
+    home: Option<&Utf8Path>,
 ) -> (GuardDecision, Option<&'static str>) {
     let mut decision = relative_denial.map_or_else(
         || decide(resolution, request, targets),
@@ -276,7 +278,7 @@ fn decide_call(
     } else if let Some(reason) = policy::check(request, cwd, targets) {
         decision = GuardDecision::Deny { reason };
         Some("policy")
-    } else if let Some(reason) = shell::check(request, cwd) {
+    } else if let Some(reason) = shell::check(request, cwd, home) {
         decision = GuardDecision::Deny { reason };
         Some("shell")
     } else {

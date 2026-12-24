@@ -112,9 +112,20 @@ an action that writes (`-exec` counts as the command it runs),
 `/`, `~/` or `$HOME/` and does not go through `.ivar/`: anything else, such as `./ls`,
 may be a script of the repository. Loops are not on the list: the path is in a variable the hook cannot
 follow. A `>` redirection other than to `/dev/null`, `$(...)` or a backtick counts as a
-write. The parse is a whitespace split, so a quoted path with spaces can slip
-past it. It catches an agent editing `main` by mistake and will not stop a
-determined process.
+write.
+
+The path may start with `~/`, `$HOME/` or `${HOME}/`, which the guard replaces by the
+home of the process (with no home, nothing is replaced). It may also come after the `=` of an
+option (`--output=<path>`) or of a variable (`GIT_DIR=<path>`), after `cd` options (`cd -P <path>`),
+or glued to `$(` or a backtick. A command that only keeps the path, such as `export`, `local`,
+`declare`, `typeset`, `readonly` or `alias` with a variable, is allowed. The guard expands
+when in doubt, so a folder literally named `~` is refused, and quotes do not hide a path.
+Inside `$(...)`, backticks, `( ... )`, `[ ... ]` or a loop, even a read that names a
+checkout is denied. The command is read by a shell parser, but the text inside `$(...)` or
+backticks is a whitespace split, so a quoted path with spaces can slip past it. A path in
+another variable, `~user/`, brace lists (`{a,b}`), wildcards, `bash -c "..."`, `eval` and
+what a script does inside are not seen. It catches an agent editing `main` by mistake and will
+not stop a determined process.
 
 **The hook layer warns, and does not block, on destructive shell commands.**
 When the guard allows a shell call that contains `rm` with recursive and force
