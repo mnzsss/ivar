@@ -10,11 +10,11 @@ Context capabilities for codex (harness codex)
   Tool search / deferred schemas: unknown — Tool search and deferred schema loading are unverified
   Request capture: partial — opt-in local proxy through `-c openai_base_url`; HTTP `/responses` requests only, no WebSocket, refused when a base URL is already set
   Instruction limit: 32768 bytes
-Model claude: 8 sources, 4477 bytes up front, 1062-1385 tokens (estimate; o200k_base). Factors v1.
+Model claude: 8 sources, 4740 bytes up front, 1130-1473 tokens (estimate; o200k_base). Factors v1.
 Loaded on use: 39 bytes, 8-12 tokens (estimate; o200k_base).
 
 CLASS        SOURCES  BYTES    TOKENS                                 ON USE (BYTES)
-instruction  1        2885     697-907 tokens (estimate; o200k_base)  0
+instruction  1        3148     765-995 tokens (estimate; o200k_base)  0
 injected     1        1236     285-371 tokens (estimate; o200k_base)  0
 memory       1        165      36-47 tokens (estimate; o200k_base)    0
 policy       1        71       17-23 tokens (estimate; o200k_base)    0

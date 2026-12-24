@@ -22,10 +22,16 @@ prompt, filled in; the coordinator keeps ownership of `plan.md` and runs
 
 ## Rules the child follows
 
-1. **Every API a packet names comes from a `git grep -n` whose output is in the
-   packet.** Run it from the repo root, no pathspec, and paste the real output
-   in the Readers block (or the command plus
-   `no readers outside the declared files`). A symbol with no grep hit is
+1. **The graph finds, `git grep -n` proves.** Before grepping or reading files,
+   ask `graph_explore` (the hall's ivar MCP tool), or
+   `ivar graph explore <query>` without it, for each symbol: one answer gives
+   its source, callers and blast radius. Put `<session view dir>/<repo>` in the
+   tool's query, or run the command from there: otherwise the answer can come
+   from the default branch. Explore with grep alone only when that answer is
+   empty, stale or unavailable. Every API a packet names comes from a
+   `git grep -n` whose output is in the packet. Run it from the repo root, no
+   pathspec, and paste the real output in the Readers block (or the command
+   plus `no readers outside the declared files`). A symbol with no grep hit is
    either one the packet creates or one that does not exist.
 2. **`Create:` only for a file that does not exist; `Modify:` for one that
    does.** Check with `git ls-files <path>`. Write `Modify:` as
@@ -34,7 +40,7 @@ prompt, filled in; the coordinator keeps ownership of `plan.md` and runs
    test.** Put the test in a new file and name it under `Test:`.
 4. **List every test helper the change affects** — each fixture, builder or
    shared support module whose behaviour the packet changes or relies on —
-   with the `git grep -n` that found its users.
+   with its users: the graph finds them, and a pasted `git grep -n` proves them.
 5. **State how the CLI treats warnings.** `ivar` exits `0` when clean, `1` when
    the verb finished with warnings (on stderr; `warnings` under `--json`) and
    `2` when it refused. Each Run/Expected line names the exit code, and a test

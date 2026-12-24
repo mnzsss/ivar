@@ -34,6 +34,14 @@ Write the child's plan.md and task packets following both templates. Record
 every answer from the human under a `### Decisions` subsection of
 `## Approach`, one line per answer, and treat recorded decisions as settled.
 
+Explore code with `graph_explore` (the hall's ivar MCP tool), or
+`ivar graph explore <query>` without it, before grep or file reads. Put the
+repo's path from Context (its worktree, else its read-only checkout) in the
+tool's query, or run the command from there: otherwise the answer can come from
+another branch. The graph finds a symbol's callers and blast radius; the
+`git grep -n` output pasted in Readers proves them. Use grep alone only when the
+graph answer is empty, stale or unavailable.
+
 When a decision only the human can make blocks the plan — a product choice, a
 trade-off the parent plan leaves open, an ambiguity in the slice — stop,
 keep the draft written so far, and return needs_input.

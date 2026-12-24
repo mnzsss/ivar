@@ -116,8 +116,11 @@ workflow writes no file.
    standard, citing the file and the rule it breaks; and every baseline smell
    you find, named and quoted. A documented standard can be a hard violation;
    a baseline smell is always a judgement call. Where the two disagree, the
-   documented standard wins. Skip anything tooling already enforces. Under 400
-   words.
+   documented standard wins. Skip anything tooling already enforces. Check the
+   callers of each changed symbol with `graph_explore` (the hall's ivar MCP
+   tool), or `ivar graph explore <query>` without it, before any grep. Put your
+   working directory in the tool's query, or run the command from there:
+   otherwise the answer can come from the default branch. Under 400 words.
    ```
 
    Give the Spec subagent every repo's diff and log command and the spec
@@ -126,7 +129,11 @@ workflow writes no file.
    ```
    Report: requirements the spec asked for that are missing or partial; work
    in the diff nobody asked for; and requirements that look implemented but
-   are implemented wrongly. Quote the spec line behind each finding. Under 400
+   are implemented wrongly. Quote the spec line behind each finding. Follow the
+   callers of each changed symbol across repos with `graph_explore` (the hall's
+   ivar MCP tool), or `ivar graph explore <query>` without it, before any grep.
+   Put the repo's working directory in the tool's query, or run the command from
+   there: otherwise the answer can come from the default branch. Under 400
    words.
    ```
 

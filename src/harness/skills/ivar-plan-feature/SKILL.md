@@ -142,7 +142,7 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
    - Risks and mitigations
    - Recommendations
    
-   Query `ivar graph explore <query>` to inspect repo-qualified relations, provenance, confidence, entry points, and bounded dependency flow. Graph evidence is advisory: if graph queries are stale, empty, unsupported, or unavailable, fall back directly to source search and file reading. Graph evidence supplements source inspection and never creates, approves, or bypasses an approval gate.
+   Start with the graph, before searching or reading files: query `graph_explore` (the hall's ivar MCP tool), or `ivar graph explore <query>` without it, to inspect repo-qualified relations, provenance, confidence, entry points, and bounded dependency flow. Put the absolute path of `$IVAR_SESSION_PATH/<repo>` in the tool's query, or run the command from there, so the answer comes from the base view below. Only when that answer is stale, empty, unsupported, or unavailable, fall back to source search and file reading. Graph evidence is advisory: it supplements source inspection and never creates, approves, or bypasses an approval gate.
    
    **Analyse against the base view.** In a feature session, a repo the
    feature has not promoted is viewed at the feature's effective base: the
@@ -213,6 +213,10 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
    model role (e.g. `smol`), falling back to the default and saying so. Report the model you ran, so nobody has to guess whether the
    review fell back to the coordinator's.
 
+   For the graph check in Blast Radius, its prompt names the absolute path of
+   `$IVAR_SESSION_PATH/<repo>`, to put in the tool's query, or to run the command
+   from there: otherwise the answer can come from the default branch.
+
    The subagent evaluates the plan against `requirements.md` (the spec) across these categories:
 
    | Category | What to Look For |
@@ -223,7 +227,7 @@ never blocks approval of this artifact. This checkpoint never edits `HALL.md`;
    | Observable Outcome | Given its listed dependencies, each packet can demonstrate the stated behavior or migration milestone on its own |
    | Task Decomposition | Tasks have clear boundaries, steps are actionable |
    | Buildability | Could an engineer follow this plan without getting stuck? |
-   | Blast Radius | Every packet has a Readers section holding real `git grep -n` output run without a pathspec; each reader's constraint is named; the Verification checks are at least as wide as those readers, and a reader no command can check is verified by reading it |
+   | Blast Radius | Every packet has a Readers section holding real `git grep -n` output run without a pathspec; no caller that `graph_explore` (or `ivar graph explore <query>`) reports for the symbol is missing from it; each reader's constraint is named; the Verification checks are at least as wide as those readers, and a reader no command can check is verified by reading it |
    | Literal Code | Step 1 shows the test's source, never a description of it; Step 3 shows the exact call or signature at each point that decides behaviour; every described step carries `**Sketch:**` whose reason states why literal code is inappropriate there — a marker with a generic or absent reason is an issue |
 
    Check Review Focus against the packet tests. For each relevant uncovered
