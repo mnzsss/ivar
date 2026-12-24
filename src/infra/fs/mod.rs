@@ -366,3 +366,11 @@ pub(super) fn sibling_temp_path(path: &Utf8Path) -> Utf8PathBuf {
 #[cfg(test)]
 #[path = "../../../tests/unit/infra/fs.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/infra/fs/guard.rs"]
+mod guard_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/infra/fs/dirs.rs"]
+mod dirs_tests;

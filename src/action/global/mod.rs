@@ -4,6 +4,7 @@
 mod add;
 mod agents;
 mod change;
+mod commit;
 mod conflict;
 mod detach;
 mod doctor;
@@ -11,6 +12,7 @@ mod downloads;
 mod init;
 mod issue;
 mod manage;
+mod pending;
 mod scope;
 mod sync;
 mod update;

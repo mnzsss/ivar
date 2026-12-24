@@ -219,3 +219,32 @@ fn a_submodule_that_moved_is_still_committed() {
         format!("160000 commit {moved}\tvendor")
     );
 }
+
+#[test]
+fn a_folder_that_became_a_file_is_committed_as_the_file() {
+    for staged in [false, true] {
+        let (_guard, dir) = canonical_temp_dir();
+        let repo = repo(&dir);
+        write(&repo, "skills/notes/SKILL.md", "one\n");
+        write(&repo, "skills/notes/rules.md", "two\n");
+        save(&repo, "a folder");
+        remove(&repo.join("skills/notes"));
+        write(&repo, "skills/notes", "a file\n");
+        if staged {
+            sh(&repo, &["add", "-A"]);
+        }
+        let named = paths(&["skills/notes", "skills/notes/SKILL.md"]);
+
+        let first = commit_paths(&repo, &named, "a file").unwrap();
+
+        assert_eq!(first, CommitOutcome::Committed, "{staged}");
+        assert!(tree(&repo).contains(&"skills/notes".to_owned()));
+        assert!(
+            !tree(&repo)
+                .iter()
+                .any(|path| path.starts_with("skills/notes/"))
+        );
+        let second = commit_paths(&repo, &named, "again").unwrap();
+        assert_eq!(second, CommitOutcome::Nothing, "{staged}");
+    }
+}

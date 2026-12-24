@@ -1,0 +1,80 @@
+//! What a sync would send, told without reaching the repository.
+
+use camino::Utf8Path;
+
+use crate::error::Failure;
+use crate::git::{self, Git, linked};
+use crate::infra::{fs, hash};
+
+use super::Global;
+use super::commit::has_git;
+use super::sync::{Moved, moved, skill_of};
+
+type Skills = std::collections::BTreeMap<String, String>;
+
+/// Stands for a skill that changed after the last commit: it is not a git
+/// object id, so it equals no id from any commit.
+const UNCOMMITTED: &str = "not committed";
+
+impl Global {
+    /// What a sync would send, from what git already holds on this machine.
+    /// `None` while no repository is linked.
+    pub(super) fn pending(&self) -> Result<Option<Moved>, Failure> {
+        let repo = self.layout.repo();
+        if !linked::is_repository(&repo)? || linked::origin(&repo)?.is_none() {
+            return Ok(None);
+        }
+        let head = linked::commit(&repo, "HEAD")?;
+        let remote = linked::commit(&repo, linked::REMOTE_HEAD)?;
+        let common = match (head.as_deref(), remote.as_deref()) {
+            (Some(head), Some(remote)) => linked::common_ancestor(&repo, head, remote)?,
+            _ => None,
+        };
+        let there = self.skills_at(common.as_deref())?;
+        let theirs = self.skills_at(remote.as_deref())?;
+        let mut here = self.skills_at(head.as_deref())?;
+        self.correct(&mut here, &repo, head.as_deref())?;
+        let mut waiting = moved(&there, &here);
+        waiting.retain(|id, _| here.get(id) != theirs.get(id));
+        Ok(Some(waiting))
+    }
+
+    /// Fold what has no commit yet into `here`, the way a sync would commit it.
+    fn correct(
+        &self,
+        here: &mut Skills,
+        repo: &Utf8Path,
+        head: Option<&str>,
+    ) -> Result<(), Failure> {
+        // A `.git` straight in `skills/` makes the sync commit nothing, so
+        // nothing without a commit is waiting to be sent.
+        if has_git(&self.layout.skills())? {
+            return Ok(());
+        }
+        let tracked = head
+            .map(|commit| linked::files(repo, commit))
+            .transpose()?
+            .unwrap_or_default();
+        let kept = self.kept_here(&tracked)?;
+        for path in git::System.changed_paths(repo)? {
+            let Some(id) = skill_of(&path) else {
+                continue;
+            };
+            if id.starts_with('.') || kept.contains_key(id) || path.file_name() == Some(".env") {
+                continue;
+            }
+            let dir = self.layout.skills().join(id);
+            let present = fs::is_real_dir(&dir)? && !hash::holds_nothing(&dir)?;
+            if present {
+                here.insert(id.to_owned(), UNCOMMITTED.to_owned());
+            } else {
+                here.remove(id);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/pending.rs"]
+mod tests;

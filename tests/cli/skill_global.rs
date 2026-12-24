@@ -384,6 +384,62 @@ fn global_remove_suggestions_are_not_safe_to_run_automatically() {
 }
 
 #[test]
+fn two_machines_share_their_skills_through_a_repository() {
+    let (first, second) = (Machine::new(), Machine::new());
+    let root = tempfile::tempdir().unwrap();
+    let remote = root.path().join("remote.git");
+    let remote = remote.to_str().unwrap();
+    let status = std::process::Command::new("git")
+        .args(["init", "--quiet", "--bare", "--initial-branch=main", remote])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    for (machine, id) in [(&first, "notes"), (&second, "audit")] {
+        machine
+            .ivar(&["init", "-g", "--origin", remote])
+            .assert()
+            .success();
+        machine.create(id).assert().success();
+    }
+    let agents = "Agents: claude-code. One that is running may need a new conversation to notice.";
+    let sync = |machine: &Machine, expected: String| {
+        machine
+            .ivar(&["skill", "sync", "-g"])
+            .assert()
+            .success()
+            .stdout(expected);
+    };
+
+    sync(&first, format!("Sent to {remote}: notes (added)\n"));
+    sync(
+        &second,
+        format!(
+            "Received from {remote}: notes (added)\nSent to {remote}: audit (added)\n{agents}\n"
+        ),
+    );
+    let output = first
+        .ivar(&["skill", "sync", "-g", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(
+        value["root"],
+        first.home.join(".ivar/global").to_str().unwrap()
+    );
+    assert_eq!(value["origin"], remote);
+    assert_eq!(value["received"], serde_json::json!({"audit": "added"}));
+    assert_eq!(value["sent"], serde_json::json!({}));
+    assert_eq!(value["providers"], serde_json::json!(["claude-code"]));
+    sync(
+        &second,
+        format!("The global skills here and in {remote} are the same.\n"),
+    );
+}
+
+#[test]
 fn init_help_describes_the_hall_and_then_the_global_level() {
     let output = Machine::new()
         .ivar(&["init", "--help"])

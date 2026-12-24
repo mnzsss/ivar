@@ -4,18 +4,50 @@ use std::io;
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
-use crate::domain::global::GlobalSkill;
+use crate::domain::global::{GlobalSkill, same_names};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction, Outcome, Report, Warning, WriteHuman};
 use crate::git::linked;
-use crate::git::{self, CommitOutcome, Git, PushOutcome};
+use crate::git::{self, Git, PushOutcome};
 use crate::infra::{fs, git_url::hide_credentials, hash};
 
-use super::{Change, Global, conflict};
+use super::commit::require_commit;
+use super::{Change, Global, Issue, conflict};
 
 const ATTEMPTS: usize = 3;
 pub(super) type Moved = BTreeMap<String, Change>;
 type Skills = BTreeMap<String, String>;
+
+/// The skills that arrived over all the rounds of a sync.
+#[derive(Default)]
+struct Arrived {
+    ids: BTreeSet<String>,
+    /// Those of `ids` this machine had, as they were before the first arrival.
+    first: Skills,
+    /// Those of `ids` still here, as the last arrival left them.
+    last: Skills,
+}
+
+impl Arrived {
+    fn record(&mut self, old: &Skills, next: &Skills) {
+        for id in moved(old, next).into_keys() {
+            if self.ids.insert(id.clone())
+                && let Some(tree) = old.get(&id)
+            {
+                self.first.insert(id.clone(), tree.clone());
+            }
+            match next.get(&id) {
+                Some(tree) => self.last.insert(id, tree.clone()),
+                None => self.last.remove(&id),
+            };
+        }
+    }
+
+    /// What changed in the end, whatever happened between the rounds.
+    fn received(&self) -> Moved {
+        moved(&self.first, &self.last)
+    }
+}
 
 #[derive(Debug, Serialize)]
 pub struct GlobalSync {
@@ -63,69 +95,154 @@ pub fn sync(ctx: &super::Ctx) -> Outcome<GlobalSync> {
     let mut global = Global::write(ctx)?;
     let repo = global.layout.repo();
     let origin = linked::origin(&repo)?;
-    let mut received = Moved::new();
+    let mut arrived = Arrived::default();
     let mut sent = Moved::new();
     let mut warnings = Vec::new();
-    if origin.is_some() {
+    if let Some(origin) = origin.as_deref() {
+        // Read before the first commit, which records what was removed here.
+        let before = skills_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?;
         for attempt in 0..ATTEMPTS {
-            let Some((got, gave, new_warnings)) = run_attempt(ctx, &mut global, attempt)? else {
+            let round = Round {
+                origin,
+                before: &before,
+                attempt,
+            };
+            let outcome =
+                run_attempt(ctx, &mut global, &round, &mut arrived).map_err(|failure| {
+                    if attempt > 0 && !arrived.received().is_empty() {
+                        after_receiving(failure)
+                    } else {
+                        failure
+                    }
+                })?;
+            let Some((gave, new_warnings)) = outcome else {
                 continue;
             };
-            received.extend(got);
             sent.extend(gave);
             warnings = new_warnings;
             break;
         }
+        // Once, after the rounds: each of them commits twice.
+        warnings.extend(global.own_repositories()?);
     } else {
         settle(ctx, &mut global, &mut warnings)?;
     }
     let report = GlobalSync {
         root: global.layout.root().to_path_buf(),
         origin: origin.as_deref().map(hide_credentials),
-        received,
+        received: arrived.received(),
         sent,
         providers: global.config.providers.clone(),
     };
     Ok(Report::with_warnings(report, warnings))
 }
 
+/// What one round of a sync works from.
+struct Round<'a> {
+    origin: &'a str,
+    /// The skills of `HEAD` before the sync committed anything.
+    before: &'a Skills,
+    attempt: usize,
+}
+
+/// One round: take what the repository has and send what it lacks. `None`
+/// asks for another one. What arrives goes into `arrived` at once, as it
+/// stays installed whatever happens next.
 fn run_attempt(
     ctx: &super::Ctx,
     global: &mut Global,
-    attempt: usize,
-) -> Result<Option<(Moved, Moved, Vec<Warning>)>, Failure> {
+    round: &Round<'_>,
+    arrived: &mut Arrived,
+) -> Result<Option<(Moved, Vec<Warning>)>, Failure> {
     let repo = global.layout.repo();
+    // Refuses a `skills/` that is a link, before anything is committed from it.
+    global.skills()?;
     require_commit(global)?;
-    let initial = skills_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?;
-    ctx.progress().step("fetching the global skills");
-    let fetched = linked::fetch(&repo);
-    ctx.progress().clear();
-    fetched?;
+    over_the_network(ctx, round.origin, "fetching the global skills", || {
+        linked::fetch(&repo)
+    })?;
     let head = linked::commit(&repo, "HEAD")?;
     let theirs = linked::commit(&repo, linked::REMOTE_HEAD)?;
-    let Some(received) = receive(global, &repo, head.as_deref(), theirs.as_deref(), attempt)?
+    let Some((old, next)) = receive(
+        global,
+        &repo,
+        head.as_deref(),
+        theirs.as_deref(),
+        round.attempt,
+    )?
     else {
         return Ok(None);
     };
-    clean_removed(global, &initial, &skills_at(&repo, head.as_deref())?);
+    arrived.record(&old, &next);
+    let after = skills_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?;
+    clean_removed(global, round.before, &after);
     let mut warnings = Vec::new();
+    if let Some(theirs) = theirs.as_deref() {
+        warnings.extend(no_skills_folder(&repo, theirs)?);
+    }
     settle(ctx, global, &mut warnings)?;
     require_commit(global)?;
     let mut sent = Moved::new();
     if linked::commit(&repo, "HEAD")? != theirs {
-        ctx.progress().step("sending the global skills");
-        let pushed = linked::push(&repo);
-        ctx.progress().clear();
+        let pushed = over_the_network(ctx, round.origin, "sending the global skills", || {
+            linked::push(&repo)
+        });
         match pushed? {
             PushOutcome::Pushed => sent.extend(moved(
                 &skills_at(&repo, theirs.as_deref())?,
                 &skills_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?,
             )),
-            PushOutcome::NonFastForward(_) if attempt + 1 < ATTEMPTS => return Ok(None),
+            PushOutcome::NonFastForward(_) if round.attempt + 1 < ATTEMPTS => return Ok(None),
             PushOutcome::NonFastForward(detail) => return Err(sync_busy(detail)),
         }
     }
-    Ok(Some((received, sent, warnings)))
+    Ok(Some((sent, warnings)))
+}
+
+/// A repository that keeps its skills somewhere else looks like an empty one.
+fn no_skills_folder(repo: &Utf8Path, theirs: &str) -> Result<Option<Warning>, Failure> {
+    if !skills_at(repo, Some(theirs))?.is_empty()
+        || linked::files(repo, theirs)?
+            .iter()
+            .all(|path| path.starts_with("skills"))
+    {
+        return Ok(None);
+    }
+    Ok(Some(
+        Warning::new(
+            "skill.global.no_skills_folder",
+            "skills",
+            "the repository has files, but not in `skills/`, where ivar keeps the global skills. The other files are left alone",
+        )
+        .advisory(),
+    ))
+}
+
+fn over_the_network<T>(ctx: &super::Ctx, origin: &str, step: &str, call: impl FnOnce() -> T) -> T {
+    ctx.progress().step(step);
+    // The line redraws itself, and would cover what ssh asks on the terminal.
+    if is_ssh(origin) {
+        ctx.progress().clear();
+    }
+    let result = call();
+    ctx.progress().clear();
+    result
+}
+
+/// Whether git reaches `address` through ssh.
+fn is_ssh(address: &str) -> bool {
+    !Utf8Path::new(address).is_absolute()
+        && !["http://", "https://", "file://"]
+            .iter()
+            .any(|scheme| address.starts_with(scheme))
+}
+
+/// A refusal of a later round cannot say that nothing arrived.
+fn after_receiving(failure: Failure) -> Failure {
+    if failure.actual.as_deref() != Some(conflict::UNTOUCHED) {
+        return failure;
+    }
+    failure.actual("what was received before this is installed, and nothing was sent")
 }
 
 fn receive(
@@ -134,19 +251,22 @@ fn receive(
     head: Option<&str>,
     theirs: Option<&str>,
     attempt: usize,
-) -> Result<Option<Moved>, Failure> {
-    let mut received = Moved::new();
+) -> Result<Option<(Skills, Skills)>, Failure> {
+    let unmoved = (Skills::new(), Skills::new());
     let Some(theirs) = theirs else {
-        return Ok(Some(received));
+        return Ok(Some(unmoved));
     };
     let theirs_files = linked::files(repo, theirs)?;
     if conflict::skills_path(&theirs_files) {
-        return Err(conflict::not_a_folder(repo.as_str()));
+        return Err(conflict::not_a_folder());
     }
+    // Set only when each side has a commit the other lacks. A merge of
+    // anything else would be a new commit on every sync.
+    let mut diverged = None;
     if let Some(head) = head {
         let common = linked::common_ancestor(repo, head, theirs)?;
         if common.as_deref() == Some(theirs) {
-            return Ok(Some(received));
+            return Ok(Some(unmoved));
         }
         if common.is_none() {
             let ours = skills_at(repo, Some(head))?;
@@ -160,50 +280,65 @@ fn receive(
                 return Err(global.conflict(head, &different));
             }
         }
-    }
-    if head == Some(theirs) {
-        return Ok(Some(received));
+        if common.as_deref() != Some(head) {
+            diverged = Some(head);
+        }
     }
     let old = skills_at(repo, head)?;
     let stage = fs::TempDir::new_in(&global.layout.staging())?;
-    let worktree = stage.path().join("repo");
     let git_dir = repo.join(".git");
     let system = git::System;
     system.prune_worktrees(&git_dir)?;
-    system.add_detached_worktree(&git_dir, &worktree, head.unwrap_or(theirs))?;
-    let merged = if head.is_some() {
-        linked::merge(&worktree, theirs, "chore(skills): Sync global skills")
-    } else {
-        Ok(())
-    };
-    if let Err(error) = merged {
-        let conflicts = system.conflicts(&worktree)?;
-        if conflicts.is_empty() {
-            return Err(Failure::from(error));
-        }
-        let paths = conflict_paths(repo, &conflicts, head, theirs)?;
-        return Err(global.conflict(head.unwrap_or("HEAD"), &paths));
-    }
-    let next = system.head_commit(&worktree)?;
-    let checked = linked::files(repo, &next)?;
-    if let Some(pair) = crate::domain::global::same_names(&checked).first() {
-        return Err(conflict::same_name(pair, repo.as_str()));
-    }
-    if let Err(error) = system.fast_forward_to(repo, &next) {
+    let entered = assemble(global, repo, &stage.path().join("repo"), diverged, theirs)
+        .map(|next| (system.fast_forward_to(repo, &next), next));
+    // Whatever happened, git must not go on listing this folder.
+    let _ = fs::remove_path(stage.path());
+    let _ = system.prune_worktrees(&git_dir);
+    let (forwarded, next) = entered?;
+    if let Err(error) = forwarded {
         if attempt + 1 == ATTEMPTS {
             return Err(Failure::from(error));
         }
         return Ok(None);
     }
-    received.extend(moved(&old, &global.skills_at(Some(&next))?));
-    let _ = fs::remove_path(stage.path());
-    let _ = system.prune_worktrees(&git_dir);
-    Ok(Some(received))
+    let new = global.skills_at(Some(&next))?;
+    Ok(Some((old, new)))
 }
 
+/// Put together, in a worktree of its own, the commit this machine moves to:
+/// `theirs`, merged into `ours` when there is something of ours to keep.
+fn assemble(
+    global: &Global,
+    repo: &Utf8Path,
+    worktree: &Utf8Path,
+    ours: Option<&str>,
+    theirs: &str,
+) -> Result<String, Failure> {
+    let system = git::System;
+    system.add_detached_worktree(&repo.join(".git"), worktree, ours.unwrap_or(theirs))?;
+    if let Some(ours) = ours
+        && let Err(error) = linked::merge(worktree, theirs, "chore(skills): Sync global skills")
+    {
+        let conflicts = system.conflicts(worktree)?;
+        if conflicts.is_empty() {
+            return Err(Failure::from(error));
+        }
+        let paths = conflict_paths(repo, &conflicts, Some(ours), theirs)?;
+        return Err(global.conflict(ours, &paths));
+    }
+    let next = system.head_commit(worktree)?;
+    let pairs = same_names(&linked::files(repo, &next)?);
+    // The disk decides: where `.GIT` finds `.git`, two such names are one.
+    if !pairs.is_empty() && fs::exists(&repo.join(".GIT"))? {
+        return Err(conflict::same_name(&pairs, repo.as_str()));
+    }
+    Ok(next)
+}
+
+/// Take away what is left of the skills `after` does not have: git keeps a
+/// folder that holds something it does not track.
 fn clean_removed(global: &Global, before: &Skills, after: &Skills) {
-    let skills = global.layout.skills();
-    let Ok(entries) = fs::read_dir(&skills) else {
+    let Ok(entries) = fs::read_dir(&global.layout.skills()) else {
         return;
     };
     for entry in entries {
@@ -211,35 +346,44 @@ fn clean_removed(global: &Global, before: &Skills, after: &Skills) {
         if id.starts_with('.')
             || after.contains_key(id)
             || !fs::is_real_dir(&entry).unwrap_or(false)
+            || !matches!(hash::holds_nothing(&entry), Ok(true))
         {
             continue;
         }
-        if !matches!(hash::holds_nothing(&entry), Ok(true)) {
-            continue;
+        // Neither a skill before nor holding a leftover: somebody just made it.
+        if before.contains_key(id) || has_leftover(&entry) {
+            clean_folder(&entry);
         }
-        let left = hash::LEFT_BY_PROGRAMS
-            .iter()
-            .any(|name| fs::exists(&entry.join(name)).unwrap_or(false));
-        if !before.contains_key(id) && !left {
-            continue;
-        }
-        for name in hash::LEFT_BY_PROGRAMS {
-            let _ = fs::remove_path(&entry.join(name));
-        }
-        remove_empty_tree(&entry);
     }
 }
 
-fn remove_empty_tree(path: &Utf8Path) {
-    let Ok(entries) = fs::read_dir(path) else {
+fn is_leftover(path: &Utf8Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| hash::LEFT_BY_PROGRAMS.contains(&name))
+}
+
+fn has_leftover(dir: &Utf8Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries.iter().any(|entry| {
+            is_leftover(entry) || fs::is_real_dir(entry).unwrap_or(false) && has_leftover(entry)
+        })
+    })
+}
+
+/// Delete what programs left in `dir`, then the folders that are empty, from
+/// the inside out. Anything else keeps its folder, and no link is followed.
+fn clean_folder(dir: &Utf8Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries {
-        if fs::is_real_dir(&entry).unwrap_or(false) {
-            remove_empty_tree(&entry);
+        if is_leftover(&entry) {
+            let _ = fs::remove_path(&entry);
+        } else if fs::is_real_dir(&entry).unwrap_or(false) {
+            clean_folder(&entry);
         }
     }
-    let _ = fs::remove_empty_dir(path);
+    let _ = fs::remove_empty_dir(dir);
 }
 
 fn conflict_paths(
@@ -285,50 +429,6 @@ fn sync_busy(detail: String) -> Failure {
     )
 }
 
-fn require_commit(global: &Global) -> Result<(), Failure> {
-    if let CommitOutcome::Skipped(reason) = commit_here(global)? {
-        return Err(repository_busy(&format!("{reason:?}")));
-    }
-    Ok(())
-}
-fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
-    let repo = global.layout.repo();
-    let head = linked::commit(&repo, "HEAD")?;
-    let tracked = head
-        .as_deref()
-        .map(|commit| linked::files(&repo, commit))
-        .transpose()?
-        .unwrap_or_default();
-    let kept = global.kept_here(&tracked)?;
-    let mut paths = Vec::new();
-    let skills = global.layout.skills();
-    if fs::exists(&skills.join(".git"))? {
-        return Ok(git::System.commit_paths(&repo, &paths, "chore(skills): Sync global skills")?);
-    }
-    if fs::is_real_dir(&skills)? {
-        for entry in fs::read_dir(&skills)? {
-            let id = entry.file_name().unwrap_or_default();
-            let relative = Utf8PathBuf::from("skills").join(id);
-            if kept.contains(id) {
-                continue;
-            }
-            paths.push(relative);
-        }
-    }
-    for path in tracked.iter().filter(|path| path.starts_with("skills/")) {
-        if let Some(name) = skill_of(path) {
-            let relative = Utf8PathBuf::from("skills").join(name);
-            if !paths.contains(&relative) {
-                paths.push(relative);
-            }
-        }
-    }
-    let system = git::System;
-    system
-        .commit_paths(&repo, &paths, "chore(skills): Sync global skills")
-        .map_err(Failure::from)
-}
-
 fn settle(
     ctx: &super::Ctx,
     global: &mut Global,
@@ -336,18 +436,19 @@ fn settle(
 ) -> Result<(), Failure> {
     let skills = global.skills()?;
     for (id, reason) in skills.unreadable {
-        warnings.push(Warning::new("skill.unreadable", id, reason));
+        let issue = Issue::unreadable(&id, &global.layout.skill(&id), &reason);
+        warnings.push(Warning::from(issue));
     }
     let mut github = super::downloads::GitHub::default();
     for skill in skills.skills {
         if let Some(source) = external(&skill) {
-            let result = if source.sha.is_some() {
+            let result = if let Some(commit) = skill.commit() {
                 global.download(
                     ctx,
                     &mut github.downloads,
                     skill.id.as_str(),
                     source,
-                    source.sha.as_deref().unwrap_or(""),
+                    commit,
                 )
             } else {
                 global
@@ -402,7 +503,7 @@ fn external(skill: &GlobalSkill) -> Option<&crate::domain::skill::ExternalRef> {
     }
 }
 /// The skill a path under `skills/` belongs to.
-fn skill_of(path: &Utf8Path) -> Option<&str> {
+pub(super) fn skill_of(path: &Utf8Path) -> Option<&str> {
     let rest = path.as_str().strip_prefix("skills/")?;
     let (id, _) = rest.split_once('/').unwrap_or((rest, ""));
     (!id.is_empty()).then_some(id)
@@ -416,7 +517,7 @@ fn skills_at(repo: &Utf8Path, commit: Option<&str>) -> Result<Skills, Failure> {
         .filter(|(id, _)| !id.starts_with('.'))
         .collect())
 }
-fn moved(before: &Skills, after: &Skills) -> Moved {
+pub(super) fn moved(before: &Skills, after: &Skills) -> Moved {
     let mut result = Moved::new();
     for (id, value) in after {
         match before.get(id) {
@@ -441,98 +542,9 @@ pub(super) fn described(moved: &Moved) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
-fn repository_busy(reason: &str) -> Failure {
-    Failure::blocked(
-        "skill.global.repository_busy",
-        format!("the global repository cannot take a commit: {reason}"),
-    )
-    .expected("a branch checked out, with no merge or rebase to finish")
-    .fix(FixAction::unsafe_(
-        "skill.global.finish_git",
-        "Finish or undo it with git, then sync again.",
-    ))
-}
-
-/// Stands for a skill that changed after the last commit: it is not a git
-/// object id, so it equals no id from any commit.
-const UNCOMMITTED: &str = "not committed";
-
 impl Global {
-    /// What a sync would send, from what git already holds on this machine.
-    /// `None` while no repository is linked.
-    pub(super) fn pending(&self) -> Result<Option<Moved>, Failure> {
-        let repo = self.layout.repo();
-        if !linked::is_repository(&repo)? || linked::origin(&repo)?.is_none() {
-            return Ok(None);
-        }
-        let head = linked::commit(&repo, "HEAD")?;
-        let remote = linked::commit(&repo, linked::REMOTE_HEAD)?;
-        let common = match (head.as_deref(), remote.as_deref()) {
-            (Some(head), Some(remote)) => linked::common_ancestor(&repo, head, remote)?,
-            _ => None,
-        };
-        let there = self.skills_at(common.as_deref())?;
-        let theirs = self.skills_at(remote.as_deref())?;
-        let mut here = self.skills_at(head.as_deref())?;
-        self.correct(&mut here, &repo, head.as_deref())?;
-        let mut waiting = moved(&there, &here);
-        waiting.retain(|id, _| here.get(id) != theirs.get(id));
-        Ok(Some(waiting))
-    }
-
-    /// Fold what has no commit yet into `here`, the way a sync would commit it.
-    fn correct(
-        &self,
-        here: &mut Skills,
-        repo: &Utf8Path,
-        head: Option<&str>,
-    ) -> Result<(), Failure> {
-        // A `.git` straight in `skills/` makes the sync commit nothing, so
-        // nothing without a commit is waiting to be sent.
-        if fs::exists(&self.layout.skills().join(".git"))? {
-            return Ok(());
-        }
-        let tracked = head
-            .map(|commit| linked::files(repo, commit))
-            .transpose()?
-            .unwrap_or_default();
-        let kept = self.kept_here(&tracked)?;
-        for path in git::System.changed_paths(repo)? {
-            let Some(id) = skill_of(&path) else {
-                continue;
-            };
-            if id.starts_with('.') || kept.contains(id) || path.file_name() == Some(".env") {
-                continue;
-            }
-            let dir = self.layout.skills().join(id);
-            let present = fs::is_real_dir(&dir)? && !hash::holds_nothing(&dir)?;
-            if present {
-                here.insert(id.to_owned(), UNCOMMITTED.to_owned());
-            } else {
-                here.remove(id);
-            }
-        }
-        Ok(())
-    }
-
-    fn skills_at(&self, commit: Option<&str>) -> Result<Skills, Failure> {
+    pub(super) fn skills_at(&self, commit: Option<&str>) -> Result<Skills, Failure> {
         skills_at(&self.layout.repo(), commit)
-    }
-    fn kept_here(&self, head: &[Utf8PathBuf]) -> Result<BTreeSet<String>, Failure> {
-        let skills = self.layout.skills();
-        let mut kept = BTreeSet::new();
-        if fs::exists(&skills.join(".git"))? {
-            kept.insert("skills".to_owned());
-            return Ok(kept);
-        }
-        if fs::is_real_dir(&skills)? {
-            for entry in fs::read_dir(&skills)? {
-                if conflict::own_repository(&entry, head) {
-                    kept.insert(entry.file_name().unwrap_or_default().to_owned());
-                }
-            }
-        }
-        Ok(kept)
     }
 }
 
@@ -541,5 +553,5 @@ impl Global {
 mod tests;
 
 #[cfg(test)]
-#[path = "../../../tests/unit/action/global/pending.rs"]
-mod pending_tests;
+#[path = "../../../tests/unit/action/global/sync_resumed.rs"]
+mod resumed_tests;

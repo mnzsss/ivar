@@ -2,9 +2,9 @@
 
 use camino::{Utf8Path, Utf8PathBuf};
 
-use super::{Change, Moved, sync};
 use crate::action::global::fixture::Machine;
-use crate::action::global::{Global, status};
+use crate::action::global::sync::Moved;
+use crate::action::global::{Change, Global, status, sync};
 use crate::error::WriteHuman;
 use crate::git::linked;
 use crate::infra::fs;
@@ -291,4 +291,25 @@ fn status_shows_the_skills_when_git_cannot_answer() {
             .iter()
             .any(|w| w.code == "skill.global.pending_unknown" && w.is_advisory())
     );
+}
+
+#[test]
+fn a_sent_skill_that_became_a_repository_is_still_waiting() {
+    let (_guard, root) = canonical_temp_dir();
+    let machine = Machine::new();
+    machine.link(&bare(&root));
+    write(&machine, "notes", "one");
+    sync(&machine.ctx).unwrap();
+    crate::test_support::git(&machine.layout().skill("notes"), &["init", "-q"]);
+    write(&machine, "notes", "two");
+
+    assert_eq!(waiting(&machine), expected(&[("notes", Change::Updated)]));
+    let shown = text(&machine);
+    assert!(shown.contains("Not sent yet: notes (updated)."), "{shown}");
+
+    let result = sync(&machine.ctx).unwrap();
+
+    assert_eq!(result.value.sent, expected(&[("notes", Change::Updated)]));
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    assert!(waiting(&machine).is_empty());
 }
