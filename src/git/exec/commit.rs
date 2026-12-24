@@ -168,7 +168,7 @@ struct Pending {
     path: Utf8PathBuf,
     /// Not known to git yet (`??`).
     untracked: bool,
-    /// Git sees it as deleted (`D` in either column).
+    /// Git sees it as deleted (` D`, `D `, `AD` or `MD`; not an unmerged state).
     gone: bool,
 }
 
@@ -185,17 +185,29 @@ struct Pending {
 ///
 /// The disk is asked, not git, because the index is exactly what is stale.
 fn settle_kinds(worktree: &Utf8Path, found: &[Pending]) -> Result<Vec<Pending>, Error> {
+    let listed: std::collections::HashSet<&Utf8Path> =
+        found.iter().map(|entry| entry.path.as_path()).collect();
+    let mut real_dirs: std::collections::HashMap<&Utf8Path, bool> =
+        std::collections::HashMap::new();
     let mut kept = Vec::with_capacity(found.len());
     for entry in found {
         if entry.gone && fs::is_real_dir(&worktree.join(&entry.path))? {
             continue;
         }
         let mut inside_a_leaf = false;
-        for outer in found {
-            if entry.path.starts_with(&outer.path)
-                && entry.path != outer.path
-                && !fs::is_real_dir(&worktree.join(&outer.path))?
-            {
+        for outer in entry.path.ancestors().skip(1) {
+            if !listed.contains(outer) {
+                continue;
+            }
+            let real = match real_dirs.get(outer) {
+                Some(real) => *real,
+                None => {
+                    let real = fs::is_real_dir(&worktree.join(outer))?;
+                    real_dirs.insert(outer, real);
+                    real
+                }
+            };
+            if !real {
                 inside_a_leaf = true;
                 break;
             }
@@ -240,7 +252,7 @@ fn pending(worktree: &Utf8Path, paths: &[&Utf8PathBuf]) -> Result<Vec<Pending>, 
         found.push(Pending {
             path: Utf8PathBuf::from(path),
             untracked: columns == "??",
-            gone: columns.contains('D'),
+            gone: matches!(columns, " D" | "D " | "AD" | "MD"),
         });
     }
     Ok(found)
