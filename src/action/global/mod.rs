@@ -4,6 +4,7 @@
 mod add;
 mod agents;
 mod change;
+mod commit;
 mod conflict;
 mod detach;
 mod doctor;

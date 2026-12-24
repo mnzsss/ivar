@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::*;
-use crate::action::global::fixture::{Hook, Machine, NEW, OLD, bare, from, write_skill};
+use crate::action::global::fixture::{
+    Hook, Machine, NEW, OLD, bare, commit_to, from, paste, skill_text, write_skill,
+};
 use crate::action::skill::toggle::ToggleInput;
 use crate::infra::fs;
 use crate::store::layout::GlobalLayout;
@@ -42,20 +44,6 @@ pub(super) fn run(machine: &Machine) -> GlobalSync {
 
 pub(super) fn moves(items: &[(&str, Change)]) -> Moved {
     items.iter().map(|(id, c)| ((*id).to_owned(), *c)).collect()
-}
-
-/// Sync `ctx`, and have `other` write and send a skill at each of the first
-/// `ids.len()` pushes, just before it.
-fn raced(ctx: &crate::action::Ctx, other: &Machine, ids: &'static [&str]) -> Outcome<GlobalSync> {
-    let (other_ctx, layout) = (other.ctx.clone(), other.layout());
-    sync(&Hook::ctx(ctx, move |step, count| {
-        if step == SENDING
-            && let Some(id) = ids.get(count - 1)
-        {
-            write_skill(&layout, id, "raced");
-            sync(&other_ctx).unwrap();
-        }
-    }))
 }
 
 fn commits(remote: &Utf8Path) -> String {
@@ -225,132 +213,6 @@ fn what_an_agent_writes_during_a_sync_is_kept_and_sent() {
         let text = machine.keeps("notes").unwrap();
         assert!(text.contains("theirs") && text.contains("agent"), "{text}");
     }
-}
-
-#[test]
-fn another_machine_can_send_at_the_same_time() {
-    let p = pair();
-    p.a.write("audit", "one");
-
-    let result = raced(&p.a.ctx, &p.b, &["notes"]).unwrap().value;
-
-    assert_eq!(result.received, moves(&[("notes", Change::Added)]));
-    assert_eq!(result.sent, moves(&[("audit", Change::Added)]));
-}
-
-#[test]
-fn what_arrived_before_a_lost_race_is_told() {
-    let p = pair();
-    p.b.write("first", "one");
-    run(&p.b);
-    p.a.write("audit", "one");
-
-    let result = raced(&p.a.ctx, &p.b, &["second"]).unwrap().value;
-
-    assert_eq!(
-        result.received,
-        moves(&[("first", Change::Added), ("second", Change::Added)])
-    );
-    assert_eq!(result.sent, moves(&[("audit", Change::Added)]));
-}
-
-/// Sync `a`, and have `b` change its skills and send that just before the
-/// first push.
-fn raced_with(p: &Pair, change: impl Fn(&GlobalLayout) + Send + Sync + 'static) -> GlobalSync {
-    p.a.write("audit", "one");
-    let (other, layout) = (p.b.ctx.clone(), p.b.layout());
-    let ctx = Hook::ctx(&p.a.ctx, move |step, count| {
-        if step == SENDING && count == 1 {
-            change(&layout);
-            sync(&other).unwrap();
-        }
-    });
-    sync(&ctx).unwrap().value
-}
-
-#[test]
-fn a_skill_new_here_that_changes_between_rounds_is_told_as_added() {
-    let p = pair();
-    p.b.write("first", "one");
-    run(&p.b);
-
-    let result = raced_with(&p, |layout| write_skill(layout, "first", "two"));
-
-    assert_eq!(result.received, moves(&[("first", Change::Added)]));
-    assert!(p.a.reads("first").unwrap().contains("two"));
-}
-
-#[test]
-fn a_skill_that_comes_and_goes_between_rounds_is_not_told() {
-    let p = pair();
-    p.b.write("first", "one");
-    run(&p.b);
-
-    let result = raced_with(&p, |layout| {
-        fs::remove_path(&layout.skill("first")).unwrap()
-    });
-
-    assert_eq!(result.received, Moved::new());
-    assert_eq!(p.a.reads("first"), None);
-}
-
-#[test]
-fn a_skill_removed_and_brought_back_between_rounds_is_told_by_what_is_left() {
-    for (text, expected) in [
-        ("two", moves(&[("notes", Change::Updated)])),
-        ("one", Moved::new()),
-    ] {
-        let p = pair();
-        p.a.write("notes", "one");
-        run(&p.a);
-        run(&p.b);
-        fs::remove_path(&p.b.layout().skill("notes")).unwrap();
-        run(&p.b);
-
-        let result = raced_with(&p, move |layout| write_skill(layout, "notes", text));
-
-        assert_eq!(result.received, expected, "{text}");
-    }
-}
-
-#[test]
-fn a_refusal_after_something_arrived_says_so() {
-    let p = pair();
-    p.a.write("notes", "one");
-    run(&p.a);
-    run(&p.b);
-    p.b.write("first", "one");
-    run(&p.b);
-    p.a.write("notes", "here");
-    let (other, layout) = (p.b.ctx.clone(), p.b.layout());
-    let ctx = Hook::ctx(&p.a.ctx, move |step, count| {
-        if step == SENDING && count == 1 {
-            write_skill(&layout, "notes", "there");
-            sync(&other).unwrap();
-        }
-    });
-
-    let failure = sync(&ctx).unwrap_err();
-
-    assert_eq!(failure.code, "skill.global.conflict");
-    assert_eq!(
-        failure.actual.as_deref(),
-        Some("what was received before this is installed, and nothing was sent")
-    );
-    assert!(p.a.reads("first").is_some());
-}
-
-#[test]
-fn a_repository_that_never_stays_still_is_given_up_on_and_nothing_is_lost() {
-    let p = pair();
-    p.a.write("audit", "one");
-
-    let failure = raced(&p.a.ctx, &p.b, &["first", "second", "third"]).unwrap_err();
-
-    assert_eq!(failure.code, "skill.global.sync_busy");
-    let next = run(&p.a);
-    assert_eq!(next.received, moves(&[("third", Change::Added)]));
-    assert_eq!(next.sent, moves(&[("audit", Change::Added)]));
 }
 
 fn write_pointer(machine: &Machine, version: &str) {
@@ -615,3 +477,117 @@ fn the_progress_line_never_covers_a_question_of_ssh() {
         Some("clear")
     );
 }
+
+fn spaced_pair() -> Pair {
+    let (guard, root) = canonical_temp_dir();
+    let remote = bare(&root);
+    let (a, b) = (Machine::in_folder("my home"), Machine::in_folder("my home"));
+    a.link(&remote);
+    b.link(&remote);
+    Pair {
+        _guard: guard,
+        remote,
+        a,
+        b,
+    }
+}
+
+#[test]
+fn a_skill_changed_on_both_machines_waits_for_the_person_to_pick_one() {
+    for there in [Some("there"), None] {
+        for picks in [1, 2] {
+            let p = spaced_pair();
+            p.a.write("notes", "one");
+            run(&p.a);
+            run(&p.b);
+            match there {
+                Some(text) => p.b.write("notes", text),
+                None => fs::remove_path(&p.b.layout().skill("notes")).unwrap(),
+            }
+            run(&p.b);
+            p.a.write("notes", "here");
+            p.a.write("audit", "one");
+            let before = (commits(&p.remote), p.a.reads("notes"));
+
+            let failure = sync(&p.a.ctx).unwrap_err();
+
+            assert_eq!(
+                failure.what,
+                "changed on this machine and in the repository: notes"
+            );
+            assert_eq!((commits(&p.remote), p.a.reads("notes")), before);
+            assert_eq!(p.a.keeps("notes"), Some(skill_text("notes", "here")));
+            for action in failure.fix_actions.iter().take(picks) {
+                paste(action.command.as_deref().unwrap());
+                run(&p.a);
+            }
+            run(&p.b);
+            let chosen = if picks == 2 { Some("here") } else { there };
+            let chosen = chosen.map(|text| skill_text("notes", text));
+            for machine in [&p.a, &p.b] {
+                assert_eq!(machine.reads("notes"), chosen, "{there:?} {picks}");
+                assert!(machine.reads("audit").is_some());
+            }
+        }
+    }
+}
+
+#[test]
+fn two_skills_of_one_name_are_not_mixed_when_the_machines_first_meet() {
+    let p = pair();
+    for machine in [&p.a, &p.b] {
+        machine.write("audit", "one");
+        machine.write("notes", "one");
+    }
+    fs::write_text(&p.b.layout().skill("notes/more.md"), "more").unwrap();
+    run(&p.a);
+
+    let failure = sync(&p.b.ctx).unwrap_err();
+
+    assert_eq!(failure.code, "skill.global.conflict");
+    assert_eq!(
+        failure.what,
+        "changed on this machine and in the repository: notes"
+    );
+}
+
+#[test]
+fn a_repository_with_other_files_keeps_them() {
+    let (_guard, root) = canonical_temp_dir();
+    let remote = bare(&root);
+    commit_to(&remote, &[("100644", "README.md", "read me\n")]);
+    let machine = Machine::new();
+    machine.link(&remote);
+    let repo = machine.layout().repo();
+    fs::write_text(&repo.join("draft.md"), "draft").unwrap();
+
+    let result = sync(&machine.ctx).unwrap();
+
+    assert_eq!(
+        fs::read_text(&repo.join("README.md")).unwrap().as_deref(),
+        Some("read me\n")
+    );
+    assert_eq!(
+        crate::git::linked::files(&repo, "refs/remotes/origin/HEAD").unwrap(),
+        ["README.md"]
+    );
+    assert!(fs::exists(&repo.join("draft.md")).unwrap());
+    let warned = result
+        .warnings
+        .iter()
+        .map(|w| (w.code, w.subject.as_str(), w.what.as_str(), w.is_advisory()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        warned,
+        [(
+            "skill.global.no_skills_folder",
+            "skills",
+            "the repository has files, but not in `skills/`, where ivar keeps the global skills. The other files are left alone",
+            true,
+        )]
+    );
+}
+
+#[cfg(test)]
+#[path = "sync_rounds.rs"]
+mod rounds;

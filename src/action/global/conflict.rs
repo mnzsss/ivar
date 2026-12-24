@@ -2,34 +2,33 @@ use std::collections::BTreeSet;
 
 use camino::Utf8PathBuf;
 
-use crate::error::{Failure, FixAction};
-use crate::infra::fs;
-
+use super::sync::skill_of;
 use super::{Global, word};
+use crate::error::{Failure, FixAction};
 
 pub(super) const UNTOUCHED: &str =
     "nothing was received or sent, and the agents keep what they have";
 
 impl Global {
     pub(super) fn conflict(&self, ours: &str, paths: &[Utf8PathBuf]) -> Failure {
-        let names = paths
+        let ids = paths
             .iter()
-            .map(|path| path.strip_prefix("skills").unwrap_or(path).to_string())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
+            .filter_map(|path| skill_of(path))
+            .collect::<BTreeSet<_>>();
+        let others = paths
+            .iter()
+            .filter(|path| skill_of(path).is_none())
+            .map(|path| path.as_str())
+            .collect::<BTreeSet<_>>();
+        let names = ids
+            .iter()
+            .chain(&others)
+            .copied()
             .collect::<Vec<_>>()
             .join(", ");
-        let folders = paths
+        let folders = ids
             .iter()
-            .filter_map(|path| {
-                path.strip_prefix("skills")
-                    .ok()?
-                    .components()
-                    .next()
-                    .map(|part| format!("skills/{}", word(part.as_str())))
-            })
-            .collect::<BTreeSet<_>>()
-            .into_iter()
+            .map(|id| format!("skills/{}", word(id)))
             .collect::<Vec<_>>()
             .join(" ");
         let mut failure = Failure::blocked(
@@ -38,7 +37,7 @@ impl Global {
         )
         .expected("each skill changed on one side only since the last sync")
         .actual(UNTOUCHED);
-        if paths.iter().all(|path| path.starts_with("skills/")) {
+        if others.is_empty() {
             let repo = word(self.layout.repo().as_str());
             failure = failure
                 .fix(FixAction::unsafe_("skill.global.keep_theirs", "To keep the repository's version, run this and sync again. Yours stays in git's history.").command(format!("git -C {repo} --literal-pathspecs restore --source=origin/HEAD --staged --worktree -- {folders}")))
@@ -50,21 +49,22 @@ impl Global {
     }
 }
 
-pub(super) fn same_name(pair: &(Utf8PathBuf, Utf8PathBuf), repo: &str) -> Failure {
-    let mut failure = Failure::blocked(
+pub(super) fn same_name(pairs: &[(Utf8PathBuf, Utf8PathBuf)], repo: &str) -> Failure {
+    let names = pairs
+        .iter()
+        .map(|(first, second)| format!("`{first}` and `{second}`"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Failure::blocked(
         "skill.global.same_name",
-        format!(
-            "this disk cannot tell these names apart: `{}` and `{}`",
-            pair.0, pair.1
-        ),
+        format!("this disk cannot tell these names apart: {names}"),
     )
     .expected("names that differ by more than upper and lower case")
-    .actual(UNTOUCHED);
-    failure = failure.fix(FixAction::unsafe_("skill.global.rename_one", format!("Rename one of the two: in `{repo}` when only this machine has it, otherwise in the repository. Then sync again.")));
-    failure
+    .actual(UNTOUCHED)
+    .fix(FixAction::unsafe_("skill.global.rename_one", format!("Rename one of the two: in `{repo}` when only this machine has it, otherwise in the repository. Then sync again.")))
 }
 
-pub(super) fn not_a_folder(repo: &str) -> Failure {
+pub(super) fn not_a_folder() -> Failure {
     Failure::blocked(
         "skill.global.not_a_folder",
         "`skills` is not a folder in the repository",
@@ -73,7 +73,7 @@ pub(super) fn not_a_folder(repo: &str) -> Failure {
     .actual(UNTOUCHED)
     .fix(FixAction::unsafe_(
         "skill.global.make_folder",
-        format!("Make `skills` a folder in `{repo}`, then sync again."),
+        "Make `skills` a folder in the repository, then sync again.",
     ))
 }
 
@@ -81,8 +81,6 @@ pub(super) fn skills_path(files: &[Utf8PathBuf]) -> bool {
     files.iter().any(|path| path == "skills")
 }
 
-pub(super) fn own_repository(path: &Utf8PathBuf, files: &[Utf8PathBuf]) -> bool {
-    fs::is_real_dir(path).unwrap_or(false)
-        && fs::exists(&path.join(".git")).unwrap_or(false)
-        && !files.iter().any(|file| file.starts_with(path))
-}
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/conflict.rs"]
+mod tests;

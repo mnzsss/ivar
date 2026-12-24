@@ -4,13 +4,14 @@ use std::io;
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
-use crate::domain::global::GlobalSkill;
+use crate::domain::global::{GlobalSkill, same_names};
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction, Outcome, Report, Warning, WriteHuman};
 use crate::git::linked;
-use crate::git::{self, CommitOutcome, Git, PushOutcome};
+use crate::git::{self, Git, PushOutcome};
 use crate::infra::{fs, git_url::hide_credentials, hash};
 
+use super::commit::require_commit;
 use super::{Change, Global, Issue, conflict};
 
 const ATTEMPTS: usize = 3;
@@ -121,6 +122,8 @@ pub fn sync(ctx: &super::Ctx) -> Outcome<GlobalSync> {
             warnings = new_warnings;
             break;
         }
+        // Once, after the rounds: each of them commits twice.
+        warnings.extend(global.own_repositories()?);
     } else {
         settle(ctx, &mut global, &mut warnings)?;
     }
@@ -174,6 +177,9 @@ fn run_attempt(
     let after = skills_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?;
     clean_removed(global, round.before, &after);
     let mut warnings = Vec::new();
+    if let Some(theirs) = theirs.as_deref() {
+        warnings.extend(no_skills_folder(&repo, theirs)?);
+    }
     settle(ctx, global, &mut warnings)?;
     require_commit(global)?;
     let mut sent = Moved::new();
@@ -191,6 +197,25 @@ fn run_attempt(
         }
     }
     Ok(Some((sent, warnings)))
+}
+
+/// A repository that keeps its skills somewhere else looks like an empty one.
+fn no_skills_folder(repo: &Utf8Path, theirs: &str) -> Result<Option<Warning>, Failure> {
+    if !skills_at(repo, Some(theirs))?.is_empty()
+        || linked::files(repo, theirs)?
+            .iter()
+            .all(|path| path.starts_with("skills"))
+    {
+        return Ok(None);
+    }
+    Ok(Some(
+        Warning::new(
+            "skill.global.no_skills_folder",
+            "skills",
+            "the repository has files, but not in `skills/`, where ivar keeps the global skills. The other files are left alone",
+        )
+        .advisory(),
+    ))
 }
 
 fn over_the_network<T>(ctx: &super::Ctx, origin: &str, step: &str, call: impl FnOnce() -> T) -> T {
@@ -233,7 +258,7 @@ fn receive(
     };
     let theirs_files = linked::files(repo, theirs)?;
     if conflict::skills_path(&theirs_files) {
-        return Err(conflict::not_a_folder(repo.as_str()));
+        return Err(conflict::not_a_folder());
     }
     // Set only when each side has a commit the other lacks. A merge of
     // anything else would be a new commit on every sync.
@@ -302,9 +327,10 @@ fn assemble(
         return Err(global.conflict(ours, &paths));
     }
     let next = system.head_commit(worktree)?;
-    let checked = linked::files(repo, &next)?;
-    if let Some(pair) = crate::domain::global::same_names(&checked).first() {
-        return Err(conflict::same_name(pair, repo.as_str()));
+    let pairs = same_names(&linked::files(repo, &next)?);
+    // The disk decides: where `.GIT` finds `.git`, two such names are one.
+    if !pairs.is_empty() && fs::exists(&repo.join(".GIT"))? {
+        return Err(conflict::same_name(&pairs, repo.as_str()));
     }
     Ok(next)
 }
@@ -401,50 +427,6 @@ fn sync_busy(detail: String) -> Failure {
         FixAction::safe("skill.global.sync_again", "Sync again in a moment.")
             .command("ivar skill sync -g"),
     )
-}
-
-fn require_commit(global: &Global) -> Result<(), Failure> {
-    if let CommitOutcome::Skipped(reason) = commit_here(global)? {
-        return Err(repository_busy(reason, &global.layout.repo()));
-    }
-    Ok(())
-}
-fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
-    let repo = global.layout.repo();
-    let head = linked::commit(&repo, "HEAD")?;
-    let tracked = head
-        .as_deref()
-        .map(|commit| linked::files(&repo, commit))
-        .transpose()?
-        .unwrap_or_default();
-    let kept = global.kept_here(&tracked)?;
-    let mut paths = Vec::new();
-    let skills = global.layout.skills();
-    if fs::exists(&skills.join(".git"))? {
-        return Ok(git::System.commit_paths(&repo, &paths, "chore(skills): Sync global skills")?);
-    }
-    if fs::is_real_dir(&skills)? {
-        for entry in fs::read_dir(&skills)? {
-            let id = entry.file_name().unwrap_or_default();
-            let relative = Utf8PathBuf::from("skills").join(id);
-            if kept.contains(id) {
-                continue;
-            }
-            paths.push(relative);
-        }
-    }
-    for path in tracked.iter().filter(|path| path.starts_with("skills/")) {
-        if let Some(name) = skill_of(path) {
-            let relative = Utf8PathBuf::from("skills").join(name);
-            if !paths.contains(&relative) {
-                paths.push(relative);
-            }
-        }
-    }
-    let system = git::System;
-    system
-        .commit_paths(&repo, &paths, "chore(skills): Sync global skills")
-        .map_err(Failure::from)
 }
 
 fn settle(
@@ -559,37 +541,9 @@ pub(super) fn described(moved: &Moved) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
-fn repository_busy(reason: git::SkipReason, repo: &Utf8Path) -> Failure {
-    Failure::blocked(
-        "skill.global.repository_busy",
-        format!("the global repository cannot take a commit: {reason}"),
-    )
-    .expected("a branch checked out, with no merge or rebase to finish")
-    .fix(FixAction::unsafe_(
-        "skill.global.finish_git",
-        format!("Finish or undo it with git in `{repo}`, then sync again."),
-    ))
-}
-
 impl Global {
     pub(super) fn skills_at(&self, commit: Option<&str>) -> Result<Skills, Failure> {
         skills_at(&self.layout.repo(), commit)
-    }
-    pub(super) fn kept_here(&self, head: &[Utf8PathBuf]) -> Result<BTreeSet<String>, Failure> {
-        let skills = self.layout.skills();
-        let mut kept = BTreeSet::new();
-        if fs::exists(&skills.join(".git"))? {
-            kept.insert("skills".to_owned());
-            return Ok(kept);
-        }
-        if fs::is_real_dir(&skills)? {
-            for entry in fs::read_dir(&skills)? {
-                if conflict::own_repository(&entry, head) {
-                    kept.insert(entry.file_name().unwrap_or_default().to_owned());
-                }
-            }
-        }
-        Ok(kept)
     }
 }
 

@@ -7,6 +7,7 @@ use crate::git::{self, Git, linked};
 use crate::infra::{fs, hash};
 
 use super::Global;
+use super::commit::has_git;
 use super::sync::{Moved, moved, skill_of};
 
 type Skills = std::collections::BTreeMap<String, String>;
@@ -47,7 +48,7 @@ impl Global {
     ) -> Result<(), Failure> {
         // A `.git` straight in `skills/` makes the sync commit nothing, so
         // nothing without a commit is waiting to be sent.
-        if fs::exists(&self.layout.skills().join(".git"))? {
+        if has_git(&self.layout.skills())? {
             return Ok(());
         }
         let tracked = head
