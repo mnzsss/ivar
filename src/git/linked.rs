@@ -138,12 +138,36 @@ pub fn ignored(dir: &Utf8Path) -> Result<Vec<String>, Error> {
         .collect())
 }
 
-/// Which of `paths` the rules of `worktree` ignore, whether they exist or not.
+/// The `.gitignore` files of `dir` that no commit carries, ignored ones too.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the worktree.
+pub fn untracked_rules(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Error> {
+    let output = exec::run(&git_in(dir).args(["ls-files", "--others", "-z", "--", "*.gitignore"]))?;
+    Ok(output
+        .split('\0')
+        .map(Utf8PathBuf::from)
+        .filter(|path| path.file_name() == Some(".gitignore"))
+        .collect())
+}
+
+/// What the rules of a worktree say of a list of paths.
+#[derive(Debug, Default)]
+pub struct Verdicts {
+    /// Those a rule ignores.
+    pub ignored: HashSet<String>,
+    /// Those a `!` rule of a `.gitignore` brings back. No line of
+    /// `.git/info/exclude` wins over such a rule.
+    pub reincluded: HashSet<String>,
+}
+
+/// What the rules of `worktree` say of `paths`, whether they exist or not.
 ///
 /// # Errors
 ///
 /// Returns [`Error`] if git cannot read the rules.
-pub fn still_ignored(worktree: &Utf8Path, paths: &[String]) -> Result<HashSet<String>, Error> {
+pub fn check_rules(worktree: &Utf8Path, paths: &[String]) -> Result<Verdicts, Error> {
     // `./` keeps a name that starts with `:` from being read as pathspec magic.
     let input = paths
         .iter()
@@ -151,7 +175,7 @@ pub fn still_ignored(worktree: &Utf8Path, paths: &[String]) -> Result<HashSet<St
         .collect::<String>();
     let command = exec::git()
         .cwd(worktree)
-        .args(["check-ignore", "--no-index", "-z", "--stdin"])
+        .args(["check-ignore", "--verbose", "--no-index", "-z", "--stdin"])
         .stdin(input);
     let output = proc::capture(&command)?;
     if !matches!(output.code, Some(0 | 1)) {
@@ -160,12 +184,25 @@ pub fn still_ignored(worktree: &Utf8Path, paths: &[String]) -> Result<HashSet<St
             detail: output.diagnostic(),
         });
     }
-    Ok(output
-        .stdout
-        .split('\0')
-        .filter_map(|path| path.strip_prefix("./"))
-        .map(str::to_owned)
-        .collect())
+    let mut verdicts = Verdicts::default();
+    // Source, line number, pattern and path of each path a rule matches.
+    let mut fields = output.stdout.split('\0');
+    while let (Some(source), Some(_), Some(pattern), Some(path)) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    {
+        let Some(path) = path.strip_prefix("./") else {
+            continue;
+        };
+        let source = Utf8Path::new(source);
+        if !pattern.starts_with('!') {
+            verdicts.ignored.insert(path.to_owned());
+        // The files of the worktree are named from its root, the lists of the
+        // user in full.
+        } else if source.is_relative() && source.file_name() == Some(".gitignore") {
+            verdicts.reincluded.insert(path.to_owned());
+        }
+    }
+    Ok(verdicts)
 }
 
 /// Ignore these paths of `dir` on this machine, whatever its `.gitignore`

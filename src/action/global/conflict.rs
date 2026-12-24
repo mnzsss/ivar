@@ -67,7 +67,8 @@ pub(super) fn same_name(pairs: &[(Utf8PathBuf, Utf8PathBuf)], repo: &str) -> Fai
 /// How many ignored files a refusal names before it only counts them.
 const NAMED: usize = 10;
 
-pub(super) fn ignored_file(paths: &[&Utf8Path], repo: &str) -> Failure {
+/// The first [`NAMED`] of `paths`, and how many more there are.
+fn named(paths: &[&Utf8Path]) -> String {
     let mut names = paths
         .iter()
         .take(NAMED)
@@ -77,6 +78,11 @@ pub(super) fn ignored_file(paths: &[&Utf8Path], repo: &str) -> Failure {
     if paths.len() > NAMED {
         names = format!("{names} and {} more", paths.len() - NAMED);
     }
+    names
+}
+
+pub(super) fn ignored_file(paths: &[&Utf8Path], repo: &str) -> Failure {
+    let names = named(paths);
     Failure::blocked(
         "skill.global.ignored_file",
         format!("the repository now has files that git ignores on this machine: {names}"),
@@ -87,6 +93,22 @@ pub(super) fn ignored_file(paths: &[&Utf8Path], repo: &str) -> Failure {
         "skill.global.move_file",
         format!(
             "In `{repo}`, move each one somewhere else to keep it, or delete it. Then sync again."
+        ),
+    ))
+}
+
+pub(super) fn reincluded_file(paths: &[&Utf8Path], repo: &str) -> Failure {
+    let names = named(paths);
+    Failure::blocked(
+        "skill.global.reincluded_file",
+        format!("a `!` rule of a `.gitignore` would send what git ignores on this machine: {names}"),
+    )
+    .expected("no rule that brings back a file of this machine alone")
+    .actual(UNTOUCHED)
+    .fix(FixAction::unsafe_(
+        "skill.global.move_reincluded",
+        format!(
+            "In `{repo}`, move each one out of that folder to keep it, or delete it. Or take the `!` rule out in the repository. Then sync again."
         ),
     ))
 }

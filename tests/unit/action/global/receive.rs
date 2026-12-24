@@ -129,6 +129,92 @@ fn a_change_that_arrives_sends_no_file_git_ignored_here() {
     }
 }
 
+const REINCLUDED: &str = "skill.global.reincluded_file";
+
+#[test]
+fn a_negation_that_arrives_sends_no_file_git_ignored_here() {
+    for rules in [
+        "token.json\ncache/\n!*.json\n",
+        "!*.json\n",
+        "*\n!*/\n!*.md\n!*.json\n!.gitignore\n",
+    ] {
+        let p = shared_gmail("token.json\ncache/\n");
+        private(&p.b);
+        put(&p.a, "skills/gmail/.gitignore", rules);
+        run(&p.a);
+        let head = p.b.head();
+
+        let failure = refusal(&p.b);
+
+        assert_eq!(failure.code, REINCLUDED, "{rules}");
+        assert!(
+            failure.what.contains("`skills/gmail/token.json`"),
+            "{}",
+            failure.what
+        );
+        assert_eq!(failure.actual.as_deref(), Some(UNTOUCHED));
+        assert_eq!(p.b.head(), head, "{rules}");
+        assert!(!holds(&p.remote, "token.json"), "{rules}");
+    }
+}
+
+#[test]
+fn a_later_negation_does_not_send_a_file_ivar_went_on_ignoring() {
+    let p = shared_gmail("token.json\n");
+    put(&p.b, "skills/gmail/token.json", "secret");
+    put(&p.a, "skills/gmail/.gitignore", "other\n");
+    run(&p.a);
+    run(&p.b);
+    put(&p.a, "skills/gmail/.gitignore", "!*.json\n");
+    run(&p.a);
+
+    assert_eq!(refusal(&p.b).code, REINCLUDED);
+
+    fs::remove_path(&p.b.layout().skill("gmail/token.json")).unwrap();
+    run(&p.b);
+    assert!(!holds(&p.remote, "token.json"));
+}
+
+#[test]
+fn a_negation_does_not_stop_a_sync_over_what_a_program_left() {
+    let p = shared_gmail("other\n");
+    put(&p.b, "skills/gmail/.DS_Store", "mine");
+    put(&p.a, "skills/gmail/.gitignore", "!*\n");
+    run(&p.a);
+
+    run(&p.b);
+}
+
+#[test]
+fn a_rule_that_no_commit_carries_adds_no_line_to_the_exclude_list() {
+    let p = shared_gmail("other\n");
+    put(&p.b, "skills/gmail/.venv/.gitignore", "*\n");
+    put(&p.b, "skills/gmail/.venv/lib/a.py", "a");
+    let exclude = p.b.layout().repo().join(".git/info/exclude");
+    let before = fs::read_text(&exclude).unwrap();
+    p.a.write("audit", "one");
+    run(&p.a);
+
+    run(&p.b);
+
+    assert_eq!(fs::read_text(&exclude).unwrap(), before);
+    assert!(!holds(&p.remote, ".venv"));
+}
+
+#[test]
+fn a_local_rule_is_not_written_through_a_link_that_arrives() {
+    let p = shared_gmail("other\n");
+    put(&p.b, "skills/gmail/env/.gitignore", "*\n");
+    let elsewhere = p.b.home.join("elsewhere");
+    fs::ensure_dir(&elsewhere).unwrap();
+    fs::create_symlink(&elsewhere, &p.a.layout().skill("gmail/env")).unwrap();
+    run(&p.a);
+
+    let _ = sync(&p.b.ctx);
+
+    assert!(!fs::exists(&elsewhere.join(".gitignore")).unwrap());
+}
+
 #[test]
 fn choosing_a_side_sends_no_file_git_ignored_here() {
     #[derive(Debug, Clone, Copy, PartialEq)]

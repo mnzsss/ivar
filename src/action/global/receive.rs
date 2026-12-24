@@ -133,8 +133,8 @@ fn refuse(
 }
 
 /// Before `commit`, checked out in `worktree`, takes the place of the copy in
-/// `repo`: refuse if it would replace what git ignores there, and go on
-/// ignoring what its rules no longer name.
+/// `repo`: refuse if it would replace what git ignores there, or bring it back
+/// with a `!` rule, and go on ignoring what its rules no longer name.
 fn keep_ignored(repo: &Utf8Path, worktree: &Utf8Path, commit: &str) -> Result<(), Failure> {
     let ignored = linked::ignored(repo)?;
     if ignored.is_empty() {
@@ -145,18 +145,71 @@ fn keep_ignored(repo: &Utf8Path, worktree: &Utf8Path, commit: &str) -> Result<()
     if !in_the_way.is_empty() {
         return Err(conflict::ignored_file(&in_the_way, repo.as_str()));
     }
-    let still = linked::still_ignored(worktree, &ignored)?;
+    // After the look above, which compares what the commit itself has.
+    bring_local_rules(repo, worktree)?;
+    let rules = linked::check_rules(worktree, &ignored)?;
     // A file the commit brings, with the content it has here, is the skill's.
     let brought = files
         .iter()
         .map(|file| file.as_str())
         .collect::<HashSet<_>>();
-    let dropped = ignored
+    let ours = ignored
         .iter()
         .map(String::as_str)
-        .filter(|path| !still.contains(*path) && !brought.contains(path));
-    linked::go_on_ignoring(repo, dropped)?;
+        .filter(|path| !brought.contains(path));
+    let reincluded = ours
+        .clone()
+        .filter(|path| rules.reincluded.contains(*path) && !left_by_programs(Utf8Path::new(path)))
+        .map(Utf8Path::new)
+        .collect::<Vec<_>>();
+    if !reincluded.is_empty() {
+        return Err(conflict::reincluded_file(&reincluded, repo.as_str()));
+    }
+    linked::go_on_ignoring(repo, ours.filter(|path| !rules.ignored.contains(*path)))?;
     Ok(())
+}
+
+/// Copy to `worktree` the `.gitignore` files that stay in `repo` because no
+/// commit carries them, so that its rules are those this machine will have.
+fn bring_local_rules(repo: &Utf8Path, worktree: &Utf8Path) -> Result<(), Failure> {
+    for path in linked::untracked_rules(repo)? {
+        let mine = repo.join(&path);
+        // Git reads no rules through a link. And what the commit has stays, a
+        // link too: writing through one could reach any folder.
+        if !is_plain_file(&mine) || !has_room(worktree, &path) {
+            continue;
+        }
+        if let Some(rules) = fs::read_bytes(&mine)? {
+            let copy = worktree.join(&path);
+            if let Some(parent) = copy.parent() {
+                fs::ensure_dir(parent)?;
+            }
+            fs::write_bytes(&copy, &rules)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `path` can be made under `root`: nothing is there, and only real
+/// folders, or nothing, lead to it.
+fn has_room(root: &Utf8Path, path: &Utf8Path) -> bool {
+    let absent = |path: &Utf8Path| {
+        matches!(
+            fs::read_symlink(&root.join(path)),
+            Ok(fs::SymlinkTarget::Absent)
+        )
+    };
+    absent(path)
+        && path
+            .ancestors()
+            .skip(1)
+            .filter(|parent| !parent.as_str().is_empty())
+            .all(|parent| absent(parent) || fs::is_real_dir(&root.join(parent)).unwrap_or(false))
+}
+
+fn left_by_programs(path: &Utf8Path) -> bool {
+    path.components()
+        .any(|part| hash::LEFT_BY_PROGRAMS.contains(&part.as_str()))
 }
 
 /// The files of a commit that would replace something git ignores in `repo`.
@@ -185,9 +238,7 @@ fn in_the_way<'a>(
                     .match_indices('/')
                     .any(|(end, _)| ignored.contains(name.split_at(end).0));
             meets
-                && !file
-                    .components()
-                    .any(|part| hash::LEFT_BY_PROGRAMS.contains(&part.as_str()))
+                && !left_by_programs(file)
                 && would_replace(&worktree.join(file), &repo.join(file))
         })
         .map(Utf8PathBuf::as_path)
@@ -208,11 +259,17 @@ fn would_replace(incoming: &Utf8Path, mine: &Utf8Path) -> bool {
 /// Whether both are plain files, not links, with the same bytes.
 fn same_file(a: &Utf8Path, b: &Utf8Path) -> bool {
     let read = |path: &Utf8Path| {
-        let plain = matches!(fs::read_symlink(path), Ok(fs::SymlinkTarget::NotASymlink))
-            && matches!(fs::is_file(path), Ok(true));
-        plain.then(|| fs::read_bytes(path).ok().flatten()).flatten()
+        is_plain_file(path)
+            .then(|| fs::read_bytes(path).ok().flatten())
+            .flatten()
     };
     read(a).is_some_and(|bytes| read(b) == Some(bytes))
+}
+
+/// Whether `path` is a file, and not a link to one.
+fn is_plain_file(path: &Utf8Path) -> bool {
+    matches!(fs::read_symlink(path), Ok(fs::SymlinkTarget::NotASymlink))
+        && matches!(fs::is_file(path), Ok(true))
 }
 
 /// Take away what is left of the skills `after` does not have: git keeps a
