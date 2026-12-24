@@ -32,7 +32,7 @@ pub struct InitArgs {
     pub git: bool,
 
     /// With `--global`, the git repository that keeps the global skills. This
-    /// only links it, without the network.
+    /// only links it, without the network. This only links it: `ivar skill sync -g` downloads and sends.
     #[arg(long, value_name = "URL")]
     pub origin: Option<String>,
 

@@ -115,7 +115,11 @@ Turn a skill off without deleting it: sessions no longer carry it, and any hall-
 
 ## `ivar skill sync`
 
-Reconcile the hall-root skill links. By default the root holds none: hall skills reach a session through its own view dir, so the links an earlier ivar created are removed. With `skills.expose_at_root: true` in `ivar.json`, every enabled hall skill is linked in the root skill dir of each configured provider that has one (`.claude/skills`, `.agents/skills`), so a thread opened at the root without a session sees it. ivar never overwrites a path it did not create: a link that already points at the skill is adopted, anything else is reported as `skill.sync.root_conflict`. The links are excluded in `.git/info/exclude` and never committed. When something changed, `.ivar/skills/state.json` is committed as `chore(skills): Sync hall skills`, then every other pending hall change as `chore(hall): Sync pending hall changes`, and the branch is pushed; `.ivar/skills-local/` is never committed. `auto_commit: false` in `ivar.json` turns all of that off and `auto_push: false` only the push. A hall sync that cannot finish is a warning and never changes the exit code
+Reconcile the hall-root skill links. By default the root holds none: hall skills reach a session through its own view dir, so the links an earlier ivar created are removed. With `skills.expose_at_root: true` in `ivar.json`, every enabled hall skill is linked in the root skill dir of each configured provider that has one (`.claude/skills`, `.agents/skills`), so a thread opened at the root without a session sees it. ivar never overwrites a path it did not create: a link that already points at the skill is adopted, anything else is reported as `skill.sync.root_conflict`. The links are excluded in `.git/info/exclude` and never committed. When something changed, `.ivar/skills/state.json` is committed as `chore(skills): Sync hall skills`, then every other pending hall change as `chore(hall): Sync pending hall changes`, and the branch is pushed; `.ivar/skills-local/` is never committed. `auto_commit: false` in `ivar.json` turns all of that off and `auto_push: false` only the push. A hall sync that cannot finish is a warning and never changes the exit code. With `-g`, exchange the global skills with the repository linked by `ivar init -g --origin <url>` instead
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--global` / `-g` |  |  | Act on the global skills instead of a hall's: yours, in every folder of this machine |
 
 
 ## `ivar skill status`

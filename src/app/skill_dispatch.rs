@@ -118,7 +118,8 @@ pub(super) fn dispatch_skill(
             stdout,
             stderr,
         ),
-        SkillCommand::Sync => respond(skill_sync::sync(ctx), json, stdout, stderr),
+        SkillCommand::Sync(args) if args.global => respond(global::sync(ctx), json, stdout, stderr),
+        SkillCommand::Sync(_) => respond(skill_sync::sync(ctx), json, stdout, stderr),
         SkillCommand::Status(args) if global::shows_global(ctx, args.global) => {
             respond(global::status(ctx), json, stdout, stderr)
         }

@@ -131,3 +131,17 @@ fn a_machine_that_chose_nothing_uses_claude_code() {
     assert_eq!(config.providers, BTreeSet::from([Provider::ClaudeCode]));
     assert_eq!(config.disabled, BTreeSet::new());
 }
+
+#[test]
+fn same_names_only_matches_case_folded_siblings() {
+    let paths = vec![
+        "skills/Notes".into(),
+        "skills/notes".into(),
+        "skills/nope".into(),
+        "other/NOTES".into(),
+    ];
+    assert_eq!(
+        same_names(&paths),
+        vec![("skills/Notes".into(), "skills/notes".into())]
+    );
+}

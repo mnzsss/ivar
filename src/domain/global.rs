@@ -134,6 +134,24 @@ pub fn plan_links(
     plan
 }
 
+/// Find sibling paths whose names a case-folding filesystem aliases.
+#[must_use]
+pub fn same_names(paths: &[Utf8PathBuf]) -> Vec<(Utf8PathBuf, Utf8PathBuf)> {
+    let mut pairs = Vec::new();
+    for (index, first) in paths.iter().enumerate() {
+        for second in paths.iter().skip(index + 1) {
+            if first.parent() == second.parent()
+                && first.file_name().map(str::to_lowercase)
+                    == second.file_name().map(str::to_lowercase)
+                && first.file_name() != second.file_name()
+            {
+                pairs.push((first.clone(), second.clone()));
+            }
+        }
+    }
+    pairs
+}
+
 #[cfg(test)]
 #[path = "../../tests/unit/domain/global.rs"]
 mod tests;

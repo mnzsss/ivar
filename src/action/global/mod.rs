@@ -4,6 +4,7 @@
 mod add;
 mod agents;
 mod change;
+mod conflict;
 mod detach;
 mod doctor;
 mod downloads;
@@ -11,6 +12,7 @@ mod init;
 mod issue;
 mod manage;
 mod scope;
+mod sync;
 mod update;
 mod view;
 
@@ -34,6 +36,7 @@ pub use issue::Issue;
 pub use manage::{RemoveInput, create, disable, enable, remove};
 pub(crate) use scope::global_fix;
 pub use scope::{global_command, hall_to_change, shows_global};
+pub use sync::{GlobalSync, sync};
 pub use update::update;
 pub use view::{
     GlobalEntry, GlobalList, GlobalStatus, GlobalView, State, list, status, status_beside_hall,

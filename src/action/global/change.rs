@@ -27,6 +27,18 @@ pub enum Change {
 }
 
 impl Change {
+    pub(super) fn verb(self) -> &'static str {
+        match self {
+            Self::Created => "created",
+            Self::Added => "added",
+            Self::Updated => "updated",
+            Self::Removed => "removed",
+            Self::Detached => "detached",
+            Self::Enabled => "enabled",
+            Self::Disabled => "disabled",
+        }
+    }
+
     /// Whether the change is in the repository, which other machines only get
     /// once it is sent. A choice of this machine is not.
     fn is_in_repository(self) -> bool {

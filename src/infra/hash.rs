@@ -208,6 +208,35 @@ pub fn contents(root: &Utf8Path) -> Result<String, Error> {
     digest_of(root, written(root)?)
 }
 
+/// Whether a folder contains only directories and entries left by programs.
+/// Links count as written entries and are never followed.
+///
+/// # Errors
+///
+/// Returns [`Error`] if the folder cannot be walked.
+pub fn holds_nothing(root: &Utf8Path) -> Result<bool, Error> {
+    let entries = WalkDir::new(root.as_std_path())
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| {
+            entry.depth() == 0
+                || !LEFT_BY_PROGRAMS
+                    .iter()
+                    .any(|name| entry.file_name() == *name)
+        });
+    for entry in entries {
+        let entry = entry.map_err(|source| Error::Walk {
+            root: root.to_owned(),
+            source,
+        })?;
+        if entry.depth() == 0 || entry.file_type().is_dir() {
+            continue;
+        }
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 /// The files somebody wrote in `root`, relative to it.
 fn written(root: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Error> {
     let mut relative_paths = Vec::new();

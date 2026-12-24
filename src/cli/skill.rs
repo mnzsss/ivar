@@ -45,7 +45,8 @@ pub enum SkillCommand {
     /// `auto_commit: false` in `ivar.json` turns all of that off and
     /// `auto_push: false` only the push. A hall sync that cannot finish is a
     /// warning and never changes the exit code.
-    Sync,
+    /// With `-g`, exchange the global skills with the repository linked by `ivar init -g --origin <url>` instead.
+    Sync(ScopeArgs),
     /// Show skill installation state — which are external, authored, or stale.
     Status(ScopeArgs),
     /// Health diagnostics for skills: find broken links, missing refs, and
