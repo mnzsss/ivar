@@ -1,5 +1,7 @@
 use camino::{Utf8Path, Utf8PathBuf};
 
+use crate::infra::fs;
+
 use super::super::{CommitOutcome, Error, read};
 use super::{git, run};
 
@@ -47,7 +49,7 @@ pub(crate) fn commit_paths(
     if inside.is_empty() {
         return Ok(CommitOutcome::Nothing);
     }
-    let pending = pending(worktree, &inside)?;
+    let pending = settle_kinds(worktree, &pending(worktree, &inside)?)?;
     if pending.is_empty() {
         return Ok(CommitOutcome::Nothing);
     }
@@ -166,6 +168,47 @@ struct Pending {
     path: Utf8PathBuf,
     /// Not known to git yet (`??`).
     untracked: bool,
+    /// Git sees it as deleted (`D` in either column).
+    gone: bool,
+}
+
+/// Drops the paths that a change of kind makes impossible to hand to
+/// `git commit --only`, which would refuse them (`does not have a commit
+/// checked out`) and go on refusing every later commit with that path.
+///
+/// 1. A path git sees as deleted that is a real folder on disk: the files in
+///    that folder are in the list on their own, and committing them is what
+///    removes the old name. A submodule that moved shows as `M`, so it stays.
+/// 2. A path inside another listed path that is a file or a link on disk:
+///    committing the outer one removes the ones inside. A folder that became
+///    a link is how this happens, as git still lists the files it held.
+///
+/// The disk is asked, not git, because the index is exactly what is stale.
+fn settle_kinds(worktree: &Utf8Path, found: &[Pending]) -> Result<Vec<Pending>, Error> {
+    let mut kept = Vec::with_capacity(found.len());
+    for entry in found {
+        if entry.gone && fs::is_real_dir(&worktree.join(&entry.path))? {
+            continue;
+        }
+        let mut inside_a_leaf = false;
+        for outer in found {
+            if entry.path.starts_with(&outer.path)
+                && entry.path != outer.path
+                && !fs::is_real_dir(&worktree.join(&outer.path))?
+            {
+                inside_a_leaf = true;
+                break;
+            }
+        }
+        if !inside_a_leaf {
+            kept.push(Pending {
+                path: entry.path.clone(),
+                untracked: entry.untracked,
+                gone: entry.gone,
+            });
+        }
+    }
+    Ok(kept)
 }
 
 /// The paths among `paths` that have something to commit, from
@@ -197,6 +240,7 @@ fn pending(worktree: &Utf8Path, paths: &[&Utf8PathBuf]) -> Result<Vec<Pending>, 
         found.push(Pending {
             path: Utf8PathBuf::from(path),
             untracked: columns == "??",
+            gone: columns.contains('D'),
         });
     }
     Ok(found)
@@ -212,3 +256,7 @@ fn stays_inside(path: &Utf8Path) -> bool {
             .components()
             .all(|part| !matches!(part, camino::Utf8Component::ParentDir))
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/git/commit.rs"]
+mod tests;

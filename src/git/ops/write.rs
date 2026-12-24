@@ -184,9 +184,9 @@ macro_rules! git_write_methods {
             message: &str,
         ) -> Result<(), Error>;
 
-        /// `git -C <worktree> merge --ff-only <revision>` — advance the
-        /// checked-out branch and its files to `revision`. Refuses when the
-        /// branch diverged.
+        /// `git -C <worktree> merge --ff-only --no-autostash <revision>` —
+        /// advance the checked-out branch and its files to `revision`. Refuses
+        /// when the branch diverged or an edited file would be replaced.
         ///
         /// # Errors
         ///
