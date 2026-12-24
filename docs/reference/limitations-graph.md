@@ -36,3 +36,22 @@ The codebase graph indexes all Git-tracked UTF-8 text files, but applies clear o
   see [graph_explore precision](../product/012-graph-explore-precision.md). Matching is by whole word
   (plurals folded), so a query whose words are synonyms of the code's names can still miss.
 - Pages under `docs/memory/` are not in the content index: find them with `memory_query`, or read one by exact path.
+
+## The graph hint on an agent's first repo search
+
+The first time an agent searches a repo of the hall without having asked the graph, the guard adds one
+line to that call's context, naming `graph_explore` and `ivar graph explore`. The search still runs: the
+hint never changes the guard's decision.
+
+- **What counts as a search:** the Grep and Glob tools, and a shell command whose pipeline starts with
+  `rg`, `grep` or `git grep`, when the call names a path under `.ivar/repos/` or runs in one. A search
+  rooted above the repos does not count, and neither does reading a file with `cat` or `sed`.
+- **Once per agent:** an agent that called `graph_explore` or ran an `ivar graph` command is never
+  hinted. A subagent counts as its own agent. OMP names its main agent `main` in every chat, so outside
+  an `ivar` session only the first chat is hinted until its file is removed.
+- **Where it is remembered:** in an empty file per agent, under the session's view dir or, outside a
+  session, in `.ivar/context/graph-hint/`. A new agent's file removes those older than seven days, so
+  an old file stays until then. When the file cannot be written there is no hint.
+- **No index, no hint:** a hall without `.ivar/graph.db` never shows it.
+- **`git grep` is not a miss:** it earns the hint, but `ivar graph misses` does not record it, because a
+  task packet asks for its output as proof after a graph query.

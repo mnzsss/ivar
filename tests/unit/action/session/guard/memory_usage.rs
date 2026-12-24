@@ -550,14 +550,14 @@ fn only_a_sessions_first_skipped_read_asks_for_the_hint_and_a_queried_read_never
 
 #[test]
 fn the_hint_follows_the_repository_instructions() {
-    assert_eq!(with_hint(None, false), None);
-    assert_eq!(with_hint(None, true).as_deref(), Some(MEMORY_QUERY_HINT));
+    assert_eq!(with_hint(None, None), None);
+    assert_eq!(with_hint(None, Some("ask")).as_deref(), Some("ask"));
     assert_eq!(
-        with_hint(Some("rules".to_owned()), true),
-        Some(format!("rules\n\n{MEMORY_QUERY_HINT}"))
+        with_hint(Some("rules".to_owned()), Some("ask")).as_deref(),
+        Some("rules\n\nask")
     );
     assert_eq!(
-        with_hint(Some("rules".to_owned()), false).as_deref(),
+        with_hint(Some("rules".to_owned()), None).as_deref(),
         Some("rules")
     );
     assert!(MEMORY_QUERY_HINT.contains("memory_query"));

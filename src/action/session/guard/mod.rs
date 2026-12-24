@@ -8,6 +8,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 mod decide;
 mod global_skills;
+mod graph_hint;
 mod policy;
 mod read_only;
 mod set;
@@ -126,7 +127,14 @@ fn guard_with_session(
         record_search_miss_at(cwd, evaluation.session_env.as_ref(), ambient, pattern);
     }
 
-    let mut context = with_hint(instructions_for(provider, &evaluation, 0), memory_hint);
+    let hint = if memory_hint {
+        Some(MEMORY_QUERY_HINT)
+    } else if graph_hint::claim(provider, &evaluation) {
+        Some(graph_hint::GRAPH_EXPLORE_HINT)
+    } else {
+        None
+    };
+    let mut context = with_hint(instructions_for(provider, &evaluation, 0), hint);
     if matches!(evaluation.decision, GuardDecision::Allow)
         && let Some(warning) = shell::destructive_warning(&evaluation.request)
     {

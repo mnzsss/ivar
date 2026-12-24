@@ -135,7 +135,7 @@ pub(super) fn file_request(
 }
 
 /// Prefixes the answer with the tree each explicit worktree path was read from.
-pub(super) fn label_layers(labels: &[String], text: String) -> String {
+pub(in crate::action::graph) fn label_layers(labels: &[String], text: String) -> String {
     if labels.is_empty() {
         return text;
     }

@@ -35,7 +35,8 @@ pub enum PlanCommand {
     /// artifact then vanished is still shown, as needs-revision.
     Status(PlanStatusArgs),
     /// Check a feature's task packets (`tasks/*.md`) mechanically before the
-    /// plan review: placeholders, Readers without `git grep` output, a
+    /// plan review: placeholders, Readers without `git grep` output (find the
+    /// readers with `graph_explore`, prove them with the grep), a
     /// `**Sketch:**` with no reason, `Modify:` of a missing file, `Create:`
     /// of an existing one, a new test in a file at or above the 20,000-byte
     /// hook limit, and a consumer that does not wait for the producer of an

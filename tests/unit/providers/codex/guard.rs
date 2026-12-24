@@ -44,6 +44,18 @@ fn a_shell_call_keeps_input_session_and_call_id() {
     );
 }
 
+/// A spawned subagent sends its root's `session_id` and its own `agent_id`
+/// (`PreToolUseCommandInput` in codex-rs/hooks/src/schema.rs, rust-v0.180.0).
+#[test]
+fn a_subagent_is_keyed_by_its_own_agent_id() {
+    let payload = BASH_PAYLOAD.replace(
+        r#""turn_id":"t-1""#,
+        r#""turn_id":"t-1","agent_id":"child-1","agent_type":"default""#,
+    );
+    let (req, _) = parse_tool_request(&payload).unwrap();
+    assert_eq!(req.agent.as_deref(), Some("child-1"));
+}
+
 #[test]
 fn a_shell_search_fills_the_search_pattern() {
     let json = r#"{"tool_name":"Bash","tool_input":{"command":"rg 'fn guard' src/"},"cwd":"/tmp"}"#;

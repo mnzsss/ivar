@@ -345,3 +345,7 @@ mod plan_tests;
 #[cfg(test)]
 #[path = "../../../tests/unit/harness/skills_memory.rs"]
 mod memory_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/harness/skills_graph.rs"]
+mod graph_tests;
