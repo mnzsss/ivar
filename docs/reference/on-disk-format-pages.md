@@ -108,6 +108,8 @@ applies. See [limitations](limitations-capture.md#session-pages).
 The body links to other pages with `[[slug]]`, `[[kind/slug]]` and ordinary markdown links to `.md` files;
 fenced and inline code are skipped. `relations` entries are links of source `relation`.
 
+A wikilink resolves by slug, and a target that does not exist is stored unresolved.
+
 ### Relation targets
 
 A `target` is `<kind>/<slug>` or a path to the page that ends in `<kind>/<slug>.md`:
@@ -118,5 +120,3 @@ link. An empty text, an unknown kind, a path without `.md` and a URL give no lin
 `memory_write_page` and `memory_patch_page` refuse such a target and store an accepted one
 as it was sent. A page written by hand with one stays valid; only its link is missing. A
 target that does not exist yet is accepted and stored unresolved.
-
-A wikilink resolves by slug, and a target that does not exist is stored unresolved.
