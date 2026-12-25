@@ -147,8 +147,9 @@ impl Global {
     }
 
     /// Open the global skills to read them. Creates nothing and waits for
-    /// nobody: every change arrives through one `rename`, so a reader sees
-    /// the old or the new state of each skill.
+    /// nobody. A command swaps each skill with one `rename`, but a sync changes
+    /// files through git, so a read in the middle of one can see a skill with
+    /// files of both sides.
     ///
     /// # Errors
     ///

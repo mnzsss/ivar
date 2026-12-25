@@ -12,9 +12,21 @@ use regex::{Captures, Regex};
 const HIDDEN: &str = "***";
 
 /// `scheme://userinfo@`, with the user info in its own group.
+///
+/// To git the server's name ends at the first `/`, so the user info is what is
+/// before the last `@` ahead of it. With no `@` there, only a port (digits) can
+/// follow `name:`; anything else is a password pasted with its `/` unescaped,
+/// and it runs to the last `@` before a space. A name holds no `[`, which
+/// leaves an IPv6 address and its port alone.
 #[allow(clippy::expect_used)]
 static USER_INFO: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*)://([^/\s@]+(?:@[^/\s@]+)*)@").expect("a valid pattern")
+    Regex::new(concat!(
+        r"(?i)\b([a-z][a-z0-9+.-]*)://(",
+        r"[^/\s@]+(?:@[^/\s@]+)*",
+        r"|[^/@:\[\s]*:[0-9]*[^0-9/@\s][^/@\s]*/\S*",
+        r")@",
+    ))
+    .expect("a valid pattern")
 });
 
 fn is_http(scheme: &str) -> bool {
