@@ -38,10 +38,10 @@ fn the_choices_of_a_machine_survive_a_round_trip() {
     let layout = GlobalLayout::at(&home);
     assert_eq!(read_config(&layout).unwrap(), None);
 
-    let config = GlobalConfig {
-        providers: BTreeSet::from([Provider::Codex, Provider::ClaudeCode]),
-        disabled: BTreeSet::from(["notes".to_owned()]),
-    };
+    let config = GlobalConfig::new(
+        BTreeSet::from([Provider::Codex, Provider::ClaudeCode]),
+        BTreeSet::from(["notes".to_owned()]),
+    );
     write_config(&layout, &config).unwrap();
 
     assert_eq!(read_config(&layout).unwrap(), Some(config));
@@ -58,6 +58,20 @@ fn a_choice_a_newer_ivar_wrote_is_not_replaced() {
     assert!(write_config(&layout, &GlobalConfig::default()).is_err());
 
     assert_eq!(fs::read_text(&layout.config()).unwrap().unwrap(), newer);
+}
+
+#[test]
+fn a_key_nobody_reads_in_the_choices_is_an_error() {
+    let (_guard, home) = utf8_temp_dir();
+    let layout = GlobalLayout::at(&home);
+    fs::ensure_dir(layout.root()).unwrap();
+    let typo = "{\"version\": 1, \"providers\": [\"claude-code\"], \"disable\": [\"notes\"]}";
+    fs::write_text(&layout.config(), typo).unwrap();
+
+    let failure = Failure::from(read_config(&layout).unwrap_err());
+
+    assert!(failure.what.contains("`disable`"), "{}", failure.what);
+    assert_eq!(fs::read_text(&layout.config()).unwrap().unwrap(), typo);
 }
 
 #[test]

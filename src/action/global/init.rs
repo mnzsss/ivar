@@ -88,10 +88,10 @@ pub fn init(ctx: &Ctx, input: &GlobalInitInput) -> Outcome<GlobalInitOutcome> {
         linked::link(&repo, url)?;
     }
     let issues = if !named.is_empty() {
-        global.configure_and_link(crate::domain::global::GlobalConfig {
-            providers: named,
-            disabled: global.config.disabled.clone(),
-        })?
+        global.configure_and_link(crate::domain::global::GlobalConfig::new(
+            named,
+            global.config.disabled.clone(),
+        ))?
     } else {
         global.link()?
     };

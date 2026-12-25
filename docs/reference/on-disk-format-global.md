@@ -20,7 +20,7 @@ An agent reads skills through links in its folder, such as `~/.claude/skills/<id
 
 ## `config.json`
 
-This is the exact shape when one skill is disabled. `disabled` is absent while every skill is enabled.
+This is the exact shape when one skill is disabled. `disabled` is absent while every skill is enabled. A key ivar does not know is an error, so a typo is never ignored.
 
 ```json
 {

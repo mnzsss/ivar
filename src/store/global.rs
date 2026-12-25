@@ -3,7 +3,7 @@
 
 use camino::{Utf8Component, Utf8Path};
 
-use crate::domain::global::{GlobalConfig, GlobalSkill, is_github_repo};
+use crate::domain::global::{CONFIG_VERSION, GlobalConfig, GlobalSkill, is_github_repo};
 use crate::domain::name::RepoName;
 use crate::domain::skill::{ExternalRef, Source};
 use crate::error::Failure;
@@ -14,8 +14,6 @@ use crate::infra::git_url::hide_credentials;
 use super::layout::GlobalLayout;
 use super::skill::parse_frontmatter;
 use super::versioned::{self, Policy, Store};
-
-pub(crate) const CONFIG_VERSION: u32 = 1;
 
 #[derive(serde::Serialize)]
 struct PointerSource<'a> {
