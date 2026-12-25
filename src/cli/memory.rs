@@ -36,8 +36,8 @@ pub enum MemoryCommand {
     Clean,
     /// Search the pages under docs/memory. When no page matches and no filter is set, retained observations answer instead.
     Query {
-        /// Words to search for.
-        text: String,
+        /// Words to search for. Without them (or with blank text or `*`), list the pages that pass the filters: pinned first, then the most recently modified.
+        text: Option<String>,
         /// Keep only pages of this kind (repeatable).
         #[arg(long)]
         kind: Vec<String>,

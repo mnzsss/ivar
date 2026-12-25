@@ -1,4 +1,5 @@
-//! `ivar memory query`: pages by reciprocal-rank fusion, observations as fallback.
+//! `ivar memory query`: pages by reciprocal-rank fusion, observations as fallback. A query
+//! with no words lists the pages instead.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -13,7 +14,8 @@ use crate::domain::memory_anchor::AnchorView;
 use crate::domain::memory_page::{PageKind, Tier};
 use crate::domain::memory_rank::{
     CANDIDATES, FOLLOW_UPS_PRIOR, FOLLOW_UPS_TAG, LINK_TAIL_START, NEIGHBOUR_SEEDS, PINNED_BONUS,
-    fts_expression, query_names_follow_ups, rrf_contribution, tier_tie_break_weight,
+    asks_for_everything, fts_expression, query_names_follow_ups, rrf_contribution,
+    tier_tie_break_weight,
 };
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
@@ -333,7 +335,8 @@ fn record_usage(
     ) else {
         return;
     };
-    if found.is_some() && pages == 0 {
+    // An empty list is not a search that failed.
+    if found.is_some() && pages == 0 && !asks_for_everything(&input.text) {
         let _ = usage::record_miss(
             &conn,
             &MemoryMiss {
@@ -347,6 +350,44 @@ fn record_usage(
             },
         );
     }
+}
+
+fn attach_anchors(layout: &Layout, db: &MemoryDb, pages: &mut [QueryHit]) {
+    let attached = anchors::attach_graph(db.conn(), &layout.graph_db()).is_attached();
+    for hit in pages {
+        hit.anchors = anchors::anchors_for(db.conn(), &hit.path, attached, ANCHORS_PER_HIT)
+            .unwrap_or_default();
+    }
+    if attached {
+        anchors::detach_graph(db.conn());
+    }
+}
+
+fn open_db(layout: &Layout) -> Result<MemoryDb, Failure> {
+    MemoryDb::open(layout.memory_db().as_std_path())
+        .map_err(|error| Failure::failed("memory.db_unavailable", error.to_string()))
+}
+
+/// The answer to a query with no words: the filtered pages, unscored, and no observations.
+fn list(layout: &Layout, filter: &PageFilter, limit: usize) -> Outcome<QueryOutcome> {
+    let db = open_db(layout)?;
+    let mut pages: Vec<QueryHit> = pages::list_pages(&db, filter, limit)
+        .map_err(|error| sqlite_failure(&error))?
+        .into_iter()
+        .map(|hit| {
+            let unscored = Ranked {
+                hit,
+                score: 0.0,
+                sources: Vec::new(),
+            };
+            into_query_hit(unscored, false, false)
+        })
+        .collect();
+    attach_anchors(layout, &db, &mut pages);
+    Ok(Report::new(QueryOutcome {
+        pages,
+        observations: Vec::new(),
+    }))
 }
 
 /// The ranking `query_in` answers with, without recording the query.
@@ -364,14 +405,12 @@ pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcom
     };
     let _ = consolidate_if_free(layout, epoch_secs_now());
     let _ = reindex::refresh_if_free(layout);
-    let Some(expression) = fts_expression(&input.text) else {
-        return Ok(Report::new(QueryOutcome {
-            pages: Vec::new(),
-            observations: Vec::new(),
-        }));
+    // Text with a word in it always yields an expression.
+    let expression = fts_expression(&input.text).filter(|_| !asks_for_everything(&input.text));
+    let Some(expression) = expression else {
+        return list(layout, &filter, limit);
     };
-    let db = MemoryDb::open(layout.memory_db().as_std_path())
-        .map_err(|error| Failure::failed("memory.db_unavailable", error.to_string()))?;
+    let db = open_db(layout)?;
     let terms = query_terms(&input.text);
     let demote_follow_ups =
         !query_names_follow_ups(&terms) && input.tag.as_deref() != Some(FOLLOW_UPS_TAG);
@@ -392,14 +431,7 @@ pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcom
     sort_hits(&mut link_only);
     pages.append(&mut link_only);
     pages.truncate(limit);
-    let attached = anchors::attach_graph(db.conn(), &layout.graph_db()).is_attached();
-    for hit in &mut pages {
-        hit.anchors = anchors::anchors_for(db.conn(), &hit.path, attached, ANCHORS_PER_HIT)
-            .unwrap_or_default();
-    }
-    if attached {
-        anchors::detach_graph(db.conn());
-    }
+    attach_anchors(layout, &db, &mut pages);
     let observations = if pages.is_empty() && !filtered {
         observation_search::search(
             &db,
@@ -427,3 +459,7 @@ pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcom
 #[cfg(test)]
 #[path = "../../../tests/unit/action/memory/query.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/memory/query_list.rs"]
+mod list_tests;

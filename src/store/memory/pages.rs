@@ -241,22 +241,8 @@ pub fn resolve_links(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// # Errors
-///
-/// Returns the `SQLite` error when the query fails or a stored kind or tier is unknown.
-pub fn search_pages(
-    db: &MemoryDb,
-    fts_query: &str,
-    filter: &PageFilter,
-    limit: usize,
-) -> rusqlite::Result<Vec<PageHit>> {
-    let mut sql = format!(
-        "SELECT p.path, p.kind, p.tier, p.title, p.pinned, {SNIPPET}, {BM25}, p.tags
-           FROM pages_fts
-           JOIN pages p ON p.id = pages_fts.rowid
-          WHERE pages_fts MATCH ?"
-    );
-    let mut args: Vec<Value> = vec![fts_query.to_owned().into()];
+/// Appends the conditions of `filter` on the `pages` row aliased `p`.
+fn push_filter(sql: &mut String, args: &mut Vec<Value>, filter: &PageFilter) {
     if !filter.include_expired {
         sql.push_str(" AND (p.expires_at IS NULL OR p.expires_at >= ?)");
         args.push(filter.now.clone().into());
@@ -281,6 +267,25 @@ pub fn search_pages(
         sql.push_str(" AND EXISTS (SELECT 1 FROM json_each(p.tags) WHERE value = ?)");
         args.push(tag.clone().into());
     }
+}
+
+/// # Errors
+///
+/// Returns the `SQLite` error when the query fails or a stored kind or tier is unknown.
+pub fn search_pages(
+    db: &MemoryDb,
+    fts_query: &str,
+    filter: &PageFilter,
+    limit: usize,
+) -> rusqlite::Result<Vec<PageHit>> {
+    let mut sql = format!(
+        "SELECT p.path, p.kind, p.tier, p.title, p.pinned, {SNIPPET}, {BM25}, p.tags
+           FROM pages_fts
+           JOIN pages p ON p.id = pages_fts.rowid
+          WHERE pages_fts MATCH ?"
+    );
+    let mut args: Vec<Value> = vec![fts_query.to_owned().into()];
+    push_filter(&mut sql, &mut args, filter);
     sql.push_str(" ORDER BY ");
     sql.push_str(BM25);
     sql.push_str(" LIMIT ?");
@@ -288,6 +293,36 @@ pub fn search_pages(
     let mut stmt = db.conn().prepare(&sql)?;
     stmt.query_map(rusqlite::params_from_iter(args), hit_from_row)?
         .collect()
+}
+
+/// Every page `filter` lets through: pinned first, then the newest file, then by path.
+/// The snippet is the start of the body.
+///
+/// # Errors
+///
+/// Returns the `SQLite` error when the query fails or a stored kind or tier is unknown.
+pub fn list_pages(
+    db: &MemoryDb,
+    filter: &PageFilter,
+    limit: usize,
+) -> rusqlite::Result<Vec<PageHit>> {
+    let mut sql = String::from(
+        "SELECT p.path, p.kind, p.tier, p.title, p.pinned, pages_fts.body, 0.0, p.tags
+           FROM pages p JOIN pages_fts ON pages_fts.rowid = p.id
+          WHERE 1",
+    );
+    let mut args: Vec<Value> = Vec::new();
+    push_filter(&mut sql, &mut args, filter);
+    sql.push_str(" ORDER BY p.pinned DESC, p.mtime_ns DESC, p.path LIMIT ?");
+    args.push(i64::try_from(limit).unwrap_or(i64::MAX).into());
+    let mut stmt = db.conn().prepare(&sql)?;
+    let mut hits: Vec<PageHit> = stmt
+        .query_map(rusqlite::params_from_iter(args), hit_from_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    for hit in &mut hits {
+        hit.snippet = prefix_snippet(&hit.snippet);
+    }
+    Ok(hits)
 }
 
 /// Pages one link away from any of `paths`, in either direction, excluding `paths` themselves.
