@@ -42,6 +42,43 @@ fn relation_targets_are_kind_and_slug() {
 }
 
 #[test]
+fn a_relation_target_written_as_a_path_names_the_same_page() {
+    let expected = Some(LinkTarget::KindSlug(PageKind::Decision, "old-index".into()));
+    for target in [
+        "decision/old-index",
+        "docs/memory/decision/old-index.md",
+        "./docs/memory/decision/old-index.md",
+        "../decision/old-index.md",
+        "decision/old-index.md",
+        "  decision/old-index  ",
+        " docs/memory/decision/old-index.md ",
+        "decision/old-index#why",
+        "docs/memory/decision/old-index.md#why",
+        " decision/old-index.md #why ",
+    ] {
+        assert_eq!(relation_target(target), expected, "{target}");
+    }
+}
+
+#[test]
+fn a_relation_target_that_names_no_page() {
+    for target in [
+        "",
+        "   ",
+        "#why",
+        "rule/old-index",
+        "docs/memory/rule/old-index.md",
+        "docs/memory/decision/old-index",
+        "decision/.md",
+        "decision/",
+        "https://example.com/decision/old-index.md",
+        "https://example.com",
+    ] {
+        assert_eq!(relation_target(target), None, "{target}");
+    }
+}
+
+#[test]
 fn relations_become_typed_links() {
     let relations = [
         Relation {

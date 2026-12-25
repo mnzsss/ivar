@@ -15,20 +15,20 @@ fn refresh_if_free(layout: &Layout) -> Result<ReindexReport, Failure> {
     crate::test_support::until_free(|| super::refresh_if_free(layout), is_untouched)
 }
 
-fn refresh_if_free_keeping_anchors(layout: &Layout) -> Result<ReindexReport, Failure> {
+pub(super) fn refresh_if_free_keeping_anchors(layout: &Layout) -> Result<ReindexReport, Failure> {
     crate::test_support::until_free(
         || super::refresh_if_free_keeping_anchors(layout),
         is_untouched,
     )
 }
 
-fn write_page(layout: &Layout, rel: &str, text: &str) {
+pub(super) fn write_page(layout: &Layout, rel: &str, text: &str) {
     let path = layout.root().join(rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
 
-fn count(layout: &Layout, sql: &str) -> i64 {
+pub(super) fn count(layout: &Layout, sql: &str) -> i64 {
     let db = MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
     db.conn().query_row(sql, [], |r| r.get(0)).unwrap()
 }
@@ -254,7 +254,7 @@ fn a_markdown_file_with_an_uppercase_extension_is_invalid_not_indexed() {
     assert_eq!(count(&layout, "SELECT count(*) FROM pages"), 1);
 }
 
-fn seed_graph(layout: &Layout) {
+pub(super) fn seed_graph(layout: &Layout) {
     let g = crate::store::graph::db::GraphDb::open(layout.graph_db().as_std_path()).unwrap();
     g.conn()
         .execute_batch(
@@ -472,7 +472,7 @@ fn a_full_rebuild_keeps_every_automation_decision() {
     );
 }
 
-fn seed_symbol(layout: &Layout, name: &str) {
+pub(super) fn seed_symbol(layout: &Layout, name: &str) {
     let g = crate::store::graph::db::GraphDb::open(layout.graph_db().as_std_path()).unwrap();
     g.conn().execute("DELETE FROM symbols", []).unwrap();
     g.conn()

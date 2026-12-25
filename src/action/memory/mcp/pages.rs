@@ -69,7 +69,7 @@ pub(super) fn write(
         title,
         replace.then_some(rel.as_str()),
     );
-    let content = render(title, args, &body_arg(args));
+    let content = render(title, args, &body_arg(args))?;
     parse_page(&rel, &content).map_err(|issues| {
         let messages: Vec<&str> = issues.iter().map(|issue| issue.message.as_str()).collect();
         format!("the page would be invalid: {}", messages.join("; "))
@@ -115,12 +115,14 @@ pub(super) fn patch(
         let new = args.get("new").and_then(Value::as_str).unwrap_or("");
         body = replace_once(&body, old, new)?;
     }
-    let metadata_changed = ["tags", "pinned", "relations", "expires_at"]
+    // A null `relations` changes nothing; a null `expires_at` removes the expiry.
+    let metadata_changed = ["tags", "pinned", "expires_at"]
         .iter()
-        .any(|key| args.get(key).is_some());
+        .any(|key| args.get(key).is_some())
+        || args.get("relations").is_some_and(|value| !value.is_null());
     let head = if metadata_changed {
         let mut meta = page.meta.clone();
-        apply_metadata(&mut meta, args);
+        apply_metadata(&mut meta, args)?;
         let rewritten = frontmatter::replace(&source, &patched_fields(&source, &meta)?)
             .map_err(|error| format!("could not rewrite the frontmatter of `{rel}`: {error}"))?;
         rewritten
@@ -173,7 +175,7 @@ fn patch_session(layout: &Layout, rel: &str, args: &Value) -> Result<String, Str
         expires_at: page.meta.expires_at.clone(),
         ..PageMeta::default()
     };
-    apply_metadata(&mut meta, args);
+    apply_metadata(&mut meta, args)?;
     let content = render_meta(Some(&page.title), &meta, &page.body);
     parse_page(rel, &content).map_err(|issues| invalid(rel, &issues))?;
     let aged_since = std::fs::metadata(&path)

@@ -124,7 +124,7 @@ fn write_page() -> Value {
                     "type": "array",
                     "items": {
                         "type": "object",
-                        "properties": { "type": { "type": "string" }, "target": { "type": "string" } },
+                        "properties": { "type": { "type": "string" }, "target": { "type": "string", "description": "The related page: `<kind>/<slug>` or its path, `docs/memory/<kind>/<slug>.md`" } },
                         "required": ["type", "target"]
                     }
                 },
@@ -155,7 +155,7 @@ fn patch_page() -> Value {
                     "type": "array",
                     "items": {
                         "type": "object",
-                        "properties": { "type": { "type": "string" }, "target": { "type": "string" } },
+                        "properties": { "type": { "type": "string" }, "target": { "type": "string", "description": "The related page: `<kind>/<slug>` or its path, `docs/memory/<kind>/<slug>.md`" } },
                         "required": ["type", "target"]
                     }
                 },

@@ -288,3 +288,45 @@ fn concurrent_writers_never_share_a_number() {
         ]
     );
 }
+
+#[test]
+fn a_relation_written_as_a_path_is_stored_as_it_came() {
+    let (_guard, layout) = hall();
+
+    call_json(
+        &layout,
+        "memory_write_page",
+        json!({
+            "kind": "decision", "title": "Pick one",
+            "relations": [{"type": "see", "target": "docs/memory/gotcha/not-yet.md"}]
+        }),
+    );
+
+    assert_eq!(
+        source(&layout, "docs/memory/decision/pick-one.md"),
+        "---\ntitle: \"Pick one\"\nrelations:\n  - type: \"see\"\n    \
+         target: \"docs/memory/gotcha/not-yet.md\"\n---\n"
+    );
+}
+
+#[test]
+fn a_bad_relation_is_refused_and_nothing_is_created() {
+    let (_guard, layout) = hall();
+
+    for (relations, expected) in [
+        (json!([{"target": "gotcha/x"}]), "a relation needs"),
+        (json!([{"type": "see"}]), "a relation needs"),
+        (json!([{"type": "see", "target": "x"}]), "names no page"),
+        (json!("gotcha/x"), "must be a list"),
+    ] {
+        let error = call(
+            &layout,
+            "memory_write_page",
+            &json!({"kind": "decision", "title": "x", "relations": relations}),
+        )
+        .unwrap_err();
+
+        assert!(error.contains(expected), "{error}");
+        assert!(!layout.root().join("docs/memory").exists());
+    }
+}

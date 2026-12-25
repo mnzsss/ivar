@@ -64,6 +64,12 @@ Both observation tools drain the capture spool before they read. A failed drain 
   On a `.ivar/memory/session/<id>.md` page it changes only `pinned` and `expires_at`, and
   refuses `old`, `new`, `tags` and `relations`: the consolidation owns the body, and keeps
   both fields when it regenerates the page.
+- Each entry of `relations` needs a `type` and a `target`, both non-empty text. `target` is
+  `<kind>/<slug>` or the page's path, `docs/memory/<kind>/<slug>.md`
+  ([all forms](on-disk-format-pages.md#relation-targets)), and is stored as sent. Both write
+  tools refuse, writing nothing, an incomplete relation, a `target` that names no page and a
+  `relations` that is not a list; `null` changes nothing. A page that does not exist yet is
+  accepted. Only the relations of the call are checked.
 - `update` pages belong to the delivery record. `memory_delete_page` and
   `memory_patch_page` refuse them. `memory_write_page` with `replace: true` replaces an
   `update` only while it is the one the caller's feature wrote (found in that feature's
