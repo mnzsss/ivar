@@ -248,3 +248,24 @@ fn a_folder_that_became_a_file_is_committed_as_the_file() {
         assert_eq!(second, CommitOutcome::Nothing, "{staged}");
     }
 }
+
+#[test]
+fn a_commit_takes_more_paths_than_a_command_line_holds() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    let top = "a".repeat(240);
+    let folder = format!("{top}/{}/{}", "b".repeat(240), "c".repeat(240));
+    let names: Vec<String> = (0..3000)
+        .map(|index| format!("{folder}/{index:04}.md"))
+        .collect();
+    assert!(names.iter().map(String::len).sum::<usize>() > 2 * 1024 * 1024);
+    for name in &names {
+        write(&repo, name, "x\n");
+    }
+
+    let outcome = commit_paths(&repo, &paths(&[&top]), "many").unwrap();
+
+    assert!(matches!(outcome, CommitOutcome::Committed));
+    assert_eq!(tree(&repo).len(), names.len() + 1);
+    assert_eq!(out(&repo, &["status", "--porcelain"]), "");
+}

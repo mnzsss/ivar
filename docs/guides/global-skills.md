@@ -67,7 +67,11 @@ Git uses access you already have. For GitHub over HTTPS, ivar supplies the `gh` 
 
 ### The same skill changed on two machines
 
-Git combines changes to different parts of a skill. If it cannot, sync stops: nothing is received or sent, and agents keep what they have. The message names the skills and gives two commands. Run the first, then sync again, to keep the repository version. To keep yours, run that first command, then the second to bring yours back, and sync once more. The other version remains in git history. Sync also stops when two machines that have never synced have different skills with the same name.
+Git combines changes to different parts of a skill. If it cannot, sync stops: nothing is received or sent, and agents keep what they have. The message names the skills and gives two commands. Run the first, then sync again, to keep the repository version. To keep yours, run that first command, then the second to bring yours back, and sync once more. The other version remains in git history. Sync also stops when two machines that have never synced have different skills with the same name. It also stops when one machine removes or renames a skill that another one changed.
+
+### When the repository refuses what you send
+
+A repository can refuse what a machine sends, for example when a file holds a token or is too large. Sync then stops and shows what the repository said. Take that content out of the skill, run the command in the message, and sync again. The command changes no file: it joins what was not sent into one commit, without that content. For any other reason, such as a protected branch, fix the repository and sync again without running it.
 
 ## In a session
 

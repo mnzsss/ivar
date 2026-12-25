@@ -34,6 +34,8 @@ pub(super) fn receive(
     let mut diverged = None;
     // Skills of one name that differ, between machines that never synced.
     let mut different = Vec::new();
+    // Skills git would merge into a half: see `removed_and_changed`.
+    let mut halved = Vec::new();
     if let Some(head) = head {
         let common = linked::common_ancestor(repo, head, theirs)?;
         if common.as_deref() == Some(theirs) {
@@ -50,6 +52,9 @@ pub(super) fn receive(
         }
         if common.as_deref() != Some(head) {
             diverged = Some(head);
+            if let Some(common) = common.as_deref() {
+                halved = removed_and_changed(repo, common, head, theirs)?;
+            }
         }
     }
     let old = skills_at(repo, head)?;
@@ -61,7 +66,7 @@ pub(super) fn receive(
         Some(head) if !different.is_empty() => {
             Err(refuse(global, repo, stage.path(), head, theirs, &different))
         }
-        _ => assemble(global, repo, stage.path(), diverged, theirs),
+        _ => assemble(global, repo, stage.path(), diverged, theirs, halved),
     }
     .map(|next| (system.fast_forward_to(repo, &next), next));
     // Whatever happened, git must not go on listing this folder.
@@ -86,19 +91,23 @@ fn assemble(
     stage: &Utf8Path,
     ours: Option<&str>,
     theirs: &str,
+    halved: Vec<Utf8PathBuf>,
 ) -> Result<String, Failure> {
     let system = git::System;
     let worktree = &stage.join("repo");
     system.add_detached_worktree(&repo.join(".git"), worktree, ours.unwrap_or(theirs))?;
-    if let Some(ours) = ours
-        && let Err(error) = linked::merge(worktree, theirs, "chore(skills): Sync global skills")
-    {
-        let conflicts = system.conflicts(worktree)?;
-        if conflicts.is_empty() {
-            return Err(Failure::from(error));
+    if let Some(ours) = ours {
+        let mut paths = halved;
+        if let Err(error) = linked::merge(worktree, theirs, "chore(skills): Sync global skills") {
+            let conflicts = system.conflicts(worktree)?;
+            if conflicts.is_empty() {
+                return Err(Failure::from(error));
+            }
+            paths.extend(conflict_paths(repo, &conflicts, Some(ours), theirs)?);
         }
-        let paths = conflict_paths(repo, &conflicts, Some(ours), theirs)?;
-        return Err(refuse(global, repo, stage, ours, theirs, &paths));
+        if !paths.is_empty() {
+            return Err(refuse(global, repo, stage, ours, theirs, &paths));
+        }
     }
     let next = system.head_commit(worktree)?;
     let pairs = same_names(&linked::files(repo, &next)?);
@@ -108,6 +117,27 @@ fn assemble(
     }
     keep_ignored(repo, worktree, &next)?;
     Ok(next)
+}
+
+/// The skills one side removed since `common` and the other changed. Git merges
+/// file by file, so a file the other side added would stay alone in the folder,
+/// with no conflict to show for it.
+fn removed_and_changed(
+    repo: &Utf8Path,
+    common: &str,
+    ours: &str,
+    theirs: &str,
+) -> Result<Vec<Utf8PathBuf>, Failure> {
+    let ours = skills_at(repo, Some(ours))?;
+    let theirs = skills_at(repo, Some(theirs))?;
+    Ok(skills_at(repo, Some(common))?
+        .into_iter()
+        .filter(|(id, tree)| match (ours.get(id), theirs.get(id)) {
+            (None, Some(kept)) | (Some(kept), None) => kept != tree,
+            _ => false,
+        })
+        .map(|(id, _)| Utf8PathBuf::from("skills").join(id))
+        .collect())
 }
 
 /// The refusal of a conflict over `paths`. What is in the way of `theirs` comes

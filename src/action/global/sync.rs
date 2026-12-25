@@ -7,13 +7,13 @@ use serde::Serialize;
 use crate::domain::global::GlobalSkill;
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction, Outcome, Report, Warning, WriteHuman};
-use crate::git::PushOutcome;
 use crate::git::linked;
+use crate::git::{self, PushOutcome};
 use crate::infra::git_url::hide_credentials;
 
 use super::commit::require_commit;
 use super::receive::{clean_removed, receive};
-use super::{Change, Global, Issue, conflict};
+use super::{Change, Global, Issue, conflict, word};
 
 pub(super) const ATTEMPTS: usize = 3;
 pub(super) type Moved = BTreeMap<String, Change>;
@@ -124,7 +124,13 @@ pub fn sync(ctx: &super::Ctx) -> Outcome<GlobalSync> {
             break;
         }
         // Once, after the rounds: each of them commits twice.
-        warnings.extend(global.own_repositories()?);
+        // What was sent stays sent, so a failure here must not hide it.
+        match global.own_repositories() {
+            Ok(more) => warnings.extend(more),
+            Err(error) => {
+                warnings.push(Warning::new(error.code, "skills", error.what).advisory());
+            }
+        }
     } else {
         settle(ctx, &mut global, &mut warnings)?;
     }
@@ -188,6 +194,12 @@ fn run_attempt(
         let pushed = over_the_network(ctx, round.origin, "sending the global skills", || {
             linked::push(&repo)
         });
+        let pushed = pushed.map_err(|error| match error {
+            git::Error::Refused { detail, .. } if detail.contains("[remote rejected]") => {
+                push_refused(&repo, theirs.is_none(), detail)
+            }
+            other => Failure::from(other),
+        });
         match pushed? {
             PushOutcome::Pushed => sent.extend(moved(
                 &skills_at(&repo, theirs.as_deref())?,
@@ -244,6 +256,39 @@ fn after_receiving(failure: Failure) -> Failure {
         return failure;
     }
     failure.actual("what was received before this is installed, and nothing was sent")
+}
+
+/// The content may be in a commit that was not sent, where taking it out of the
+/// skill does not reach: the way out drops those commits and keeps the files.
+/// It goes back to the last commit both sides have, not to the tip of the
+/// repository: that may move past what is in this copy before the command is
+/// pasted, and the next commit would record what is missing as removed.
+fn push_refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
+    let repo = word(repo.as_str());
+    let base = format!("git -C {repo} merge-base HEAD {}", linked::REMOTE_HEAD);
+    // The index goes back too: an entry left in it for what was taken out has
+    // nothing to commit, or stands in the way of what arrives later.
+    // An empty repository may have commits by the time this is pasted.
+    let command = if empty {
+        format!(
+            "if base=$({base} 2>/dev/null); then git -C {repo} reset --quiet \"$base\"; else git -C {repo} update-ref -d HEAD && git -C {repo} read-tree --empty; fi"
+        )
+    } else {
+        format!("git -C {repo} reset --quiet \"$({base})\"")
+    };
+    Failure::failed(
+        "skill.global.push_refused",
+        "the repository refused what this machine sent",
+    )
+    .expected("skills the repository accepts")
+    .actual(detail)
+    .fix(
+        FixAction::unsafe_(
+            "skill.global.send_again",
+            "When it refuses something a skill has, take it out. Then run this, so that the commits that were not sent become one without it, and sync again. When it refuses for another reason, such as a protected branch or a quota, fix that in the repository and sync again, without running this.",
+        )
+        .command(command),
+    )
 }
 
 fn sync_busy(detail: String) -> Failure {
@@ -303,17 +348,12 @@ fn settle(
     let skills = global.skills()?;
     let scan = global.scan(&skills)?;
     let changed = scan.changed(&skills);
-    let live = skills
-        .skills
-        .into_iter()
-        .map(|skill| skill.id.to_string())
-        .collect::<BTreeSet<_>>();
     let removed = global
         .config
         .disabled
         .iter()
         .filter(|id| {
-            !live.contains(*id) && !changed.contains_key(*id) && !scan.unread.contains_key(*id)
+            !skills.has(id) && !changed.contains_key(*id) && !scan.unread.contains_key(*id)
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -325,6 +365,7 @@ fn settle(
         warnings
             .push(Warning::new(error.code, global.layout.all_downloads(), error.what).advisory());
     }
+    global.clear_removals();
     Ok(())
 }
 
@@ -387,3 +428,7 @@ mod tests;
 #[cfg(test)]
 #[path = "../../../tests/unit/action/global/sync_resumed.rs"]
 mod resumed_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/sync_refused.rs"]
+mod refused_tests;
