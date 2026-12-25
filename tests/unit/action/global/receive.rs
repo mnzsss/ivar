@@ -4,7 +4,7 @@ use camino::Utf8Path;
 
 use super::*;
 use crate::action::global::fixture::{
-    Machine, Pair, commit_to, external, moves, pair, paste, run, separates_case,
+    Machine, Pair, commit_to, external, moves, pair, paste, run, separates_case, skill_text,
 };
 use crate::action::global::sync::sync;
 use crate::action::global::{Change, conflict::UNTOUCHED};
@@ -14,18 +14,18 @@ const FILE: &str = "100644";
 const IGNORED: &str = "skill.global.ignored_file";
 
 /// Write a file of the copy of this machine, making its folders.
-fn put(machine: &Machine, path: &str, text: &str) {
+pub(super) fn put(machine: &Machine, path: &str, text: &str) {
     let path = machine.layout().repo().join(path);
     fs::ensure_dir(path.parent().unwrap()).unwrap();
     fs::write_text(&path, text).unwrap();
 }
 
-fn text(machine: &Machine, path: &str) -> Option<String> {
+pub(super) fn text(machine: &Machine, path: &str) -> Option<String> {
     fs::read_text(&machine.layout().repo().join(path)).unwrap()
 }
 
 /// What the repository has, asked of the repository itself.
-fn sent(remote: &Utf8Path) -> Vec<String> {
+pub(super) fn sent(remote: &Utf8Path) -> Vec<String> {
     let out = std::process::Command::new("git")
         .args([
             "-C",
@@ -51,7 +51,7 @@ fn holds(remote: &Utf8Path, part: &str) -> bool {
     sent(remote).iter().any(|path| path.contains(part))
 }
 
-fn refusal(machine: &Machine) -> Failure {
+pub(super) fn refusal(machine: &Machine) -> Failure {
     sync(&machine.ctx).unwrap_err()
 }
 
@@ -225,14 +225,22 @@ fn a_rule_that_no_commit_carries_adds_no_line_to_the_exclude_list() {
 
 #[test]
 fn a_local_rule_is_not_written_through_a_link_that_arrives() {
-    let p = shared_gmail("other\n");
-    put(&p.b, "skills/gmail/env/.gitignore", "*\n");
+    let p = shared_gmail("token.json\n");
+    put(&p.b, "skills/gmail/token.json", "secret");
+    // Beside the skills nothing is sent, and git does not ignore this file.
+    put(&p.b, "tools/env/.gitignore", "cache/\n");
     let elsewhere = p.b.home.join("elsewhere");
     fs::ensure_dir(&elsewhere).unwrap();
-    fs::create_symlink(&elsewhere, &p.a.layout().skill("gmail/env")).unwrap();
-    run(&p.a);
+    commit_to(
+        &p.remote,
+        &[
+            (FILE, "skills/gmail/SKILL.md", &skill_text("gmail", "one")),
+            (FILE, "skills/gmail/.gitignore", "token.json\n"),
+            ("120000", "tools/env", elsewhere.as_str()),
+        ],
+    );
 
-    let _ = sync(&p.b.ctx);
+    assert_eq!(refusal(&p.b).code, "skill.global.unsent_file");
 
     assert!(!fs::exists(&elsewhere.join(".gitignore")).unwrap());
 }
@@ -446,6 +454,11 @@ fn the_folder_of_a_skill_that_left_stays_with_what_git_ignored() {
     let warning = &result.warnings[0];
     assert_eq!(warning.code, "skill.unreadable");
     assert!(warning.what.contains("ivar skill remove -g gmail"));
+    assert!(
+        warning.what.contains("delete the skill and its folder"),
+        "{}",
+        warning.what
+    );
 }
 
 #[test]

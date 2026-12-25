@@ -26,6 +26,7 @@ pub struct Command {
     stdin: Option<String>,
     clear_env: bool,
     pub(super) process_group: bool,
+    uninterrupted: bool,
 }
 
 impl Command {
@@ -53,6 +54,7 @@ impl Command {
             stdin: None,
             clear_env: false,
             process_group: false,
+            uninterrupted: false,
         }
     }
 
@@ -109,6 +111,19 @@ impl Command {
     #[must_use]
     pub fn process_group(mut self) -> Self {
         self.process_group = true;
+        self
+    }
+
+    /// Put the child in a process group of its own, so that what stops the
+    /// group of this process, such as Ctrl-C on a terminal, lets it finish.
+    ///
+    /// A terminal stops a group like that when it reads from it, and nothing
+    /// would say why this process waits. So on Unix the child, and what it
+    /// starts, ignore those stops: the read fails instead. A shell sets that
+    /// up, as doing it here takes `unsafe`.
+    #[must_use]
+    pub fn uninterrupted(mut self) -> Self {
+        self.uninterrupted = true;
         self
     }
 
@@ -203,7 +218,17 @@ impl Command {
     pub(super) fn to_std(&self) -> StdCommand {
         let redirect = redirected(&self.program);
         let target = redirect.as_ref().unwrap_or(self);
-        let mut command = StdCommand::new(&target.program);
+        let mut command = if cfg!(unix) && self.uninterrupted {
+            let mut shell = StdCommand::new("sh");
+            shell.args([
+                "-c",
+                r#"trap '' TTIN TTOU; exec "$0" "$@""#,
+                &target.program,
+            ]);
+            shell
+        } else {
+            StdCommand::new(&target.program)
+        };
         if let Some(redirect) = &redirect {
             command.args(redirect.args.iter().map(OsStr::new));
         }
@@ -223,6 +248,10 @@ impl Command {
         }
         #[cfg(target_os = "linux")]
         if self.process_group {
+            std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        }
+        #[cfg(unix)]
+        if self.uninterrupted {
             std::os::unix::process::CommandExt::process_group(&mut command, 0);
         }
         // A child a unit test spawns stays inside the test's temp dir: neither
