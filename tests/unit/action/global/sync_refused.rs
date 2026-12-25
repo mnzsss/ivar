@@ -121,6 +121,61 @@ fn what_the_repository_refuses_can_be_taken_out() {
     }
 }
 
+/// What is done about the refused file before pasting, with nothing else
+/// pending and no sync in between.
+#[derive(Debug, Clone, Copy)]
+enum TakenOut {
+    NewFile,
+    NewSkill,
+    Edit,
+}
+
+#[test]
+fn the_way_out_works_when_taking_it_out_is_all_that_changed() {
+    for sent_before in [false, true] {
+        for taken in [TakenOut::NewFile, TakenOut::NewSkill, TakenOut::Edit] {
+            let case = format!("{sent_before} {taken:?}");
+            let p = pair();
+            if sent_before {
+                p.a.write("base", "one");
+                run(&p.a);
+            }
+            write_executable(&p.remote.join("hooks/pre-receive"), REFUSE);
+            // On an empty repository this is all there is to send.
+            if !sent_before && !matches!(taken, TakenOut::NewSkill) {
+                p.a.write("base", "one");
+            }
+            let secret = p.a.layout().skill("base/secret.md");
+            match taken {
+                TakenOut::NewFile => fs::write_text(&secret, "FORBIDDEN").unwrap(),
+                TakenOut::NewSkill => p.a.write("notes", "FORBIDDEN"),
+                TakenOut::Edit => p.a.write("base", "FORBIDDEN"),
+            }
+            let failure = sync(&p.a.ctx).unwrap_err();
+            assert_eq!(failure.code, "skill.global.push_refused", "{case}");
+            match taken {
+                TakenOut::NewFile => fs::remove_path(&secret).unwrap(),
+                TakenOut::NewSkill => fs::remove_path(&p.a.layout().skill("notes")).unwrap(),
+                TakenOut::Edit => p.a.write("base", "one"),
+            }
+
+            let command = failure.fix_actions.first().unwrap().command.as_deref();
+            paste(command.unwrap());
+            run(&p.a);
+
+            // A name that was taken out is free for another machine to use.
+            p.b.write("notes", "two");
+            run(&p.b);
+            run(&p.a);
+            assert_eq!(
+                p.a.keeps("notes"),
+                Some(skill_text("notes", "two")),
+                "{case}"
+            );
+        }
+    }
+}
+
 /// What the first machine does between a refusal and pasting its command,
 /// while the second one goes on sending.
 #[derive(Debug, Clone, Copy, PartialEq)]

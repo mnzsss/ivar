@@ -266,13 +266,15 @@ fn after_receiving(failure: Failure) -> Failure {
 fn push_refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
     let repo = word(repo.as_str());
     let base = format!("git -C {repo} merge-base HEAD {}", linked::REMOTE_HEAD);
+    // The index goes back too: an entry left in it for what was taken out has
+    // nothing to commit, or stands in the way of what arrives later.
     // An empty repository may have commits by the time this is pasted.
     let command = if empty {
         format!(
-            "if base=$({base} 2>/dev/null); then git -C {repo} reset --soft \"$base\"; else git -C {repo} update-ref -d HEAD; fi"
+            "if base=$({base} 2>/dev/null); then git -C {repo} reset --quiet \"$base\"; else git -C {repo} update-ref -d HEAD && git -C {repo} read-tree --empty; fi"
         )
     } else {
-        format!("git -C {repo} reset --soft \"$({base})\"")
+        format!("git -C {repo} reset --quiet \"$({base})\"")
     };
     Failure::failed(
         "skill.global.push_refused",
