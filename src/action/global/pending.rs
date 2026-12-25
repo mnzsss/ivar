@@ -56,11 +56,22 @@ impl Global {
             .transpose()?
             .unwrap_or_default();
         let kept = self.kept_here(&tracked)?;
+        let indexed = linked::indexed(repo)?;
         for path in git::System.changed_paths(repo)? {
             let Some(id) = skill_of(&path) else {
                 continue;
             };
-            if id.starts_with('.') || kept.contains_key(id) || path.file_name() == Some(".env") {
+            if id.starts_with('.') || kept.contains_key(id) {
+                continue;
+            }
+            // A sync never sends the text of a `.env`, only that a tracked one
+            // is gone: from the disk, or from git with the file left there. A
+            // path through a file is gone too.
+            if path.file_name() == Some(".env")
+                && (!tracked.contains(&path)
+                    || (indexed.contains(&path)
+                        && matches!(fs::entry_id(&repo.join(&path)), Ok(Some(_)))))
+            {
                 continue;
             }
             let dir = self.layout.skills().join(id);

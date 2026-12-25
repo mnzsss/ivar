@@ -70,7 +70,7 @@ pub(super) fn same_name(pairs: &[(Utf8PathBuf, Utf8PathBuf)], repo: &str) -> Fai
         "skill.global.same_name",
         format!("this disk cannot tell these names apart: {names}"),
     )
-    .expected("names that differ by more than upper and lower case")
+    .expected("names that differ by more than upper and lower case, or how an accent is written")
     .actual(UNTOUCHED)
     .fix(FixAction::unsafe_("skill.global.rename_one", format!("Rename all but one of each set of names: in `{repo}` when only this machine has it, otherwise in the repository. Then sync again.")))
 }

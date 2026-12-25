@@ -28,7 +28,7 @@ pub use io::{
 };
 pub use lock::{Lock, lock_exclusive, try_lock_exclusive};
 pub use symlink::{
-    SymlinkTarget, create_symlink, is_same_entry, read_symlink, replace_symlink,
+    SymlinkTarget, create_symlink, entry_id, is_same_entry, read_symlink, replace_symlink,
     replace_symlink_if_changed,
 };
 pub use tree::{TempDir, copy_dir, copy_dir_within, links_stay_inside, swap_into_place};

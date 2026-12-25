@@ -54,7 +54,7 @@ pub(crate) use self::remote::{
 pub(crate) use self::snapshot::FeatureRefs;
 pub(crate) use self::status::{
     changed_paths, commit_patch_id, diff_patch_id, head_commit, paths_changed_since_fork,
-    paths_committed_since, worktree_dirty,
+    paths_committed_since, respelled, worktree_dirty,
 };
 pub(crate) use self::worktree::{
     add_detached_worktree, add_worktree, add_worktree_tracking_origin, create_branch_and_worktree,

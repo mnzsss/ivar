@@ -249,25 +249,38 @@ fn the_way_out_keeps_what_arrived_since_the_refusal() {
 
 #[test]
 fn a_race_lost_on_the_server_is_one_more_round() {
-    let p = pair();
-    p.a.write("base", "one");
-    run(&p.a);
-    run(&p.b);
-    p.b.write("audit", "one");
-    let text = skill_text("notes", "raced");
-    let script = format!(
-        "#!/bin/sh\nrm \"$0\"\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\ncd '{}' || exit 1\n\
-         mkdir skills/notes && printf '%s' '{text}' > skills/notes/SKILL.md\n\
-         git add skills/notes && git commit --quiet -m notes && git push --quiet origin HEAD:main\n",
-        p.a.layout().repo()
-    );
-    write_executable(&p.b.layout().repo().join(".git/hooks/pre-push"), &script);
-    p.b.repo_git(&["config", "core.hooksPath", ".git/hooks"]);
+    // Before anything was sent, the branch of the repository does not exist.
+    for sent_before in [false, true] {
+        let p = pair();
+        if sent_before {
+            p.a.write("base", "one");
+            run(&p.a);
+            run(&p.b);
+        }
+        p.b.write("audit", "one");
+        let text = skill_text("notes", "raced");
+        let script = format!(
+            "#!/bin/sh\nrm \"$0\"\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\ncd '{}' || exit 1\n\
+             mkdir -p skills/notes && printf '%s' '{text}' > skills/notes/SKILL.md\n\
+             git add skills/notes && git commit --quiet -m notes && git push --quiet origin HEAD:main\n",
+            p.a.layout().repo()
+        );
+        write_executable(&p.b.layout().repo().join(".git/hooks/pre-push"), &script);
+        p.b.repo_git(&["config", "core.hooksPath", ".git/hooks"]);
 
-    let result = run(&p.b);
+        let result = run(&p.b);
 
-    assert_eq!(result.received, moves(&[("notes", Change::Added)]));
-    assert_eq!(result.sent, moves(&[("audit", Change::Added)]));
+        assert_eq!(
+            result.received,
+            moves(&[("notes", Change::Added)]),
+            "{sent_before}"
+        );
+        assert_eq!(
+            result.sent,
+            moves(&[("audit", Change::Added)]),
+            "{sent_before}"
+        );
+    }
 }
 
 #[test]

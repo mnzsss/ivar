@@ -285,7 +285,7 @@ fn push_refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
     .fix(
         FixAction::unsafe_(
             "skill.global.send_again",
-            "When it refuses something a skill has, take it out. Then run this, so that the commits that were not sent become one without it, and sync again. When it refuses for another reason, such as a protected branch or a quota, fix that in the repository and sync again, without running this.",
+            "When it refuses something a skill has, take it out. When it refuses the commits, for a private e-mail or a missing signature, correct your git settings. Then run this, so that the commits that were not sent become a new one, and sync again. When it refuses for another reason, such as a protected branch or a quota, fix that in the repository and sync again, without running this.",
         )
         .command(command),
     )
@@ -432,3 +432,7 @@ mod resumed_tests;
 #[cfg(test)]
 #[path = "../../../tests/unit/action/global/sync_refused.rs"]
 mod refused_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/left_git.rs"]
+mod left_git_tests;

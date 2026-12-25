@@ -1,4 +1,9 @@
+use std::collections::HashSet;
+
 use camino::{Utf8Path, Utf8PathBuf};
+use unicode_normalization::UnicodeNormalization;
+
+use crate::infra::fs;
 
 use super::super::Error;
 use super::{git, run};
@@ -37,6 +42,9 @@ pub(crate) fn worktree_dirty(path: &Utf8Path) -> Result<bool, Error> {
 ///
 /// A rename emits two records, the new path then the original. Both are
 /// returned: both are writes, since the file at the old path is gone.
+///
+/// A new file that is only another way to write a tracked name is not listed:
+/// see [`respelled`].
 pub(crate) fn changed_paths(path: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Error> {
     let stdout = run(&git()
         .cwd(path)
@@ -45,7 +53,60 @@ pub(crate) fn changed_paths(path: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Error> 
         .arg("--porcelain")
         .arg("-z")
         .arg("--untracked-files=all"))?;
-    Ok(parse_status_z(&stdout))
+    let untracked = stdout
+        .split('\0')
+        .filter_map(|record| record.strip_prefix("?? "))
+        .collect::<Vec<_>>();
+    let known = respelled(path, &untracked)?;
+    let records = stdout
+        .split('\0')
+        .filter(|record| {
+            record
+                .strip_prefix("?? ")
+                .is_none_or(|path| !known.contains(path))
+        })
+        .collect::<Vec<_>>();
+    Ok(parse_status_z(&records.join("\0")))
+}
+
+/// Which of `paths`, that git says are not in the index of `worktree`, are
+/// another way to write a path that is: the same entry of the disk, under a name
+/// that differs only in how an accent is written, or in case. The names are
+/// compared too because a hard link is also the same entry.
+///
+/// A Mac takes the two ways to write an accent for one name, and git compares
+/// the text: it would list such a file as new for good, and sending it would
+/// give other machines two files. Only names beyond ASCII can differ that way,
+/// so without one among `paths` git is not run.
+pub(crate) fn respelled<'a>(
+    worktree: &Utf8Path,
+    paths: &[&'a str],
+) -> Result<HashSet<&'a str>, Error> {
+    let asked = paths
+        .iter()
+        .copied()
+        .filter(|path| !path.is_ascii())
+        .collect::<Vec<_>>();
+    if asked.is_empty() {
+        return Ok(HashSet::new());
+    }
+    // What cannot be inspected, such as a path through a file, is not there.
+    let entry = |path: &str| fs::entry_id(&worktree.join(path)).ok().flatten();
+    let tracked = run(&git().cwd(worktree).arg("ls-files").arg("-z"))?;
+    let entries = tracked
+        .split('\0')
+        .filter(|path| !path.is_ascii())
+        .filter_map(|path| Some((entry(path)?, folded(path))))
+        .collect::<HashSet<_>>();
+    Ok(asked
+        .into_iter()
+        .filter(|path| entry(path).is_some_and(|id| entries.contains(&(id, folded(path)))))
+        .collect())
+}
+
+/// `path` with its accents and its case written one way.
+fn folded(path: &str) -> String {
+    path.nfc().collect::<String>().to_lowercase()
 }
 
 /// The paths named by `git status --porcelain -z` output.

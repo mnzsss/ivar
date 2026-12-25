@@ -131,9 +131,14 @@ pub fn ignored(dir: &Utf8Path) -> Result<Vec<String>, Error> {
         "--ignored=matching",
         "--untracked-files=all",
     ]))?;
-    Ok(output
+    let ignored = output
         .split('\0')
         .filter_map(|record| record.strip_prefix("!! "))
+        .collect::<Vec<_>>();
+    let known = exec::respelled(dir, &ignored)?;
+    Ok(ignored
+        .into_iter()
+        .filter(|path| !known.contains(path))
         .map(str::to_owned)
         .collect())
 }
@@ -423,6 +428,20 @@ pub fn files(dir: &Utf8Path, revision: &str) -> Result<Vec<Utf8PathBuf>, Error> 
             })
         })
         .collect()
+}
+
+/// Every path the index holds.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the index.
+pub fn indexed(dir: &Utf8Path) -> Result<HashSet<Utf8PathBuf>, Error> {
+    let output = exec::run(&git_in(dir).args(["ls-files", "-z"]))?;
+    Ok(output
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(Utf8PathBuf::from)
+        .collect())
 }
 
 /// The files `to` has and `from` lacks, or has with other content. One that
