@@ -263,7 +263,7 @@ fn the_installer_channel_reruns_the_installer_into_the_same_dir() {
             program: "sh".to_owned(),
             args: vec![
                 "-c".to_owned(),
-                r#"script=$(curl -fsSL https://ivar.run/install) && printf '%s\n' "$script" | sh"#
+                r#"script=$(curl -fsSL https://ivar.run/install) && printf "%s\n" "$script" | sh"#
                     .to_owned()
             ],
             env: vec![(

@@ -188,7 +188,7 @@ const INSTALLER_COMMAND: &str = concat!("curl -fsSL ", "https://ivar.run/install
 const INSTALLER_SCRIPT: &str = concat!(
     "script=$(curl -fsSL ",
     "https://ivar.run/install",
-    ") && printf '%s\\n' \"$script\" | sh"
+    ") && printf \"%s\\n\" \"$script\" | sh"
 );
 const CARGO_COMMAND: &str = "cargo install ivar --locked";
 const AUR_COMMANDS: [&str; 2] = ["paru -S ivar-bin", "yay -S ivar-bin"];

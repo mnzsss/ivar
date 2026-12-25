@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use super::cache::{self, CacheEntry};
 use super::notice::current_version;
+use crate::action::global::word;
 use crate::domain::upgrade::{
     Channel, ChannelEnv, UpgradePlan, Version, classify, tag_from_location, upgrade_plan,
     version_from_output,
@@ -217,7 +218,7 @@ pub fn upgrade_with(deps: UpgradeDeps<'_>, input: &UpgradeInput) -> Outcome<Upgr
                 .fold(proc::Command::new(program).args(args), |c, (k, v)| {
                     c.env(k, v)
                 });
-            let shown = command.display();
+            let shown = shell_line(&command);
             match run(&command)? {
                 Some(0) => {
                     // Only a classified executable gets a `Run` plan.
@@ -236,6 +237,17 @@ pub fn upgrade_with(deps: UpgradeDeps<'_>, input: &UpgradeInput) -> Outcome<Upgr
             }
         }
     }
+}
+
+/// The program and arguments of `command`, quoted so that a shell reads back
+/// the same words. [`proc::Command::display`] leaves them bare, which changes
+/// what an `sh -c` script means.
+fn shell_line(command: &proc::Command) -> String {
+    std::iter::once(command.program())
+        .chain(command.arguments().iter().map(String::as_str))
+        .map(word)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Fails unless the binary at `exe` now answers with `latest` or a newer one:
@@ -302,13 +314,17 @@ pub fn upgrade(input: &UpgradeInput) -> Outcome<UpgradeReport> {
         let envs: String = command
             .envs()
             .iter()
-            .map(|(k, v)| format!("{k}={v} "))
+            .map(|(k, v)| format!("{k}={} ", word(v)))
             .collect();
-        let _ = writeln!(io::stderr().lock(), "running: {envs}{}", command.display());
+        let _ = writeln!(
+            io::stderr().lock(),
+            "running: {envs}{}",
+            shell_line(command)
+        );
         proc::inherit(command).map_err(|e| {
             Failure::failed(
                 "upgrade.spawn_failed",
-                format!("could not start `{}`: {e}", command.display()),
+                format!("could not start `{}`: {e}", shell_line(command)),
             )
         })
     };

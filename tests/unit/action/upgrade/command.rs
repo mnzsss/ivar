@@ -106,6 +106,19 @@ fn an_installer_binary_runs_the_installer_into_its_own_directory() {
 }
 
 #[test]
+fn the_installer_command_is_reported_as_a_shell_would_read_it() {
+    let (outcome, _) = upgrade_answering(INSTALLER_EXE, Ok("0.13.0"));
+
+    let UpgradeAction::Ran { command } = outcome.unwrap().value.action else {
+        panic!("the installer channel runs a command");
+    };
+    assert_eq!(
+        command,
+        r#"sh -c 'script=$(curl -fsSL https://ivar.run/install) && printf "%s\n" "$script" | sh'"#
+    );
+}
+
+#[test]
 fn a_cargo_binary_runs_cargo_install() {
     let (outcome, ran) = run_with(
         Fake(Ok(TAG_13)),
