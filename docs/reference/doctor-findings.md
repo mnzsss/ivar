@@ -31,7 +31,9 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
   * `skill.root_copy_outdated`: the hall root holds a copy an older ivar made of a GitHub skill, and it
     differs from the skill. ivar cannot tell an old copy from an edited one, so it leaves it there.
   * Global skills that `ivar skill sync -g` resolves: `skill.global.unpinned` (no exact version is recorded), `skill.global.not_downloaded` (the pinned content is absent here), and `skill.global.link_stale` (an agent link differs from the requested one). `ivar doctor` does not show these; only `ivar skill doctor` does.
-  * Global skill choices for you: `skill.global.changed` (downloaded content was edited here), `skill.global.name_taken` (an agent already has a skill with that name), and `skill.duplicate_name` (same name appears in hall and global skills). `ivar doctor` does not show these; only `ivar skill doctor` does.
+  * Global skill choices for you: `skill.global.changed` (downloaded content was edited here), `skill.global.name_taken` (an agent already has a skill with that name), `skill.global.nested_repository` (a shared skill holds a git repository, so the next sync would refuse), `skill.global.repository_busy` (the global repository has a merge or rebase to finish, or no branch checked out, so the next sync would refuse), and `skill.duplicate_name` (same name appears in hall and global skills). `ivar doctor` does not show these; only `ivar skill doctor` does.
+  * `skill.global.unreadable`: the global skills could not be read, and the hall's `ivar doctor` goes
+    on without them. `ivar skill doctor` also gives it when it cannot check what would stop the next sync.
   * User edits ivar will not overwrite: `provider.skill_modified`, `provider.command_modified`.
   * Pending work: `hall.sync_unpushed`, `hall.sync_in_progress`, `memory.page_uncommitted`,
     `memory.retention_overdue`.

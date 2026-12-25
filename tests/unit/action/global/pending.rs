@@ -197,6 +197,8 @@ fn what_a_sync_never_sends_is_not_waiting() {
             "user.name=T",
             "-c",
             "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
             "commit",
             "-q",
             "-m",
@@ -312,4 +314,36 @@ fn a_sent_skill_that_became_a_repository_is_still_waiting() {
     assert_eq!(result.value.sent, expected(&[("notes", Change::Updated)]));
     assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     assert!(waiting(&machine).is_empty());
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_does_not_hide_the_other_skills() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_guard, root) = canonical_temp_dir();
+    let machine = Machine::new();
+    machine.link(&bare(&root));
+    write(&machine, "notes", "one");
+    let data = machine.layout().skill("notes/data");
+    fs::ensure_dir(&data).unwrap();
+    fs::write_text(&data.join("a.txt"), "sent").unwrap();
+    write(&machine, "other", "one");
+    sync(&machine.ctx).unwrap();
+    write(&machine, "other", "two");
+    fs::remove_path(&machine.layout().skill("notes/SKILL.md")).unwrap();
+    let chmod = |mode| {
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    chmod(0o000);
+    if fs::read_dir(&data).is_ok() {
+        chmod(0o755);
+        return;
+    }
+
+    let pending = Global::read(&machine.ctx).unwrap().pending();
+    chmod(0o755);
+
+    assert_eq!(
+        pending.unwrap().unwrap(),
+        expected(&[("notes", Change::Updated), ("other", Change::Updated)])
+    );
 }

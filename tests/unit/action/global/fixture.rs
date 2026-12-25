@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::Ctx;
+use crate::action::global::Change;
+use crate::action::global::sync::{GlobalSync, Moved, sync};
 use crate::action::skill::add::AddInput;
 use crate::action::skill::create::CreateInput;
 use crate::domain::skill::ExternalRef;
@@ -72,6 +74,7 @@ impl Machine {
         for (key, value) in [
             ("user.name", "Test User"),
             ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
         ] {
             std::process::Command::new("git")
                 .args(["-C", repo.as_str(), "config", key, value])
@@ -268,6 +271,8 @@ pub(super) fn commit_to(remote: &Utf8Path, entries: &[(&str, &str, &str)]) {
         let out = std::process::Command::new("git")
             .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
             .args(["-c", "commit.gpgsign=false"])
+            // A Mac would change how the accent of a path is written.
+            .args(["-c", "core.precomposeunicode=false"])
             .args(args)
             .env("GIT_DIR", remote.as_str())
             .env("GIT_INDEX_FILE", index.as_str())
@@ -350,4 +355,51 @@ impl Progress for Hook {
     fn clear(&self) {
         self.record("clear");
     }
+}
+
+/// Two machines linked to one empty repository.
+pub(super) struct Pair {
+    pub(super) _guard: tempfile::TempDir,
+    pub(super) remote: Utf8PathBuf,
+    pub(super) a: Machine,
+    pub(super) b: Machine,
+}
+
+pub(super) fn pair() -> Pair {
+    let (guard, root) = canonical_temp_dir();
+    let remote = bare(&root);
+    let (a, b) = (Machine::new(), Machine::new());
+    a.link(&remote);
+    b.link(&remote);
+    Pair {
+        _guard: guard,
+        remote,
+        a,
+        b,
+    }
+}
+
+pub(super) fn run(machine: &Machine) -> GlobalSync {
+    sync(&machine.ctx).unwrap().value
+}
+
+pub(super) fn moves(items: &[(&str, Change)]) -> Moved {
+    items.iter().map(|(id, c)| ((*id).to_owned(), *c)).collect()
+}
+
+/// Whether the disk that holds `dir` takes `a` and `A` for two names.
+pub(super) fn separates_case(dir: &Utf8Path) -> bool {
+    fs::write_text(&dir.join("case-probe"), "").unwrap();
+    let separates = !fs::exists(&dir.join("CASE-PROBE")).unwrap();
+    fs::remove_path(&dir.join("case-probe")).unwrap();
+    separates
+}
+
+/// Whether the disk that holds `dir` takes the two ways to write `é` for two
+/// names.
+pub(super) fn separates_accents(dir: &Utf8Path) -> bool {
+    fs::write_text(&dir.join("accent-\u{e9}"), "").unwrap();
+    let separates = !fs::exists(&dir.join("accent-e\u{301}")).unwrap();
+    fs::remove_path(&dir.join("accent-\u{e9}")).unwrap();
+    separates
 }

@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 
+use super::clash::is_env;
 use super::sync::skill_of;
 use super::{Global, word};
 use crate::error::{Failure, FixAction};
@@ -11,13 +12,16 @@ pub(super) const UNTOUCHED: &str =
 
 impl Global {
     pub(super) fn conflict(&self, ours: &str, paths: &[Utf8PathBuf]) -> Failure {
+        // No command settles a `.env`, so it counts as a file outside the skills.
+        let skill = |path: &Utf8PathBuf| !is_env(path) && skill_of(path).is_some();
         let ids = paths
             .iter()
+            .filter(|path| skill(path))
             .filter_map(|path| skill_of(path))
             .collect::<BTreeSet<_>>();
         let others = paths
             .iter()
-            .filter(|path| skill_of(path).is_none())
+            .filter(|path| !skill(path))
             .map(|path| path.as_str())
             .collect::<BTreeSet<_>>();
         let names = ids
@@ -28,7 +32,7 @@ impl Global {
             .join(", ");
         let folders = ids
             .iter()
-            .map(|id| format!("skills/{}", word(id)))
+            .map(|id| word(&format!(":(literal)skills/{id}")))
             .collect::<Vec<_>>()
             .join(" ");
         let mut failure = Failure::blocked(
@@ -39,11 +43,18 @@ impl Global {
         .actual(UNTOUCHED);
         if others.is_empty() {
             let repo = word(self.layout.repo().as_str());
+            let env = word(":(exclude,glob)**/.env");
+            let restore = |commit: &str| {
+                format!(
+                    "git -C {repo} restore --source={commit} --staged --worktree -- {folders} {env}"
+                )
+            };
+            let again = "If you changed these skills after this message, sync again first and use the new commands.";
             failure = failure
-                .fix(FixAction::unsafe_("skill.global.keep_theirs", "To keep the repository's version, run this and sync again. Yours stays in git's history.").command(format!("git -C {repo} --literal-pathspecs restore --source=origin/HEAD --staged --worktree -- {folders}")))
-                .fix(FixAction::unsafe_("skill.global.keep_ours", "To keep yours, do that first, then bring it back with this and sync once more.").command(format!("git -C {repo} --literal-pathspecs restore --source={ours} --staged --worktree -- {folders}")));
+                .fix(FixAction::unsafe_("skill.global.keep_theirs", format!("To keep the repository's version, run this and sync again. Yours stays in git's history. {again}")).command(restore("origin/HEAD")))
+                .fix(FixAction::unsafe_("skill.global.keep_ours", format!("To keep yours, do that first, then bring it back with this and sync once more. {again}")).command(restore(ours)));
         } else {
-            failure = failure.fix(FixAction::unsafe_("skill.global.merge_by_hand", format!("Merge `origin/HEAD` with git in `{}`, with `--allow-unrelated-histories` if git asks for it: it is not only about skills. Then sync again.", self.layout.repo())));
+            failure = failure.fix(FixAction::unsafe_("skill.global.merge_by_hand", format!("Merge `origin/HEAD` with git in `{}`, with `--allow-unrelated-histories` if git asks for it: ivar does not choose for a `.env`, or for a file outside `skills/`. Then sync again.", self.layout.repo())));
         }
         failure
     }
@@ -59,9 +70,89 @@ pub(super) fn same_name(pairs: &[(Utf8PathBuf, Utf8PathBuf)], repo: &str) -> Fai
         "skill.global.same_name",
         format!("this disk cannot tell these names apart: {names}"),
     )
-    .expected("names that differ by more than upper and lower case")
+    .expected("names that differ by more than upper and lower case, or how an accent is written")
     .actual(UNTOUCHED)
     .fix(FixAction::unsafe_("skill.global.rename_one", format!("Rename all but one of each set of names: in `{repo}` when only this machine has it, otherwise in the repository. Then sync again.")))
+}
+
+/// How many files a refusal names before it only counts them.
+const NAMED: usize = 10;
+
+/// The first [`NAMED`] of `paths`, and how many more there are.
+fn named(paths: &[&Utf8Path]) -> String {
+    let mut names = paths
+        .iter()
+        .take(NAMED)
+        .map(|path| format!("`{path}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if paths.len() > NAMED {
+        names = format!("{names} and {} more", paths.len() - NAMED);
+    }
+    names
+}
+
+pub(super) fn ignored_file(paths: &[&Utf8Path], repo: &str) -> Failure {
+    let names = named(paths);
+    Failure::blocked(
+        "skill.global.ignored_file",
+        format!("the repository now has files that git ignores on this machine: {names}"),
+    )
+    .expected("nothing of this machine alone in their place")
+    .actual(UNTOUCHED)
+    .fix(move_file(repo))
+}
+
+pub(super) fn unsent_file(paths: &[&Utf8Path], repo: &str) -> Failure {
+    let names = named(paths);
+    Failure::blocked(
+        "skill.global.unsent_file",
+        format!("the repository would replace or delete files that were never sent: {names}"),
+    )
+    .expected("nothing of this machine alone in their place")
+    .actual(UNTOUCHED)
+    .fix(move_file(repo))
+}
+
+fn move_file(repo: &str) -> FixAction {
+    FixAction::unsafe_(
+        "skill.global.move_file",
+        format!(
+            "In `{repo}`, move each one somewhere else to keep it, or delete it. Then sync again."
+        ),
+    )
+}
+
+pub(super) fn repository_in_the_way(folders: &[&Utf8Path], repo: &str) -> Failure {
+    let names = named(folders);
+    Failure::blocked(
+        "skill.global.repository_in_the_way",
+        format!("skills arrived where this machine has a git repository of its own: {names}"),
+    )
+    .expected("another name for one of the two")
+    .actual(UNTOUCHED)
+    .fix(FixAction::unsafe_(
+        "skill.global.move_repository",
+        format!(
+            "In `{repo}`, rename the folder of each one, or move it somewhere else. Or give the skill another name in the repository. Then sync again."
+        ),
+    ))
+}
+
+pub(super) fn reincluded_file(paths: &[&Utf8Path], repo: &str) -> Failure {
+    let names = named(paths);
+    Failure::blocked(
+        "skill.global.reincluded_file",
+        format!("a `!` rule of a `.gitignore` would send what git ignores on this machine: {names}"),
+    )
+    .expected("no rule that brings back a file of this machine alone")
+    .actual(UNTOUCHED)
+    .fix(FixAction::unsafe_(
+        "skill.global.move_reincluded",
+        format!(
+            "In `{repo}`, move each one out of that folder to keep it, or delete it. Or take the `!` rule out in the repository. Then sync again."
+        ),
+    ))
 }
 
 pub(super) fn not_a_folder() -> Failure {

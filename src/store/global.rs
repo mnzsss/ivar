@@ -3,7 +3,7 @@
 
 use camino::{Utf8Component, Utf8Path};
 
-use crate::domain::global::{GlobalConfig, GlobalSkill, is_github_repo};
+use crate::domain::global::{CONFIG_VERSION, GlobalConfig, GlobalSkill, is_github_repo};
 use crate::domain::name::RepoName;
 use crate::domain::skill::{ExternalRef, Source};
 use crate::error::Failure;
@@ -14,8 +14,6 @@ use crate::infra::git_url::hide_credentials;
 use super::layout::GlobalLayout;
 use super::skill::parse_frontmatter;
 use super::versioned::{self, Policy, Store};
-
-pub(crate) const CONFIG_VERSION: u32 = 1;
 
 #[derive(serde::Serialize)]
 struct PointerSource<'a> {
@@ -123,6 +121,14 @@ impl GlobalSkills {
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&GlobalSkill> {
         self.skills.iter().find(|skill| skill.id.as_str() == id)
+    }
+
+    /// Whether `id` is exactly the name of a skill, one that cannot be read
+    /// included. The disk is not asked: it would take `Notes` for `notes`, or
+    /// `..` for a folder.
+    #[must_use]
+    pub fn has(&self, id: &str) -> bool {
+        self.get(id).is_some() || self.unreadable.iter().any(|(name, _)| name == id)
     }
 }
 

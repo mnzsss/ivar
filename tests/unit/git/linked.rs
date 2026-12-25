@@ -142,6 +142,7 @@ fn repo(dir: &camino::Utf8Path) {
     git(dir, &["init", "--quiet"]);
     git(dir, &["config", "user.name", "Test"]);
     git(dir, &["config", "user.email", "test@example.invalid"]);
+    git(dir, &["config", "commit.gpgsign", "false"]);
 }
 
 fn commit_file(dir: &camino::Utf8Path, name: &str, text: &str) {
@@ -471,6 +472,7 @@ fn a_rename_does_not_pass_changes_to_a_similar_file() {
     git(&temp, &["clone", "--quiet", local.as_str(), other.as_str()]);
     git(&other, &["config", "user.name", "Test"]);
     git(&other, &["config", "user.email", "test@example.invalid"]);
+    git(&other, &["config", "commit.gpgsign", "false"]);
     fs::ensure_dir(&other.join("fmt")).unwrap();
     git(&other, &["mv", "lint/SKILL.md", "fmt/SKILL.md"]);
     fs::write_text(

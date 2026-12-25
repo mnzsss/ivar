@@ -198,44 +198,50 @@ pub fn read_symlink(path: &Utf8Path) -> Result<SymlinkTarget, Error> {
     }
 }
 
-/// Whether `a` and `b` are the same entry of the disk, found by device and
-/// inode and without following a link. A disk that ignores case answers
-/// `true` for two spellings of one name, which no comparison of text can.
-/// `false` when either does not exist.
+/// The entry of the disk at `path`, as its device and inode, without following
+/// a link. `None` when nothing is there, and on a non-unix target, which has no
+/// such numbers.
 ///
 /// # Errors
 ///
-/// Returns [`Error::Metadata`] if either cannot be inspected for a reason
-/// other than being absent.
-///
-/// Without device and inode numbers (a non-unix target) no two names can be
-/// told to be one, so the answer is always `false`.
+/// Returns [`Error::Metadata`] if it cannot be inspected for a reason other
+/// than being absent, such as a file where a folder of the path would be.
 #[cfg(unix)]
-pub fn is_same_entry(a: &Utf8Path, b: &Utf8Path) -> Result<bool, Error> {
+pub fn entry_id(path: &Utf8Path) -> Result<Option<(u64, u64)>, Error> {
     use std::os::unix::fs::MetadataExt;
 
-    let inspect = |path: &Utf8Path| match fs_err::symlink_metadata(path.as_std_path()) {
+    match fs_err::symlink_metadata(path.as_std_path()) {
         Ok(metadata) => Ok(Some((metadata.dev(), metadata.ino()))),
         Err(source) if is_not_found(&source) => Ok(None),
         Err(source) => Err(Error::Metadata {
             path: path.to_owned(),
             source,
         }),
-    };
-    Ok(match (inspect(a)?, inspect(b)?) {
-        (Some(left), Some(right)) => left == right,
-        _ => false,
-    })
+    }
 }
 
-/// See the unix version: without inodes, nothing is known to be the same entry.
+/// See the unix version: without inodes, no entry can be told from another.
 ///
 /// # Errors
 ///
 /// Never fails.
 #[cfg(not(unix))]
-pub fn is_same_entry(_a: &Utf8Path, _b: &Utf8Path) -> Result<bool, Error> {
-    Ok(false)
+pub fn entry_id(_path: &Utf8Path) -> Result<Option<(u64, u64)>, Error> {
+    Ok(None)
+}
+
+/// Whether `a` and `b` are the same entry of the disk, found by [`entry_id`]. A
+/// disk that ignores case answers `true` for two spellings of one name, which
+/// no comparison of text can. `false` when either does not exist.
+///
+/// # Errors
+///
+/// Returns [`Error::Metadata`] as [`entry_id`] does.
+pub fn is_same_entry(a: &Utf8Path, b: &Utf8Path) -> Result<bool, Error> {
+    Ok(match (entry_id(a)?, entry_id(b)?) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    })
 }
 
 #[cfg(test)]

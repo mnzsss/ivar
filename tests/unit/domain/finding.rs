@@ -118,6 +118,8 @@ const TABLE: &[(&str, Severity)] = &[
     ("skill.global.not_downloaded", Severity::Warning),
     ("skill.global.name_taken", Severity::Warning),
     ("skill.global.link_stale", Severity::Warning),
+    ("skill.global.nested_repository", Severity::Warning),
+    ("skill.global.repository_busy", Severity::Warning),
     ("skill.global.unsafe_link", Severity::Error),
     ("skill.global.folder_failed", Severity::Error),
     ("skill.global.download_unreadable", Severity::Error),

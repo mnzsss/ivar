@@ -471,3 +471,83 @@ fn a_skill_kept_with_changes_can_be_turned_off_and_on() {
             .is_empty()
     );
 }
+
+#[test]
+fn only_the_exact_name_of_a_skill_is_acted_on() {
+    let machine = crate::action::global::fixture::Machine::new();
+    machine.author("notes");
+    let config = machine.layout().config();
+    let before = fs::read_text(&config).unwrap();
+
+    for name in ["Notes", "..", "../../config.json", "notes/SKILL.md", ""] {
+        for run in [enable, disable] {
+            let error = run(&machine.ctx, &named(name)).unwrap_err();
+            assert_eq!(error.code, "skill.not_found", "`{name}`");
+        }
+        let error = remove(&machine.ctx, &removal(name)).unwrap_err();
+        assert_eq!(error.code, "skill.not_found", "`{name}`");
+        assert_eq!(fs::read_text(&config).unwrap(), before, "`{name}`");
+        assert!(machine.reads("notes").is_some(), "`{name}`");
+    }
+}
+
+#[test]
+fn a_name_nobody_has_is_not_removed_when_an_agents_folder_cannot_be_read() {
+    let machine = crate::action::global::fixture::Machine::new();
+    fs::write_text(&machine.home.join(".agents"), "a file").unwrap();
+
+    let error = remove(&machine.ctx, &removal("nobody")).unwrap_err();
+
+    assert_eq!(error.code, "skill.not_found");
+}
+
+#[test]
+fn enabling_a_skill_whose_content_is_not_here_says_so() {
+    let machine = crate::action::global::fixture::Machine::new();
+    crate::action::global::add(
+        &machine.ctx,
+        &crate::action::global::fixture::from("owner/toolkit", Some("skills/lint")),
+    )
+    .unwrap();
+    disable(&machine.ctx, &named("lint")).unwrap();
+    fs::remove_path(&machine.layout().all_downloads()).unwrap();
+
+    let report = enable(&machine.ctx, &named("lint")).unwrap();
+
+    assert_eq!(codes(&report), ["skill.global.not_downloaded"]);
+    assert!(
+        Global::read(&machine.ctx)
+            .unwrap()
+            .config
+            .disabled
+            .is_empty()
+    );
+}
+
+#[test]
+fn enabling_a_skill_that_names_no_version_says_it_is_unpinned() {
+    for sha in ["", "sha: main"] {
+        let machine = crate::action::global::fixture::Machine::new();
+        crate::action::global::add(
+            &machine.ctx,
+            &crate::action::global::fixture::from("owner/toolkit", Some("skills/lint")),
+        )
+        .unwrap();
+        disable(&machine.ctx, &named("lint")).unwrap();
+        let file = machine.layout().skill("lint").join("SKILL.md");
+        let text = fs::read_text(&file).unwrap().unwrap();
+        let text: Vec<&str> = text
+            .lines()
+            .map(|line| match line.trim_start().strip_prefix("sha:") {
+                Some(_) if sha.is_empty() => "",
+                Some(_) => "  sha: main",
+                None => line,
+            })
+            .collect();
+        fs::write_text(&file, &text.join("\n")).unwrap();
+
+        let report = enable(&machine.ctx, &named("lint")).unwrap();
+
+        assert_eq!(codes(&report), ["skill.global.unpinned"], "`{sha}`");
+    }
+}

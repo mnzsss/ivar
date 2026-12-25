@@ -37,10 +37,17 @@ pub fn doctor(ctx: &Ctx) -> Outcome<DoctorOutcome> {
     let global = Global::read(ctx)?;
     let skills = global.skills()?;
     let scan = global.scan(&skills)?;
-    Ok(Report::new(examine(&global, &skills, &scan)))
+    let mut warnings = Vec::new();
+    let outcome = examine(&global, &skills, &scan, &mut warnings);
+    Ok(Report::with_warnings(outcome, warnings))
 }
 
-fn examine(global: &Global, skills: &GlobalSkills, scan: &Scan) -> DoctorOutcome {
+fn examine(
+    global: &Global,
+    skills: &GlobalSkills,
+    scan: &Scan,
+    warnings: &mut Vec<Warning>,
+) -> DoctorOutcome {
     let mut problems = Vec::new();
     for (id, reason) in &skills.unreadable {
         problems.push(Issue::unreadable(id, &global.layout.skill(id), reason).into());
@@ -49,25 +56,13 @@ fn examine(global: &Global, skills: &GlobalSkills, scan: &Scan) -> DoctorOutcome
     for (id, dir) in &changed {
         problems.push(Issue::changed(id, dir).into());
     }
-    for skill in &skills.skills {
-        if let crate::domain::skill::Source::External(source) = &skill.source {
-            if source
-                .sha
-                .as_deref()
-                .is_none_or(|sha| !crate::domain::skill::is_commit(sha))
-            {
-                problems.push(Issue::unpinned(skill.id.as_str(), &source.repo).into());
-            } else if !changed.contains_key(skill.id.as_str())
-                && !scan.unread.contains_key(skill.id.as_str())
-                && global
-                    .layout
-                    .content(skill)
-                    .is_some_and(|dir| !crate::infra::fs::is_dir(&dir).unwrap_or(false))
-            {
-                problems.push(Issue::not_downloaded(skill.id.as_str()).into());
-            }
-        }
-    }
+    problems.extend(
+        skills
+            .skills
+            .iter()
+            .filter_map(|skill| scan.missing(skill, &changed))
+            .map(Into::into),
+    );
     let (plans, agent_issues) = global.plan_for(skills, scan);
     problems.extend(
         agent_issues
@@ -89,12 +84,40 @@ fn examine(global: &Global, skills: &GlobalSkills, scan: &Scan) -> DoctorOutcome
             Err(error) => problems.push(super::agents::folder_failed(&dir, error).into()),
         }
     }
+    add_sync_obstacles(global, &mut problems, warnings);
     let count = problems.len() as u64;
     DoctorOutcome {
         root: global.layout.root().to_path_buf(),
         count,
         problems,
     }
+}
+/// Add what the next sync would refuse. A git that cannot answer costs only
+/// this part of the diagnosis, so it is a warning beside the rest.
+fn add_sync_obstacles(global: &Global, problems: &mut Vec<Finding>, warnings: &mut Vec<Warning>) {
+    let mut refusals = Vec::new();
+    if let Err(failure) = global.sync_obstacles(&mut refusals) {
+        warnings.push(
+            Warning::new(
+                "skill.global.unreadable",
+                "global",
+                format!(
+                    "what would stop the next sync could not be checked: {}",
+                    failure.what
+                ),
+            )
+            .advisory(),
+        );
+    }
+    problems.extend(refusals.into_iter().map(|refusal| {
+        let fix = refusal
+            .fix_actions
+            .into_iter()
+            .next()
+            .map(|action| action.what)
+            .unwrap_or_default();
+        Finding::new(refusal.code, "skills", refusal.what, fix)
+    }));
 }
 pub fn problems_beside_hall<'a>(
     ctx: &Ctx,
@@ -122,7 +145,7 @@ pub fn problems_beside_hall<'a>(
             return None;
         }
     };
-    let mut findings = examine(&global, &skills, &scan).problems;
+    let mut findings = examine(&global, &skills, &scan, warnings).problems;
     let (view, _) = global.view_of(&skills, &scan);
     for skill in view.skills.iter().filter(|skill| {
         skill.enabled

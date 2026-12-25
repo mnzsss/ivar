@@ -129,6 +129,7 @@ notify = { version = "8.2", default-features = false, features = ["macos_fsevent
 regex = "1"
 regex-automata = { version = "0.4", features = ["dfa-search"] }
 toml_edit = "0.25"
+unicode-normalization = "0.1.26"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4"

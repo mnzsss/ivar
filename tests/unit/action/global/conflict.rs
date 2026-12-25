@@ -3,7 +3,7 @@
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::*;
-use crate::action::global::fixture::{Machine, bare, commit_to, paste, skill_text};
+use crate::action::global::fixture::{Machine, bare, commit_to, paste, separates_case, skill_text};
 use crate::action::global::sync::{described, sync};
 use crate::error::Warning;
 use crate::infra::fs;
@@ -51,13 +51,6 @@ fn state(machine: &Machine) -> (Option<String>, Vec<Utf8PathBuf>, Vec<String>) {
     (machine.head(), files, links)
 }
 
-fn separates_case(dir: &Utf8Path) -> bool {
-    fs::write_text(&dir.join("case-probe"), "").unwrap();
-    let separates = !fs::exists(&dir.join("CASE-PROBE")).unwrap();
-    fs::remove_path(&dir.join("case-probe")).unwrap();
-    separates
-}
-
 #[test]
 fn names_this_disk_takes_for_one_are_refused_before_anything_changes() {
     for merging in [false, true] {
@@ -97,7 +90,9 @@ fn names_this_disk_takes_for_one_are_refused_before_anything_changes() {
         );
         assert_eq!(
             failure.expected.as_deref(),
-            Some("names that differ by more than upper and lower case")
+            Some(
+                "names that differ by more than upper and lower case, or how an accent is written"
+            )
         );
         assert_eq!(failure.actual.as_deref(), Some(UNTOUCHED));
         assert_eq!(

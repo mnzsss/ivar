@@ -4,6 +4,7 @@
 mod add;
 mod agents;
 mod change;
+mod clash;
 mod commit;
 mod conflict;
 mod detach;
@@ -13,6 +14,7 @@ mod init;
 mod issue;
 mod manage;
 mod pending;
+mod receive;
 mod scope;
 mod sync;
 mod update;
@@ -36,7 +38,7 @@ pub use detach::detach;
 pub use doctor::{DoctorOutcome as GlobalDoctorOutcome, doctor, problems_beside_hall};
 pub use init::{GlobalInitInput, GlobalInitOutcome, init as initialize};
 pub use issue::Issue;
-pub use manage::{RemoveInput, create, disable, enable, remove};
+pub use manage::{create, disable, enable, remove};
 pub(crate) use scope::global_fix;
 pub use scope::{global_command, hall_to_change, shows_global};
 pub use sync::{GlobalSync, sync};
@@ -146,8 +148,9 @@ impl Global {
     }
 
     /// Open the global skills to read them. Creates nothing and waits for
-    /// nobody: every change arrives through one `rename`, so a reader sees
-    /// the old or the new state of each skill.
+    /// nobody. A command swaps each skill with one `rename`, but a sync changes
+    /// files through git, so a read in the middle of one can see a skill with
+    /// files of both sides.
     ///
     /// # Errors
     ///

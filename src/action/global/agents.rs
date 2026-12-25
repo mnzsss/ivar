@@ -66,7 +66,9 @@ impl Global {
     pub(super) fn has_global_agent_link(&self, id: &str) -> bool {
         self.agent_folders().iter().any(|folder| match read_folder(&folder.dir) {
             Ok(found) => matches!(found.get(id), Some(Found::Link(target)) if target.starts_with(self.layout.root())),
-            Err(_) => true,
+            // It proves nothing about the name. A link that is there goes
+            // with the next command that can read the folder.
+            Err(_) => false,
         })
     }
 
@@ -171,9 +173,39 @@ impl Global {
     /// Returns [`Failure`] if the skills cannot be listed.
     pub(super) fn plan_agents(&self) -> Result<(Vec<FolderPlan>, Vec<Issue>), Failure> {
         let skills = self.skills()?;
-        // Downloads that cannot be listed leave the skills without versions.
-        let scan = self.scan(&skills).unwrap_or_default();
+        let scan = self
+            .scan(&skills)
+            .unwrap_or_else(|failure| self.nothing_read(&skills, &failure));
         Ok(self.plan_for(&skills, &scan))
+    }
+
+    /// The [`Scan`] of a `downloads/` that cannot be listed. Nothing is known
+    /// about any version, which is not the same as there being none.
+    fn nothing_read(&self, skills: &GlobalSkills, failure: &Failure) -> Scan {
+        let downloads = self.layout.all_downloads();
+        let linked = self
+            .agent_folders()
+            .into_iter()
+            // A folder that cannot be read gets no plan, so it loses no link.
+            .filter_map(|folder| read_folder(&folder.dir).ok())
+            .flatten()
+            .filter_map(|(name, found)| match found {
+                Found::Link(target) if target.starts_with(&downloads) => Some(name),
+                _ => None,
+            });
+        let unread = skills
+            .skills
+            .iter()
+            .filter(|skill| matches!(skill.source, crate::domain::skill::Source::External(_)))
+            .map(|skill| skill.id.to_string())
+            .chain(linked)
+            .map(|id| (id, failure.clone()))
+            .collect();
+        Scan {
+            versions: Vec::new(),
+            unread,
+            unlisted: true,
+        }
     }
 
     /// [`Global::plan_agents`] for a command that already read the skills and
@@ -213,11 +245,11 @@ impl Global {
         let changed = scan.changed(skills);
         let unread = self.unread_in_use(skills, scan);
         for (id, failure) in &unread {
-            issues.push(Issue::download_unreadable(
-                id,
-                &self.layout.downloads(id),
-                failure,
-            ));
+            issues.push(if scan.unlisted {
+                Issue::downloads_unlisted(id, &self.layout.all_downloads(), failure)
+            } else {
+                Issue::download_unreadable(id, &self.layout.downloads(id), failure)
+            });
         }
         for skill in &skills.skills {
             let id = skill.id.as_str();
@@ -233,26 +265,15 @@ impl Global {
                 continue;
             }
             let altered = changed.get(id);
-            let Some(content) = altered.cloned().or_else(|| self.layout.content(skill)) else {
+            let Some(content) = self.content(skill, scan, &changed) else {
                 wanted.insert(id.to_owned(), Wanted::AsItIs);
                 continue;
             };
             match inside(&content) {
                 Inside::Yes => {
-                    let matching = match &skill.source {
-                        crate::domain::skill::Source::External(source) => {
-                            source
-                                .sha
-                                .as_deref()
-                                .is_some_and(|sha| self.layout.download(id, sha) == content)
-                                && scan.versions.iter().any(|v| {
-                                    v.id == id
-                                        && v.dir == content
-                                        && v.path.as_deref() == Some(source.path.as_str())
-                                })
-                        }
-                        _ => false,
-                    };
+                    let matching = scan
+                        .pinned(skill)
+                        .is_some_and(|version| version.dir == content);
                     if altered.is_some() && !matching {
                         issues.push(Issue::changed(id, &content));
                     }

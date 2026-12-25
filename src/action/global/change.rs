@@ -122,7 +122,13 @@ impl WriteHuman for GlobalChange {
                 self.unchanged.len()
             )?;
         }
-        for id in &self.unchanged {
+        // An update only counts them, above.
+        let listed: &[String] = if self.change == Change::Updated {
+            &[]
+        } else {
+            &self.unchanged
+        };
+        for id in listed {
             if self.change == Change::Added {
                 writeln!(w, "Skipped `{id}`: a global skill already has this name.")?;
             } else if self.change == Change::Detached {
@@ -172,7 +178,13 @@ impl Global {
     /// warning and never undoes the change.
     pub(super) fn finish(self, change: Change, done: Done) -> Outcome<GlobalChange> {
         let issues = self.link()?;
-        let named = |id: &str| done.changed.iter().chain(&done.unchanged).any(|n| n == id);
+        let named = |id: &str| {
+            done.changed
+                .iter()
+                .chain(&done.unchanged)
+                .chain(&done.added)
+                .any(|n| n == id)
+        };
         let mut warnings: Vec<Warning> = done.warnings;
         warnings.extend(
             issues
@@ -205,16 +217,7 @@ impl Global {
             warnings
                 .push(Warning::new(error.code, self.layout.all_downloads(), error.what).advisory());
         }
-        if let Ok(entries) = fs::read_dir(&self.layout.staging()) {
-            for entry in entries {
-                if entry
-                    .file_name()
-                    .is_some_and(|name| name.starts_with("removed-"))
-                {
-                    let _ = fs::remove_path(&entry);
-                }
-            }
-        }
+        self.clear_removals();
         Ok(Report::with_warnings(
             GlobalChange {
                 root: self.layout.root().to_path_buf(),
@@ -227,6 +230,28 @@ impl Global {
             },
             warnings,
         ))
+    }
+}
+
+impl Global {
+    /// Delete what a removal that was interrupted left in `staging/`. Only
+    /// after [`Self::link`]: while the link of the skill exists, that folder is
+    /// what says the removal did not finish. A failure leaves it for the next
+    /// command, and changes nothing about this one.
+    pub(super) fn clear_removals(&self) {
+        let staging = self.layout.staging();
+        let Ok(entries) = fs::read_dir(&staging) else {
+            return;
+        };
+        for entry in entries {
+            if entry
+                .file_name()
+                .is_some_and(|name| name.starts_with("removed-"))
+            {
+                let _ = fs::remove_path(&entry);
+            }
+        }
+        let _ = fs::remove_empty_dir(&staging);
     }
 }
 

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::skill::download::Downloads;
+use crate::domain::global::GlobalSkill;
 use crate::domain::skill::is_commit;
 use crate::domain::skill::{ExternalRef, Source};
 use crate::error::Failure;
@@ -26,7 +27,7 @@ pub(super) struct Version {
     pub(super) changed: bool,
 }
 
-use super::Global;
+use super::{Global, Issue};
 
 /// What `downloads/` holds. Reading it hashes every version, so a command
 /// reads it once and passes it on, and again only after changing what is there.
@@ -37,6 +38,9 @@ pub(super) struct Scan {
     /// Nothing is known about their versions, so a command that needs one of
     /// them must report this rather than act as if it were not there.
     pub(super) unread: BTreeMap<String, Failure>,
+    /// Whether `downloads/` itself could not be listed, so the fix is there
+    /// and not in the folder of a skill, which may not exist.
+    pub(super) unlisted: bool,
 }
 
 impl Scan {
@@ -61,9 +65,60 @@ impl Scan {
         }
         changed
     }
+
+    /// The version a pointer names: its commit, taken from its folder. `None`
+    /// for a skill of the person's own.
+    pub(super) fn pinned(&self, skill: &GlobalSkill) -> Option<&Version> {
+        let Source::External(source) = &skill.source else {
+            return None;
+        };
+        let sha = source.sha.as_deref()?;
+        self.versions.iter().find(|version| {
+            version.id == skill.id.as_str()
+                && version.commit == sha
+                && version.path.as_deref() == Some(source.path.as_str())
+        })
+    }
+
+    /// Why this machine lacks the version of a skill from GitHub: its pointer
+    /// names none, or the one it names is not here. `changed` is what
+    /// [`Scan::changed`] gave.
+    pub(super) fn missing(
+        &self,
+        skill: &GlobalSkill,
+        changed: &BTreeMap<String, Utf8PathBuf>,
+    ) -> Option<Issue> {
+        let Source::External(source) = &skill.source else {
+            return None;
+        };
+        let id = skill.id.as_str();
+        if source.sha.as_deref().is_none_or(|sha| !is_commit(sha)) {
+            return Some(Issue::unpinned(id, &source.repo));
+        }
+        let absent = !changed.contains_key(id)
+            && !self.unread.contains_key(id)
+            && self.pinned(skill).is_none();
+        absent.then(|| Issue::not_downloaded(id))
+    }
 }
 
 impl Global {
+    /// The folder an agent reads `skill` from: the version the person changed
+    /// here, else the one the pointer names, else their own folder. `None` when
+    /// the version the pointer names is not on this machine.
+    pub(super) fn content(
+        &self,
+        skill: &GlobalSkill,
+        scan: &Scan,
+        changed: &BTreeMap<String, Utf8PathBuf>,
+    ) -> Option<Utf8PathBuf> {
+        let id = skill.id.as_str();
+        changed.get(id).cloned().or_else(|| match skill.source {
+            Source::Authored => Some(self.layout.skill(id)),
+            Source::External(_) => scan.pinned(skill).map(|version| version.dir.clone()),
+        })
+    }
+
     /// The part of [`Scan::unread`] that something on this machine uses: a
     /// skill of the repository, a choice to disable it, or an agent's link.
     pub(super) fn unread_in_use(
@@ -73,20 +128,16 @@ impl Global {
     ) -> BTreeMap<String, Failure> {
         let mut unread = scan.unread.clone();
         unread.retain(|id, _| {
-            skills.skills.iter().any(|skill| skill.id.as_str() == id)
-                || skills.unreadable.iter().any(|(name, _)| name == id)
-                || self.config.disabled.contains(id)
-                || self.links_into_downloads(id)
+            skills.has(id) || self.config.disabled.contains(id) || self.links_into_downloads(id)
         });
         unread
     }
 
     /// Whether an agent has a link to a version of `id`.
     pub(super) fn links_into_downloads(&self, id: &str) -> bool {
+        // A folder that cannot be read may hold one, so doubt says it does.
         self.agent_versions()
-            .unwrap_or_default()
-            .iter()
-            .any(|(used, _)| self.same_download_id(used, id))
+            .is_none_or(|used| used.iter().any(|(used, _)| self.same_download_id(used, id)))
     }
 
     /// Read `downloads/`. `skills` says which skill each folder belongs to.
@@ -132,23 +183,7 @@ impl Global {
                         continue;
                     }
                 }
-                let hash_file = id_dir.join(format!("{commit}.hash"));
-                let recorded =
-                    if fs::read_symlink(&hash_file).ok() == Some(fs::SymlinkTarget::NotASymlink) {
-                        fs::read_text(&hash_file).ok().flatten()
-                    } else {
-                        None
-                    };
-                let mut lines = recorded.as_deref().unwrap_or("").lines();
-                let expected = lines.next();
-                let path = lines.next().map(str::to_owned);
-                let changed = if fs::links_stay_inside(&entry).is_err() {
-                    true
-                } else if let Some(want) = expected {
-                    !matches!(hash::contents(&entry), Ok(actual) if want == actual)
-                } else {
-                    true
-                };
+                let (path, changed) = inspect(&entry, &id_dir.join(format!("{commit}.hash")));
                 result.push(Version {
                     id: id.to_owned(),
                     dir: self.layout.download(id, &commit),
@@ -162,6 +197,7 @@ impl Global {
         Ok(Scan {
             versions: result,
             unread,
+            unlisted: false,
         })
     }
 
@@ -224,15 +260,19 @@ impl Global {
             return Ok(());
         };
         let mut done = Ok(());
-        for v in scan.versions {
+        for v in &scan.versions {
             let mut in_use = skills.unreadable.iter().any(|(id, _)| *id == v.id);
             for skill in &skills.skills {
                 if skill.id.as_str() != v.id {
                     continue;
                 }
                 match &skill.source {
-                    Source::External(source) => {
-                        in_use |= source.sha.as_deref().is_none_or(|sha| sha == v.commit)
+                    // Until the version the pointer names is here, any other
+                    // may be the only one this machine can offer.
+                    Source::External(_) => {
+                        in_use |= scan
+                            .pinned(skill)
+                            .is_none_or(|pinned| pinned.commit == v.commit)
                     }
                     Source::Authored => {}
                 }
@@ -284,8 +324,10 @@ impl Global {
     }
 
     fn same_download_id(&self, left: &str, right: &str) -> bool {
-        fs::is_same_entry(&self.layout.downloads(left), &self.layout.downloads(right))
-            .unwrap_or(false)
+        // The disk cannot be asked while `downloads/` cannot be read.
+        left == right
+            || fs::is_same_entry(&self.layout.downloads(left), &self.layout.downloads(right))
+                .unwrap_or(false)
     }
 
     pub(super) fn download(
@@ -305,37 +347,14 @@ impl Global {
         if existing == fs::SymlinkTarget::NotASymlink && !fs::is_real_dir(&target)? {
             return Err(unsafe_download(id, &target, "is not a folder"));
         }
-        let hash_link = fs::read_symlink(&hash_file)?;
-        if matches!(hash_link, fs::SymlinkTarget::Target(_)) {
-            if existing == fs::SymlinkTarget::Absent {
-                return Err(unsafe_download(id, &hash_file, "is a symbolic link"));
-            }
-            return Ok(());
-        }
-        let mut replace = false;
-        if existing != fs::SymlinkTarget::Absent {
-            let recorded = match fs::read_text(&hash_file) {
-                Ok(Some(text)) => text,
-                _ => return Ok(()),
-            };
-            let mut lines = recorded.split_terminator('\n');
-            let expected_hash = lines.next();
-            let expected_path = lines.next();
-            let well_formed =
-                expected_hash.is_some() && expected_path.is_some() && lines.next().is_none();
-            if !well_formed {
+        let replace = existing != fs::SymlinkTarget::Absent;
+        if replace {
+            let (path, changed) = inspect(&target, &hash_file);
+            if changed || path.as_deref() == Some(source.path.as_str()) {
                 return Ok(());
             }
-            let Ok(current_hash) = hash::contents(&target) else {
-                return Ok(());
-            };
-            if expected_hash != Some(current_hash.as_str()) {
-                return Ok(());
-            }
-            if expected_path == Some(source.path.as_str()) {
-                return Ok(());
-            }
-            replace = true;
+        } else if matches!(fs::read_symlink(&hash_file)?, fs::SymlinkTarget::Target(_)) {
+            return Err(unsafe_download(id, &hash_file, "is a symbolic link"));
         }
         let extracted = downloads.get(ctx, &source.repo, commit)?;
         let repo_root = crate::action::skill::find_repo_root(extracted);
@@ -391,6 +410,23 @@ impl Global {
     }
 }
 
+/// What `hash_file` records of the version in `dir`: the folder of the
+/// repository it came from, and whether its content changed since. Doubt
+/// counts as a change.
+fn inspect(dir: &Utf8Path, hash_file: &Utf8Path) -> (Option<String>, bool) {
+    let recorded = match fs::read_symlink(hash_file) {
+        Ok(fs::SymlinkTarget::NotASymlink) => fs::read_text(hash_file).ok().flatten(),
+        _ => None,
+    };
+    let mut lines = recorded.as_deref().unwrap_or("").lines();
+    let expected = lines.next();
+    let path = lines.next().map(str::to_owned);
+    // The hash follows links, so one that leads out is refused before it.
+    let whole = fs::links_stay_inside(dir).is_ok()
+        && expected.is_some_and(|want| hash::contents(dir).is_ok_and(|actual| actual == want));
+    (path, !whole)
+}
+
 /// The skill a folder of `downloads/` belongs to, or else the folder's name.
 /// `same_entry` says whether `downloads/<id>` is that folder: a disk that
 /// ignores case has one folder for two spellings.
@@ -420,3 +456,7 @@ fn unsafe_download(id: &str, path: &Utf8Path, reason: &str) -> Failure {
 #[cfg(test)]
 #[path = "../../../tests/unit/action/global/downloads.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/downloads_unlisted.rs"]
+mod unlisted_tests;

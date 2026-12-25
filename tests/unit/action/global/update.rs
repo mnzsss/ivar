@@ -291,3 +291,33 @@ fn changes_kept_without_a_pointer_are_told_by_name() {
 
     assert_eq!(warned(&report), [("skill.global.changed", "lint")]);
 }
+
+#[test]
+fn a_new_skill_that_no_agent_gets_is_told() {
+    let mut machine = with_web(grown);
+    fs::ensure_dir(&machine.installed("html")).unwrap();
+    machine.upstream_moves();
+
+    let report = update(&machine.ctx, &named(&[])).unwrap();
+
+    assert_eq!(report.value.added, ["html"]);
+    assert_eq!(warned(&report), [("skill.global.name_taken", "html")]);
+}
+
+#[test]
+fn skills_already_up_to_date_are_counted_and_not_listed() {
+    let machine = with(&[
+        ("owner/toolkit", Some("skills/lint")),
+        ("owner/toolkit", Some("skills/fmt")),
+    ]);
+
+    let report = update(&machine.ctx, &named(&[])).unwrap();
+
+    let mut text = Vec::new();
+    crate::error::WriteHuman::write_human(&report.value, &mut text).unwrap();
+    assert_eq!(
+        String::from_utf8(text).unwrap(),
+        "2 global skill(s) already up to date.\n"
+    );
+    assert_eq!(report.value.unchanged, ["fmt", "lint"]);
+}

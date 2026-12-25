@@ -30,7 +30,7 @@ pub fn hall_to_change(ctx: &Ctx, verb: &str) -> Result<Layout, Failure> {
 pub fn global_command(ctx: &Ctx, verb: &str, id: &str) -> Option<String> {
     let global = Global::read(ctx).ok()?;
     let skills = global.skills().ok()?;
-    let exists = skills.get(id).is_some();
+    let exists = skills.has(id);
     let changed = matches!(verb, "detach" | "enable" | "disable")
         && global.scan(&skills).is_ok_and(|scan| {
             scan.changed(&skills).contains_key(id) || scan.unread.contains_key(id)

@@ -2,9 +2,10 @@
 
 //! A sync that was stopped, or that meets what one left.
 
-use super::tests::{Pair, moves, pair, run};
 use super::*;
 use crate::action::global::fixture::{Machine, OLD, from};
+use crate::action::global::fixture::{Pair, moves, pair, run};
+use crate::action::global::receive::clean_folder;
 use crate::action::skill::toggle::ToggleInput;
 use crate::infra::fs;
 use crate::test_support::{canonical_temp_dir, write_executable};
@@ -17,7 +18,7 @@ fn disable(machine: &Machine, id: &str) {
 }
 
 fn remove(machine: &Machine, id: &str) {
-    let input = crate::action::global::RemoveInput {
+    let input = crate::action::skill::remove::RemoveInput {
         skill: id.to_owned(),
     };
     crate::action::global::remove(&machine.ctx, &input).unwrap();

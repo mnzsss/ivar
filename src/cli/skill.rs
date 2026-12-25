@@ -191,12 +191,6 @@ impl From<SkillRemoveArgs> for skill_remove::RemoveInput {
     }
 }
 
-impl From<SkillRemoveArgs> for crate::action::global::RemoveInput {
-    fn from(args: SkillRemoveArgs) -> Self {
-        Self { skill: args.skill }
-    }
-}
-
 impl From<SkillDetachArgs> for skill_detach::DetachInput {
     fn from(args: SkillDetachArgs) -> Self {
         let SkillDetachArgs { skill, scope: _ } = args;
