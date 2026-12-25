@@ -241,7 +241,7 @@ pub(crate) fn sync_mcp(
     let result = if manifest.providers().available().contains(&provider) {
         config::materialise_mcp(&path, provider, manifest.mcp_servers(), manifest.name())
     } else {
-        config::remove_mcp(&path, provider, manifest.name())
+        config::remove_mcp(&path, provider, manifest.mcp_servers(), manifest.name())
     };
 
     match result {

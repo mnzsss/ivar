@@ -124,7 +124,7 @@ fn sync_strips_a_stale_mcp_config_for_a_provider_the_hall_dropped() {
         &serde_json::json!({
             "$schema": "https://opencode.ai/config.json",
             "model": "anthropic/claude-sonnet-4-5",
-            "mcp": { "stale": { "type": "local", "command": ["old"] } },
+            "mcp": { "acme-stale": { "type": "local", "command": ["ivar"] } },
         })
         .to_string(),
     )
@@ -139,7 +139,7 @@ fn sync_strips_a_stale_mcp_config_for_a_provider_the_hall_dropped() {
     );
     let on_disk = fs::read_text(&root.join("opencode.json")).unwrap().unwrap();
     assert!(on_disk.contains("claude-sonnet-4-5"), "was: {on_disk}");
-    assert!(!on_disk.contains("stale"), "was: {on_disk}");
+    assert!(!on_disk.contains("acme-stale"), "was: {on_disk}");
 }
 
 #[test]
@@ -308,6 +308,98 @@ fn sync_keeps_unrelated_keys_in_the_legacy_root_mcp_json() {
     let parsed: serde_json::Value =
         serde_json::from_str(&fs::read_text(&root.join("mcp.json")).unwrap().unwrap()).unwrap();
     assert_eq!(parsed, serde_json::json!({ "custom": true }));
+}
+
+/// Neither sync nor the provider leaving touches the user's server, and a sync
+/// with nothing to change writes nothing.
+#[test]
+fn sync_keeps_the_users_servers_when_a_provider_stays_and_when_it_leaves() {
+    let (_guard, root) = hall_with_all_providers();
+    let layout = Layout::at(root.clone());
+    let ctx = Ctx::new(root.clone());
+    declare(
+        &layout,
+        vec![McpServerDef::new("docs", "local").command("npx")],
+    );
+    sync(&ctx, &SyncInput::default()).unwrap();
+    let mine = serde_json::json!({ "command": "mine-server" });
+    let files = [
+        (".mcp.json", "mcpServers"),
+        ("opencode.json", "mcp"),
+        (".omp/mcp.json", "mcpServers"),
+    ];
+    let read = |file: &str| -> serde_json::Value {
+        serde_json::from_str(&fs::read_text(&root.join(file)).unwrap().unwrap()).unwrap()
+    };
+    for (file, key) in files {
+        let mut doc = read(file);
+        doc[key]["mine"] = mine.clone();
+        crate::infra::json::write_canonical(&root.join(file), &doc).unwrap();
+    }
+
+    let report = sync(&ctx, &SyncInput::default()).unwrap();
+
+    assert!(report.is_clean());
+    for (file, key) in files {
+        assert_eq!(read(file)[key]["mine"], mine, "{file}");
+        assert!(read(file)[key]["acme-docs"].is_object(), "{file}");
+    }
+    assert_eq!(
+        entry(&report.value, "claude-code", ".mcp.json MCP config").change,
+        Change::Unchanged
+    );
+
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let manifest = manifest
+        .with_providers(Providers::new(
+            vec![Provider::ClaudeCode],
+            Provider::ClaudeCode,
+        ))
+        .unwrap();
+    Manifest::write(&layout, &manifest).unwrap();
+    sync(&ctx, &SyncInput::default()).unwrap();
+
+    for (file, key) in &files[1..] {
+        assert_eq!(
+            read(file)[*key],
+            serde_json::json!({ "mine": mine }),
+            "{file}"
+        );
+    }
+}
+
+/// A name the user already took is a warning for that provider, and its file
+/// stays byte for byte; the other providers are still written.
+#[test]
+fn sync_warns_and_leaves_a_config_whose_server_name_is_taken() {
+    let (_guard, root) = hall_with_all_providers();
+    let layout = Layout::at(root.clone());
+    declare(
+        &layout,
+        vec![McpServerDef::new("docs", "local").command("npx")],
+    );
+    let taken = r#"{"mcpServers":{"acme-docs":{"command":"mine-server"}}}"#;
+    fs::write_text(&root.join(".mcp.json"), taken).unwrap();
+
+    let report = sync(&Ctx::new(root.clone()), &SyncInput::default()).unwrap();
+
+    assert_eq!(
+        entry(&report.value, "claude-code", ".mcp.json MCP config").change,
+        Change::Failed
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.what.contains("acme-docs") && w.what.contains(".mcp.json")),
+        "warnings were: {:?}",
+        report.warnings
+    );
+    assert_eq!(
+        fs::read_text(&root.join(".mcp.json")).unwrap().unwrap(),
+        taken
+    );
+    assert!(fs::exists(&root.join(".omp/mcp.json")).unwrap());
 }
 
 // -- proxied servers --------------------------------------------------------

@@ -121,6 +121,12 @@ local derived state: `ivar init`, `ivar provider add`, and
 committed and never hand-edited. Every *other* file in those directories is
 yours and is never changed.
 
+`.mcp.json`, `opencode.json` and `.omp/mcp.json` are shared with you. `ivar`
+owns only the server entries named `<hall>-…` that run `ivar`, or that carry
+the `url` or `command` of the server `ivar.json` declares under that name. It
+replaces and removes only those. If one of your servers has a name the hall
+needs, that file is left as it is (`harness.mcp_server_conflict`): rename yours.
+
 `.ivar/secrets/` is local for a reason worth stating: the hall's `.gitignore`
 excludes `.ivar/*` and negates only the committed children, so anything else
 under `.ivar/` is ignored by construction. A secrets directory that depended on
