@@ -4,13 +4,14 @@ use std::fmt;
 use std::io::{self, Write};
 use std::time::Duration;
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
 use super::cache::{self, CacheEntry};
 use super::notice::current_version;
 use crate::domain::upgrade::{
     Channel, ChannelEnv, UpgradePlan, Version, classify, tag_from_location, upgrade_plan,
+    version_from_output,
 };
 use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
 use crate::infra::fs;
@@ -18,6 +19,7 @@ use crate::infra::proc;
 use crate::infra::release::{GithubRelease, LatestRelease};
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Input for the `upgrade` action.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -111,6 +113,8 @@ pub struct UpgradeDeps<'a> {
     pub now: u64,
     /// Function to execute a command.
     pub run: &'a mut dyn FnMut(&proc::Command) -> Result<Option<i32>, Failure>,
+    /// Asks the executable at a path for its version, or says why it gave none.
+    pub probe: &'a dyn Fn(&Utf8Path) -> Result<Version, String>,
 }
 
 impl fmt::Debug for UpgradeDeps<'_> {
@@ -149,6 +153,8 @@ pub fn channel_env() -> ChannelEnv {
 /// - `upgrade.latest_unknown`: could not determine the latest ivar release.
 /// - `upgrade.command_failed`: delegated upgrade command exited with a non-zero status or signal.
 /// - `upgrade.spawn_failed`: delegated upgrade command could not be spawned.
+/// - `upgrade.not_installed`: the command exited zero but the binary does not
+///   answer with the latest version or a newer one.
 pub fn upgrade_with(deps: UpgradeDeps<'_>, input: &UpgradeInput) -> Outcome<UpgradeReport> {
     let UpgradeDeps {
         source,
@@ -158,6 +164,7 @@ pub fn upgrade_with(deps: UpgradeDeps<'_>, input: &UpgradeInput) -> Outcome<Upgr
         cache,
         now,
         run,
+        probe,
     } = deps;
     let latest = source
         .latest_location(FETCH_TIMEOUT)
@@ -212,7 +219,13 @@ pub fn upgrade_with(deps: UpgradeDeps<'_>, input: &UpgradeInput) -> Outcome<Upgr
                 });
             let shown = command.display();
             match run(&command)? {
-                Some(0) => Ok(Report::new(report(UpgradeAction::Ran { command: shown }))),
+                Some(0) => {
+                    // Only a classified executable gets a `Run` plan.
+                    if let Some(exe) = exe.as_deref() {
+                        confirm_installed(probe, exe, latest, &shown)?;
+                    }
+                    Ok(Report::new(report(UpgradeAction::Ran { command: shown })))
+                }
                 code => Err(Failure::failed(
                     "upgrade.command_failed",
                     format!(
@@ -225,6 +238,42 @@ pub fn upgrade_with(deps: UpgradeDeps<'_>, input: &UpgradeInput) -> Outcome<Upgr
     }
 }
 
+/// Fails unless the binary at `exe` now answers with `latest` or a newer one:
+/// a release published mid-way installs a newer one.
+fn confirm_installed(
+    probe: &dyn Fn(&Utf8Path) -> Result<Version, String>,
+    exe: &Utf8Path,
+    latest: Version,
+    command: &str,
+) -> Result<(), Failure> {
+    let what = match probe(exe) {
+        Ok(found) if found >= latest => return Ok(()),
+        Ok(found) => format!(
+            "`{command}` finished, but {exe} still reports {found}; the latest release is {latest}"
+        ),
+        Err(reason) => format!(
+            "`{command}` finished, but {exe} did not report a version: {reason}; the latest release is {latest}"
+        ),
+    };
+    Err(Failure::failed("upgrade.not_installed", what)
+        .fix(FixAction::safe("upgrade.retry", "run `ivar upgrade` again")))
+}
+
+/// Runs `<exe> --version` and reads its answer.
+fn probe_version(exe: &Utf8Path) -> Result<Version, String> {
+    let command = proc::Command::new(exe.as_str())
+        .arg("--version")
+        .env("IVAR_NO_UPDATE_CHECK", "1");
+    let output = proc::capture_with_timeout(&command, PROBE_TIMEOUT)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no answer within {} seconds", PROBE_TIMEOUT.as_secs()))?;
+    if !output.success() {
+        return Err(output.diagnostic());
+    }
+    version_from_output(&output.stdout)
+        .ok_or_else(|| format!("unexpected output {:?}", output.stdout))
+}
+
 /// Upgrades ivar to the latest release or checks for updates.
 ///
 /// # Errors
@@ -234,6 +283,8 @@ pub fn upgrade_with(deps: UpgradeDeps<'_>, input: &UpgradeInput) -> Outcome<Upgr
 /// - `upgrade.latest_unknown`: could not determine the latest ivar release.
 /// - `upgrade.command_failed`: delegated upgrade command exited with a non-zero status or signal.
 /// - `upgrade.spawn_failed`: delegated upgrade command could not be spawned.
+/// - `upgrade.not_installed`: the command exited zero but the binary does not
+///   answer with the latest version or a newer one.
 pub fn upgrade(input: &UpgradeInput) -> Outcome<UpgradeReport> {
     let current = current_version().ok_or_else(|| {
         Failure::blocked(
@@ -241,6 +292,8 @@ pub fn upgrade(input: &UpgradeInput) -> Outcome<UpgradeReport> {
             "this is a development build of ivar; it has no release to upgrade from",
         )
     })?;
+    // Read before the command runs: once the file is replaced, Linux names the
+    // running executable with a ` (deleted)` suffix.
     let exe = std::env::current_exe()
         .ok()
         .and_then(|p| Utf8PathBuf::from_path_buf(p).ok())
@@ -268,6 +321,7 @@ pub fn upgrade(input: &UpgradeInput) -> Outcome<UpgradeReport> {
             cache: cache::cache_path(),
             now: cache::now_secs(),
             run: &mut run,
+            probe: &probe_version,
         },
         input,
     )
