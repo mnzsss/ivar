@@ -497,11 +497,9 @@ fn init_help_describes_the_hall_and_then_the_global_level() {
 }
 
 #[cfg(unix)]
-#[test]
-fn a_sync_that_is_interrupted_leaves_no_half_of_a_skill() {
-    use std::os::unix::process::CommandExt;
-    use std::time::{Duration, Instant};
-
+/// Two machines with one remote, where the second has yet to receive the
+/// skill `big`. The folder holds the remote.
+fn skill_to_receive() -> (Machine, Machine, tempfile::TempDir) {
     let (first, second) = (Machine::new(), Machine::new());
     let root = tempfile::tempdir().unwrap();
     let remote = root.path().join("remote.git");
@@ -532,18 +530,43 @@ fn a_sync_that_is_interrupted_leaves_no_half_of_a_skill() {
         std::fs::write(skill(&first).join(file), file).unwrap();
     }
     first.ivar(&["skill", "sync", "-g"]).assert().success();
-    // A filter that takes its time on each file, only where `.git` is a folder:
-    // the sync first puts the change together in a copy where it is a file.
+    (first, second, root)
+}
+
+/// Git in `second` runs `smudge` on each file it writes there, only where
+/// `.git` is a folder: the sync first puts the change together in a copy where
+/// it is a file.
+fn filter_where_files_move(second: &Machine, smudge: &str) {
+    let repo = second.home.join(".ivar/global/repo");
+    let smudge = format!("if [ -d .git ]; then {smudge}; fi; cat");
+    let set = std::process::Command::new("git")
+        .args(["config", "filter.test.smudge", &smudge])
+        .current_dir(&repo)
+        .status()
+        .unwrap();
+    assert!(set.success());
+    std::fs::write(repo.join(".git/info/attributes"), "*.md filter=test\n").unwrap();
+}
+
+#[test]
+fn a_sync_that_is_interrupted_leaves_no_half_of_a_skill() {
+    use std::os::unix::process::CommandExt;
+    use std::time::{Duration, Instant};
+
+    let (_first, second, _root) = skill_to_receive();
+    let skill = |machine: &Machine| machine.home.join(".ivar/global/repo/skills/big");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .status()
+            .unwrap()
+            .success()
+    };
     let repo = second.home.join(".ivar/global/repo");
     let repo = repo.to_str().unwrap();
+    // A filter that takes its time on each file.
     let started = second.home.join("started");
-    let slow = format!(
-        "if [ -d .git ]; then : > '{}'; sleep 0.4; fi; cat",
-        started.display()
-    );
-    assert!(git(&["-C", repo, "config", "filter.slow.smudge", &slow]));
-    let attributes = std::path::Path::new(repo).join(".git/info/attributes");
-    std::fs::write(attributes, "*.md filter=slow\n").unwrap();
+    filter_where_files_move(&second, &format!(": > '{}'; sleep 0.4", started.display()));
 
     let mut running = std::process::Command::new(env!("CARGO_BIN_EXE_ivar"))
         .args(["skill", "sync", "-g"])
@@ -579,4 +602,48 @@ fn a_sync_that_is_interrupted_leaves_no_half_of_a_skill() {
         assert!(!text.is_empty(), "{file}");
     }
     second.ivar(&["skill", "sync", "-g"]).assert().success();
+}
+
+#[test]
+fn a_filter_that_asks_on_the_terminal_does_not_stop_the_sync() {
+    use std::time::{Duration, Instant};
+
+    let (_first, second, _root) = skill_to_receive();
+    let asked = second.home.join("asked");
+    filter_where_files_move(
+        &second,
+        &format!(
+            ": > '{}'; read -r answer 2>/dev/null </dev/tty",
+            asked.display()
+        ),
+    );
+
+    // On a terminal of its own, where nobody types.
+    let terminal = portable_pty::native_pty_system()
+        .openpty(portable_pty::PtySize::default())
+        .unwrap();
+    let mut command = portable_pty::CommandBuilder::new(env!("CARGO_BIN_EXE_ivar"));
+    command.args(["skill", "sync", "-g"]);
+    command.env("IVAR_NO_UPDATE_CHECK", "1");
+    command.env("HOME", &second.home);
+    command.env_remove("XDG_CONFIG_HOME");
+    command.cwd(&second.home);
+    let mut running = terminal.slave.spawn_command(command).unwrap();
+    drop(terminal.slave);
+    let mut output = terminal.master.try_clone_reader().unwrap();
+    std::thread::spawn(move || std::io::copy(&mut output, &mut std::io::sink()));
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = running.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            running.kill().unwrap();
+            panic!("the sync stopped at the question");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success());
+    assert!(asked.exists());
 }
