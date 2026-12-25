@@ -51,7 +51,7 @@ fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
 }
 
 /// The files git follows as of `HEAD`; none before the first commit.
-fn tracked_at_head(repo: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Failure> {
+pub(super) fn tracked_at_head(repo: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Failure> {
     Ok(linked::commit(repo, "HEAD")?
         .map(|commit| linked::files(repo, &commit))
         .transpose()?

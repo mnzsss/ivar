@@ -26,6 +26,7 @@ pub struct Command {
     stdin: Option<String>,
     clear_env: bool,
     pub(super) process_group: bool,
+    uninterrupted: bool,
 }
 
 impl Command {
@@ -53,6 +54,7 @@ impl Command {
             stdin: None,
             clear_env: false,
             process_group: false,
+            uninterrupted: false,
         }
     }
 
@@ -109,6 +111,14 @@ impl Command {
     #[must_use]
     pub fn process_group(mut self) -> Self {
         self.process_group = true;
+        self
+    }
+
+    /// Put the child in a process group of its own, so that what stops the
+    /// group of this process, such as Ctrl-C on a terminal, lets it finish.
+    #[must_use]
+    pub fn uninterrupted(mut self) -> Self {
+        self.uninterrupted = true;
         self
     }
 
@@ -223,6 +233,10 @@ impl Command {
         }
         #[cfg(target_os = "linux")]
         if self.process_group {
+            std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        }
+        #[cfg(unix)]
+        if self.uninterrupted {
             std::os::unix::process::CommandExt::process_group(&mut command, 0);
         }
         // A child a unit test spawns stays inside the test's temp dir: neither

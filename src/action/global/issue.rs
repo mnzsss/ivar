@@ -50,7 +50,10 @@ impl Issue {
             code: "skill.unreadable",
             subject: id.to_owned(),
             what: format!("global skill `{id}` cannot be used: {reason}"),
-            fix: format!("Fix `{dir}/SKILL.md`, or run `{}`", command("remove", id)),
+            fix: format!(
+                "Fix `{dir}/SKILL.md`, or delete the skill and its folder with `{}`",
+                command("remove", id)
+            ),
         }
     }
     pub(super) fn unpinned(id: &str, repo: &str) -> Self {

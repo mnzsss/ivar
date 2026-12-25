@@ -425,6 +425,30 @@ pub fn files(dir: &Utf8Path, revision: &str) -> Result<Vec<Utf8PathBuf>, Error> 
         .collect()
 }
 
+/// The files `to` has and `from` lacks, or has with other content. One that
+/// only left is not among them.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read either tree.
+pub fn brought(dir: &Utf8Path, from: &str, to: &str) -> Result<Vec<Utf8PathBuf>, Error> {
+    let output = exec::run(&git_in(dir).args([
+        "diff-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        "--no-renames",
+        "--diff-filter=d",
+        from,
+        to,
+    ]))?;
+    Ok(output
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(Utf8PathBuf::from)
+        .collect())
+}
+
 /// Merge a commit, preserving an in-progress merge for the caller on conflict.
 /// No file is ever moved to follow a folder that was renamed: a renamed skill
 /// is one that left and another that arrived.

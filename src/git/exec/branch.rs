@@ -103,10 +103,17 @@ pub(crate) fn squash_merge(worktree: &Utf8Path, source: &str, message: &str) -> 
 /// `--no-autostash` because a person's `merge.autoStash = true` would stash an
 /// edited file, advance, and re-apply it, leaving conflict markers in a file
 /// they are editing. Git's own refusal ("would be overwritten") is better.
+///
+/// Git writes the files before it moves the branch, and a terminal sends Ctrl-C
+/// to the whole process group: stopped in between, it would leave files half
+/// written that look like edits of this machine. So it runs uninterrupted, and
+/// `--quiet`, as whoever read its output may be gone before it ends.
 pub(crate) fn fast_forward_to(worktree: &Utf8Path, revision: &str) -> Result<(), Error> {
     run(&git()
+        .uninterrupted()
         .cwd(worktree)
         .arg("merge")
+        .arg("--quiet")
         .arg("--ff-only")
         .arg("--no-autostash")
         .arg(revision))?;

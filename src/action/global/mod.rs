@@ -4,6 +4,7 @@
 mod add;
 mod agents;
 mod change;
+mod clash;
 mod commit;
 mod conflict;
 mod detach;

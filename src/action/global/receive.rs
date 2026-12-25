@@ -12,7 +12,7 @@ use crate::git::{self, Git};
 use crate::infra::{fs, hash};
 
 use super::sync::{ATTEMPTS, Skills, skills_at};
-use super::{Global, conflict};
+use super::{Global, clash, conflict};
 
 pub(super) fn receive(
     global: &mut Global,
@@ -34,7 +34,7 @@ pub(super) fn receive(
     let mut diverged = None;
     // Skills of one name that differ, between machines that never synced.
     let mut different = Vec::new();
-    // Skills git would merge into a half: see `removed_and_changed`.
+    // Skills git would merge into a half: see `clash::left_and_changed`.
     let mut halved = Vec::new();
     if let Some(head) = head {
         let common = linked::common_ancestor(repo, head, theirs)?;
@@ -42,21 +42,16 @@ pub(super) fn receive(
             return Ok(Some(unmoved));
         }
         if common.is_none() {
-            let ours = skills_at(repo, Some(head))?;
-            let remote = skills_at(repo, Some(theirs))?;
-            different = ours
-                .iter()
-                .filter(|(id, tree)| remote.get(*id).is_some_and(|other| other != *tree))
-                .map(|(id, _)| Utf8PathBuf::from("skills").join(id))
-                .collect();
+            different = clash::never_synced(repo, head, theirs)?;
         }
         if common.as_deref() != Some(head) {
             diverged = Some(head);
             if let Some(common) = common.as_deref() {
-                halved = removed_and_changed(repo, common, head, theirs)?;
+                halved = clash::left_and_changed(repo, common, head, theirs)?;
             }
         }
     }
+    clash::repository_in_the_way(global, repo, theirs)?;
     let old = skills_at(repo, head)?;
     let stage = fs::TempDir::new_in(&global.layout.staging())?;
     let git_dir = repo.join(".git");
@@ -75,6 +70,7 @@ pub(super) fn receive(
     let (forwarded, next) = entered?;
     if let Err(error) = forwarded {
         if attempt + 1 == ATTEMPTS {
+            clash::unsent_in_the_way(repo, &clash::changed_files(repo, head, &next)?)?;
             return Err(Failure::from(error));
         }
         return Ok(None);
@@ -119,30 +115,9 @@ fn assemble(
     Ok(next)
 }
 
-/// The skills one side removed since `common` and the other changed. Git merges
-/// file by file, so a file the other side added would stay alone in the folder,
-/// with no conflict to show for it.
-fn removed_and_changed(
-    repo: &Utf8Path,
-    common: &str,
-    ours: &str,
-    theirs: &str,
-) -> Result<Vec<Utf8PathBuf>, Failure> {
-    let ours = skills_at(repo, Some(ours))?;
-    let theirs = skills_at(repo, Some(theirs))?;
-    Ok(skills_at(repo, Some(common))?
-        .into_iter()
-        .filter(|(id, tree)| match (ours.get(id), theirs.get(id)) {
-            (None, Some(kept)) | (Some(kept), None) => kept != tree,
-            _ => false,
-        })
-        .map(|(id, _)| Utf8PathBuf::from("skills").join(id))
-        .collect())
-}
-
 /// The refusal of a conflict over `paths`. What is in the way of `theirs` comes
 /// first: the commands of the conflict put that version in place, its rules
-/// included.
+/// included, over whatever stands where one of its folders or files goes.
 fn refuse(
     global: &Global,
     repo: &Utf8Path,
@@ -155,7 +130,8 @@ fn refuse(
     let checked = git::System
         .add_detached_worktree(&repo.join(".git"), &worktree, theirs)
         .map_err(Failure::from)
-        .and_then(|()| keep_ignored(repo, &worktree, theirs));
+        .and_then(|()| keep_ignored(repo, &worktree, theirs))
+        .and_then(|()| clash::unsent_in_the_way(repo, &clash::files_of(repo, theirs, paths)?));
     match checked {
         Ok(()) => global.conflict(ours, paths),
         Err(failure) => failure,
@@ -398,3 +374,7 @@ fn conflict_paths(
 #[cfg(test)]
 #[path = "../../../tests/unit/action/global/receive.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/receive_own.rs"]
+mod own_tests;

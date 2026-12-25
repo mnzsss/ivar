@@ -495,3 +495,88 @@ fn init_help_describes_the_hall_and_then_the_global_level() {
         assert!(text.contains(part), "{text}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_sync_that_is_interrupted_leaves_no_half_of_a_skill() {
+    use std::os::unix::process::CommandExt;
+    use std::time::{Duration, Instant};
+
+    let (first, second) = (Machine::new(), Machine::new());
+    let root = tempfile::tempdir().unwrap();
+    let remote = root.path().join("remote.git");
+    let remote = remote.to_str().unwrap();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(git(&[
+        "init",
+        "--quiet",
+        "--bare",
+        "--initial-branch=main",
+        remote
+    ]));
+    for machine in [&first, &second] {
+        machine
+            .ivar(&["init", "-g", "--origin", remote])
+            .assert()
+            .success();
+    }
+    first.create("big").assert().success();
+    let skill = |machine: &Machine| machine.home.join(".ivar/global/repo/skills/big");
+    for file in ["a.md", "b.md", "c.md", "d.md"] {
+        std::fs::write(skill(&first).join(file), file).unwrap();
+    }
+    first.ivar(&["skill", "sync", "-g"]).assert().success();
+    // A filter that takes its time on each file, only where `.git` is a folder:
+    // the sync first puts the change together in a copy where it is a file.
+    let repo = second.home.join(".ivar/global/repo");
+    let repo = repo.to_str().unwrap();
+    let started = second.home.join("started");
+    let slow = format!(
+        "if [ -d .git ]; then : > '{}'; sleep 0.4; fi; cat",
+        started.display()
+    );
+    assert!(git(&["-C", repo, "config", "filter.slow.smudge", &slow]));
+    let attributes = std::path::Path::new(repo).join(".git/info/attributes");
+    std::fs::write(attributes, "*.md filter=slow\n").unwrap();
+
+    let mut running = std::process::Command::new(env!("CARGO_BIN_EXE_ivar"))
+        .args(["skill", "sync", "-g"])
+        .env("IVAR_NO_UPDATE_CHECK", "1")
+        .env("HOME", &second.home)
+        .env_remove("XDG_CONFIG_HOME")
+        .current_dir(&second.home)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let wait_for = |what: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !what() {
+            assert!(Instant::now() < deadline, "waited too long");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait_for(&|| started.exists());
+    // What Ctrl-C does: the whole group gets the signal.
+    let group = running.id().to_string();
+    let killed = std::process::Command::new("sh")
+        .args(["-c", "kill -s TERM -- -\"$1\"", "sh", &group])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    assert!(!running.wait().unwrap().success());
+
+    wait_for(&|| git(&["-C", repo, "rev-parse", "--verify", "--quiet", "HEAD"]));
+    for file in ["SKILL.md", "a.md", "b.md", "c.md", "d.md"] {
+        let text = std::fs::read_to_string(skill(&second).join(file)).unwrap();
+        assert!(!text.is_empty(), "{file}");
+    }
+    second.ivar(&["skill", "sync", "-g"]).assert().success();
+}
