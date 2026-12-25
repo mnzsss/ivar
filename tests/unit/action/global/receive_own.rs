@@ -548,3 +548,20 @@ fn a_filled_in_env_file_that_was_moved_away_lets_the_new_one_arrive() {
         assert!(sent(&p.remote).contains(&ENV.to_owned()), "{taken_out}");
     }
 }
+
+#[test]
+fn a_removed_skill_left_with_only_a_changed_env_file_is_merged_by_hand() {
+    let p = removed_and_changed(false, false);
+    p.a.repo_git(&["rm", "-q", "skills/gmail/SKILL.md"]);
+    commit_by_hand(&p.a, ENV, "TOKEN=\nURL=");
+    run(&p.a);
+
+    let failure = refusal(&p.b);
+
+    assert_eq!(failure.code, CONFLICT);
+    assert_eq!(
+        failure.what,
+        format!("changed on this machine and in the repository: {ENV}")
+    );
+    assert_eq!(failure.fix_actions[0].code, "skill.global.merge_by_hand");
+}

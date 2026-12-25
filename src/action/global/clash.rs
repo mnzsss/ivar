@@ -196,8 +196,8 @@ pub(super) fn left_and_changed(
         .filter(|id| {
             different.contains(id)
                 && (their_changes.contains(id) && left(ours, &our_skills, id)
-                    || our_changes.contains(id) && left(theirs, &their_skills, id))
-                || !our_skills.contains_key(id) && their_env.contains(id)
+                    || our_changes.contains(id) && left(theirs, &their_skills, id)
+                    || !our_skills.contains_key(id) && their_env.contains(id))
         })
         .map(|id| Utf8PathBuf::from("skills").join(id))
         .collect())
