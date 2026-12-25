@@ -269,3 +269,224 @@ fn a_commit_takes_more_paths_than_a_command_line_holds() {
     assert_eq!(tree(&repo).len(), names.len() + 1);
     assert_eq!(out(&repo, &["status", "--porcelain"]), "");
 }
+
+fn commit_docs(repo: &Utf8Path) -> CommitOutcome {
+    commit_paths(repo, &paths(&["docs"]), "docs").unwrap()
+}
+
+fn status(repo: &Utf8Path) -> String {
+    out(repo, &["status", "--porcelain", "--untracked-files=all"])
+}
+
+/// The commits of any branch that added or took away `text`.
+fn commits_with(repo: &Utf8Path, text: &str) -> String {
+    out(repo, &["log", "--all", "--oneline", &format!("-S{text}")])
+}
+
+#[test]
+fn a_file_taken_out_of_git_is_not_put_back_while_git_ignores_it() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    write(&repo, "docs/config.json", "one\n");
+    write(&repo, "docs/notes.md", "one\n");
+    save(&repo, "docs");
+    write(&repo, "docs/.gitignore", "config.json\n");
+    sh(&repo, &["rm", "--quiet", "--cached", "docs/config.json"]);
+    write(&repo, "docs/config.json", "TOKEN-123\n");
+    write(&repo, "docs/notes.md", "two\n");
+    write(&repo, "beside.md", "beside\n");
+    sh(&repo, &["add", "beside.md"]);
+
+    assert_eq!(commit_docs(&repo), CommitOutcome::Committed);
+
+    assert_eq!(
+        tree(&repo),
+        ["README.md", "docs/.gitignore", "docs/notes.md"]
+    );
+    assert_eq!(out(&repo, &["show", "HEAD:docs/notes.md"]), "two");
+    assert_eq!(commits_with(&repo, "TOKEN-123"), "");
+    assert!(repo.join("docs/config.json").exists());
+    assert_eq!(
+        out(&repo, &["diff", "--cached", "--name-only"]),
+        "beside.md"
+    );
+    assert_eq!(commit_docs(&repo), CommitOutcome::Nothing);
+}
+
+#[test]
+fn taking_a_file_out_of_git_is_a_commit_of_its_own_too() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    write(&repo, "docs/config.json", "one\n");
+    save(&repo, "docs");
+    let linked = dir.join("linked");
+    sh(&repo, &["worktree", "add", "-b", "other", linked.as_str()]);
+    assert!(linked.join(".git").is_file());
+    write(&repo, ".git/info/exclude", "docs/config.json\n");
+    sh(&linked, &["rm", "--quiet", "--cached", "docs/config.json"]);
+
+    assert_eq!(commit_docs(&linked), CommitOutcome::Committed);
+
+    assert_eq!(
+        out(&linked, &["show", "--name-status", "--format=%s", "HEAD"]),
+        "docs\n\nD\tdocs/config.json"
+    );
+    assert!(linked.join("docs/config.json").exists());
+    assert_eq!(status(&linked), "");
+}
+
+#[test]
+fn a_file_taken_out_of_git_that_nothing_ignores_goes_on_being_committed() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    write(&repo, "docs/config.json", "one\n");
+    save(&repo, "docs");
+    sh(&repo, &["rm", "--quiet", "--cached", "docs/config.json"]);
+    write(&repo, "docs/config.json", "two\n");
+
+    assert_eq!(commit_docs(&repo), CommitOutcome::Committed);
+
+    assert_eq!(out(&repo, &["show", "HEAD:docs/config.json"]), "two");
+    assert_eq!(status(&repo), "");
+}
+
+#[test]
+fn a_file_that_was_staged_is_committed_though_git_ignores_it() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    write(&repo, "docs/.gitignore", "*.log\n");
+    save(&repo, "rules");
+    write(&repo, "docs/staged.log", "one\n");
+    sh(&repo, &["add", "-f", "docs/staged.log"]);
+    write(&repo, "docs/staged.log", "two\n");
+    write(&repo, "docs/intended.log", "one\n");
+    sh(
+        &repo,
+        &["add", "-f", "--intent-to-add", "docs/intended.log"],
+    );
+    write(&repo, "docs/ignored.log", "one\n");
+
+    assert_eq!(commit_docs(&repo), CommitOutcome::Committed);
+
+    assert_eq!(
+        tree(&repo),
+        ["README.md", "docs/.gitignore", "docs/staged.log"]
+    );
+    assert_eq!(out(&repo, &["show", "HEAD:docs/staged.log"]), "two");
+    assert_eq!(status(&repo), "");
+    assert_eq!(commit_docs(&repo), CommitOutcome::Nothing);
+}
+
+#[test]
+fn what_is_only_staged_does_not_stop_a_commit() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    write(&repo, "docs/undone.md", "one\n");
+    write(&repo, "docs/taken.md", "one\n");
+    save(&repo, "docs");
+    write(&repo, "docs/undone.md", "two\n");
+    sh(&repo, &["add", "docs/undone.md"]);
+    write(&repo, "docs/undone.md", "one\n");
+    sh(&repo, &["rm", "--quiet", "--cached", "docs/taken.md"]);
+    write(&repo, "docs/staged.md", "new\n");
+    sh(&repo, &["add", "docs/staged.md"]);
+    remove(&repo.join("docs/staged.md"));
+    write(&repo, "docs/intended.md", "new\n");
+    sh(&repo, &["add", "--intent-to-add", "docs/intended.md"]);
+    remove(&repo.join("docs/intended.md"));
+
+    assert_eq!(commit_docs(&repo), CommitOutcome::Nothing);
+
+    assert_eq!(status(&repo), "");
+    write(&repo, "docs/undone.md", "three\n");
+    assert_eq!(commit_docs(&repo), CommitOutcome::Committed);
+    assert_eq!(out(&repo, &["show", "HEAD:docs/undone.md"]), "three");
+}
+
+#[test]
+fn what_is_only_staged_does_not_stop_the_first_commit() {
+    let (_guard, repo) = canonical_temp_dir();
+    sh(&repo, &["init", "--quiet", "--initial-branch", "main", "."]);
+    sh(&repo, &["config", "user.name", "ivar tests"]);
+    sh(&repo, &["config", "user.email", "tests@ivar.invalid"]);
+    sh(&repo, &["config", "commit.gpgsign", "false"]);
+    write(&repo, "docs/staged.md", "new\n");
+    sh(&repo, &["add", "docs/staged.md"]);
+    remove(&repo.join("docs/staged.md"));
+    write(&repo, "docs/intended.md", "new\n");
+    sh(&repo, &["add", "--intent-to-add", "docs/intended.md"]);
+    remove(&repo.join("docs/intended.md"));
+
+    assert_eq!(commit_docs(&repo), CommitOutcome::Nothing);
+
+    assert_eq!(status(&repo), "");
+    write(&repo, "docs/notes.md", "one\n");
+    assert_eq!(commit_docs(&repo), CommitOutcome::Committed);
+    assert_eq!(tree(&repo), ["docs/notes.md"]);
+}
+
+#[test]
+fn a_rename_that_only_changes_the_case_is_committed() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    write(&repo, "docs/Notes.md", "one\n");
+    save(&repo, "docs");
+    sh(&repo, &["mv", "docs/Notes.md", "docs/notes.md"]);
+    // A disk that takes the two names for one needs the old one gone first.
+    let one_name = repo.join("docs/Notes.md").exists();
+
+    assert_eq!(commit_docs(&repo), CommitOutcome::Committed);
+
+    assert_eq!(tree(&repo), ["README.md", "docs/notes.md"]);
+    assert_eq!(status(&repo), "");
+    let commits = out(&repo, &["rev-list", "--count", "HEAD"]);
+    assert_eq!(commits, if one_name { "4" } else { "3" });
+}
+
+#[test]
+fn an_env_file_is_only_ever_taken_out() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    for taken_out in [false, true] {
+        write(&repo, "docs/.env", "KEY=1\n");
+        save(&repo, "by hand");
+        write(&repo, "docs/.env", "KEY=MINE\n");
+        assert_eq!(commit_docs(&repo), CommitOutcome::Nothing, "{taken_out}");
+
+        if taken_out {
+            sh(&repo, &["rm", "--quiet", "--cached", "docs/.env"]);
+        } else {
+            remove(&repo.join("docs/.env"));
+        }
+        assert_eq!(commit_docs(&repo), CommitOutcome::Committed, "{taken_out}");
+
+        assert_eq!(tree(&repo), ["README.md"], "{taken_out}");
+        assert_eq!(commits_with(&repo, "KEY=MINE"), "", "{taken_out}");
+        assert_eq!(repo.join("docs/.env").exists(), taken_out);
+    }
+}
+
+#[test]
+fn a_file_git_has_under_another_way_to_write_its_name_is_not_new() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    sh(&repo, &["config", "core.precomposeunicode", "false"]);
+    sh(&repo, &["config", "core.quotepath", "false"]);
+    write(&repo, "docs/caf\u{e9}.md", "one\n");
+    save(&repo, "docs");
+    let other = repo.join("docs/cafe\u{301}.md");
+    // What a disk does where the two are one name.
+    if !other.exists() {
+        std::fs::hard_link(repo.join("docs/caf\u{e9}.md"), other).unwrap();
+    }
+    write(&repo, "docs/ni\u{f1}o.md", "new\n");
+
+    let changed = crate::git::exec::changed_paths(&repo).unwrap();
+    assert_eq!(changed, paths(&["docs/ni\u{f1}o.md"]));
+    assert_eq!(commit_docs(&repo), CommitOutcome::Committed);
+
+    assert_eq!(
+        out(&repo, &["show", "--name-only", "--format=", "HEAD"]),
+        "docs/ni\u{f1}o.md"
+    );
+}

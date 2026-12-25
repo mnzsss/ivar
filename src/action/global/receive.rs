@@ -1,7 +1,7 @@
 //! Move the copy of this machine to what the repository has, without losing or
 //! sending what only this machine has.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -106,13 +106,37 @@ fn assemble(
         }
     }
     let next = system.head_commit(worktree)?;
-    let pairs = same_names(&linked::files(repo, &next)?);
+    let files = linked::files(repo, &next)?;
+    let mut pairs = same_names(&files);
     // The disk decides: where `.GIT` finds `.git`, two such names are one.
-    if !pairs.is_empty() && fs::exists(&repo.join(".GIT"))? {
+    if !pairs.is_empty() && !fs::exists(&repo.join(".GIT"))? {
+        pairs.clear();
+    }
+    if pairs.is_empty() {
+        pairs = same_accents(worktree, &files);
+    }
+    if !pairs.is_empty() {
         return Err(conflict::same_name(&pairs, repo.as_str()));
     }
     keep_ignored(repo, worktree, &next)?;
     Ok(next)
+}
+
+/// The files that differ only in how an accent is written, on a disk that takes
+/// the two ways for one. It is asked in `worktree`, where they were just
+/// written: two that are one entry there are such a pair.
+fn same_accents(worktree: &Utf8Path, files: &[Utf8PathBuf]) -> Vec<(Utf8PathBuf, Utf8PathBuf)> {
+    let mut seen = HashMap::new();
+    let mut pairs = Vec::new();
+    for file in files.iter().filter(|file| !file.as_str().is_ascii()) {
+        // What cannot be inspected is not there to be confused with another.
+        if let Ok(Some(entry)) = fs::entry_id(&worktree.join(file))
+            && let Some(first) = seen.insert(entry, file)
+        {
+            pairs.push((first.clone(), file.clone()));
+        }
+    }
+    pairs
 }
 
 /// The refusal of a conflict over `paths`. What is in the way of `theirs` comes
@@ -237,6 +261,11 @@ fn in_the_way<'a>(
     files: &'a [Utf8PathBuf],
     ignored: &[String],
 ) -> Vec<&'a Utf8Path> {
+    let accented = ignored
+        .iter()
+        .map(|path| Utf8Path::new(path.trim_end_matches('/')))
+        .filter(|path| !path.as_str().is_ascii())
+        .collect::<Vec<_>>();
     // Without case, as a disk may be: the disk itself answers below.
     let ignored = ignored
         .iter()
@@ -254,13 +283,30 @@ fn in_the_way<'a>(
                 || ignored.contains(&name)
                 || name
                     .match_indices('/')
-                    .any(|(end, _)| ignored.contains(name.split_at(end).0));
+                    .any(|(end, _)| ignored.contains(name.split_at(end).0))
+                || meets_accented(repo, file, &accented);
             meets
                 && !left_by_programs(file)
                 && would_replace(&worktree.join(file), &repo.join(file))
         })
         .map(Utf8PathBuf::as_path)
         .collect()
+}
+
+/// Whether `file` meets one of `ignored` on a disk that takes the two ways to
+/// write an accent for one name: both cut to as many parts are one entry of
+/// `repo`.
+fn meets_accented(repo: &Utf8Path, file: &Utf8Path, ignored: &[&Utf8Path]) -> bool {
+    if file.as_str().is_ascii() {
+        return false;
+    }
+    ignored.iter().any(|path| {
+        let parts = file.components().count().min(path.components().count());
+        let cut =
+            |path: &Utf8Path| repo.join(path.components().take(parts).collect::<Utf8PathBuf>());
+        // A file where a folder of the path would be: nothing is there.
+        matches!(fs::is_same_entry(&cut(file), &cut(path)), Ok(true))
+    })
 }
 
 /// Whether writing `incoming` at `mine` loses something. An error counts as

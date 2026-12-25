@@ -1,9 +1,11 @@
+use std::collections::{HashMap, HashSet};
+
 use camino::{Utf8Path, Utf8PathBuf};
 
-use crate::infra::fs;
+use crate::infra::{fs, proc};
 
 use super::super::{CommitOutcome, Error, read};
-use super::{git, run};
+use super::{git, respelled, run};
 
 /// Pathspec magic that leaves every `.env` file out of a sweep, wherever it is.
 ///
@@ -28,10 +30,12 @@ fn never_swept(path: &Utf8Path) -> bool {
 /// alone for everything else.
 ///
 /// Which paths are *pending* is asked of `git status` with the paths as
-/// pathspecs, and that one question settles three things at once: a path
-/// `.gitignore` ignores is not listed (an explicit pathspec does not override
-/// it), a path git has never seen and that no longer exists is not listed (and
-/// `--only` would fail on it), and a directory is expanded to the files in it.
+/// pathspecs, and that one question settles three things at once: a new path
+/// that `.gitignore` ignores is not listed (an explicit pathspec does not
+/// override it), a path git has never seen and that no longer exists is not
+/// listed (and `--only` would fail on it), and a directory is expanded to the
+/// files in it. A path that was taken out of git is listed though it is now
+/// ignored, which is one of the things [`settle_staged`] is for.
 ///
 /// `--only` also refuses an untracked path, so those get an intent-to-add entry
 /// first (`git add -N`), which records no content and stages nothing. If the
@@ -52,9 +56,18 @@ pub(crate) fn commit_paths(
     if inside.is_empty() {
         return Ok(CommitOutcome::Nothing);
     }
-    let pending = settle_kinds(worktree, &pending(worktree, &inside)?)?;
+    let mut found = pending(worktree, &inside)?;
+    let mut taken_out = false;
+    if found.iter().any(|entry| entry.only_staged) {
+        taken_out = settle_staged(worktree, &inside, message, &mut found)?;
+    }
+    let pending = settle_kinds(worktree, &found)?;
     if pending.is_empty() {
-        return Ok(CommitOutcome::Nothing);
+        return Ok(if taken_out {
+            CommitOutcome::Committed
+        } else {
+            CommitOutcome::Nothing
+        });
     }
     let untracked: Vec<&Utf8Path> = pending
         .iter()
@@ -177,13 +190,96 @@ fn on_paths<'a>(
         .stdin(input)
 }
 
+/// What `git commit --only` gets wrong: it reads the disk, so a change that is,
+/// or may be, only in the index makes it send what left git, or fail with
+/// `nothing to commit` on this and every later call. So the comparison is made
+/// against the last commit instead, from an index of its own.
+///
+/// 1. What was taken out of git and is still on disk, ignored, is committed as
+///    removed, from that index: `--only` would read the file back in.
+/// 2. What on disk equals the last commit has nothing to record, so the index
+///    goes back to it. A new file staged with its content stays: somebody put
+///    it there on purpose, and `git status` does not list it when ignored.
+///
+/// The removal comes first because a disk that does not separate case shows
+/// `notes.md` as new only once the last commit no longer has `Notes.md`.
+///
+/// Leaves in `found` what is still to be committed, and returns whether it made
+/// a commit.
+fn settle_staged(
+    worktree: &Utf8Path,
+    paths: &[&Utf8PathBuf],
+    message: &str,
+    found: &mut Vec<Pending>,
+) -> Result<bool, Error> {
+    let stage = fs::TempDir::new()?;
+    let index = stage.path().join("index");
+    let apart = |command: proc::Command| command.env("GIT_INDEX_FILE", index.as_str());
+    let head = git()
+        .cwd(worktree)
+        .args(["rev-parse", "--verify", "--quiet", "HEAD"]);
+    let start = if proc::capture(&head)?.success() {
+        "HEAD"
+    } else {
+        "--empty"
+    };
+    run(&apart(git().cwd(worktree).arg("read-tree").arg(start)))?;
+
+    // What cannot be inspected, such as a path through a file, is not there.
+    let on_disk = |path: &Utf8Path| matches!(fs::entry_id(&worktree.join(path)), Ok(Some(_)));
+    let (left, rest): (Vec<Pending>, Vec<Pending>) =
+        std::mem::take(found).into_iter().partition(|entry| {
+            entry.removed_from_index && !entry.also_untracked && on_disk(&entry.path)
+        });
+    if !left.is_empty() {
+        let input = left
+            .iter()
+            .map(|entry| format!("{}\0", entry.path))
+            .collect::<String>();
+        run(&apart(git().cwd(worktree))
+            .args(["update-index", "--force-remove", "-z", "--stdin"])
+            .stdin(input))?;
+        run(&apart(git().cwd(worktree))
+            .arg("commit")
+            .arg("-m")
+            .arg(message))?;
+    }
+
+    let differs = records(&run(&apart(status(worktree, paths)))?)
+        .into_iter()
+        .map(|entry| entry.path)
+        .collect::<HashSet<_>>();
+    let (kept, same): (Vec<Pending>, Vec<Pending>) = rest
+        .into_iter()
+        .partition(|entry| entry.staged_new || differs.contains(&entry.path));
+    if !same.is_empty() {
+        run(&on_paths(
+            literal(worktree).arg("reset").arg("--quiet"),
+            same.iter().map(|entry| entry.path.as_path()),
+        ))?;
+    }
+    *found = kept;
+    Ok(!left.is_empty())
+}
+
 /// One path with something pending.
+#[derive(Clone)]
 struct Pending {
     path: Utf8PathBuf,
     /// Not known to git yet (`??`).
     untracked: bool,
     /// Git sees it as deleted (` D`, `D `, `AD` or `MD`; not an unmerged state).
     gone: bool,
+    /// Something is, or may be, only in the index: any state but `??`, ` M`
+    /// and ` T`. ` D` counts, as it is also how a file added with
+    /// `--intent-to-add` and then deleted looks.
+    only_staged: bool,
+    /// Taken out of the index (`D `).
+    removed_from_index: bool,
+    /// A new file the index holds with its content (`A `, `AM` or `AT`).
+    staged_new: bool,
+    /// It has a `??` record besides its first one: nothing ignores it.
+    also_untracked: bool,
 }
 
 /// Drops the paths that a change of kind makes impossible to hand to
@@ -227,23 +323,36 @@ fn settle_kinds(worktree: &Utf8Path, found: &[Pending]) -> Result<Vec<Pending>, 
             }
         }
         if !inside_a_leaf {
-            kept.push(Pending {
-                path: entry.path.clone(),
-                untracked: entry.untracked,
-                gone: entry.gone,
-            });
+            kept.push(entry.clone());
         }
     }
     Ok(kept)
 }
 
-/// The paths among `paths` that have something to commit, from
-/// `git status --porcelain=v1 -z --untracked-files=all --no-renames`.
+/// The paths among `paths` that have something to commit. A new file that is
+/// only another way to write a tracked name is not one: see [`respelled`].
+fn pending(worktree: &Utf8Path, paths: &[&Utf8PathBuf]) -> Result<Vec<Pending>, Error> {
+    let mut found = records(&run(&status(worktree, paths))?);
+    let untracked = found
+        .iter()
+        .filter(|entry| entry.untracked)
+        .map(|entry| entry.path.as_str())
+        .collect::<Vec<_>>();
+    let known = respelled(worktree, &untracked)?
+        .into_iter()
+        .map(Utf8PathBuf::from)
+        .collect::<HashSet<_>>();
+    found.retain(|entry| !(entry.untracked && known.contains(&entry.path)));
+    Ok(found)
+}
+
+/// `git status --porcelain=v1 -z --untracked-files=all --no-renames` of
+/// `paths`.
 ///
 /// `-z` so that no path is quoted; `--no-renames` so that a move is a
 /// deletion plus an addition, each of which `--only` can take as a path.
-fn pending(worktree: &Utf8Path, paths: &[&Utf8PathBuf]) -> Result<Vec<Pending>, Error> {
-    let stdout = run(&literal(worktree)
+fn status(worktree: &Utf8Path, paths: &[&Utf8PathBuf]) -> proc::Command {
+    literal(worktree)
         .arg("--no-optional-locks")
         .arg("status")
         .arg("--porcelain=v1")
@@ -251,23 +360,41 @@ fn pending(worktree: &Utf8Path, paths: &[&Utf8PathBuf]) -> Result<Vec<Pending>, 
         .arg("--untracked-files=all")
         .arg("--no-renames")
         .arg("--")
-        .args(paths.iter().map(|path| path.as_str())))?;
+        .args(paths.iter().map(|path| path.as_str()))
+}
+
+/// One entry for each path [`status`] names. Of a `.env` only its removal is
+/// listed, which shows none of its text.
+fn records(stdout: &str) -> Vec<Pending> {
     let mut found: Vec<Pending> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen: HashMap<&str, usize> = HashMap::new();
     for record in stdout.split('\0') {
         let (Some(columns), Some(path)) = (record.get(..2), record.get(3..)) else {
             continue;
         };
-        if path.is_empty() || never_swept(Utf8Path::new(path)) || !seen.insert(path) {
+        let removal = matches!(columns, " D" | "D ");
+        if path.is_empty() || (never_swept(Utf8Path::new(path)) && !removal) {
             continue;
         }
+        let untracked = columns == "??";
+        if let Some(first) = seen.get(path) {
+            if let Some(entry) = found.get_mut(*first) {
+                entry.also_untracked |= untracked;
+            }
+            continue;
+        }
+        seen.insert(path, found.len());
         found.push(Pending {
             path: Utf8PathBuf::from(path),
-            untracked: columns == "??",
+            untracked,
             gone: matches!(columns, " D" | "D " | "AD" | "MD"),
+            only_staged: !matches!(columns, "??" | " M" | " T"),
+            removed_from_index: columns == "D ",
+            staged_new: matches!(columns, "A " | "AM" | "AT"),
+            also_untracked: false,
         });
     }
-    Ok(found)
+    found
 }
 
 /// Whether `path` names something inside the worktree: relative, and never

@@ -90,7 +90,9 @@ fn names_this_disk_takes_for_one_are_refused_before_anything_changes() {
         );
         assert_eq!(
             failure.expected.as_deref(),
-            Some("names that differ by more than upper and lower case")
+            Some(
+                "names that differ by more than upper and lower case, or how an accent is written"
+            )
         );
         assert_eq!(failure.actual.as_deref(), Some(UNTOUCHED));
         assert_eq!(

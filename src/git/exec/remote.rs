@@ -51,11 +51,13 @@ pub(crate) fn push_upstream(
 }
 
 /// Whether the remote branch moved between the moment git read it and the
-/// moment the server tried to update it.
+/// moment the server tried to update it. A branch that did not exist when it
+/// was read, as in an empty repository, is answered in other words.
 fn lost_the_race(detail: &str) -> bool {
     detail.contains("[remote rejected]")
         && (detail.contains("incorrect old value provided")
-            || detail.contains("cannot lock ref") && detail.contains("but expected"))
+            || detail.contains("cannot lock ref")
+                && (detail.contains("but expected") || detail.contains("reference already exists")))
 }
 
 /// `git -C <worktree> pull --rebase --no-autostash` — fetch the upstream and

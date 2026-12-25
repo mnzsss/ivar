@@ -131,9 +131,14 @@ pub fn ignored(dir: &Utf8Path) -> Result<Vec<String>, Error> {
         "--ignored=matching",
         "--untracked-files=all",
     ]))?;
-    Ok(output
+    let ignored = output
         .split('\0')
         .filter_map(|record| record.strip_prefix("!! "))
+        .collect::<Vec<_>>();
+    let known = exec::respelled(dir, &ignored)?;
+    Ok(ignored
+        .into_iter()
+        .filter(|path| !known.contains(path))
         .map(str::to_owned)
         .collect())
 }

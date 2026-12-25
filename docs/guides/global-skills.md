@@ -63,6 +63,8 @@ What git ignores, any file named `.env` and a skill that is itself a git reposit
 
 A change from another machine never makes ivar send a file that git ignored here, even when the `.gitignore` that named it is gone. ivar goes on ignoring it on this machine, with a line in `~/.ivar/global/repo/.git/info/exclude`; delete that line to send the file. A file you create later has no such line, so look at what `ivar skill status -g` says before you sync. A `!` rule in a `.gitignore` wins over that line, so when one that arrives would bring back an ignored file, sync stops and names it: move yours out of the way, or delete it, or take the rule out in the repository. When the repository brings something to the place of an ignored file, sync stops and names it: move yours somewhere else, or delete it, and sync again. If a secret was ever sent, revoke it. Taking it out of the history does not last, because the next machine that syncs sends the old commits back.
 
+To stop sending a file that was sent before, name it in a `.gitignore`, move it out of the skill, sync, and put it back. `git rm --cached` does the same without moving it. The other machines lose their copy at their next sync. A `.env` needs no `.gitignore`: ivar never sends a change to it, only that it is gone.
+
 Git uses access you already have. For GitHub over HTTPS, ivar supplies the `gh` login first, then `GITHUB_TOKEN`, then `GH_TOKEN`. An address containing a password or token is refused because git would keep it in a file. Commits use your git name, hooks and signature.
 
 ### The same skill changed on two machines
@@ -71,7 +73,7 @@ Git combines changes to different parts of a skill. If it cannot, sync stops: no
 
 ### When the repository refuses what you send
 
-A repository can refuse what a machine sends, for example when a file holds a token or is too large. Sync then stops and shows what the repository said. Take that content out of the skill, run the command in the message, and sync again. The command changes no file: it joins what was not sent into one commit, without that content. For any other reason, such as a protected branch, fix the repository and sync again without running it.
+A repository can refuse what a machine sends, for example when a file holds a token or is too large. Sync then stops and shows what the repository said. Take that content out of the skill, run the command in the message, and sync again. The command changes no file: it joins what was not sent into one commit, without that content. Commits you made by hand outside `skills/` and did not send are undone too, and their files stay. When it refuses the commits themselves, for a private e-mail or a missing signature, correct your git settings and run the same command. For any other reason, such as a protected branch, fix the repository and sync again without running it.
 
 ## In a session
 
