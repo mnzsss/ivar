@@ -80,7 +80,8 @@ the ceiling is still found, and only the walk from below it stops there.
 
 ## Variables `ivar` removes
 
-`ivar` removes these seven variables from every process it starts:
+`ivar` removes these seven variables from the git, shell, agent and MCP
+processes it starts:
 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`,
 `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` and `GIT_PREFIX`.
 When a git hook calls `ivar`, they name the repository of the hook, and git

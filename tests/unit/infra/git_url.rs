@@ -14,7 +14,15 @@ use super::*;
 #[case::slash_in_the_password("https://me:s3/cr3t@host/a.git", "https://***@host/a.git")]
 #[case::slash_after_digits("https://me:12s/cr3t@host/a.git", "https://***@host/a.git")]
 #[case::slash_and_at_sign("https://me:pa/s@s@host/a.git", "https://***@host/a.git")]
+#[case::at_sign_then_slash("https://me:ab@cd/ef@host/a", "https://***@host/a")]
+#[case::at_sign_then_slash_over_ssh("ssh://git:p@ss/word@host:22/a", "ssh://***@host:22/a")]
+#[case::leading_slash("https://me:/s3cr3t@host/a", "https://***@host/a")]
+#[case::delimiter_in_the_password("https://me:s3,cr?t/x@host/a", "https://***@host/a")]
 #[case::at_sign_after_the_host("https://me:pw@host/a@b", "https://***@host/a@b")]
+#[case::scope_after_the_host(
+    "https://me:pw@host/packages/@scope/name",
+    "https://***@host/packages/@scope/name"
+)]
 #[case::inside_a_message(
     "fatal: unable to access 'https://s3cr3t@host/a.git/': 403",
     "fatal: unable to access 'https://***@host/a.git/': 403"
@@ -36,6 +44,10 @@ fn a_credential_is_hidden(#[case] text: &str, #[case] expected: &str) {
 #[case::at_sign_in_the_path("https://host/packages/@scope/name")]
 #[case::port("https://host:8080/packages/@scope/name")]
 #[case::ipv6("https://[::1]:8080/packages/@scope/name")]
+#[case::port_before_a_query("https://a.com:443?u=1/x@y")]
+#[case::port_before_a_quote(r#"url="https://host:80",x/y@z"#)]
+#[case::port_before_a_backtick("`https://host:80`,x/y@z")]
+#[case::port_before_a_fragment("https://host:80#a/c@d")]
 fn an_address_without_a_credential_is_left_alone(#[case] url: &str) {
     assert_eq!(hide_credentials(url), url);
     assert!(!carries_credentials(url));
@@ -48,6 +60,8 @@ fn an_address_without_a_credential_is_left_alone(#[case] url: &str) {
 #[case::ssh_password("ssh://git:s3cr3t@host/a.git", "ssh://git@host/a.git")]
 #[case::slash_in_the_password("https://me:s3/cr3t@host/a.git", "https://host/a.git")]
 #[case::at_sign_after_the_host("https://me:pw@host/a@b", "https://host/a@b")]
+#[case::at_sign_then_slash("https://me:ab@cd/ef@host/a", "https://host/a")]
+#[case::at_sign_then_slash_over_ssh("ssh://git:p@ss/word@host/a", "ssh://git@host/a")]
 #[case::ssh("ssh://git@host/a.git", "ssh://git@host/a.git")]
 #[case::scp("git@github.com:a/b.git", "git@github.com:a/b.git")]
 fn a_credential_is_dropped_from_an_address(#[case] url: &str, #[case] expected: &str) {
