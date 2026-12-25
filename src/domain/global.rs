@@ -15,9 +15,16 @@ use crate::domain::name::RepoName;
 use crate::domain::provider::Provider;
 use crate::domain::skill::{Source, is_commit};
 
+/// The schema version of `config.json`.
+pub(crate) const CONFIG_VERSION: u32 = 1;
+
 /// What the person chose for this machine only: `config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+// A person or an agent may edit the file: a misspelled key must not be
+// ignored, then dropped by the next write.
+#[serde(deny_unknown_fields)]
 pub struct GlobalConfig {
+    version: u32,
     /// The agents that get the skills.
     pub providers: BTreeSet<Provider>,
     /// The skills no agent gets.
@@ -25,12 +32,20 @@ pub struct GlobalConfig {
     pub disabled: BTreeSet<String>,
 }
 
+impl GlobalConfig {
+    #[must_use]
+    pub fn new(providers: BTreeSet<Provider>, disabled: BTreeSet<String>) -> Self {
+        Self {
+            version: CONFIG_VERSION,
+            providers,
+            disabled,
+        }
+    }
+}
+
 impl Default for GlobalConfig {
     fn default() -> Self {
-        Self {
-            providers: BTreeSet::from([Provider::ClaudeCode]),
-            disabled: BTreeSet::new(),
-        }
+        Self::new(BTreeSet::from([Provider::ClaudeCode]), BTreeSet::new())
     }
 }
 

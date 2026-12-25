@@ -78,6 +78,14 @@ impl Issue {
             fix: format!("Give yourself read access to `{dir}`, then run the command again"),
         }
     }
+    /// [`Issue::download_unreadable`] when `downloads/` itself cannot be
+    /// listed.
+    pub(super) fn downloads_unlisted(id: &str, downloads: &Utf8Path, failure: &Failure) -> Self {
+        Self {
+            fix: format!("Make `{downloads}` a folder you can read, then run the command again"),
+            ..Self::download_unreadable(id, downloads, failure)
+        }
+    }
     pub(super) fn link_stale(path: &Utf8Path) -> Self {
         Self {
             code: "skill.global.link_stale",

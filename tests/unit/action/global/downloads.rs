@@ -3,9 +3,10 @@
 use super::*;
 use crate::action::global::change::{Change, Done};
 use crate::action::global::fixture::{Machine, NEW, OLD, external, from};
-use crate::action::global::{State, add, detach, doctor, list, remove, status, update};
+use crate::action::global::{State, add, detach, disable, doctor, list, remove, status, update};
 use crate::action::skill::detach::DetachInput;
 use crate::action::skill::remove::RemoveInput;
+use crate::action::skill::toggle::ToggleInput;
 use crate::action::skill::update::UpdateInput;
 
 /// Put a version no skill uses in `downloads/<id>/`, as it was downloaded.
@@ -182,6 +183,12 @@ fn a_folder_in_use_that_cannot_be_read_is_reported() {
         }
         let problems = examined.unwrap().value.problems;
         assert_eq!(problems.iter().map(|p| p.code).collect::<Vec<_>>(), [code]);
+        let named_folder = format!("`{folder}`");
+        assert!(
+            problems
+                .iter()
+                .all(|p| p.fix.action.contains(&named_folder))
+        );
         assert!(!updated.unwrap().warnings.is_empty());
         let refused = [removed.unwrap_err().code, detached.unwrap_err().code];
         assert!(
@@ -225,7 +232,7 @@ fn an_orphan_an_agent_links_to_keeps_its_link_when_it_cannot_be_read() {
     assert_eq!(fs::read_symlink(&link).unwrap(), linked);
 }
 
-fn with_lint() -> Machine {
+pub(super) fn with_lint() -> Machine {
     let machine = Machine::new();
     add(&machine.ctx, &from("owner/toolkit", Some("skills/lint"))).unwrap();
     machine
@@ -360,6 +367,51 @@ fn a_version_is_kept_until_the_one_that_replaces_it_is_here() {
 }
 
 #[test]
+fn the_only_version_of_a_skill_that_is_off_waits_for_its_replacement() {
+    let machine = with_lint();
+    let input = ToggleInput {
+        skill: "lint".to_owned(),
+    };
+    disable(&machine.ctx, &input).unwrap();
+    let layout = machine.layout();
+    let mut source = external();
+    source.sha = Some(NEW.to_owned());
+    {
+        let global = Global::write(&machine.ctx).unwrap();
+        global.repin("lint", &source).unwrap();
+    }
+
+    prune(&machine);
+    assert!(layout.download("lint", OLD).exists());
+
+    Global::write(&machine.ctx)
+        .unwrap()
+        .download(
+            &machine.ctx,
+            &mut Downloads::default(),
+            "lint",
+            &source,
+            NEW,
+        )
+        .unwrap();
+    prune(&machine);
+    assert!(!layout.download("lint", OLD).exists());
+    assert!(layout.download("lint", NEW).exists());
+}
+
+#[test]
+fn an_agents_folder_that_cannot_be_read_may_link_to_a_version() {
+    let machine = Machine::new();
+    fs::write_text(&machine.home.join(".agents"), "a file").unwrap();
+
+    assert!(
+        Global::read(&machine.ctx)
+            .unwrap()
+            .links_into_downloads("lint")
+    );
+}
+
+#[test]
 fn a_version_an_agent_still_reads_is_kept() {
     let mut machine = with_lint();
     move_the_pointer(&mut machine);
@@ -420,6 +472,36 @@ fn a_version_with_a_link_out_of_it_counts_as_changed() {
 
     let global = Global::read(&machine.ctx).unwrap();
 
+    assert_eq!(changed(&global).keys().collect::<Vec<_>>(), ["lint"]);
+}
+
+#[test]
+fn a_download_does_not_look_behind_a_link_that_leads_out() {
+    let machine = with_lint();
+    let rules = machine.layout().download("lint", OLD).join("rules.md");
+    let outside = machine.home.join("outside.md");
+    fs::write_text(&outside, "rules").unwrap();
+    fs::remove_path(&rules).unwrap();
+    fs::create_symlink(&outside, &rules).unwrap();
+    let global = Global::write(&machine.ctx).unwrap();
+    fs::ensure_dir(&global.layout.staging()).unwrap();
+    let mut source = external();
+    source.path = "skills/fmt".to_owned();
+
+    global
+        .download(
+            &machine.ctx,
+            &mut Downloads::default(),
+            "lint",
+            &source,
+            OLD,
+        )
+        .unwrap();
+
+    assert_eq!(
+        fs::read_symlink(&rules).unwrap(),
+        fs::SymlinkTarget::Target(outside)
+    );
     assert_eq!(changed(&global).keys().collect::<Vec<_>>(), ["lint"]);
 }
 

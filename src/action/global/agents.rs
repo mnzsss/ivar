@@ -173,9 +173,39 @@ impl Global {
     /// Returns [`Failure`] if the skills cannot be listed.
     pub(super) fn plan_agents(&self) -> Result<(Vec<FolderPlan>, Vec<Issue>), Failure> {
         let skills = self.skills()?;
-        // Downloads that cannot be listed leave the skills without versions.
-        let scan = self.scan(&skills).unwrap_or_default();
+        let scan = self
+            .scan(&skills)
+            .unwrap_or_else(|failure| self.nothing_read(&skills, &failure));
         Ok(self.plan_for(&skills, &scan))
+    }
+
+    /// The [`Scan`] of a `downloads/` that cannot be listed. Nothing is known
+    /// about any version, which is not the same as there being none.
+    fn nothing_read(&self, skills: &GlobalSkills, failure: &Failure) -> Scan {
+        let downloads = self.layout.all_downloads();
+        let linked = self
+            .agent_folders()
+            .into_iter()
+            // A folder that cannot be read gets no plan, so it loses no link.
+            .filter_map(|folder| read_folder(&folder.dir).ok())
+            .flatten()
+            .filter_map(|(name, found)| match found {
+                Found::Link(target) if target.starts_with(&downloads) => Some(name),
+                _ => None,
+            });
+        let unread = skills
+            .skills
+            .iter()
+            .filter(|skill| matches!(skill.source, crate::domain::skill::Source::External(_)))
+            .map(|skill| skill.id.to_string())
+            .chain(linked)
+            .map(|id| (id, failure.clone()))
+            .collect();
+        Scan {
+            versions: Vec::new(),
+            unread,
+            unlisted: true,
+        }
     }
 
     /// [`Global::plan_agents`] for a command that already read the skills and
@@ -215,11 +245,11 @@ impl Global {
         let changed = scan.changed(skills);
         let unread = self.unread_in_use(skills, scan);
         for (id, failure) in &unread {
-            issues.push(Issue::download_unreadable(
-                id,
-                &self.layout.downloads(id),
-                failure,
-            ));
+            issues.push(if scan.unlisted {
+                Issue::downloads_unlisted(id, &self.layout.all_downloads(), failure)
+            } else {
+                Issue::download_unreadable(id, &self.layout.downloads(id), failure)
+            });
         }
         for skill in &skills.skills {
             let id = skill.id.as_str();

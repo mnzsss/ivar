@@ -103,7 +103,10 @@ fn current_versions_table_matches_the_code() {
         ("<view dir>/state.json", session::CURRENT_VERSION),
         (".ivar/agents/runs/<agent>/<run-id>.json", RECEIPT_VERSION),
         ("cleanup record", CLEANUP_RECORD_SCHEMA_VERSION),
-        ("~/.ivar/global/config.json", global::CONFIG_VERSION),
+        (
+            "~/.ivar/global/config.json",
+            crate::domain::global::CONFIG_VERSION,
+        ),
     ]
     .into_iter()
     .map(|(file, version)| (file.to_owned(), version))
@@ -129,10 +132,10 @@ fn the_global_page_shows_the_files_as_the_code_writes_them() {
     let layout = GlobalLayout::at(&home);
     global::write_config(
         &layout,
-        &GlobalConfig {
-            providers: BTreeSet::from([Provider::ClaudeCode, Provider::Codex]),
-            disabled: BTreeSet::from(["rust-review".to_owned()]),
-        },
+        &GlobalConfig::new(
+            BTreeSet::from([Provider::ClaudeCode, Provider::Codex]),
+            BTreeSet::from(["rust-review".to_owned()]),
+        ),
     )
     .unwrap();
     let config = crate::infra::fs::read_text(&layout.config())
