@@ -490,3 +490,19 @@ fn a_file_git_has_under_another_way_to_write_its_name_is_not_new() {
         "docs/ni\u{f1}o.md"
     );
 }
+
+#[test]
+fn a_hard_link_under_another_name_is_new() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    write(&repo, "docs/caf\u{e9}.md", "one\n");
+    save(&repo, "docs");
+    let other = "docs/r\u{e9}sum\u{e9}.md";
+    std::fs::hard_link(repo.join("docs/caf\u{e9}.md"), repo.join(other)).unwrap();
+
+    let changed = crate::git::exec::changed_paths(&repo).unwrap();
+    assert_eq!(changed, paths(&[other]));
+    assert_eq!(commit_docs(&repo), CommitOutcome::Committed);
+
+    assert_eq!(status(&repo), "");
+}

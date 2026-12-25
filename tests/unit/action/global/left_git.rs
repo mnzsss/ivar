@@ -288,3 +288,24 @@ fn a_skill_that_is_removed_leaves_with_an_env_file_somebody_committed() {
     run(&p.b);
     assert!(!fs::exists(&p.b.layout().skill("gmail")).unwrap());
 }
+
+#[test]
+fn an_env_file_taken_out_of_git_and_left_on_disk_is_waiting() {
+    let p = shared();
+    let env = p.a.layout().skill("gmail/.env");
+    fs::write_text(&env, "KEY=1").unwrap();
+    p.a.repo_git(&["add", "-f", "skills/gmail/.env"]);
+    p.a.repo_git(&["commit", "--quiet", "-m", "by hand"]);
+    run(&p.a);
+    run(&p.b);
+    fs::write_text(&env, "KEY=2").unwrap();
+    assert!(pending(&p.a).is_empty());
+
+    p.a.repo_git(&["rm", "--quiet", "--cached", "skills/gmail/.env"]);
+
+    assert_eq!(pending(&p.a), moves(&[("gmail", Change::Updated)]));
+    assert_eq!(run(&p.a).sent, moves(&[("gmail", Change::Updated)]));
+    assert_eq!(sent_files(&p.remote), ["skills/gmail/SKILL.md"]);
+    assert_eq!(text(&env), Some("KEY=2".to_owned()));
+    assert!(pending(&p.a).is_empty());
+}

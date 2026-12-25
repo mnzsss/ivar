@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::infra::fs;
 
@@ -68,8 +69,10 @@ pub(crate) fn changed_paths(path: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Error> 
     Ok(parse_status_z(&records.join("\0")))
 }
 
-/// Which of `paths`, that git says are not in the index of `worktree`, are on
-/// disk the same entry as a path that is.
+/// Which of `paths`, that git says are not in the index of `worktree`, are
+/// another way to write a path that is: the same entry of the disk, under a name
+/// that differs only in how an accent is written, or in case. The names are
+/// compared too because a hard link is also the same entry.
 ///
 /// A Mac takes the two ways to write an accent for one name, and git compares
 /// the text: it would list such a file as new for good, and sending it would
@@ -93,12 +96,17 @@ pub(crate) fn respelled<'a>(
     let entries = tracked
         .split('\0')
         .filter(|path| !path.is_ascii())
-        .filter_map(entry)
+        .filter_map(|path| Some((entry(path)?, folded(path))))
         .collect::<HashSet<_>>();
     Ok(asked
         .into_iter()
-        .filter(|path| entry(path).is_some_and(|id| entries.contains(&id)))
+        .filter(|path| entry(path).is_some_and(|id| entries.contains(&(id, folded(path)))))
         .collect())
+}
+
+/// `path` with its accents and its case written one way.
+fn folded(path: &str) -> String {
+    path.nfc().collect::<String>().to_lowercase()
 }
 
 /// The paths named by `git status --porcelain -z` output.

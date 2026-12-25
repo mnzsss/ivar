@@ -430,6 +430,20 @@ pub fn files(dir: &Utf8Path, revision: &str) -> Result<Vec<Utf8PathBuf>, Error> 
         .collect()
 }
 
+/// Every path the index holds.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the index.
+pub fn indexed(dir: &Utf8Path) -> Result<HashSet<Utf8PathBuf>, Error> {
+    let output = exec::run(&git_in(dir).args(["ls-files", "-z"]))?;
+    Ok(output
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(Utf8PathBuf::from)
+        .collect())
+}
+
 /// The files `to` has and `from` lacks, or has with other content. One that
 /// only left is not among them.
 ///
