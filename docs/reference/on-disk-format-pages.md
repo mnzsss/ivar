@@ -68,7 +68,7 @@ Front matter is optional: a file without it is a valid page. All fields are opti
 | `kind` | string | must equal the directory, or the page is `memory.page_invalid` |
 | `tags` | list of strings | matched exactly by `--tag` |
 | `pinned` | boolean | ranks the page higher in `memory query` |
-| `relations` | list of `{type, target}` | typed links; `target` is `kind/slug` |
+| `relations` | list of `{type, target}` | typed links; `target` names a page, in either [form](#relation-targets) |
 | `expires_at` | string | `YYYY-MM-DDTHH:MM:SSZ`, UTC only |
 
 ```yaml
@@ -107,4 +107,16 @@ applies. See [limitations](limitations-capture.md#session-pages).
 
 The body links to other pages with `[[slug]]`, `[[kind/slug]]` and ordinary markdown links to `.md` files;
 fenced and inline code are skipped. `relations` entries are links of source `relation`.
+
+### Relation targets
+
+A `target` is `<kind>/<slug>` or a path to the page that ends in `<kind>/<slug>.md`:
+`docs/memory/<kind>/<slug>.md`, `./docs/…`, `../<kind>/<slug>.md` or `<kind>/<slug>.md`.
+Surrounding space and a trailing `#section` are ignored, and every form gives the same
+link. An empty text, an unknown kind, a path without `.md` and a URL give no link.
+
+`memory_write_page` and `memory_patch_page` refuse such a target and store an accepted one
+as it was sent. A page written by hand with one stays valid; only its link is missing. A
+target that does not exist yet is accepted and stored unresolved.
+
 A wikilink resolves by slug, and a target that does not exist is stored unresolved.
