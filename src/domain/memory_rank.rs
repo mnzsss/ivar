@@ -43,6 +43,13 @@ pub fn rrf_contribution(rank: usize) -> f64 {
     1.0 / (RRF_K + rank as f64 + 1.0)
 }
 
+/// Whether `text` holds no words to search for: nothing but whitespace, `*` and quotes.
+#[must_use]
+pub fn asks_for_everything(text: &str) -> bool {
+    text.chars()
+        .all(|c| c.is_whitespace() || matches!(c, '*' | '"'))
+}
+
 /// Every token is quoted, so no input reaches the FTS5 parser as syntax.
 #[must_use]
 pub fn fts_expression(text: &str) -> Option<String> {

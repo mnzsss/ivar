@@ -33,6 +33,62 @@ fn memory_query_finds_an_uncommitted_page_from_a_layout() {
 }
 
 #[test]
+fn memory_query_without_words_answers_the_same_list() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    page(
+        &layout,
+        "docs/memory/preference/short.md",
+        "# Short
+
+answer briefly
+",
+    );
+    page(
+        &layout,
+        "docs/memory/gotcha/other.md",
+        "# Other
+
+body
+",
+    );
+    let listed = |args| call_json(&layout, "memory_query", args);
+
+    let out = listed(json!({"kind": ["preference"]}));
+
+    let pages = out["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 1, "{out}");
+    assert_eq!(pages[0]["path"], "docs/memory/preference/short.md");
+    assert_eq!(pages[0]["score"], 0.0);
+    assert_eq!(pages[0]["sources"], json!([]));
+    assert_eq!(out["observations"], json!([]));
+    for query in [Value::Null, json!(""), json!("  \n "), json!("*")] {
+        let args = json!({"query": query, "kind": ["preference"]});
+        assert_eq!(listed(args), out, "{query}");
+    }
+}
+
+#[test]
+fn memory_query_refuses_a_query_that_is_not_text() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    for query in [json!(1), json!(true), json!(["a"]), json!({})] {
+        let error = call(&layout, "memory_query", &json!({"query": query})).unwrap_err();
+        assert_eq!(error, "`query` must be text", "{query}");
+    }
+}
+
+#[test]
+fn memory_query_does_not_require_query_in_its_schema() {
+    let query = tool_definitions()
+        .into_iter()
+        .find(|tool| tool["name"] == "memory_query")
+        .unwrap();
+
+    assert_eq!(query["inputSchema"]["required"], json!([]));
+}
+
+#[test]
 fn memory_query_caps_the_limit_at_twenty() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root);

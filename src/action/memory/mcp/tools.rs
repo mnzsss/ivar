@@ -14,9 +14,9 @@ fn read_only(name: &str, description: &str, properties: &Value, required: &[&str
 pub(super) fn definitions() -> Vec<Value> {
     let mut query = read_only(
         "memory_query",
-        "Search the hall's memory pages (decisions, gotchas, procedures, concepts, preferences, product and update pages) and, as a fallback in a separate section, captured observations. Call it before proposing architecture or when the user refers to earlier work.",
+        "Search the hall's memory pages (decisions, gotchas, procedures, concepts, preferences, product and update pages) and, as a fallback in a separate section, captured observations. Without `query` (or with blank text or `*`) it lists the pages that pass the filters instead: pinned first, then the most recently modified. Call it before proposing architecture or when the user refers to earlier work.",
         &json!({
-            "query": { "type": "string", "description": "What to look for" },
+            "query": { "type": "string", "description": "What to look for. Omit it to list pages" },
             "kind": { "type": "array", "items": { "type": "string" }, "description": "Restrict to these page kinds" },
             "tier": { "type": "string", "enum": ["semantic", "procedural", "episodic", "working"], "description": "Restrict to one tier" },
             "tag": { "type": "string", "description": "Restrict to pages with this tag" },
@@ -24,7 +24,7 @@ pub(super) fn definitions() -> Vec<Value> {
             "include_expired": { "type": "boolean", "description": "Also return expired pages" },
             "feature": { "type": "string", "description": "The feature this call belongs to. Needed only when the MCP server was started outside a feature session; a bound session keeps its own feature and a different value is an error" }
         }),
-        &["query"],
+        &[],
     );
     if let Some(tool) = query.as_object_mut() {
         tool.insert("_meta".to_owned(), json!({ "anthropic/alwaysLoad": true }));

@@ -10,7 +10,7 @@ is the scope. The read tools carry `readOnlyHint`. `memory_delete_page` carries
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `memory_query` | `query` (required), `kind[]`, `tier`, `tag`, `limit` (default 10, maximum 20), `include_expired`, `feature` | Pages with title, kind, tier, path, excerpt and `pinned`. Each page lists up to 10 `anchors` `{repo, path, symbol?, broken}`, broken first. Observations appear only as a fallback, in a separate section. |
+| `memory_query` | `query`, `kind[]`, `tier`, `tag`, `limit` (default 10, maximum 20), `include_expired`, `feature` | Pages with title, kind, tier, path, excerpt and `pinned`. Each page lists up to 10 `anchors` `{repo, path, symbol?, broken}`, broken first. Observations appear only as a fallback, in a separate section. Without words in `query` it [lists pages](#listing-pages). |
 | `memory_read_page` | `path` | Frontmatter fields and body. Also reads `.ivar/memory/` pages. Refuses a file that is not a regular file or is larger than 256 KiB. |
 | `memory_write_page` | `kind` and `title` (required), `body`, `slug`, `tags`, `pinned`, `relations[{type,target}]`, `expires_at`, `replace`, `feature` | `path`, `hash`, `indexed`, `similar`. |
 | `memory_patch_page` | `path` (required), `old`, `new`, `tags`, `pinned`, `relations`, `expires_at`, `feature`; only `pinned` and `expires_at` on a `session` page | `path`, `hash`, `indexed`. |
@@ -30,6 +30,21 @@ is the scope. The read tools carry `readOnlyHint`. `memory_delete_page` carries
 | `memory_message_cancel` | `message_id` | `cancelled`: how many of the caller's pending messages were retracted, all of them without `message_id`. |
 
 Both observation tools drain the capture spool before they read. A failed drain does not fail the call: the answer carries the stored observations and a `drain_error` string, so a reader can tell the data may be stale.
+
+### Listing pages
+
+`memory_query` lists pages instead of searching when `query` is missing, `null`, or holds
+nothing but whitespace, `*` and quotes. `* word` is still a search. A `query` that is not
+text is an error: `` `query` must be text ``.
+
+- `kind`, `tier`, `tag`, `include_expired` and `limit` apply as in a search.
+- Pinned pages come first, then the most recently modified file, then the path. The date is
+  the file's on this machine, not one the page declares.
+- Each page has `score` 0, no `sources`, the start of the body as `snippet`, and its
+  `anchors`. `observations` is always empty.
+- The call is recorded as a query. An empty list is not a miss.
+
+`ivar memory query` without `text` does the same: `ivar memory query --kind preference`.
 
 ### Writing
 

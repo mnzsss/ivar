@@ -64,7 +64,7 @@ pub(super) fn dispatch_memory(
             query::query(
                 ctx,
                 &query::QueryInput {
-                    text,
+                    text: text.unwrap_or_default(),
                     kinds: kind,
                     tier,
                     tag,

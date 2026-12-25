@@ -26,7 +26,7 @@ Search the pages under docs/memory. When no page matches and no filter is set, r
 
 | argument | required | description |
 | --- | --- | --- |
-| `text` | yes | Words to search for |
+| `text` | no | Words to search for. Without them (or with blank text or `*`), list the pages that pass the filters: pinned first, then the most recently modified |
 
 | flag | value | default | description |
 | --- | --- | --- | --- |

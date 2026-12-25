@@ -302,7 +302,11 @@ fn query(layout: &Layout, args: &Value, caller: &MemoryCaller) -> Result<String,
         .session
         .clone()
         .or_else(|| caller.feature.as_ref().map(feature_usage_session));
-    let text = string_arg(args, "query").ok_or("`memory_query` needs `query`")?;
+    let text = match args.get("query") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(_) => return Err("`query` must be text".to_owned()),
+    };
     let kinds = args
         .get("kind")
         .and_then(Value::as_array)

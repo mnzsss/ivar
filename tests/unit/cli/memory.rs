@@ -108,7 +108,7 @@ fn memory_query_parses_filters() {
     else {
         panic!("not a query");
     };
-    assert_eq!(text, "worktree teardown");
+    assert_eq!(text.as_deref(), Some("worktree teardown"));
     assert_eq!(kind, ["product", "gotcha"]);
     assert_eq!(
         (tier.as_deref(), tag.as_deref(), limit),
@@ -129,6 +129,16 @@ fn memory_query_defaults_the_limit_and_reindex_parses() {
         cli.command,
         Command::Memory(MemoryCommand::Reindex)
     ));
+}
+
+#[test]
+fn memory_query_parses_without_text() {
+    let cli = Cli::try_parse_from(["ivar", "memory", "query", "--kind", "preference"]).unwrap();
+    let Command::Memory(MemoryCommand::Query { text, kind, .. }) = cli.command else {
+        panic!("not a query");
+    };
+    assert_eq!(text, None);
+    assert_eq!(kind, ["preference"]);
 }
 
 #[test]

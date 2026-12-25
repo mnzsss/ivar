@@ -135,7 +135,8 @@ indexes (`pages_fts`, `observations_fts`, `request_fingerprints_fts`) with the F
 command; it deletes nothing.
 
 The incremental reindex compares `size` and `mtime_ns` with the row and, when they
-differ, confirms by `content_hash` before rewriting. A pass, incremental or full, is one
+differ, confirms by `content_hash` before rewriting. When only the date changed, it updates
+`mtime_ns` alone. A pass, incremental or full, is one
 transaction, so a failure keeps the previous rows. Its state (`last_reindex_at`,
 `last_error`, `pages`, `graph_stamp`, `link_rules`) is in `.ivar/spool/memory/_reindex.json`, beside `_sweep.json`
 and `_consolidate.json`, which holds the session page consolidation's `last_run_at`,
