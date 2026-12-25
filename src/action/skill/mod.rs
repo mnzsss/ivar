@@ -17,7 +17,7 @@ pub mod doctor;
 pub(crate) mod download;
 pub mod enumerate;
 mod exclude;
-mod install;
+pub(in crate::action) mod install;
 pub mod list;
 pub mod remove;
 pub(crate) mod root_links;
@@ -87,7 +87,7 @@ pub(crate) fn profile_filter_warnings(manifest: &Manifest) -> Vec<Warning> {
 }
 
 /// Find the single top-level directory in `temp_dir` if present; otherwise `temp_dir`.
-pub(super) fn find_repo_root(temp_dir: &Utf8Path) -> Utf8PathBuf {
+pub(in crate::action) fn find_repo_root(temp_dir: &Utf8Path) -> Utf8PathBuf {
     if let Ok(entries) = fs::read_dir(temp_dir) {
         let dirs: Vec<_> = entries
             .into_iter()
@@ -105,18 +105,32 @@ pub(super) fn find_repo_root(temp_dir: &Utf8Path) -> Utf8PathBuf {
 
 /// The `skill.not_found` failure shared by every action that looks a skill
 /// id up via [`enumerate::resolve`].
-pub(super) fn skill_not_found(layout: &Layout, id: &str) -> Failure {
-    Failure::blocked("skill.not_found", format!("skill `{id}` does not exist"))
-        .expected("a skill directory in either skills root")
-        .actual(format!(
-            "no directory at `{}` or `{}`",
-            layout.hall_skills_local().join(id),
-            layout.hall_skills().join(id)
-        ))
-        .fix(FixAction::safe(
+pub(super) fn skill_not_found(
+    ctx: &crate::action::Ctx,
+    layout: &Layout,
+    verb: &str,
+    id: &str,
+) -> Failure {
+    let mut failure = Failure::blocked(
+        "skill.not_found",
+        format!("skill `{id}` does not exist in this hall"),
+    )
+    .expected("a skill directory in either skills root")
+    .actual(format!(
+        "no directory at `{}` or `{}`",
+        layout.hall_skills_local().join(id),
+        layout.hall_skills().join(id)
+    ));
+    if let Some(command) = crate::action::global::global_command(ctx, verb, id) {
+        failure.actual = Some("it is a global skill".to_owned());
+        failure = failure.fix(crate::action::global::global_fix(verb, command));
+    } else {
+        failure = failure.fix(FixAction::safe(
             "skill.list",
             "List available skills to find the correct id.",
-        ))
+        ));
+    }
+    failure
 }
 
 /// Extract gzipped tarball bytes into `target_dir` using system `tar`.

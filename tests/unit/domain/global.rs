@@ -131,3 +131,42 @@ fn a_machine_that_chose_nothing_uses_claude_code() {
     assert_eq!(config.providers, BTreeSet::from([Provider::ClaudeCode]));
     assert_eq!(config.disabled, BTreeSet::new());
 }
+
+#[test]
+fn same_names_only_matches_case_folded_siblings() {
+    let paths = vec![
+        "skills/Notes".into(),
+        "skills/notes".into(),
+        "skills/nope".into(),
+        "other/NOTES".into(),
+    ];
+    assert_eq!(
+        same_names(&paths),
+        vec![("skills/Notes".into(), "skills/notes".into())]
+    );
+}
+
+#[test]
+fn names_that_only_differ_by_case_are_found_at_every_level() {
+    let found = |paths: &[&str]| {
+        same_names(&paths.iter().map(Utf8PathBuf::from).collect::<Vec<_>>())
+            .into_iter()
+            .map(|(first, second)| format!("{first} {second}"))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        found(&[
+            "skills/Notes/SKILL.md",
+            "skills/notes/SKILL.md",
+            "skills/notes/rules.md",
+        ]),
+        ["skills/Notes skills/notes"]
+    );
+    assert_eq!(found(&["docs/A.md", "docs/a.md"]), ["docs/A.md docs/a.md"]);
+    assert_eq!(found(&["a/x.md", "b/X.md"]), [""; 0]);
+    assert_eq!(
+        found(&["nOtes", "Notes", "notes/x"]),
+        ["Notes nOtes", "nOtes notes"]
+    );
+}

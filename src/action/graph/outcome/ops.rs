@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::action::feature::workspace::OpenAttempt;
 use crate::action::graph::compact::{self, ToCompact};
 use crate::action::graph::index::{IndexOutcome, RepoFailure};
+use crate::action::graph::mcp::label_layers;
 use crate::action::graph::narrate::{MAX_LIST_ITEMS, MAX_OUTPUT_CHARS};
 use crate::action::graph::reconcile::Removed;
 use crate::action::graph::view::types::ViewSeed;
@@ -14,7 +15,22 @@ use crate::domain::graph::{AffectedResult, ExploreResult, PathResult};
 use crate::error::WriteHuman;
 
 #[derive(Debug, Clone, Serialize)]
-pub struct ExploreOutcome(pub ExploreResult);
+pub struct ExploreOutcome {
+    #[serde(flatten)]
+    pub result: ExploreResult,
+    /// One line per worktree path in the query, naming the tree it was read from.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trees: Vec<String>,
+}
+
+impl From<ExploreResult> for ExploreOutcome {
+    fn from(result: ExploreResult) -> Self {
+        Self {
+            result,
+            trees: Vec::new(),
+        }
+    }
+}
 
 fn write_primary_symbols(w: &mut impl io::Write, res: &ExploreResult) -> io::Result<()> {
     if res.primary_symbols.is_empty() && res.file_matches.is_empty() {
@@ -177,8 +193,8 @@ fn write_transitive_consumers(w: &mut impl io::Write, res: &ExploreResult) -> io
 
 impl WriteHuman for ExploreOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        let res = &self.0;
-        let mut buf = Vec::new();
+        let res = &self.result;
+        let mut buf = label_layers(&self.trees, String::new()).into_bytes();
         writeln!(buf, "Explore results for query `{}`:", res.query)?;
         write_primary_symbols(&mut buf, res)?;
         if buf.len() < MAX_OUTPUT_CHARS {
@@ -412,7 +428,7 @@ impl WriteHuman for VizOutcome {
 
 impl ToCompact for ExploreOutcome {
     fn to_compact(&self) -> String {
-        compact::encode_explore(&self.0)
+        label_layers(&self.trees, compact::encode_explore(&self.result))
     }
 }
 

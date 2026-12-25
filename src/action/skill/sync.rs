@@ -40,7 +40,7 @@ use crate::store::manifest::Manifest;
 use crate::store::render::{self, Error as RenderError};
 use crate::store::skill;
 
-use super::super::{discover_hall, read_manifest};
+use super::super::read_manifest;
 use super::enumerate;
 use super::exclude::{exclude_before_linking, exclude_file, recorded_paths, write_exclude};
 use super::root_links::{build_root_targets, exposed_skills, exposed_targets, is_ours};
@@ -72,7 +72,7 @@ impl WriteHuman for SyncOutcome {
 /// Offline-only — no remote fetch. Returns a [`Report`] containing the number
 /// of steps executed and any per-step warnings.
 pub fn sync(ctx: &Ctx) -> Outcome<SyncOutcome> {
-    let layout = discover_hall(ctx)?;
+    let layout = crate::action::global::hall_to_change(ctx, "sync")?;
     let manifest = read_manifest(&layout)?;
     let mut warnings = Vec::new();
     warnings.extend(super::profile_filter_warnings(&manifest));
@@ -272,7 +272,7 @@ fn execute_steps(steps: &[Step], warnings: &mut Vec<Warning>) -> Vec<bool> {
                 warnings.push(Warning::new(
                     "skill.sync.step_failed",
                     format!("{}@{}", step.skill, step.target),
-                    e.to_string(),
+                    Failure::from(e).what,
                 ));
             }
         }
@@ -335,7 +335,7 @@ fn persist_sync_state(
             warnings.push(Warning::new(
                 "skill.sync.state_write_failed",
                 path.to_string(),
-                e.to_string(),
+                Failure::from(e).what,
             ));
         }
     }
@@ -474,7 +474,7 @@ fn remove_emptied_skill_dirs(layout: &Layout, available: &[TargetId], warnings: 
             warnings.push(Warning::new(
                 "skill.sync.dir_remove_failed",
                 dir.to_string(),
-                e.to_string(),
+                Failure::from(e).what,
             ));
         }
     }

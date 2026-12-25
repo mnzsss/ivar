@@ -11,11 +11,43 @@ use regex::{Captures, Regex};
 /// What stands where a credential was.
 const HIDDEN: &str = "***";
 
-/// `scheme://userinfo@`, with the user info in its own group.
+/// `scheme://userinfo@`.
+///
+/// To git the server's name ends at the first `/`, so the user info is what is
+/// before the last `@` ahead of it. With no `@` there, only a port (digits) can
+/// follow `name:`; anything else is a password pasted with its `/` unescaped,
+/// and it runs to the last `@` before a space. A quote, comma, `?` or `#` right
+/// after the digits ends a port too. A name holds no `[`, which leaves an IPv6
+/// address and its port alone.
+///
+/// Known limits, where a password is shown: digits alone before the `/` look
+/// like a port; so do digits followed by one of the delimiters above; and a
+/// password with an `@` ahead of its `/` (`name:p@ss/word@host/repo`) reads
+/// like a server and a path, so what follows that `@` is shown. Git reads it
+/// that way too, and such an address does not work in it. Taking a later @ for
+/// the end of the password would send a push to another server.
 #[allow(clippy::expect_used)]
 static USER_INFO: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*)://([^/\s@]+(?:@[^/\s@]+)*)@").expect("a valid pattern")
+    // How a password starts, as opposed to a port and what may follow one.
+    let password = r#"(?:[0-9]+[^0-9/@\s"'`,?#]|[^0-9/@\s])"#;
+    let name = r"[^/@:\[\s]*";
+    Regex::new(&format!(
+        concat!(
+            r"(?i)\b([a-z][a-z0-9+.-]*)://",
+            // Up to the server, or a password whose `/` comes first.
+            r"([^/\s@]+(?:@[^/\s@]+)*|{name}:(?:{password}[^/@\s]*)?/\S*)@",
+        ),
+        name = name,
+        password = password,
+    ))
+    .expect("a valid pattern")
 });
+
+/// The scheme and the user info.
+fn parts<'t>(found: &Captures<'t>) -> (&'t str, &'t str) {
+    let group = |index| found.get(index).map(|part| part.as_str());
+    (group(1).unwrap_or_default(), group(2).unwrap_or_default())
+}
 
 fn is_http(scheme: &str) -> bool {
     scheme.to_ascii_lowercase().starts_with("http")
@@ -32,7 +64,7 @@ fn is_secret(scheme: &str, user_info: &str) -> bool {
 pub fn hide_credentials(text: &str) -> String {
     USER_INFO
         .replace_all(text, |found: &Captures<'_>| {
-            let (scheme, user_info) = (&found[1], &found[2]);
+            let (scheme, user_info) = parts(found);
             if is_secret(scheme, user_info) {
                 format!("{scheme}://{HIDDEN}@")
             } else {
@@ -48,7 +80,7 @@ pub fn hide_credentials(text: &str) -> String {
 pub fn drop_credentials(url: &str) -> String {
     USER_INFO
         .replace(url, |found: &Captures<'_>| {
-            let (scheme, user_info) = (&found[1], &found[2]);
+            let (scheme, user_info) = parts(found);
             if is_http(scheme) {
                 return format!("{scheme}://");
             }
@@ -61,9 +93,10 @@ pub fn drop_credentials(url: &str) -> String {
 /// Whether `url` carries a credential [`hide_credentials`] would hide.
 #[must_use]
 pub fn carries_credentials(url: &str) -> bool {
-    USER_INFO
-        .captures(url)
-        .is_some_and(|found| is_secret(&found[1], &found[2]))
+    USER_INFO.captures(url).is_some_and(|found| {
+        let (scheme, user_info) = parts(&found);
+        is_secret(scheme, user_info)
+    })
 }
 
 #[cfg(test)]

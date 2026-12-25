@@ -22,10 +22,12 @@ pub(crate) const NETWORK_DEADLINE: Duration = Duration::from_secs(120);
 /// `--force` and no `--force-with-lease`: a remote that is ahead is reported,
 /// not overwritten.
 ///
-/// A client-side `[rejected]` — non-fast-forward, "fetch first" — is the one
-/// refusal with a remedy, so it comes back as data. `[remote rejected]` (a hook
-/// or a protected branch on the remote) is a different string and stays an
-/// error. `LC_ALL=C` so the porcelain status words are the ones searched for.
+/// A remote that is ahead is the one refusal with a remedy, so it comes back as
+/// data: a client-side `[rejected]` — non-fast-forward, "fetch first" — or the
+/// `[remote rejected]` of a push that lost the race while it ran (see
+/// [`lost_the_race`]). Any other `[remote rejected]` (a hook or a protected
+/// branch on the remote) stays an error. `LC_ALL=C` so the porcelain status
+/// words are the ones searched for.
 pub(crate) fn push_upstream(
     worktree: &Utf8Path,
     upstream: &Upstream,
@@ -39,11 +41,23 @@ pub(crate) fn push_upstream(
         .arg(format!("HEAD:{}", upstream.branch_ref));
     match run_with_deadline(&command, NETWORK_DEADLINE) {
         Ok(_) => Ok(PushOutcome::Pushed),
-        Err(Error::Refused { detail, .. }) if detail.contains("[rejected]") => {
+        Err(Error::Refused { detail, .. })
+            if detail.contains("[rejected]") || lost_the_race(&detail) =>
+        {
             Ok(PushOutcome::NonFastForward(detail))
         }
         Err(error) => Err(error),
     }
+}
+
+/// Whether the remote branch moved between the moment git read it and the
+/// moment the server tried to update it. A branch that did not exist when it
+/// was read, as in an empty repository, is answered in other words.
+fn lost_the_race(detail: &str) -> bool {
+    detail.contains("[remote rejected]")
+        && (detail.contains("incorrect old value provided")
+            || detail.contains("cannot lock ref")
+                && (detail.contains("but expected") || detail.contains("reference already exists")))
 }
 
 /// `git -C <worktree> pull --rebase --no-autostash` — fetch the upstream and

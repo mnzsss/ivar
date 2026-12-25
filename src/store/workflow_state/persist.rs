@@ -130,7 +130,7 @@ pub fn read<T>(layout: &Layout, f: impl FnOnce(&State) -> T) -> Result<T, Failur
 #[derive(Debug)]
 pub struct Held {
     state: State,
-    _lock: std::fs::File,
+    _lock: fs::Lock,
 }
 
 impl Held {

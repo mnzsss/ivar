@@ -38,10 +38,10 @@ fn the_choices_of_a_machine_survive_a_round_trip() {
     let layout = GlobalLayout::at(&home);
     assert_eq!(read_config(&layout).unwrap(), None);
 
-    let config = GlobalConfig {
-        providers: BTreeSet::from([Provider::Codex, Provider::ClaudeCode]),
-        disabled: BTreeSet::from(["notes".to_owned()]),
-    };
+    let config = GlobalConfig::new(
+        BTreeSet::from([Provider::Codex, Provider::ClaudeCode]),
+        BTreeSet::from(["notes".to_owned()]),
+    );
     write_config(&layout, &config).unwrap();
 
     assert_eq!(read_config(&layout).unwrap(), Some(config));
@@ -61,7 +61,21 @@ fn a_choice_a_newer_ivar_wrote_is_not_replaced() {
 }
 
 #[test]
-fn a_skill_is_read_from_the_folder_its_kind_keeps_it_in() {
+fn a_key_nobody_reads_in_the_choices_is_an_error() {
+    let (_guard, home) = utf8_temp_dir();
+    let layout = GlobalLayout::at(&home);
+    fs::ensure_dir(layout.root()).unwrap();
+    let typo = "{\"version\": 1, \"providers\": [\"claude-code\"], \"disable\": [\"notes\"]}";
+    fs::write_text(&layout.config(), typo).unwrap();
+
+    let failure = Failure::from(read_config(&layout).unwrap_err());
+
+    assert!(failure.what.contains("`disable`"), "{}", failure.what);
+    assert_eq!(fs::read_text(&layout.config()).unwrap().unwrap(), typo);
+}
+
+#[test]
+fn only_a_pointer_with_an_exact_version_names_a_commit() {
     let (_guard, home) = utf8_temp_dir();
     let layout = GlobalLayout::at(&home);
     write_skill(
@@ -84,18 +98,14 @@ fn a_skill_is_read_from_the_folder_its_kind_keeps_it_in() {
 
     let found = read_skills(&layout.skills()).unwrap();
 
-    let content: Vec<_> = found
+    let commits: Vec<_> = found
         .skills
         .iter()
-        .map(|skill| (skill.id.as_str(), layout.content(skill)))
+        .map(|skill| (skill.id.as_str(), skill.commit()))
         .collect();
     assert_eq!(
-        content,
-        [
-            ("lint", Some(layout.download("lint", COMMIT))),
-            ("notes", Some(layout.skill("notes"))),
-            ("old", None),
-        ]
+        commits,
+        [("lint", Some(COMMIT)), ("notes", None), ("old", None)]
     );
     assert_eq!(found.unreadable, []);
 }
@@ -164,4 +174,36 @@ fn a_repository_whose_skills_folder_is_a_link_is_refused(#[case] target: &str) {
     let error = read_skills(&layout.skills()).unwrap_err();
 
     assert_eq!(error.code, "skill.global.not_a_folder");
+}
+
+#[test]
+fn a_skill_file_that_cannot_be_read_is_named_with_the_cause() {
+    let (_guard, home) = utf8_temp_dir();
+    let layout = GlobalLayout::at(&home);
+    fs::ensure_dir(&layout.skill("loopy")).unwrap();
+    let file = layout.skill("loopy").join("SKILL.md");
+    fs::create_symlink(&file, &file).unwrap();
+
+    let found = read_skills(&layout.skills()).unwrap();
+
+    let reason = &found.unreadable.first().unwrap().1;
+    assert!(reason.contains("symbolic links"), "{reason}");
+}
+
+#[test]
+fn a_commit_of_digits_stays_a_text() {
+    let digits = "1234567890123456789012345678901234567890";
+    let source = ExternalRef {
+        repo: "owner/toolkit".to_owned(),
+        path: "skills/lint".to_owned(),
+        git_ref: "HEAD".to_owned(),
+        sha: Some(digits.to_owned()),
+        categories: vec!["checks".to_owned()],
+    };
+    let text = pointer("lint", &source).unwrap();
+    assert!(text.contains(&format!("sha: \"{digits}\"")), "{text}");
+    assert_eq!(
+        parse_frontmatter(&text).unwrap().unwrap().source,
+        Some(source)
+    );
 }

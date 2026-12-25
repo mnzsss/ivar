@@ -91,14 +91,27 @@ fn open_graph_db_at(ctx: &Ctx, layout: &Layout, db_path: &Utf8Path) -> Result<Gr
 pub fn explore_cmd(ctx: &Ctx, args: &ExploreInput) -> Outcome<ExploreOutcome> {
     let db = open_graph_db(ctx)?;
     let layout = discover_hall(ctx)?;
+    // As in `graph_explore`, a worktree path in the query picks the tree. The
+    // cwd alone cannot: the agent's own session wins over it.
+    let scope = match mcp::scope_query(&db, &layout, Some(&ctx.cwd), &args.query) {
+        mcp::Scoped::Run(scope) => scope,
+        mcp::Scoped::Refused(answer) => {
+            return Err(Failure::blocked("graph.worktree_unreadable", answer));
+        }
+    };
+    let failed = |err: String| Failure::failed("graph.explore_failed", err);
+    let _mounted = scope.mount(&db).map_err(failed)?;
     let result = explore::explore(
         &db,
         layout.root().as_std_path(),
-        &args.query,
+        &scope.query,
         args.repo.as_deref(),
     )
-    .map_err(|err| Failure::failed("graph.explore_failed", err.to_string()))?;
-    Ok(Report::new(ExploreOutcome(result)))
+    .map_err(|err| failed(err.to_string()))?;
+    Ok(Report::new(ExploreOutcome {
+        result,
+        trees: scope.labels,
+    }))
 }
 
 // 2. affected

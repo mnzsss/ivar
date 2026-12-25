@@ -201,7 +201,7 @@ fn cli_explore_outcome_caps_direct_relations_at_max_list_items_with_remainder() 
     };
 
     let mut buf = Vec::new();
-    ExploreOutcome(res).write_human(&mut buf).unwrap();
+    ExploreOutcome::from(res).write_human(&mut buf).unwrap();
     let text = String::from_utf8(buf).unwrap();
 
     assert!(
@@ -279,7 +279,7 @@ fn cli_explore_outcome_stops_appending_sections_when_exceeding_max_output_chars(
     };
 
     let mut buf = Vec::new();
-    ExploreOutcome(res).write_human(&mut buf).unwrap();
+    ExploreOutcome::from(res).write_human(&mut buf).unwrap();
     let text = String::from_utf8(buf).unwrap();
 
     assert!(
@@ -338,7 +338,7 @@ fn cli_explore_lists_related_memory() {
     };
 
     let mut buf = Vec::new();
-    ExploreOutcome(res).write_human(&mut buf).unwrap();
+    ExploreOutcome::from(res).write_human(&mut buf).unwrap();
     let text = String::from_utf8(buf).unwrap();
 
     assert!(
@@ -373,7 +373,7 @@ fn cli_explore_skips_related_memory_that_would_exceed_max_output_chars() {
     };
 
     let mut buf = Vec::new();
-    ExploreOutcome(res).write_human(&mut buf).unwrap();
+    ExploreOutcome::from(res).write_human(&mut buf).unwrap();
     let text = String::from_utf8(buf).unwrap();
 
     assert!(!text.contains(&long_title));

@@ -33,7 +33,7 @@ scaffolds in `plan.md`:
 - **Norms** — coding conventions this feature follows. Every behavioural task is Test-Driven (Red → Green → Refactor).
 - **Safeguards** — things to watch out for
 
-Use `ivar graph explore <query>` to check direct and transitive consumers, relation paths, and blast radius when populating task readers, interfaces, and safeguards. Fall back to direct source grep and file reads when graph evidence is absent, empty, or unmodeled.
+Use `graph_explore` (the hall's ivar MCP tool), or `ivar graph explore <query>` without it, to check direct and transitive consumers, relation paths, and blast radius when populating task readers, interfaces, and safeguards. Fall back to direct source grep and file reads only when that evidence is absent, empty, or unmodeled.
 
 `plan.md` is frozen once approved: any edit, even ticking a box, sends the
 gate back to needs-revision. Progress and deferred failures live in

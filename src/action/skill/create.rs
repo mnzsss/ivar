@@ -82,7 +82,11 @@ impl WriteHuman for CreateOutcome {
 /// Blocked when a skill with that id already exists, and when the id is not
 /// a valid repo-name segment (the same rules apply: it becomes a directory).
 pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
-    let layout = discover_hall(ctx)?;
+    let layout = if input.hall {
+        discover_hall(ctx)?
+    } else {
+        crate::action::global::hall_to_change(ctx, "create")?
+    };
     let id = RepoName::new(input.id)?;
 
     // Refuse against both roots, not just the one being written to: an id

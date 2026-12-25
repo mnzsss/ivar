@@ -6,21 +6,47 @@ use camino::Utf8Path;
 
 use super::Error;
 
+/// An exclusive advisory lock, held until this value is dropped.
+#[derive(Debug)]
+pub struct Lock(std::fs::File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // A child that another thread is starting has a copy of the open file
+        // until it execs. Closing ours leaves the lock with that copy;
+        // unlocking frees it.
+        let _ = self.0.unlock();
+    }
+}
+
+impl std::ops::Deref for Lock {
+    type Target = std::fs::File;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Lock {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 /// Block until this process holds an exclusive advisory lock on `path`,
-/// creating the file if needed. The lock is released when the returned file
-/// is dropped.
+/// creating the file if needed.
 ///
 /// # Errors
 ///
 /// Returns [`Error::Write`] if the file cannot be created or locked.
-pub fn lock_exclusive(path: &Utf8Path) -> Result<std::fs::File, Error> {
+pub fn lock_exclusive(path: &Utf8Path) -> Result<Lock, Error> {
     let write_error = |source| Error::Write {
         path: path.to_path_buf(),
         source,
     };
     let file = open_lock(path).map_err(write_error)?;
     file.lock().map_err(write_error)?;
-    Ok(file)
+    Ok(Lock(file))
 }
 
 /// Take an exclusive advisory lock on `path` without waiting, creating the
@@ -30,7 +56,7 @@ pub fn lock_exclusive(path: &Utf8Path) -> Result<std::fs::File, Error> {
 /// # Errors
 ///
 /// Returns [`Error::Write`] if the file cannot be created or locked.
-pub fn try_lock_exclusive(path: &Utf8Path) -> Result<Option<std::fs::File>, Error> {
+pub fn try_lock_exclusive(path: &Utf8Path) -> Result<Option<Lock>, Error> {
     let write_error = |source| Error::Write {
         path: path.to_path_buf(),
         source,
@@ -42,7 +68,7 @@ pub fn try_lock_exclusive(path: &Utf8Path) -> Result<Option<std::fs::File>, Erro
     let deadline = Instant::now() + TRY_LOCK_GRACE;
     loop {
         match file.try_lock() {
-            Ok(()) => return Ok(Some(file)),
+            Ok(()) => return Ok(Some(Lock(file))),
             Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
                 std::thread::sleep(TRY_LOCK_RETRY);
             }
@@ -65,9 +91,8 @@ fn open_lock(path: &Utf8Path) -> std::io::Result<std::fs::File> {
     options.open(path.as_std_path())
 }
 
-/// A child forked by another thread holds a copy of a just-released lock fd
-/// until it execs, so a lock can look busy for an instant after its holder
-/// dropped it.
+/// Some holders take a lock only for an instant, such as `ivar agent sync`
+/// asking whether a run is going on. A run that starts then must not give up.
 const TRY_LOCK_GRACE: Duration = Duration::from_millis(50);
 const TRY_LOCK_RETRY: Duration = Duration::from_millis(2);
 

@@ -3,7 +3,7 @@
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::domain::skill_sync::{Action, State, Step};
-use crate::error::Warning;
+use crate::error::{Failure, Warning};
 use crate::infra::{fs, proc};
 use crate::store::layout::Layout;
 
@@ -42,7 +42,7 @@ pub(super) fn exclude_before_linking(
 /// a worktree or submodule hall has a `.git` file, not a directory.
 pub(super) fn exclude_file(layout: &Layout) -> Result<Option<Utf8PathBuf>, String> {
     // No `.git` at all: not a repository, so nothing to keep out of a commit.
-    if !fs::exists(&layout.root().join(".git")).map_err(|e| e.to_string())? {
+    if !fs::exists(&layout.root().join(".git")).map_err(|e| Failure::from(e).what)? {
         return Ok(None);
     }
     let command = proc::Command::new("git")
@@ -130,7 +130,7 @@ pub(super) fn write_exclude(
         warnings.push(Warning::new(
             "skill.sync.exclude_failed",
             file.to_string(),
-            e.to_string(),
+            Failure::from(e).what,
         ));
         return false;
     }

@@ -26,9 +26,10 @@ pub use io::{
     remove_path, rename, rename_no_replace, stat, write_atomic, write_bytes,
     write_sensitive_atomic, write_text,
 };
-pub use lock::{lock_exclusive, try_lock_exclusive};
+pub use lock::{Lock, lock_exclusive, try_lock_exclusive};
 pub use symlink::{
-    SymlinkTarget, create_symlink, read_symlink, replace_symlink, replace_symlink_if_changed,
+    SymlinkTarget, create_symlink, entry_id, is_same_entry, read_symlink, replace_symlink,
+    replace_symlink_if_changed,
 };
 pub use tree::{TempDir, copy_dir, copy_dir_within, links_stay_inside, swap_into_place};
 
@@ -365,3 +366,11 @@ pub(super) fn sibling_temp_path(path: &Utf8Path) -> Utf8PathBuf {
 #[cfg(test)]
 #[path = "../../../tests/unit/infra/fs.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/infra/fs/guard.rs"]
+mod guard_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/infra/fs/dirs.rs"]
+mod dirs_tests;

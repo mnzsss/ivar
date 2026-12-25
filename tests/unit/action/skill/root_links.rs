@@ -89,6 +89,83 @@ fn a_skill_from_github_is_linked_at_the_root_so_an_update_reaches_it() {
 }
 
 #[test]
+fn a_failed_root_link_names_the_path_and_system_cause() {
+    let (_guard, root) = hall();
+    fs::remove_path(&root.join(".claude")).unwrap();
+    fs::create_symlink(Utf8Path::new("missing-parent"), &root.join(".claude")).unwrap();
+
+    let report = sync(&Ctx::new(root.clone())).unwrap();
+
+    let warning = report
+        .warnings
+        .iter()
+        .find(|warning| warning.code == "skill.sync.step_failed")
+        .unwrap();
+    assert!(
+        warning
+            .subject
+            .contains(&root.join(".claude/skills/ext").to_string())
+    );
+    assert!(warning.what.contains("File exists"), "{}", warning.what);
+}
+
+#[test]
+fn a_failed_state_write_names_the_system_cause() {
+    let (_guard, root) = hall();
+    fs::ensure_dir(&root.join(".ivar/skills/state.json")).unwrap();
+
+    let report = sync(&Ctx::new(root.clone())).unwrap();
+
+    let warning = report
+        .warnings
+        .iter()
+        .find(|warning| warning.code == "skill.sync.state_write_failed")
+        .unwrap();
+    assert!(warning.subject.contains(".ivar/skills/state.json"));
+    assert!(warning.what.contains("Is a directory"), "{}", warning.what);
+}
+
+#[test]
+fn a_failed_git_exclude_write_names_the_system_cause_and_prevents_links() {
+    let (_guard, root) = hall();
+    crate::test_support::git(&root, &["init", "-q"]);
+    fs::rename(&root.join(".git/info"), &root.join(".git/info-backup")).unwrap();
+    fs::write_text(&root.join(".git/info"), "file").unwrap();
+
+    let report = sync(&Ctx::new(root.clone())).unwrap();
+
+    let warning = report
+        .warnings
+        .iter()
+        .find(|warning| warning.code == "skill.sync.exclude_failed")
+        .unwrap();
+    assert!(warning.subject.contains(".git/info/exclude"));
+    assert!(warning.what.contains("File exists"), "{}", warning.what);
+    assert!(!fs::exists(&root.join(".claude/skills/ext")).unwrap());
+}
+
+#[test]
+fn a_failed_git_repository_check_names_the_system_cause_and_prevents_links() {
+    let (_guard, root) = hall();
+    fs::create_symlink(Utf8Path::new(".git"), &root.join(".git")).unwrap();
+
+    let report = sync(&Ctx::new(root.clone())).unwrap();
+
+    let warning = report
+        .warnings
+        .iter()
+        .find(|warning| warning.code == "skill.sync.exclude_failed")
+        .unwrap();
+    assert!(warning.what.contains(".git"));
+    assert!(
+        warning.what.contains("Too many levels") || warning.what.contains("too many symbolic"),
+        "{}",
+        warning.what
+    );
+    assert!(!fs::exists(&root.join(".claude/skills/ext")).unwrap());
+}
+
+#[test]
 fn a_copy_that_is_the_same_as_the_skill_becomes_a_link() {
     let (_guard, root) = hall();
     let copy = earlier_copy(&root, EXTERNAL);

@@ -1,0 +1,448 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use serde::Serialize;
+
+use crate::domain::global::GlobalSkill;
+use crate::domain::provider::Provider;
+use crate::error::{Failure, FixAction, Outcome, Report, Warning, WriteHuman};
+use crate::git::linked;
+use crate::git::{self, PushOutcome};
+use crate::infra::git_url::hide_credentials;
+
+use super::commit::require_commit;
+use super::receive::{clean_removed, receive};
+use super::{Change, Global, Issue, conflict, word};
+
+pub(super) const ATTEMPTS: usize = 3;
+pub(super) type Moved = BTreeMap<String, Change>;
+pub(super) type Skills = BTreeMap<String, String>;
+
+/// The skills that arrived over all the rounds of a sync.
+#[derive(Default)]
+struct Arrived {
+    ids: BTreeSet<String>,
+    /// Those of `ids` this machine had, as they were before the first arrival.
+    first: Skills,
+    /// Those of `ids` still here, as the last arrival left them.
+    last: Skills,
+}
+
+impl Arrived {
+    fn record(&mut self, old: &Skills, next: &Skills) {
+        for id in moved(old, next).into_keys() {
+            if self.ids.insert(id.clone())
+                && let Some(tree) = old.get(&id)
+            {
+                self.first.insert(id.clone(), tree.clone());
+            }
+            match next.get(&id) {
+                Some(tree) => self.last.insert(id, tree.clone()),
+                None => self.last.remove(&id),
+            };
+        }
+    }
+
+    /// What changed in the end, whatever happened between the rounds.
+    fn received(&self) -> Moved {
+        moved(&self.first, &self.last)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct GlobalSync {
+    pub root: Utf8PathBuf,
+    pub origin: Option<String>,
+    pub received: Moved,
+    pub sent: Moved,
+    pub providers: BTreeSet<Provider>,
+}
+
+impl WriteHuman for GlobalSync {
+    fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
+        let Some(origin) = self.origin.as_deref() else {
+            return writeln!(
+                w,
+                "No repository is linked, so the global skills stay on this machine. To share them, link one: ivar init -g --origin <url>"
+            );
+        };
+        if self.received.is_empty() && self.sent.is_empty() {
+            return writeln!(w, "The global skills here and in {origin} are the same.");
+        }
+        if !self.received.is_empty() {
+            writeln!(w, "Received from {origin}: {}", described(&self.received))?;
+        }
+        if !self.sent.is_empty() {
+            writeln!(w, "Sent to {origin}: {}", described(&self.sent))?;
+        }
+        if !self.received.is_empty() {
+            let ids = self
+                .providers
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(
+                w,
+                "Agents: {ids}. One that is running may need a new conversation to notice."
+            )?;
+        }
+        Ok(())
+    }
+}
+
+pub fn sync(ctx: &super::Ctx) -> Outcome<GlobalSync> {
+    let mut global = Global::write(ctx)?;
+    let repo = global.layout.repo();
+    let origin = linked::origin(&repo)?;
+    let mut arrived = Arrived::default();
+    let mut sent = Moved::new();
+    let mut warnings = Vec::new();
+    if let Some(origin) = origin.as_deref() {
+        // Read before the first commit, which records what was removed here.
+        let before = skills_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?;
+        for attempt in 0..ATTEMPTS {
+            let round = Round {
+                origin,
+                before: &before,
+                attempt,
+            };
+            let outcome =
+                run_attempt(ctx, &mut global, &round, &mut arrived).map_err(|failure| {
+                    if attempt > 0 && !arrived.received().is_empty() {
+                        after_receiving(failure)
+                    } else {
+                        failure
+                    }
+                })?;
+            let Some((gave, new_warnings)) = outcome else {
+                continue;
+            };
+            sent.extend(gave);
+            warnings = new_warnings;
+            break;
+        }
+        // Once, after the rounds: each of them commits twice.
+        // What was sent stays sent, so a failure here must not hide it.
+        match global.own_repositories() {
+            Ok(more) => warnings.extend(more),
+            Err(error) => {
+                warnings.push(Warning::new(error.code, "skills", error.what).advisory());
+            }
+        }
+    } else {
+        settle(ctx, &mut global, &mut warnings)?;
+    }
+    let report = GlobalSync {
+        root: global.layout.root().to_path_buf(),
+        origin: origin.as_deref().map(hide_credentials),
+        received: arrived.received(),
+        sent,
+        providers: global.config.providers.clone(),
+    };
+    Ok(Report::with_warnings(report, warnings))
+}
+
+/// What one round of a sync works from.
+struct Round<'a> {
+    origin: &'a str,
+    /// The skills of `HEAD` before the sync committed anything.
+    before: &'a Skills,
+    attempt: usize,
+}
+
+/// One round: take what the repository has and send what it lacks. `None`
+/// asks for another one. What arrives goes into `arrived` at once, as it
+/// stays installed whatever happens next.
+fn run_attempt(
+    ctx: &super::Ctx,
+    global: &mut Global,
+    round: &Round<'_>,
+    arrived: &mut Arrived,
+) -> Result<Option<(Moved, Vec<Warning>)>, Failure> {
+    let repo = global.layout.repo();
+    // Refuses a `skills/` that is a link, before anything is committed from it.
+    global.skills()?;
+    require_commit(global)?;
+    over_the_network(ctx, round.origin, "fetching the global skills", || {
+        linked::fetch(&repo)
+    })?;
+    let head = linked::commit(&repo, "HEAD")?;
+    let theirs = linked::commit(&repo, linked::REMOTE_HEAD)?;
+    let Some((old, next)) = receive(
+        global,
+        &repo,
+        head.as_deref(),
+        theirs.as_deref(),
+        round.attempt,
+    )?
+    else {
+        return Ok(None);
+    };
+    arrived.record(&old, &next);
+    let after = skills_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?;
+    clean_removed(global, round.before, &after);
+    let mut warnings = Vec::new();
+    if let Some(theirs) = theirs.as_deref() {
+        warnings.extend(no_skills_folder(&repo, theirs)?);
+    }
+    settle(ctx, global, &mut warnings)?;
+    require_commit(global)?;
+    let mut sent = Moved::new();
+    if linked::commit(&repo, "HEAD")? != theirs {
+        let pushed = over_the_network(ctx, round.origin, "sending the global skills", || {
+            linked::push(&repo)
+        });
+        let pushed = pushed.map_err(|error| match error {
+            git::Error::Refused { detail, .. } if detail.contains("[remote rejected]") => {
+                push_refused(&repo, theirs.is_none(), detail)
+            }
+            other => Failure::from(other),
+        });
+        match pushed? {
+            PushOutcome::Pushed => sent.extend(moved(
+                &skills_at(&repo, theirs.as_deref())?,
+                &skills_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?,
+            )),
+            PushOutcome::NonFastForward(_) if round.attempt + 1 < ATTEMPTS => return Ok(None),
+            PushOutcome::NonFastForward(detail) => return Err(sync_busy(detail)),
+        }
+    }
+    Ok(Some((sent, warnings)))
+}
+
+/// A repository that keeps its skills somewhere else looks like an empty one.
+fn no_skills_folder(repo: &Utf8Path, theirs: &str) -> Result<Option<Warning>, Failure> {
+    if !skills_at(repo, Some(theirs))?.is_empty()
+        || linked::files(repo, theirs)?
+            .iter()
+            .all(|path| path.starts_with("skills"))
+    {
+        return Ok(None);
+    }
+    Ok(Some(
+        Warning::new(
+            "skill.global.no_skills_folder",
+            "skills",
+            "the repository has files, but not in `skills/`, where ivar keeps the global skills. The other files are left alone",
+        )
+        .advisory(),
+    ))
+}
+
+fn over_the_network<T>(ctx: &super::Ctx, origin: &str, step: &str, call: impl FnOnce() -> T) -> T {
+    ctx.progress().step(step);
+    // The line redraws itself, and would cover what ssh asks on the terminal.
+    if is_ssh(origin) {
+        ctx.progress().clear();
+    }
+    let result = call();
+    ctx.progress().clear();
+    result
+}
+
+/// Whether git reaches `address` through ssh.
+fn is_ssh(address: &str) -> bool {
+    !Utf8Path::new(address).is_absolute()
+        && !["http://", "https://", "file://"]
+            .iter()
+            .any(|scheme| address.starts_with(scheme))
+}
+
+/// A refusal of a later round cannot say that nothing arrived.
+fn after_receiving(failure: Failure) -> Failure {
+    if failure.actual.as_deref() != Some(conflict::UNTOUCHED) {
+        return failure;
+    }
+    failure.actual("what was received before this is installed, and nothing was sent")
+}
+
+/// The content may be in a commit that was not sent, where taking it out of the
+/// skill does not reach: the way out drops those commits and keeps the files.
+/// It goes back to the last commit both sides have, not to the tip of the
+/// repository: that may move past what is in this copy before the command is
+/// pasted, and the next commit would record what is missing as removed.
+///
+/// Only the branch goes back at first, and then just the entries the index
+/// still has. Taking the whole index back would put in it what was taken out of
+/// git, where no rule ignores it, and a command cut short right there would
+/// leave it to be sent.
+fn push_refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
+    let list = word(repo.join(".git/ivar-unsent").as_str());
+    let repo = word(repo.as_str());
+    let base = format!("git -C {repo} merge-base HEAD {}", linked::REMOTE_HEAD);
+    // The index goes back too: an entry left in it for what is only in the
+    // dropped commits would keep it in the next one as it was. The size is
+    // asked because an empty list means every path to `git reset`.
+    let back = format!(
+        "git -C {repo} reset --soft \"$base\" && git -C {repo} diff-index --cached -z --name-only --diff-filter=d HEAD > {list} && {{ [ ! -s {list} ] || git -C {repo} --literal-pathspecs reset --quiet --pathspec-from-file={list} --pathspec-file-nul; }} && rm {list}"
+    );
+    // An empty repository may have commits by the time this is pasted.
+    let command = if empty {
+        format!(
+            "if base=$({base} 2>/dev/null); then {back}; else git -C {repo} update-ref -d HEAD && git -C {repo} read-tree --empty; fi"
+        )
+    } else {
+        format!("base=$({base}) && {{ {back}; }}")
+    };
+    Failure::failed(
+        "skill.global.push_refused",
+        "the repository refused what this machine sent",
+    )
+    .expected("skills the repository accepts")
+    .actual(detail)
+    .fix(
+        FixAction::unsafe_(
+            "skill.global.send_again",
+            "When it refuses something a skill has, take it out. When it refuses the commits, for a private e-mail or a missing signature, correct your git settings. Then run this, so that the commits that were not sent become a new one, and sync again. When it refuses for another reason, such as a protected branch or a quota, fix that in the repository and sync again, without running this.",
+        )
+        .command(command),
+    )
+}
+
+fn sync_busy(detail: String) -> Failure {
+    Failure::blocked(
+        "skill.global.sync_busy",
+        "another machine sent skills each time this one tried to",
+    )
+    .expected("the repository to stay still for a moment")
+    .actual(detail)
+    .fix(
+        FixAction::safe("skill.global.sync_again", "Sync again in a moment.")
+            .command("ivar skill sync -g"),
+    )
+}
+
+fn settle(
+    ctx: &super::Ctx,
+    global: &mut Global,
+    warnings: &mut Vec<Warning>,
+) -> Result<(), Failure> {
+    let skills = global.skills()?;
+    for (id, reason) in skills.unreadable {
+        let issue = Issue::unreadable(&id, &global.layout.skill(&id), &reason);
+        warnings.push(Warning::from(issue));
+    }
+    let mut github = super::downloads::GitHub::default();
+    for skill in skills.skills {
+        if let Some(source) = external(&skill) {
+            let result = if let Some(commit) = skill.commit() {
+                global.download(
+                    ctx,
+                    &mut github.downloads,
+                    skill.id.as_str(),
+                    source,
+                    commit,
+                )
+            } else {
+                global
+                    .follow(ctx, &mut github, skill.id.as_str(), source)
+                    .and_then(|next| match next {
+                        Some(next) => global.repin(skill.id.as_str(), &next),
+                        None => Ok(()),
+                    })
+            };
+            if let Err(error) = result {
+                warnings.push(Warning::new(
+                    "skill.global.download_failed",
+                    skill.id.to_string(),
+                    format!(
+                        "not downloaded, so its agents keep what they had: {}",
+                        error.what
+                    ),
+                ));
+            }
+        }
+    }
+    let skills = global.skills()?;
+    let scan = global.scan(&skills)?;
+    let changed = scan.changed(&skills);
+    let removed = global
+        .config
+        .disabled
+        .iter()
+        .filter(|id| {
+            !skills.has(id) && !changed.contains_key(*id) && !scan.unread.contains_key(*id)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    global.forget_disabled(&removed)?;
+    for issue in global.link()? {
+        warnings.push(Warning::from(issue));
+    }
+    if let Err(error) = global.prune() {
+        warnings
+            .push(Warning::new(error.code, global.layout.all_downloads(), error.what).advisory());
+    }
+    global.clear_removals();
+    Ok(())
+}
+
+fn external(skill: &GlobalSkill) -> Option<&crate::domain::skill::ExternalRef> {
+    match &skill.source {
+        crate::domain::skill::Source::External(source) => Some(source),
+        _ => None,
+    }
+}
+/// The skill a path under `skills/` belongs to.
+pub(super) fn skill_of(path: &Utf8Path) -> Option<&str> {
+    let rest = path.as_str().strip_prefix("skills/")?;
+    let (id, _) = rest.split_once('/').unwrap_or((rest, ""));
+    (!id.is_empty()).then_some(id)
+}
+pub(super) fn skills_at(repo: &Utf8Path, commit: Option<&str>) -> Result<Skills, Failure> {
+    let Some(commit) = commit else {
+        return Ok(Skills::new());
+    };
+    Ok(linked::folders(repo, commit, "skills")?
+        .into_iter()
+        .filter(|(id, _)| !id.starts_with('.'))
+        .collect())
+}
+pub(super) fn moved(before: &Skills, after: &Skills) -> Moved {
+    let mut result = Moved::new();
+    for (id, value) in after {
+        match before.get(id) {
+            None => {
+                result.insert(id.clone(), Change::Added);
+            }
+            Some(old) if old != value => {
+                result.insert(id.clone(), Change::Updated);
+            }
+            _ => {}
+        }
+    }
+    for id in before.keys().filter(|id| !after.contains_key(*id)) {
+        result.insert(id.clone(), Change::Removed);
+    }
+    result
+}
+pub(super) fn described(moved: &Moved) -> String {
+    moved
+        .iter()
+        .map(|(id, change)| format!("{id} ({})", change.verb()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+impl Global {
+    pub(super) fn skills_at(&self, commit: Option<&str>) -> Result<Skills, Failure> {
+        skills_at(&self.layout.repo(), commit)
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/sync.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/sync_resumed.rs"]
+mod resumed_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/sync_refused.rs"]
+mod refused_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/left_git.rs"]
+mod left_git_tests;

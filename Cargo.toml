@@ -98,6 +98,8 @@ walkdir = "2"
 uuid = { version = "1", features = ["v4"] }
 tempfile = "3"
 rustix = { version = "1", features = ["fs"] }
+# Tells another way to write an accent from another name.
+unicode-normalization = "0.1.26"
 
 # --- tokens ----------------------------------------------------------------
 # Embeds the o200k_base and cl100k_base vocabularies with include_str!: no

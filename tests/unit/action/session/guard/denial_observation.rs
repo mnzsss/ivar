@@ -14,6 +14,7 @@ fn run(layout: &Layout, tool: &str, path: &str, slice: Option<usize>) -> GuardOu
         &payload.to_string(),
         slice,
         Some(SESSION.to_owned()),
+        None,
     )
     .unwrap()
 }

@@ -14,6 +14,9 @@ mod delivery_support;
 #[path = "cli/agent.rs"]
 mod agent;
 
+#[path = "cli/session_global_skills.rs"]
+mod session_global_skills;
+
 #[path = "cli/cli_styling.rs"]
 mod cli_styling;
 #[path = "cli/context_feature.rs"]
@@ -163,6 +166,10 @@ mod script_list;
 #[path = "cli/shipped_commands.rs"]
 mod shipped_commands;
 
+#[path = "cli/skill_global.rs"]
+mod skill_global;
+#[path = "cli/skill_global_sync.rs"]
+mod skill_global_sync;
 #[path = "cli/skill_toggle.rs"]
 mod skill_toggle;
 

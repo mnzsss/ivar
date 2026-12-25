@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::action::Ctx;
 use crate::domain::name::RepoName;
-use crate::error::{Outcome, Report, WriteHuman};
+use crate::error::{Outcome, Report, Warning, WriteHuman};
 #[cfg(test)]
 use crate::infra::fs;
 use crate::store::skill;
@@ -39,11 +39,13 @@ pub struct StatusOutcome {
     pub root: Utf8PathBuf,
     /// One entry per skill, sorted by id.
     pub skills: Vec<SkillStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub global: Option<crate::action::global::GlobalStatus>,
 }
 
 impl WriteHuman for StatusOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        if self.skills.is_empty() {
+        if self.skills.is_empty() && self.global.as_ref().is_none_or(|g| g.is_empty()) {
             writeln!(w, "No skills in {}.", self.root)?;
             return Ok(());
         }
@@ -61,6 +63,18 @@ impl WriteHuman for StatusOutcome {
                 format!(" (categories: {})", skill.categories.join(", "))
             };
             writeln!(w, "  [{kind}] {}{state}{categories}", skill.id)?;
+        }
+        if let Some(global) = self.global.as_ref().filter(|global| !global.is_empty()) {
+            let mut bytes = Vec::new();
+            global.write_human(&mut bytes)?;
+            let rendered = String::from_utf8_lossy(&bytes);
+            let mut lines = rendered.lines();
+            if let Some(first) = lines.next() {
+                writeln!(w, "{first}")?;
+            }
+            for line in lines {
+                writeln!(w, "{line}")?;
+            }
         }
         Ok(())
     }
@@ -101,10 +115,21 @@ pub fn status(ctx: &Ctx) -> Outcome<StatusOutcome> {
 
     skill_statuses.sort_by(|a, b| a.id.cmp(&b.id));
 
-    Ok(Report::new(StatusOutcome {
-        root: layout.root().to_path_buf(),
-        skills: skill_statuses,
-    }))
+    let names = skill_statuses
+        .iter()
+        .filter(|s| s.enabled)
+        .map(|s| s.id.as_str())
+        .collect::<Vec<_>>();
+    let mut warnings = Vec::<Warning>::new();
+    let global = crate::action::global::status_beside_hall(ctx, names, &mut warnings);
+    Ok(Report::with_warnings(
+        StatusOutcome {
+            root: layout.root().to_path_buf(),
+            skills: skill_statuses,
+            global,
+        },
+        warnings,
+    ))
 }
 
 #[cfg(test)]

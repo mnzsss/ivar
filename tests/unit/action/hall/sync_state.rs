@@ -92,6 +92,29 @@ fn a_second_run_that_cannot_take_the_lock_leaves_quietly() {
     assert!(sync_manual(&f).general_committed);
 }
 
+#[test]
+fn a_lock_path_that_is_a_directory_reports_its_path_and_system_cause() {
+    let f = fixture();
+    write(&f.root, "x.md", "x\n");
+    crate::infra::fs::ensure_dir(&f.layout.hall_sync_lock()).unwrap();
+
+    let sync = sync_manual(&f);
+
+    assert!(!sync.general_committed && !sync.pushed);
+    assert_eq!(run(&f.root, &["status", "--porcelain"]), "?? x.md");
+    let warning = sync
+        .warnings
+        .iter()
+        .find(|warning| warning.code == "hall.commit_failed")
+        .unwrap();
+    assert!(
+        warning
+            .what
+            .contains(&f.layout.hall_sync_lock().to_string())
+    );
+    assert!(warning.what.contains("Is a directory"), "{}", warning.what);
+}
+
 // -- state ---------------------------------------------------------------------
 
 #[test]

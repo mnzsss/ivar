@@ -8,8 +8,8 @@ use crate::action::skill::{
 /// The `ivar skill` surface: the hall's shared skills directory.
 #[derive(Debug, Subcommand)]
 pub enum SkillCommand {
-    /// List the skills in the hall's shared skills directory.
-    List,
+    /// List the skills in the hall's shared skills directory, and the global ones.
+    List(ScopeArgs),
     /// Scaffold a SKILL.md and refresh open sessions according to their profiles.
     ///
     /// Name the task so an agent can identify it from the name alone.
@@ -45,15 +45,26 @@ pub enum SkillCommand {
     /// `auto_commit: false` in `ivar.json` turns all of that off and
     /// `auto_push: false` only the push. A hall sync that cannot finish is a
     /// warning and never changes the exit code.
-    Sync,
+    /// With `-g`, exchange the global skills with the repository linked by `ivar init -g --origin <url>` instead.
+    Sync(ScopeArgs),
     /// Show skill installation state — which are external, authored, or stale.
-    Status,
+    Status(ScopeArgs),
     /// Health diagnostics for skills: find broken links, missing refs, and
     /// suggest fix_actions. A hand-made hall-root link into `.ivar/skills` is
     /// reported as `skill.root_link_unmanaged`: it exposes the skill to every
     /// profile. With `skills.expose_at_root` on, the links ivar manages are not
-    /// reported, and a missing one is `skill.root_link_missing`.
-    Doctor,
+    /// reported, and a missing one is `skill.root_link_missing`. The problems
+    /// of the global skills are listed too, after the hall's.
+    Doctor(ScopeArgs),
+}
+
+/// Which skills a command acts on.
+#[derive(Debug, Clone, Copy, Args)]
+pub struct ScopeArgs {
+    /// Act on the global skills instead of a hall's: yours, in every folder of
+    /// this machine.
+    #[arg(short = 'g', long)]
+    pub global: bool,
 }
 
 /// Arguments for `ivar skill create`.
@@ -68,6 +79,8 @@ pub struct SkillCreateArgs {
     /// everyone who clones the hall. Without this it stays personal to you.
     #[arg(long)]
     pub hall: bool,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
 }
 
 /// Arguments for `ivar skill add`.
@@ -95,6 +108,8 @@ pub struct SkillAddArgs {
     /// everyone who clones the hall. Without this it stays personal to you.
     #[arg(long)]
     pub hall: bool,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
 }
 
 /// Arguments for `ivar skill update`.
@@ -102,6 +117,8 @@ pub struct SkillAddArgs {
 pub struct SkillUpdateArgs {
     /// Which external skills to update; updates all when omitted.
     pub skills: Vec<String>,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
 }
 
 /// Arguments for `ivar skill remove`.
@@ -109,6 +126,8 @@ pub struct SkillUpdateArgs {
 pub struct SkillRemoveArgs {
     /// The skill's id to remove.
     pub skill: String,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
 }
 
 /// Arguments for `ivar skill detach`.
@@ -116,6 +135,8 @@ pub struct SkillRemoveArgs {
 pub struct SkillDetachArgs {
     /// The external skill's id to convert into an authored skill.
     pub skill: String,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
 }
 
 impl From<SkillCreateArgs> for skill_create::CreateInput {
@@ -124,6 +145,7 @@ impl From<SkillCreateArgs> for skill_create::CreateInput {
             id,
             description,
             hall,
+            scope: _,
         } = args;
         Self {
             id,
@@ -142,6 +164,7 @@ impl From<SkillAddArgs> for skill_add::AddInput {
             categories,
             repos,
             hall,
+            scope: _,
         } = args;
         Self {
             repo,
@@ -156,21 +179,21 @@ impl From<SkillAddArgs> for skill_add::AddInput {
 
 impl From<SkillUpdateArgs> for skill_update::UpdateInput {
     fn from(args: SkillUpdateArgs) -> Self {
-        let SkillUpdateArgs { skills } = args;
+        let SkillUpdateArgs { skills, scope: _ } = args;
         Self { skills }
     }
 }
 
 impl From<SkillRemoveArgs> for skill_remove::RemoveInput {
     fn from(args: SkillRemoveArgs) -> Self {
-        let SkillRemoveArgs { skill } = args;
+        let SkillRemoveArgs { skill, scope: _ } = args;
         Self { skill }
     }
 }
 
 impl From<SkillDetachArgs> for skill_detach::DetachInput {
     fn from(args: SkillDetachArgs) -> Self {
-        let SkillDetachArgs { skill } = args;
+        let SkillDetachArgs { skill, scope: _ } = args;
         Self { skill }
     }
 }
@@ -180,11 +203,13 @@ impl From<SkillDetachArgs> for skill_detach::DetachInput {
 pub struct SkillToggleArgs {
     /// The skill's id, from either skills root.
     pub skill: String,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
 }
 
 impl From<SkillToggleArgs> for skill_toggle::ToggleInput {
     fn from(args: SkillToggleArgs) -> Self {
-        let SkillToggleArgs { skill } = args;
+        let SkillToggleArgs { skill, scope: _ } = args;
         Self { skill }
     }
 }

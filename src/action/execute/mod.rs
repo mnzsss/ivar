@@ -73,7 +73,7 @@ pub(crate) fn plan_path(
     )
 }
 
-pub(crate) fn lock_run(layout: &Layout, feature: &FeatureName) -> Result<std::fs::File, Failure> {
+pub(crate) fn lock_run(layout: &Layout, feature: &FeatureName) -> Result<fs::Lock, Failure> {
     fs::ensure_dir(&layout.execution_dir(feature))?;
     Ok(fs::lock_exclusive(
         &layout.run_receipt(feature).with_extension("json.lock"),
@@ -86,7 +86,7 @@ pub(crate) fn lock_run(layout: &Layout, feature: &FeatureName) -> Result<std::fs
 pub(crate) fn lock_existing_run(
     layout: &Layout,
     feature: &FeatureName,
-) -> Result<Option<std::fs::File>, Failure> {
+) -> Result<Option<fs::Lock>, Failure> {
     match fs::lock_exclusive(&layout.run_receipt(feature).with_extension("json.lock")) {
         Ok(lock) => Ok(Some(lock)),
         Err(fs::Error::Write { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
@@ -243,7 +243,7 @@ pub(crate) fn import_legacy(
 /// A feature's run that has not ended, with the run lock that keeps it so.
 pub(crate) struct LiveRun {
     pub(crate) receipt: RunReceipt,
-    _lock: std::fs::File,
+    _lock: fs::Lock,
 }
 
 /// The feature's run that has not ended, read while holding the run lock

@@ -1,0 +1,82 @@
+# Global skills
+
+A global skill belongs to you, not to a hall. Chosen agents can read it in every folder on this machine. The commands are the hall skill commands ([skills](skills.md)) with `-g` or `--global`:
+
+```sh
+ivar skill create -g prepare-release-notes --description "Draft release notes from merged changes"
+ivar skill add -g acme/skills --path skills/rust-review
+ivar skill list -g
+```
+
+There is nothing to prepare first. Bringing a skill from GitHub uses the login ivar always uses, even for a public repository ([authenticate before either path](../getting-started.md#before-either-path-authenticate)).
+
+## Choosing the agents
+
+Each agent reads one folder in your home. ivar puts a link there for each global skill.
+
+| Provider | Folder |
+| -- | -- |
+| `claude-code`, `t3` | `~/.claude/skills/` |
+| `codex` | `~/.agents/skills/` |
+| `opencode` | `~/.config/opencode/skills/` |
+| `omp` | `~/.omp/agent/skills/` |
+
+Only Claude Code receives skills until you name every agent you want: `ivar init -g --provider claude-code --provider codex`. This list replaces the previous one; an agent left out loses its links. ivar changes only links it made. If an agent already has a skill you put there by hand with the same name, that agent keeps yours and the command warns.
+
+## Day to day
+
+| To | Run |
+| -- | -- |
+| write a skill | `ivar skill create -g <id> --description "..."` |
+| bring one from GitHub | `ivar skill add -g <owner>/<repo>` |
+| bring the newest versions from GitHub | `ivar skill update -g` |
+| edit one that came from GitHub | `ivar skill detach -g <id>`, then edit it |
+| turn one off, or on again, on this machine | `ivar skill disable -g <id>`, `ivar skill enable -g <id>` |
+| delete one | `ivar skill remove -g <id>` |
+| see what you have | `ivar skill list -g`, `ivar skill status -g` |
+| find out what is wrong | `ivar skill doctor -g` |
+
+An agent already running may need a new conversation to see a change. Without `-g`, a command that changes something acts on the hall you are in. If only one global skill has that name, ivar shows the command with `-g`. Outside a hall it fails and suggests `--global`. `list`, `status` and `doctor` show global skills in every folder. In a hall they appear beside hall skills, with a warning when both have the same name; each agent has its own rule for choosing.
+
+## Versions
+
+A skill you wrote is the folder `~/.ivar/global/repo/skills/<id>/`. Editing it there or through an agent link edits the same files. A GitHub skill is a small file there with its repository, folder and exact version. Its content is downloaded separately and never enters your repository. Every machine uses the same version until someone runs `ivar skill update -g`.
+
+If you chose skills by category ([installing by category](skills.md#installing-by-category)), `update -g` also brings skills newly added to those categories. A skill you removed can return this way; `ivar skill disable -g <id>` keeps it away from agents.
+
+A downloaded skill that you edited stays in use: `update -g` does not overwrite it, `remove -g` refuses it, and `ivar skill status -g` shows `changed on this machine`. `ivar skill detach -g <id>` keeps your edits and makes the skill yours, no longer following GitHub. `ivar skill doctor -g` says what to delete to discard those edits.
+
+## Sharing them between your machines
+
+Any git repository you can write to works, empty or not:
+
+```sh
+ivar init -g --origin git@github.com:me/skills.git
+ivar skill sync -g
+```
+
+`init` only connects it. `sync` is the only command that exchanges skills with the repository: it receives what other machines sent, downloads missing content, updates agents, and sends your changes. Use the same two commands on each machine. `ivar skill status -g` shows what still needs sending. ivar only reads and writes `skills/` in this repository.
+
+A skill removed on one machine leaves the others at their next sync. A downloaded skill edited on another machine stays until you decide. Chosen agents and disabled skills belong only to this machine.
+
+What git ignores, any file named `.env` and a skill that is itself a git repository are not sent. List other private files, such as `.env.local`, in a `.gitignore` inside the skill. When somebody committed a `.env` by hand it arrives like any file, and sync stops instead of replacing one you filled in: move yours somewhere else and sync again, and the new one arrives. It also stops when a skill arrives with the name of a folder that is a git repository here: rename one of the two.
+
+A change from another machine never makes ivar send a file that git ignored here, even when the `.gitignore` that named it is gone. ivar goes on ignoring it on this machine, with a line in `~/.ivar/global/repo/.git/info/exclude`; delete that line to send the file. A file you create later has no such line, so look at what `ivar skill status -g` says before you sync. A `!` rule in a `.gitignore` wins over that line, so when one that arrives would bring back an ignored file, sync stops and names it: move yours out of the way, or delete it, or take the rule out in the repository. When the repository brings something to the place of an ignored file, sync stops and names it: move yours somewhere else, or delete it, and sync again. If a secret was ever sent, revoke it. Taking it out of the history does not last, because the next machine that syncs sends the old commits back.
+
+To stop sending a file that was sent before, name it in a `.gitignore`, move it out of the skill, sync, and put it back. `git rm --cached` does the same without moving it. The other machines lose their copy at their next sync. A `.env` needs no `.gitignore`: ivar never sends a change to it, only that it is gone.
+
+Git uses access you already have. For GitHub over HTTPS, ivar supplies the `gh` login first, then `GITHUB_TOKEN`, then `GH_TOKEN`. An address containing a password or token is refused because git would keep it in a file. Commits use your git name, hooks and signature.
+
+### The same skill changed on two machines
+
+Git combines changes to different parts of a skill. If it cannot, sync stops: nothing is received or sent, and agents keep what they have. The message names the skills and gives two commands. Run the first, then sync again, to keep the repository version. To keep yours, do that first, then run the second, which brings yours back, and sync once more. The other version remains in git history. Both commands write over the files of these skills, but for a `.env` that is on this machine: if you changed them after the message, sync again first and use the new commands. The second also leaves a `.env` that came with the repository version, unless you had removed the skill. Sync also stops when two machines that have never synced have different skills with the same name. It also stops when one machine removes or renames a skill that another one changed, or makes it a GitHub skill; deleting files from a skill does not count as a change here, so the removal or the GitHub skill wins without a message.
+
+### When the repository refuses what you send
+
+A repository can refuse what a machine sends, for example when a file holds a token or is too large. Sync then stops and shows what the repository said. Take that content out of the skill, run the command in the message, and sync again. The command changes no file: it joins what was not sent into one commit, without that content. What you took out of git stays out, and so does a file git ignores that was new there: add that one again. Commits you made by hand outside `skills/` and did not send are undone too, and their files stay. When it refuses the commits themselves, for a private e-mail or a missing signature, correct your git settings and run the same command. For any other reason, such as a protected branch, fix the repository and sync again without running it.
+
+## In a session
+
+An agent in a hall session, or at its root, can edit skills you wrote and run every command with `-g`. Those edits do not enter the feature or its pull requests. Its file tools cannot edit a downloaded skill; the refusal gives the `detach` command. Linux sandbox limits are in [session limitations](../reference/limitations-sessions.md).
+
+See the [global skills on-disk format](../reference/on-disk-format-global.md).

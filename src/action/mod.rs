@@ -25,6 +25,7 @@ pub mod discovery;
 pub mod execute;
 pub mod feature;
 pub mod feedback;
+pub mod global;
 pub mod graph;
 pub mod hall;
 pub mod mcp;
@@ -215,6 +216,12 @@ impl Ctx {
     pub fn with_home(mut self, home: Option<Utf8PathBuf>) -> Self {
         self.home = home;
         self
+    }
+
+    /// The same context, using the user's actual home directory.
+    #[must_use]
+    pub fn with_user_home(self) -> Self {
+        self.with_home(crate::providers::user_home().ok())
     }
 
     #[must_use]

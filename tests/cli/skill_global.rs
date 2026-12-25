@@ -1,0 +1,441 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use assert_cmd::Command;
+use predicates::prelude::*;
+
+pub(crate) struct Machine {
+    _guard: tempfile::TempDir,
+    /// The real path, which is what the output shows: on macOS the temporary
+    /// folder is reached through a link.
+    pub(crate) home: std::path::PathBuf,
+}
+
+impl Machine {
+    pub(crate) fn new() -> Self {
+        let guard = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(guard.path()).unwrap();
+        std::fs::write(home.join(".gitconfig"), "[user]\n\tname = ivar tests\n\temail = tests@ivar.invalid\n[commit]\n\tgpgsign = false\n").unwrap();
+        Self {
+            _guard: guard,
+            home,
+        }
+    }
+
+    pub(crate) fn ivar(&self, args: &[&str]) -> Command {
+        let mut command = crate::common::ivar();
+        command
+            .env("HOME", &self.home)
+            .current_dir(&self.home)
+            .args(args);
+        command
+    }
+
+    pub(crate) fn create(&self, id: &str) -> Command {
+        self.ivar(&["skill", "create", "-g", id, "--description", "Use it."])
+    }
+
+    fn installed(&self, id: &str) -> camino::Utf8PathBuf {
+        camino::Utf8PathBuf::from_path_buf(self.home.join(".claude/skills").join(id)).unwrap()
+    }
+}
+
+#[test]
+fn update_and_remove_take_the_global_flag() {
+    let machine = Machine::new();
+    machine.create("own").assert().success();
+    machine.ivar(&["skill", "update", "-g"]).assert().success();
+    machine
+        .ivar(&["skill", "remove", "-g", "own"])
+        .assert()
+        .success();
+    assert!(!machine.installed("own").exists());
+}
+
+#[test]
+fn detach_takes_the_global_flag() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    machine
+        .ivar(&["skill", "detach", "-g", "notes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Nothing to detach"));
+}
+
+#[test]
+fn init_sets_the_machine_up_and_never_shows_a_credential() {
+    let machine = Machine::new();
+    machine
+        .ivar(&["init", "-g", "--origin", "backup.git"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("ivar skill sync -g"));
+    let output = machine
+        .ivar(&["init", "-g", "--origin", "https://t0k3n@example.com/x.git"])
+        .assert()
+        .code(2)
+        .get_output()
+        .stderr
+        .clone();
+    assert!(!String::from_utf8_lossy(&output).contains("t0k3n"));
+}
+
+const SLASHED: &str = "https://ana:pa/ss@git.example.com/ana/skills.git";
+
+fn assert_no_password(output: &std::process::Output) -> String {
+    let text = [&output.stdout[..], &output.stderr[..]].concat();
+    let text = String::from_utf8_lossy(&text).into_owned();
+    for part in ["ana:", "pa/", "ss@"] {
+        assert!(!text.contains(part), "{text}");
+    }
+    text
+}
+
+#[test]
+fn a_password_with_a_slash_is_refused_and_never_shown() {
+    let machine = Machine::new();
+    let args = ["init", "-g", "--origin", SLASHED];
+    let plain = machine.ivar(&args).assert().code(2);
+    assert_no_password(plain.get_output());
+    let json = machine.ivar(&args).arg("--json").assert().code(2);
+    let text = assert_no_password(json.get_output());
+    assert!(text.contains("skill.global.origin_credential"), "{text}");
+    assert!(!machine.home.join(".ivar/global/repo/.git").exists());
+}
+
+#[test]
+fn a_hall_hides_a_password_with_a_slash() {
+    let machine = Machine::new();
+    let linked = machine
+        .ivar(&["init", "hall", "--origin", SLASHED, "--json"])
+        .assert()
+        .success();
+    let text = assert_no_password(linked.get_output());
+    assert!(
+        text.contains("https://***@git.example.com/ana/skills.git"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_hall_is_still_created_with_one_provider() {
+    let machine = Machine::new();
+    let output = machine
+        .ivar(&["init", "hall", "--provider", "codex", "--provider", "omp"])
+        .assert()
+        .code(2)
+        .get_output()
+        .stderr
+        .clone();
+    let text = String::from_utf8_lossy(&output);
+    assert!(text.contains("ivar provider add"));
+    assert!(!machine.home.join("hall").exists());
+}
+
+#[test]
+fn global_json_reports_the_machine_and_its_unlinked_state() {
+    let machine = Machine::new();
+    let output = machine
+        .ivar(&["init", "-g", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(
+        value["root"],
+        machine.home.join(".ivar/global").to_str().unwrap()
+    );
+    assert_eq!(value["providers"], serde_json::json!(["claude-code"]));
+    assert_eq!(value["origin"], serde_json::Value::Null);
+}
+
+#[test]
+fn global_provider_flags_replace_the_machine_list() {
+    let machine = Machine::new();
+    let output = machine
+        .ivar(&[
+            "init",
+            "-g",
+            "--provider",
+            "codex",
+            "--provider",
+            "opencode",
+            "--json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(value["providers"], serde_json::json!(["opencode", "codex"]));
+}
+
+#[test]
+fn add_takes_the_global_flag() {
+    let machine = Machine::new();
+    machine
+        .ivar(&["skill", "add", "-g", "owner/toolkit", "--repos", "api"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--repos"));
+    assert!(!machine.home.join(".ivar").exists());
+}
+
+#[test]
+fn a_global_skill_needs_no_hall_and_no_setup() {
+    let machine = Machine::new();
+    machine
+        .create("notes")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Created global skill `notes`"));
+    assert!(machine.installed("notes").join("SKILL.md").is_file());
+}
+
+#[test]
+fn a_new_choice_of_agents_moves_the_skills() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    machine
+        .ivar(&["init", "-g", "--provider", "codex"])
+        .assert()
+        .success();
+    assert!(!machine.installed("notes").exists());
+    assert!(machine.home.join(".agents/skills/notes/SKILL.md").is_file());
+}
+
+#[test]
+fn a_global_command_leaves_the_hall_around_it_alone() {
+    let machine = Machine::new();
+    let hall = machine.home.join("hall");
+    machine
+        .ivar(&["init", "hall", "--provider", "claude-code"])
+        .assert()
+        .success();
+    let run = |args: &[&str]| {
+        machine.ivar(args).current_dir(&hall).assert().success();
+    };
+    run(&["skill", "create", "-g", "notes", "--description", "Use it."]);
+    run(&["skill", "disable", "-g", "notes"]);
+    run(&["skill", "enable", "-g", "notes"]);
+    for dir in [".ivar/skills", ".ivar/skills-local", ".claude/skills"] {
+        assert!(!hall.join(dir).join("notes").exists(), "{dir}");
+    }
+}
+
+#[test]
+fn with_the_flag_the_three_read_global_skills_in_any_folder() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    for args in [
+        vec!["skill", "list", "-g", "--json"],
+        vec!["skill", "status", "-g", "--json"],
+        vec!["skill", "doctor", "-g", "--json"],
+    ] {
+        let output = machine
+            .ivar(&args)
+            .current_dir(&machine.home)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(value["ok"], true);
+        assert_eq!(
+            value["root"],
+            machine.home.join(".ivar/global").to_str().unwrap()
+        );
+        if args[1] == "doctor" {
+            assert!(value["problems"].is_array());
+        } else {
+            assert_eq!(value["skills"][0]["id"], "notes");
+        }
+    }
+}
+
+#[test]
+fn global_list_and_status_do_not_create_a_home_layout() {
+    let machine = Machine::new();
+    machine
+        .ivar(&["skill", "list", "-g"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No global skills"));
+    machine
+        .ivar(&["skill", "status", "-g"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No global skills"));
+    assert!(!machine.home.join(".ivar").exists());
+}
+
+#[test]
+fn outside_a_hall_reading_shows_global_skills_and_changing_asks_for_the_flag() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    machine
+        .ivar(&["skill", "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("notes"));
+    machine
+        .ivar(&["skill", "status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("notes"));
+    machine.ivar(&["skill", "doctor"]).assert().success();
+    machine
+        .ivar(&["skill", "remove", "notes"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--global"));
+    assert!(machine.installed("notes").join("SKILL.md").is_file());
+}
+
+#[test]
+fn a_global_only_name_in_a_hall_suggests_the_ready_global_command() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    let hall = machine.home.join("hall");
+    machine
+        .ivar(&["init", "hall", "--provider", "claude-code"])
+        .assert()
+        .success();
+    machine
+        .ivar(&["skill", "remove", "notes"])
+        .current_dir(&hall)
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("ivar skill remove -g notes"));
+    assert!(machine.installed("notes").join("SKILL.md").is_file());
+}
+
+#[test]
+fn outside_a_hall_json_reads_use_the_global_shape() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    for verb in ["list", "status", "doctor"] {
+        let output = machine
+            .ivar(&["skill", verb, "--json"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(value["ok"], true);
+        assert_eq!(
+            value["root"],
+            machine.home.join(".ivar/global").to_str().unwrap()
+        );
+    }
+}
+
+#[test]
+fn every_outside_hall_change_names_global_scope_without_creating_a_hall() {
+    let machine = Machine::new();
+    for args in [
+        vec!["skill", "create", "notes", "--description", "Use it."],
+        vec!["skill", "add", "owner/toolkit"],
+        vec!["skill", "update", "notes"],
+        vec!["skill", "remove", "notes"],
+        vec!["skill", "detach", "notes"],
+        vec!["skill", "enable", "notes"],
+        vec!["skill", "disable", "notes"],
+        vec!["skill", "sync"],
+    ] {
+        machine
+            .ivar(&args)
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("--global"));
+    }
+    assert!(!machine.home.join(".ivar").exists());
+}
+
+#[test]
+fn hall_options_do_not_offer_global_scope() {
+    let machine = Machine::new();
+    machine
+        .ivar(&[
+            "skill",
+            "create",
+            "notes",
+            "--description",
+            "Use it.",
+            "--hall",
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--global").not());
+    machine
+        .ivar(&["skill", "add", "owner/toolkit", "--repos", "api"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--global").not());
+}
+
+#[test]
+fn update_of_a_global_only_name_warns_with_the_global_command() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    let hall = machine.home.join("hall");
+    machine
+        .ivar(&["init", "hall", "--provider", "claude-code"])
+        .assert()
+        .success();
+    machine
+        .ivar(&["skill", "update", "notes"])
+        .current_dir(&hall)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("ivar skill update -g notes"));
+    assert!(machine.installed("notes").join("SKILL.md").is_file());
+}
+
+#[test]
+fn global_remove_suggestions_are_not_safe_to_run_automatically() {
+    let machine = Machine::new();
+    machine.create("notes").assert().success();
+    let output = machine
+        .ivar(&["skill", "remove", "notes", "--json"])
+        .assert()
+        .code(2)
+        .get_output()
+        .stdout
+        .clone();
+    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(value["fix_actions"][1]["safe"], false);
+    assert!(value["fix_actions"][1]["command"].is_null());
+}
+
+#[test]
+fn init_help_describes_the_hall_and_then_the_global_level() {
+    let output = Machine::new()
+        .ivar(&["init", "--help"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8_lossy(&output)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for part in [
+        "The provider to record as the hall's sole available (and default) provider. Defaults to `claude-code`. With `--global`, an agent that gets the global skills; repeat it for more than one. The list replaces the one this machine had, and without it nothing changes.",
+        "Add an `origin` remote with this URL; implies `--git`. An existing `origin` with a different URL is refused, never overwritten. With `--global`, the git repository that keeps the global skills. This only links it: `ivar skill sync -g` downloads and sends.",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+}

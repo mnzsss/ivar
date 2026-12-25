@@ -61,13 +61,27 @@ impl Drop for TempDir {
 
 /// Move the finished directory `staged` to `target` in one step.
 ///
-/// What was at `target` ends up at `staged`, for the caller to drop. The two
-/// must be on the same filesystem. Someone reading `target` meanwhile, or
-/// after an interruption, finds the old directory or the new one, whole.
+/// `staged` is the caller's to drop afterwards. Someone reading `target`
+/// meanwhile, or after an interruption, finds the old directory or the new
+/// one, whole. When the system refuses to move between the two folders
+/// (`EXDEV`), a copy beside `target` takes its place instead.
 /// # Errors
 ///
-/// Returns [`Error::Rename`] if the move fails; `target` is unchanged then.
+/// Returns [`Error::Rename`] if the move fails, or what the copy returns;
+/// `target` is unchanged then and nothing is left beside it.
 pub fn swap_into_place(staged: &Utf8Path, target: &Utf8Path) -> Result<(), Error> {
+    match swap_direct(staged, target) {
+        Err(Error::Rename { source, .. })
+            if source.kind() == std::io::ErrorKind::CrossesDevices =>
+        {
+            swap_by_copy(staged, target)
+        }
+        other => other,
+    }
+}
+
+/// [`swap_into_place`] without the copy.
+fn swap_direct(staged: &Utf8Path, target: &Utf8Path) -> Result<(), Error> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     use rustix::io::Errno;
 
@@ -93,6 +107,22 @@ pub fn swap_into_place(staged: &Utf8Path, target: &Utf8Path) -> Result<(), Error
             source: errno.into(),
         }),
     }
+}
+
+/// Copy `staged` beside `target` and swap the copy in. The copy is a direct
+/// swap, so a second `EXDEV` is an error and never a loop.
+///
+/// The name starts with a dot because `RepoName` refuses it: the folder is
+/// never taken for a skill by whoever reads `target`'s folder meanwhile.
+fn swap_by_copy(staged: &Utf8Path, target: &Utf8Path) -> Result<(), Error> {
+    let parent = target.parent().unwrap_or_else(|| Utf8Path::new("."));
+    ensure_dir(parent)?;
+    // Dropped on every exit: it holds what was at `target`, or nothing.
+    let aside = TempDir {
+        path: parent.join(format!(".{}", uuid::Uuid::new_v4())),
+    };
+    copy_dir_within(staged, aside.path(), staged)?;
+    swap_direct(aside.path(), target)
 }
 
 /// [`swap_into_place`] in three renames: an interruption between the first two

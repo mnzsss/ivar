@@ -184,9 +184,9 @@ macro_rules! git_write_methods {
             message: &str,
         ) -> Result<(), Error>;
 
-        /// `git -C <worktree> merge --ff-only <revision>` — advance the
-        /// checked-out branch and its files to `revision`. Refuses when the
-        /// branch diverged.
+        /// `git -C <worktree> merge --ff-only --no-autostash <revision>` —
+        /// advance the checked-out branch and its files to `revision`. Refuses
+        /// when the branch diverged or an edited file would be replaced.
         ///
         /// # Errors
         ///
@@ -264,14 +264,21 @@ macro_rules! git_write_methods {
         /// `worktree`, with `message`.
         ///
         /// `paths` are worktree-relative. A path that is absolute or leaves the
-        /// worktree, that `.gitignore` ignores (and git does not track), or that
-        /// git has never seen and no longer exists, is dropped rather than
-        /// committed or refused. What the user staged for any *other* path stays
-        /// staged, and is not part of this commit.
+        /// worktree, that `.gitignore` ignores (and neither the index nor `HEAD`
+        /// has), or that git has never seen and no longer exists, is dropped
+        /// rather than committed or refused. What the user staged for any
+        /// *other* path stays staged, and is not part of this commit.
         ///
-        /// Runs the repository's hooks. A refusal, by a hook or otherwise, is an
-        /// [`Error::Refused`] carrying git's output and leaves the index as it
-        /// was.
+        /// A file taken out of the index, still on disk and ignored, is committed
+        /// as removed, in a commit of its own made before the one for the other
+        /// changes. So one call may make two commits with `message`. An index
+        /// entry for a path that on disk equals the last commit goes back to
+        /// that commit, except a new file staged with its content.
+        ///
+        /// Runs the repository's hooks, for each commit. A refusal, by a hook or
+        /// otherwise, is an [`Error::Refused`] carrying git's output. It leaves
+        /// no commit of this call: a removal commit already made is taken off
+        /// the branch. Index entries that went back to the last commit stay so.
         ///
         /// # Errors
         ///

@@ -216,6 +216,14 @@ pub(super) fn hall_sources(layout: &Layout) -> Vec<Utf8PathBuf> {
 }
 
 impl WritableSet {
+    pub(super) fn with_global_skills(&mut self, skills: &super::global_skills::GlobalSkills) {
+        if let Some(path) = skills.write_root()
+            && !self.hall_sources.iter().any(|known| known == path)
+        {
+            self.hall_sources.push(path.to_owned());
+        }
+    }
+
     /// Build the writable set from the session's view dir, the feature's
     /// directory, and the feature's promoted repos. The view dir, feature dir,
     /// and each worktree are canonicalised to prevent symlink escapes.

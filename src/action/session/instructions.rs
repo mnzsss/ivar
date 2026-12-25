@@ -436,7 +436,7 @@ fn overflow_note(cut: &[Section<'_>]) -> String {
 }
 
 /// `raw` safe as a file name: every char outside `[A-Za-z0-9_.-]` becomes `_`.
-fn file_key(raw: &str) -> String {
+pub(crate) fn file_key(raw: &str) -> String {
     raw.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
@@ -501,19 +501,23 @@ pub(crate) fn deliver_slice(
 /// Remove `.ctx` caches and `.ctx.lock` locks older than [`CALL_CACHE_TTL`].
 /// Best effort: a file that cannot be inspected or removed is left alone.
 fn prune_stale_calls(dir: &Utf8Path) {
-    let now = SystemTime::now();
     for entry in fs::read_dir(dir).unwrap_or_default() {
         let call_file = entry.as_str().ends_with(".ctx") || entry.as_str().ends_with(".ctx.lock");
-        let stale = fs::stat(&entry)
-            .ok()
-            .flatten()
-            .and_then(|metadata| metadata.modified().ok())
-            .and_then(|modified| now.duration_since(modified).ok())
-            .is_some_and(|age| age > CALL_CACHE_TTL);
-        if call_file && stale {
+        if call_file && older_than(&entry, CALL_CACHE_TTL) {
             fs::remove_file(&entry).ok();
         }
     }
+}
+
+/// Whether `path` was last modified more than `ttl` ago. A file that cannot be
+/// inspected is not.
+pub(crate) fn older_than(path: &Utf8Path, ttl: Duration) -> bool {
+    fs::stat(path)
+        .ok()
+        .flatten()
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age > ttl)
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ place and delivers them to each session, in the native location its harness expe
 
 The point is that the skills live in the hall's git history, so the team shares
 them by cloning, and nothing hosted is required.
+Skills that belong to you and also apply outside a hall are [global skills](global-skills.md).
 
 ## Where they live
 
@@ -34,8 +35,8 @@ the harness launches, so the first session after a clone has its skills with no
 `ivar skill sync`. Outside a session, an agent opened at the hall root gets no
 hall skills (the shipped `ivar-*` skills stay), unless the hall opts in to
 [exposing them at the root](#exposing-skills-at-the-hall-root). Hiding a skill is visibility,
-not permission: the guard stays the enforcement point. User-level and plugin
-skills are not ivar's: they are never filtered.
+not permission: the guard stays the enforcement point. Your user-level skills,
+including global skills, and plugin skills are never filtered.
 
 `.ivar/skills/` is **committed**, along with `.ivar/setups/` — the hall's
 `.gitignore` ignores derived harness targets `.claude/skills/`,
@@ -207,15 +208,17 @@ prompt is skipped (use `--category` with it to filter further).
 The chosen categories are recorded on each installed skill as an external
 skill, so `ivar skill update` keeps working: it refreshes them and also
 installs skills that joined those categories upstream since (an id that already
-exists is never overwritten). `ivar skill status` shows each external skill's
-categories. `create` and `list` do not use categories.
+exists is never overwritten). A skill from these categories that you removed
+returns on the next `update`; `ivar skill disable <id>` keeps it away from agents.
+`ivar skill status` shows each external skill's categories. `create` and `list`
+do not use categories.
 
 ## Checking on them
 
 ```sh
-ivar skill list      # what exists
-ivar skill status    # which are external, authored, or stale
-ivar skill doctor    # broken links, missing refs, with fixes attached
+ivar skill list      # what exists, including global skills
+ivar skill status    # which are external, authored, or stale, including global skills
+ivar skill doctor    # broken links and refs, including global skills
 ```
 
 `doctor` returns actionable fixes rather than a diagnosis — each finding carries

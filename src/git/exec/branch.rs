@@ -96,14 +96,32 @@ pub(crate) fn squash_merge(worktree: &Utf8Path, source: &str, message: &str) -> 
     Ok(())
 }
 
-/// `git -C <worktree> merge --ff-only <revision>` — advance the checked-out
-/// branch (and its files) to `revision`. Refuses when the branch diverged
-/// and cannot fast-forward.
+/// `git -C <worktree> merge --ff-only --no-autostash <revision>` — advance the
+/// checked-out branch (and its files) to `revision`. Refuses when the branch
+/// diverged and cannot fast-forward.
+///
+/// `--no-autostash` because a person's `merge.autoStash = true` would stash an
+/// edited file, advance, and re-apply it, leaving conflict markers in a file
+/// they are editing. Git's own refusal ("would be overwritten") is better.
+///
+/// Git writes the files before it moves the branch, and a terminal sends Ctrl-C
+/// to the whole process group: stopped in between, it would leave files half
+/// written that look like edits of this machine. So it runs uninterrupted, and
+/// `--quiet`, as whoever read its output may be gone before it ends.
+///
+/// Its filters and hooks cannot ask on the terminal there (see
+/// [`crate::infra::proc::Command::uninterrupted`]). `ssh` retries such a read
+/// forever, so it is told to ask a program that only fails.
 pub(crate) fn fast_forward_to(worktree: &Utf8Path, revision: &str) -> Result<(), Error> {
     run(&git()
+        .uninterrupted()
+        .env("SSH_ASKPASS", "false")
+        .env("SSH_ASKPASS_REQUIRE", "force")
         .cwd(worktree)
         .arg("merge")
+        .arg("--quiet")
         .arg("--ff-only")
+        .arg("--no-autostash")
         .arg(revision))?;
     Ok(())
 }
@@ -271,3 +289,7 @@ pub(crate) fn rename_branch(git_dir: &Utf8Path, from: &str, to: &str) -> Result<
         .arg(to))?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/git/branch.rs"]
+mod tests;

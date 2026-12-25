@@ -21,16 +21,27 @@ use crate::store::manifest::{Manifest, Providers, Repo};
 use crate::test_support::{hall_root, seed_protected_hall_paths, seeded_repo};
 use camino::{Utf8Path, Utf8PathBuf};
 
+fn evaluate(
+    provider: Provider,
+    stdin_json: &str,
+    ambient: Option<&str>,
+) -> Result<Evaluation, Failure> {
+    super::evaluate(provider, stdin_json, ambient, None)
+}
+
 mod adapter;
 mod context_selection;
 mod decide;
 mod denial_observation;
+mod global_skills;
+mod graph_hint;
 mod instructions;
 mod memory_usage;
 mod policy;
 mod resolution;
 mod set;
 mod shell;
+mod shell_paths;
 mod usage;
 
 /// A hall with `api` declared and promoted onto `checkout`. Built once per

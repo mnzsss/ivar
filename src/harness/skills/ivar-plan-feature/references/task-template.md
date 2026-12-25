@@ -22,7 +22,11 @@ task in `plan.md`. Name files with a two-digit order prefix (e.g.
 **Requirement or decision:** [requirement IDs, links to accepted decisions, or the agreed outcome for the short path]
 **Observable outcome:** [behavior or migration milestone, interface, and how to demonstrate the result after the listed dependencies]
 **Readers:**
-- For each symbol this packet writes, paste the output of
+- Find the readers of each symbol this packet writes with `graph_explore` (the
+  hall's ivar MCP tool), or `ivar graph explore <query>` without it: its callers
+  and its blast radius. Search with grep alone only when that answer is empty,
+  stale or unavailable.
+- Then prove them. For each symbol, paste the output of
   `git grep -n '<symbol>'`. Run it from the repo root with no pathspec:
   it covers every tracked file and no build artifact, so the scope is a
   fact about the repo rather than a list someone has to derive. A reader
@@ -96,6 +100,6 @@ before dispatching the review:
 | Category | What to Look For |
 |---|---|
 | Requirement Coverage | Requirement or decision links the packet to the plan's Review Focus table. Observable outcome names the interface, the expected result, and how to demonstrate it |
-| Blast Radius | Every packet has a Readers section holding real `git grep -n` output run without a pathspec; each reader's constraint is named; the Verification checks are at least as wide as those readers, and a reader no command can check is verified by reading it |
+| Blast Radius | Every packet has a Readers section holding real `git grep -n` output run without a pathspec; no caller that `graph_explore` (or `ivar graph explore <query>`) reports for the symbol is missing from it; each reader's constraint is named; the Verification checks are at least as wide as those readers, and a reader no command can check is verified by reading it |
 | Context | When present, `**Context:**` names a profile or `none`, and every entry is `<id> — <why>` with an id from the inventory |
 | Literal Code | Step 1 shows the test's source, never a description of it; Step 3 shows the exact call or signature at each point that decides behaviour; every described step carries `**Sketch:**` whose reason states why literal code is inappropriate there — a marker with a generic or absent reason is an issue |

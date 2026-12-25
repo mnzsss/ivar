@@ -1,0 +1,548 @@
+//! Link only this directory to a remote; naming its git dir prevents a parent
+//! repository from being mistaken for the global skills repository. Whoever
+//! changes the repository holds the global skills write lock; `ivar skill
+//! status -g` reads it without.
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Duration,
+};
+
+use camino::{Utf8Path, Utf8PathBuf};
+
+use crate::infra::{fs, github, hash, proc};
+
+use super::{Error, PushOutcome, Upstream, exec};
+
+const FIRST_BRANCH: &str = "main";
+pub const REMOTE_HEAD: &str = "refs/remotes/origin/HEAD";
+const FETCH_DEADLINE: Duration = Duration::from_secs(600);
+
+fn git_in(dir: &Utf8Path) -> proc::Command {
+    exec::git()
+        .arg("--git-dir")
+        .arg(dir.join(".git").to_string())
+        .cwd(dir)
+}
+
+/// Whether this exact folder has a `.git` entry, without asking a parent git.
+///
+/// # Errors
+///
+/// Returns [`Error`] if the filesystem cannot check the entry.
+pub fn is_repository(dir: &Utf8Path) -> Result<bool, Error> {
+    Ok(fs::exists(&dir.join(".git"))?)
+}
+
+/// The origin of this folder's repository, if it has one.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read this repository's config.
+pub fn origin(dir: &Utf8Path) -> Result<Option<String>, Error> {
+    if !is_repository(dir)? {
+        return Ok(None);
+    }
+    let command = git_in(dir).args(["config", "--get", "remote.origin.url"]);
+    let output = proc::capture(&command)?;
+    match output.code {
+        Some(0) => Ok(Some(output.stdout.trim().to_owned())),
+        Some(1) => Ok(None),
+        _ => Err(Error::Refused {
+            command: command.display(),
+            detail: output.diagnostic(),
+        }),
+    }
+}
+
+/// Make this exact folder a repository and set up its local exclusions/helper.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git or the filesystem cannot complete a step.
+pub fn link(dir: &Utf8Path, url: &str) -> Result<(), Error> {
+    let command = git_in(dir).args(["init", "--quiet", "--initial-branch", FIRST_BRANCH]);
+    exec::run(&command)?;
+    exclude(dir, hash::LEFT_BY_PROGRAMS.map(str::to_owned))?;
+    if github::is_github_https(url) {
+        let check = git_in(dir).args(["config", "--local", "--get", "credential.helper"]);
+        let output = proc::capture(&check)?;
+        if output.code == Some(1) {
+            exec::run(&git_in(dir).args([
+                "config",
+                "--local",
+                "credential.helper",
+                "!ivar git-credential",
+            ]))?;
+        } else if !output.success() {
+            return Err(Error::Refused {
+                command: check.display(),
+                detail: output.diagnostic(),
+            });
+        }
+    }
+    if origin(dir)?.is_none() {
+        exec::run(&git_in(dir).args(["remote", "add", "origin", url]))?;
+    }
+    Ok(())
+}
+
+/// Add the lines that are missing to `.git/info/exclude`, the list of ignored
+/// files that no commit carries.
+fn exclude(dir: &Utf8Path, entries: impl IntoIterator<Item = String>) -> Result<(), Error> {
+    let info = dir.join(".git/info");
+    fs::ensure_dir(&info)?;
+    let file = info.join("exclude");
+    let mut text = fs::read_text(&file)?.unwrap_or_default();
+    let mut known = text.lines().map(str::to_owned).collect::<HashSet<_>>();
+    let new = entries
+        .into_iter()
+        .filter(|entry| known.insert(entry.clone()))
+        .collect::<Vec<_>>();
+    if new.is_empty() {
+        return Ok(());
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    for entry in new {
+        text.push_str(&entry);
+        text.push('\n');
+    }
+    // Whole or not at all: a lost line would let its file be sent.
+    fs::write_atomic(&file, text.as_bytes())?;
+    Ok(())
+}
+
+/// What git ignores in `dir`, from its root. A folder is one path, ending in
+/// `/`, only when a rule names it.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the worktree.
+pub fn ignored(dir: &Utf8Path) -> Result<Vec<String>, Error> {
+    // `ls-files --ignored --directory` would also name a folder that only
+    // holds ignored files, and that folder would then stay ignored for good.
+    let output = exec::run(&git_in(dir).args([
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--ignored=matching",
+        "--untracked-files=all",
+    ]))?;
+    let ignored = output
+        .split('\0')
+        .filter_map(|record| record.strip_prefix("!! "))
+        .collect::<Vec<_>>();
+    let known = exec::respelled(dir, &ignored)?;
+    Ok(ignored
+        .into_iter()
+        .filter(|path| !known.contains(path))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The `.gitignore` files of `dir` that no commit carries, ignored ones too.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the worktree.
+pub fn untracked_rules(dir: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Error> {
+    let output = exec::run(&git_in(dir).args(["ls-files", "--others", "-z", "--", "*.gitignore"]))?;
+    Ok(output
+        .split('\0')
+        .map(Utf8PathBuf::from)
+        .filter(|path| path.file_name() == Some(".gitignore"))
+        .collect())
+}
+
+/// What the rules of a worktree say of a list of paths.
+#[derive(Debug, Default)]
+pub struct Verdicts {
+    /// Those a rule ignores.
+    pub ignored: HashSet<String>,
+    /// Those a `!` rule of a `.gitignore` brings back. No line of
+    /// `.git/info/exclude` wins over such a rule.
+    pub reincluded: HashSet<String>,
+}
+
+/// What the rules of `worktree` say of `paths`, whether they exist or not. A
+/// path that ends in `/` is a folder: it has to exist in `worktree` for a rule
+/// that only matches folders, such as `cache/`, to be seen.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the rules.
+pub fn check_rules(worktree: &Utf8Path, paths: &[String]) -> Result<Verdicts, Error> {
+    // A folder is asked about without its `/`: with it, git 2.47 passes over a
+    // `!` rule that names the folder, and answers for what is inside instead.
+    let asked = paths
+        .iter()
+        .map(|path| (path.trim_end_matches('/'), path))
+        .collect::<BTreeMap<_, _>>();
+    // `./` keeps a name that starts with `:` from being read as pathspec magic.
+    let input = asked
+        .keys()
+        .map(|path| format!("./{path}\0"))
+        .collect::<String>();
+    let command = exec::git()
+        .cwd(worktree)
+        .args(["check-ignore", "--verbose", "--no-index", "-z", "--stdin"])
+        .stdin(input);
+    let output = proc::capture(&command)?;
+    if !matches!(output.code, Some(0 | 1)) {
+        return Err(Error::Refused {
+            command: command.display(),
+            detail: output.diagnostic(),
+        });
+    }
+    let mut verdicts = Verdicts::default();
+    // Source, line number, pattern and path of each path a rule matches.
+    let mut fields = output.stdout.split('\0');
+    while let (Some(source), Some(_), Some(pattern), Some(path)) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    {
+        let Some(&path) = path.strip_prefix("./").and_then(|path| asked.get(path)) else {
+            continue;
+        };
+        let source = Utf8Path::new(source);
+        if !pattern.starts_with('!') {
+            verdicts.ignored.insert(path.clone());
+        // The files of the worktree are named from its root, the lists of the
+        // user in full.
+        } else if source.is_relative() && source.file_name() == Some(".gitignore") {
+            verdicts.reincluded.insert(path.clone());
+        }
+    }
+    Ok(verdicts)
+}
+
+/// Ignore these paths of `dir` on this machine, whatever its `.gitignore`
+/// files stop naming.
+///
+/// # Errors
+///
+/// Returns [`Error`] if the list cannot be read or written.
+pub fn go_on_ignoring<'a>(
+    dir: &Utf8Path,
+    paths: impl IntoIterator<Item = &'a str>,
+) -> Result<(), Error> {
+    exclude(dir, paths.into_iter().map(rule))
+}
+
+/// The line that ignores exactly `path`.
+fn rule(path: &str) -> String {
+    let mut line = String::from("/");
+    for character in path.chars() {
+        match character {
+            // A rule is one line of text: these can only be matched by any.
+            '\n' | '\r' | char::REPLACEMENT_CHARACTER => line.push('*'),
+            '*' | '?' | '[' | '\\' | ' ' => line.extend(['\\', character]),
+            _ => line.push(character),
+        }
+    }
+    line
+}
+
+/// Fetch origin without touching checked-out files, branches, or the index.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot fetch or identify a remote branch.
+pub fn fetch(dir: &Utf8Path) -> Result<(), Error> {
+    let command = git_in(dir).args(["fetch", "--prune", "--quiet", "origin"]);
+    exec::run_with_deadline(&command, FETCH_DEADLINE)?;
+    if commit(dir, REMOTE_HEAD)?.is_some() {
+        return Ok(());
+    }
+    let refs = exec::run(&git_in(dir).args([
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/remotes/origin/",
+    ]))?;
+    let branches = refs
+        .lines()
+        .filter_map(|r| r.strip_prefix("refs/remotes/origin/"))
+        .filter(|r| *r != "HEAD")
+        .collect::<Vec<_>>();
+    if branches.is_empty() {
+        return Ok(());
+    }
+    let command = git_in(dir).args(["ls-remote", "--symref", "origin", "HEAD"]);
+    let output = exec::run_with_deadline(&command, FETCH_DEADLINE)?;
+    let default = output.lines().find_map(|line| {
+        let (left, right) = line.split_once('\t')?;
+        (right == "HEAD")
+            .then(|| left.strip_prefix("ref: refs/heads/"))
+            .flatten()
+    });
+    let selected = default
+        .filter(|name| branches.contains(name))
+        .or_else(|| branches.first().copied().filter(|_| branches.len() == 1))
+        .or_else(|| branches.iter().copied().find(|name| *name == "main"));
+    let Some(branch) = selected else {
+        return Err(Error::Refused {
+            command: command.display(),
+            detail: format!("it has no default branch, only {}", branches.join(", ")),
+        });
+    };
+    exec::run(&git_in(dir).args([
+        "symbolic-ref",
+        REMOTE_HEAD,
+        &format!("refs/remotes/origin/{branch}"),
+    ]))?;
+    Ok(())
+}
+
+/// Push the checked-out commit to the branch followed by `REMOTE_HEAD`.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot resolve the followed branch or push.
+pub fn push(dir: &Utf8Path) -> Result<PushOutcome, Error> {
+    let command = git_in(dir).args(["symbolic-ref", "--quiet", REMOTE_HEAD]);
+    let output = proc::capture(&command)?;
+    let branch = match output.code {
+        Some(0) => output
+            .stdout
+            .trim()
+            .strip_prefix("refs/remotes/origin/")
+            .unwrap_or("main")
+            .to_owned(),
+        Some(1) => "main".to_owned(),
+        _ => {
+            return Err(Error::Refused {
+                command: command.display(),
+                detail: output.diagnostic(),
+            });
+        }
+    };
+    let upstream = Upstream {
+        remote: "origin".to_owned(),
+        branch_ref: format!("refs/heads/{branch}"),
+        name: format!("origin/{branch}"),
+    };
+    let result = exec::push_upstream(dir, &upstream)?;
+    if result == PushOutcome::Pushed {
+        exec::run(&git_in(dir).args([
+            "symbolic-ref",
+            REMOTE_HEAD,
+            &format!("refs/remotes/origin/{branch}"),
+        ]))?;
+    }
+    Ok(result)
+}
+
+fn query(command: &proc::Command) -> Result<Option<String>, Error> {
+    let output = proc::capture(command)?;
+    match output.code {
+        Some(0) => Ok(Some(output.stdout.trim().to_owned())),
+        Some(1) => Ok(None),
+        _ => Err(Error::Refused {
+            command: command.display(),
+            detail: output.diagnostic(),
+        }),
+    }
+}
+
+/// Resolve a revision to a commit id, or return `None` when it does not exist.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the repository.
+pub fn commit(dir: &Utf8Path, revision: &str) -> Result<Option<String>, Error> {
+    query(&git_in(dir).args([
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{revision}^{{commit}}"),
+    ]))
+}
+
+/// Find the latest commit shared by two histories.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the repository.
+pub fn common_ancestor(dir: &Utf8Path, a: &str, b: &str) -> Result<Option<String>, Error> {
+    query(&git_in(dir).args(["merge-base", a, b]))
+}
+
+/// List direct child folders and their tree ids in a commit.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the commit tree.
+pub fn folders(
+    dir: &Utf8Path,
+    revision: &str,
+    folder: &str,
+) -> Result<BTreeMap<String, String>, Error> {
+    let output = exec::run(&git_in(dir).args([
+        "ls-tree",
+        "-z",
+        "--full-tree",
+        revision,
+        &format!("{}/", folder.trim_end_matches('/')),
+    ]))?;
+    let mut result = BTreeMap::new();
+    for entry in output.split('\0').filter(|entry| !entry.is_empty()) {
+        let Some((metadata, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        let fields = metadata.split_whitespace().collect::<Vec<_>>();
+        if fields.as_slice().first() == Some(&"040000")
+            && fields.get(1) == Some(&"tree")
+            && let Some(id) = fields.get(2)
+        {
+            result.insert(
+                path.rsplit('/').next().unwrap_or(path).to_owned(),
+                (*id).to_owned(),
+            );
+        }
+    }
+    Ok(result)
+}
+
+/// List every file, link, and submodule path in a commit.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the tree or a path is not UTF-8.
+pub fn files(dir: &Utf8Path, revision: &str) -> Result<Vec<Utf8PathBuf>, Error> {
+    let output = exec::run(&git_in(dir).args([
+        "ls-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        "--full-tree",
+        revision,
+    ]))?;
+    output
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            Utf8PathBuf::from_path_buf(path.into()).map_err(|path| Error::NotUtf8 {
+                display: path.to_string_lossy().into_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Every path the index holds.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the index.
+pub fn indexed(dir: &Utf8Path) -> Result<HashSet<Utf8PathBuf>, Error> {
+    let output = exec::run(&git_in(dir).args(["ls-files", "-z"]))?;
+    Ok(output
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(Utf8PathBuf::from)
+        .collect())
+}
+
+/// The files `to` has and `from` lacks, or has with other content. One that
+/// only left is not among them.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read either tree.
+pub fn brought(dir: &Utf8Path, from: &str, to: &str) -> Result<Vec<Utf8PathBuf>, Error> {
+    let output = exec::run(&git_in(dir).args([
+        "diff-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        "--no-renames",
+        "--diff-filter=d",
+        from,
+        to,
+    ]))?;
+    Ok(output
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(Utf8PathBuf::from)
+        .collect())
+}
+
+/// The paths in which the index of `dir` and `revision` differ.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the index or the commit.
+pub fn unlike_index(dir: &Utf8Path, revision: &str) -> Result<HashSet<Utf8PathBuf>, Error> {
+    let output = exec::run(&git_in(dir).args([
+        "diff-index",
+        "--cached",
+        "-z",
+        "--name-only",
+        "--no-renames",
+        revision,
+    ]))?;
+    Ok(output
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(Utf8PathBuf::from)
+        .collect())
+}
+
+/// Commit in `worktree` the `paths` as `revision` has them. Nothing is done
+/// without paths.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot check out or commit them.
+pub fn take(
+    worktree: &Utf8Path,
+    revision: &str,
+    paths: &[Utf8PathBuf],
+    message: &str,
+) -> Result<(), Error> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    exec::run(
+        &exec::git()
+            .cwd(worktree)
+            .args(["--literal-pathspecs", "checkout", "--quiet", revision, "--"])
+            .args(paths.iter().map(|path| path.as_str())),
+    )?;
+    exec::run(
+        &exec::git()
+            .cwd(worktree)
+            .args(["commit", "--quiet", "-m", message]),
+    )?;
+    Ok(())
+}
+
+/// Merge a commit, preserving an in-progress merge for the caller on conflict.
+/// No file is ever moved to follow a folder that was renamed: a renamed skill
+/// is one that left and another that arrived.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot merge the commit.
+pub fn merge(worktree: &Utf8Path, revision: &str, message: &str) -> Result<(), Error> {
+    exec::run(&exec::git().cwd(worktree).args([
+        "merge",
+        // The default strategy of a git older than 2.50 ignores `no-renames`.
+        // There this is another strategy; since 2.50 it is the same one.
+        "--strategy",
+        "recursive",
+        "--no-ff",
+        "--allow-unrelated-histories",
+        "--strategy-option",
+        "no-renames",
+        "-m",
+        message,
+        revision,
+    ]))?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/git/linked.rs"]
+mod tests;

@@ -5,7 +5,7 @@
 //!   repo/skills/<id>/SKILL.md     a skill the person wrote, or a pointer to GitHub.
 //!                                 `repo/` is what `ivar skill sync -g` synchronises.
 //!   downloads/<id>/<commit>/      the content a pointer names
-//!   downloads/<id>/<commit>.hash  its hash when it was downloaded
+//!   downloads/<id>/<commit>.hash  the content hash and repository path when downloaded
 //!   config.json                   the agents and the disabled skills of this machine
 //!   staging/                      what is not finished yet
 //!   lock                          held by a command that changes anything here
@@ -15,9 +15,6 @@
 //! directory shares nothing with it.
 
 use camino::{Utf8Path, Utf8PathBuf};
-
-use crate::domain::global::GlobalSkill;
-use crate::domain::skill::Source;
 
 use super::IVAR_DIR;
 
@@ -79,17 +76,6 @@ impl GlobalLayout {
     #[must_use]
     pub fn download_hash(&self, id: &str, commit: &str) -> Utf8PathBuf {
         self.downloads(id).join(format!("{commit}.hash"))
-    }
-
-    /// The directory an agent reads `skill` from. `None` for a pointer that
-    /// names no commit.
-    #[must_use]
-    pub fn content(&self, skill: &GlobalSkill) -> Option<Utf8PathBuf> {
-        let id = skill.id.as_str();
-        match skill.source {
-            Source::Authored => Some(self.skill(id)),
-            Source::External(_) => skill.commit().map(|commit| self.download(id, commit)),
-        }
     }
 
     #[must_use]

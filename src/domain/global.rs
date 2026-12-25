@@ -15,9 +15,16 @@ use crate::domain::name::RepoName;
 use crate::domain::provider::Provider;
 use crate::domain::skill::{Source, is_commit};
 
+/// The schema version of `config.json`.
+pub(crate) const CONFIG_VERSION: u32 = 1;
+
 /// What the person chose for this machine only: `config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+// A person or an agent may edit the file: a misspelled key must not be
+// ignored, then dropped by the next write.
+#[serde(deny_unknown_fields)]
 pub struct GlobalConfig {
+    version: u32,
     /// The agents that get the skills.
     pub providers: BTreeSet<Provider>,
     /// The skills no agent gets.
@@ -25,12 +32,20 @@ pub struct GlobalConfig {
     pub disabled: BTreeSet<String>,
 }
 
+impl GlobalConfig {
+    #[must_use]
+    pub fn new(providers: BTreeSet<Provider>, disabled: BTreeSet<String>) -> Self {
+        Self {
+            version: CONFIG_VERSION,
+            providers,
+            disabled,
+        }
+    }
+}
+
 impl Default for GlobalConfig {
     fn default() -> Self {
-        Self {
-            providers: BTreeSet::from([Provider::ClaudeCode]),
-            disabled: BTreeSet::new(),
-        }
+        Self::new(BTreeSet::from([Provider::ClaudeCode]), BTreeSet::new())
     }
 }
 
@@ -132,6 +147,46 @@ pub fn plan_links(
         }
     }
     plan
+}
+
+/// The names a case-folding filesystem takes for one: in each folder of
+/// `paths`, those of files and folders alike, as pairs of paths from the root.
+/// What is below such a pair is not listed.
+#[must_use]
+pub fn same_names(paths: &[Utf8PathBuf]) -> Vec<(Utf8PathBuf, Utf8PathBuf)> {
+    let mut folders: BTreeMap<&Utf8Path, BTreeSet<&str>> = BTreeMap::new();
+    for path in paths {
+        let mut below = path.as_path();
+        while let (Some(folder), Some(name)) = (below.parent(), below.file_name()) {
+            folders.entry(folder).or_default().insert(name);
+            below = folder;
+        }
+    }
+    let mut paired = BTreeSet::new();
+    let mut pairs = Vec::new();
+    // A folder sorts before what is in it, so its pair is known by then.
+    for (folder, names) in folders {
+        if folder.ancestors().any(|above| paired.contains(above)) {
+            continue;
+        }
+        let mut alike: BTreeMap<String, Vec<Utf8PathBuf>> = BTreeMap::new();
+        for name in names {
+            alike
+                .entry(name.to_lowercase())
+                .or_default()
+                .push(folder.join(name));
+        }
+        for group in alike.into_values().filter(|group| group.len() > 1) {
+            for two in group.windows(2) {
+                if let [first, second] = two {
+                    pairs.push((first.clone(), second.clone()));
+                }
+            }
+            paired.extend(group);
+        }
+    }
+    pairs.sort();
+    pairs
 }
 
 #[cfg(test)]

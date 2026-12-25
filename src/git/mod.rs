@@ -39,6 +39,7 @@
 pub mod credential;
 pub(crate) mod error;
 pub(crate) mod exec;
+pub mod linked;
 pub(crate) mod protect;
 pub(crate) mod read;
 

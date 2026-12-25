@@ -139,7 +139,7 @@ pub fn finish_legacy_move(layout: &Layout) -> Result<(), SplitError> {
 
 /// Always memory.lock before graph.lock. memory.lock is also the index lock
 /// of binaries older than the split, so this excludes their indexers too.
-fn lock_both(layout: &Layout) -> Result<[std::fs::File; 2], SplitError> {
+fn lock_both(layout: &Layout) -> Result<[crate::infra::fs::Lock; 2], SplitError> {
     let memory_lock = lock(&layout.memory_lock())?;
     Ok([memory_lock, lock(&layout.graph_lock())?])
 }
@@ -206,7 +206,7 @@ fn clear_orphan_sidecars(memory: &Utf8Path) -> Result<(), SplitError> {
     remove_if_present(&format!("{memory}-journal"))
 }
 
-fn lock(path: &Utf8Path) -> Result<std::fs::File, SplitError> {
+fn lock(path: &Utf8Path) -> Result<crate::infra::fs::Lock, SplitError> {
     crate::infra::fs::lock_exclusive(path)
         .map_err(|error| SplitError::Io(std::io::Error::other(error)))
 }

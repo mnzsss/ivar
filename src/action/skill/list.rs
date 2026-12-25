@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::domain::name::RepoName;
 use crate::domain::skill::SkillRoot;
-use crate::error::{Outcome, Report, WriteHuman};
+use crate::error::{Outcome, Report, Warning, WriteHuman};
 use crate::infra::frontmatter;
 use crate::infra::fs;
 use crate::store::skill;
@@ -36,24 +36,59 @@ pub struct ListOutcome {
     pub root: Utf8PathBuf,
     /// One entry per skill, sorted by id.
     pub skills: Vec<SkillSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub global: Option<crate::action::global::GlobalView>,
 }
 
 impl WriteHuman for ListOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
-        if self.skills.is_empty() {
+        if self.skills.is_empty() && self.global.as_ref().is_none_or(|g| g.skills.is_empty()) {
             writeln!(w, "No skills in {}.", self.root)?;
             return Ok(());
         }
-        writeln!(w, "Skills in {}:", self.root)?;
+        writeln!(
+            w,
+            "Skills in {}{}:",
+            self.root,
+            if self.global.as_ref().is_some_and(|g| !g.skills.is_empty()) {
+                " and global skills"
+            } else {
+                ""
+            }
+        )?;
         let mut table = crate::infra::table::new(&["SKILL", "DESCRIPTION", "ORIGIN"]);
-        for skill in &self.skills {
-            let origin = match (skill.root, skill.enabled) {
-                (SkillRoot::Hall, true) => "hall",
-                (SkillRoot::Hall, false) => "hall (disabled)",
-                (SkillRoot::Local, true) => "local",
-                (SkillRoot::Local, false) => "local (disabled)",
-            };
-            table.add_row(vec![skill.id.as_str(), &skill.description, origin]);
+        let mut rows = self
+            .skills
+            .iter()
+            .map(|skill| {
+                (
+                    skill.id.as_str(),
+                    skill.description.as_str(),
+                    match (skill.root, skill.enabled) {
+                        (SkillRoot::Hall, true) => "hall",
+                        (SkillRoot::Hall, false) => "hall (disabled)",
+                        (SkillRoot::Local, true) => "local",
+                        (SkillRoot::Local, false) => "local (disabled)",
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        if let Some(global) = &self.global {
+            rows.extend(global.skills.iter().map(|item| {
+                (
+                    item.id.as_str(),
+                    item.description.as_str(),
+                    if item.enabled {
+                        "global"
+                    } else {
+                        "global (disabled)"
+                    },
+                )
+            }));
+        }
+        rows.sort_by(|a, b| a.0.cmp(b.0));
+        for (id, description, origin) in rows {
+            table.add_row(vec![id, description, origin]);
         }
         crate::infra::table::write(w, &table)
     }
@@ -104,10 +139,21 @@ pub fn list(ctx: &Ctx) -> Outcome<ListOutcome> {
 
     skills.sort_by(|a, b| a.id.cmp(&b.id));
 
-    Ok(Report::new(ListOutcome {
-        root: layout.root().to_path_buf(),
-        skills,
-    }))
+    let names = skills
+        .iter()
+        .filter(|s| s.enabled)
+        .map(|s| s.id.as_str())
+        .collect::<Vec<_>>();
+    let mut warnings = Vec::<Warning>::new();
+    let global = crate::action::global::view_beside_hall(ctx, names, &mut warnings);
+    Ok(Report::with_warnings(
+        ListOutcome {
+            root: layout.root().to_path_buf(),
+            skills,
+            global,
+        },
+        warnings,
+    ))
 }
 
 /// The `description` from a skill's `SKILL.md` frontmatter, or an empty

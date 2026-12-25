@@ -2,12 +2,13 @@
 //!
 //! Every verb converts its args into an `action` input; `app::run` dispatches.
 
-use camino::Utf8PathBuf;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 #[cfg(test)]
 use crate::action::feature::deliver;
-use crate::action::hall::{DoctorInput, InitInput};
+use crate::action::hall::DoctorInput;
+#[path = "init.rs"]
+mod init;
 #[cfg(test)]
 use crate::action::repo::create as repo_create;
 #[cfg(test)]
@@ -16,6 +17,7 @@ use crate::action::session::guard_cmd;
 use crate::action::sync::SyncInput;
 use crate::action::upgrade::command::UpgradeInput;
 use crate::error::Failure;
+pub use init::InitArgs;
 /// Help and usage-error styles. The same roles the failure layout uses, so
 /// `--help` and `error:` read as one product. Whether they are emitted is
 /// decided per stream in `app::run::parse`, never by clap.
@@ -80,6 +82,8 @@ pub struct Cli {
 pub enum Command {
     /// Create a hall: `ivar.json`, `.ivar/`, and the hall's `.gitignore`
     /// lines.
+    ///
+    /// With `--global`, set up the global skills of this machine instead.
     Init(InitArgs),
     /// Bring the local hall in line with `ivar.json`: clone missing repos,
     /// materialise harness config, run setup scripts.
@@ -329,42 +333,10 @@ pub use session::{
     SessionSandboxArgs, SessionStartArgs, SessionStopArgs,
 };
 pub use skill::{
-    SkillAddArgs, SkillCommand, SkillCreateArgs, SkillDetachArgs, SkillRemoveArgs, SkillToggleArgs,
-    SkillUpdateArgs,
+    ScopeArgs, SkillAddArgs, SkillCommand, SkillCreateArgs, SkillDetachArgs, SkillRemoveArgs,
+    SkillToggleArgs, SkillUpdateArgs,
 };
 pub use workflow::{WorkflowCommand, WorkflowResolveArgs};
-
-/// Arguments for `ivar init`.
-///
-/// `name` and `provider` stay plain strings here — validating them into
-/// `HallName` / `Provider` needs `domain`, which `cli` may not import (see
-/// layering table in `tests/static_checks/architecture.rs`). That validation is
-/// `action::hall::init`'s job; this type only carries what clap parsed.
-#[derive(Debug, Args)]
-pub struct InitArgs {
-    /// Directory to create the hall in. Defaults to the current directory.
-    #[arg(default_value = ".")]
-    pub path: Utf8PathBuf,
-
-    /// The hall's name. Defaults to the target directory's name.
-    #[arg(long)]
-    pub name: Option<String>,
-
-    /// The provider to record as the hall's sole available (and default)
-    /// provider. Defaults to `claude-code`.
-    #[arg(long)]
-    pub provider: Option<String>,
-
-    /// Run `git init -b main` in the hall root if it is not already inside a
-    /// git repository.
-    #[arg(long)]
-    pub git: bool,
-
-    /// Add an `origin` remote with this URL; implies `--git`. An existing
-    /// `origin` with a different URL is refused, never overwritten.
-    #[arg(long, value_name = "URL")]
-    pub origin: Option<String>,
-}
 
 /// Arguments for `ivar sync`.
 ///
@@ -461,25 +433,6 @@ pub struct DoctorArgs {
 // `FeatureName` needs `domain`, which `cli` must not import (see
 // the layering table in `tests/static_checks/architecture.rs`). These are shape conversions only.
 
-impl From<InitArgs> for InitInput {
-    fn from(args: InitArgs) -> Self {
-        let InitArgs {
-            path,
-            name,
-            provider,
-            git,
-            origin,
-        } = args;
-        Self {
-            path,
-            name,
-            provider,
-            git,
-            origin,
-        }
-    }
-}
-
 impl From<SyncArgs> for SyncInput {
     fn from(args: SyncArgs) -> Self {
         let SyncArgs { force_setup } = args;
@@ -537,3 +490,11 @@ impl ColorMode {
 #[cfg(test)]
 #[path = "../../tests/unit/cli/root.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/cli/root_deliver.rs"]
+mod deliver_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/cli/root_feature.rs"]
+mod feature_tests;

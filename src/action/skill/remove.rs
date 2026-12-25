@@ -18,8 +18,6 @@ use crate::infra::fs;
 use crate::store::render;
 use crate::store::skill;
 
-use super::super::discover_hall;
-
 #[derive(Debug, Clone)]
 pub struct RemoveInput {
     pub skill: String,
@@ -43,12 +41,12 @@ impl WriteHuman for RemoveOutcome {
 }
 
 pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<RemoveOutcome> {
-    let layout = discover_hall(ctx)?;
+    let layout = crate::action::global::hall_to_change(ctx, "remove")?;
 
     // Find the skill in either root. No flag: an id names at most one
     // directory, because a collision is refused during enumeration.
     let Some((skill_dir, root)) = super::enumerate::resolve(&layout, &input.skill)? else {
-        return Err(super::skill_not_found(&layout, &input.skill));
+        return Err(super::skill_not_found(ctx, &layout, "remove", &input.skill));
     };
 
     // Parse the skill to know its id and source type.

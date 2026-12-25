@@ -14,6 +14,10 @@ use brush_parser::word::{self as shell_word, ParameterExpr, WordPiece, WordPiece
 use brush_parser::{ParserOptions, Token, TokenizerOptions, uncached_tokenize_str};
 use camino::{Utf8Path, Utf8PathBuf};
 
+mod destructive;
+
+pub(in crate::action::session::guard) use destructive::destructive_warning;
+
 use super::read_only::{clone_targets, segment_reads};
 use super::set::canonicalize_lenient;
 use crate::domain::guard::ToolRequest;
@@ -22,7 +26,15 @@ use crate::store::manifest::Manifest;
 
 /// The denial reason when this shell call can change a default checkout, or
 /// `None`. Only the parts of the command that reach a checkout must read.
-pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String> {
+///
+/// `home` stands in for a leading `~`, `$HOME` or `${HOME}` of a word, which
+/// the shell would expand before running the command. Without it nothing is
+/// replaced.
+pub(super) fn check(
+    req: &ToolRequest,
+    cwd: Option<&Utf8Path>,
+    home: Option<&Utf8Path>,
+) -> Option<String> {
     if !matches!(req.tool.to_ascii_lowercase().as_str(), "bash" | "shell") {
         return None;
     }
@@ -52,7 +64,7 @@ pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String>
                 continue;
             }
             writes |= matches!(token, Token::Operator(op, _) if op.contains('>'));
-            words.push(word(token));
+            words.push(expand_home(word(token), home));
             remaining = rest;
         }
         let substitutes = tokens
@@ -60,7 +72,7 @@ pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String>
             .any(|token| matches!(token, Token::Word(raw, _) if contains_substitution(raw)));
         let words: Vec<_> = words.iter().map(Cow::as_ref).collect();
         if words.first() == Some(&"cd")
-            && let Some(target) = words.get(1)
+            && let Some(target) = cd_target(words.get(1..).unwrap_or_default())
         {
             dir = dir.join(target);
         }
@@ -75,17 +87,15 @@ pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String>
                 .iter()
                 .find_map(|target| checkout_of(target, &checkouts))
         } else {
-            touched_checkout(&words, &dir, &checkouts).or_else(|| {
+            touched_checkout(&words, &dir, &checkouts, home).or_else(|| {
                 // Substitutions are lexical words. Keep checking their raw text
                 // for checkout paths without attempting to expand them.
                 if !substitutes {
                     return None;
                 }
-                let raw_words: Vec<_> = segment
-                    .split_whitespace()
-                    .map(|word| word.trim_matches(['\'', '"']))
-                    .collect();
-                touched_checkout(&raw_words, &dir, &checkouts)
+                let raw_words = raw_candidates(segment, home);
+                let raw_words: Vec<_> = raw_words.iter().map(String::as_str).collect();
+                touched_checkout(&raw_words, &dir, &checkouts, home)
             })
         };
         let Some(repo) = repo else {
@@ -102,65 +112,19 @@ pub(super) fn check(req: &ToolRequest, cwd: Option<&Utf8Path>) -> Option<String>
     None
 }
 
-/// A short, factual warning when this shell call runs a destructive command
-/// (`rm -rf`, `git push --force`, `git reset --hard`, `git clean -f`,
-/// `git branch -D`, `git checkout -- .`, `git restore .`, `sudo`), or `None`.
-/// It only informs: the call stays allowed. Quoted text is one word of its
-/// command, so `echo "rm -rf /"` does not warn.
-///
-/// Best effort: git global options that take a separate value are skipped only
-/// for `-C`, `-c`, `--git-dir`, `--work-tree` and `--namespace`, and `sudo`
-/// options with a value (`sudo -u root rm -rf x`) end the look-through, so the
-/// inner command is not inspected (`sudo` itself still warns).
-pub(super) fn destructive_warning(req: &ToolRequest) -> Option<String> {
-    if !matches!(req.tool.to_ascii_lowercase().as_str(), "bash" | "shell") {
-        return None;
-    }
-    let command = req.input.get("command")?.as_str()?;
-    let tokens = uncached_tokenize_str(command, &TokenizerOptions::default()).ok()?;
-    let mut found: Vec<(&'static str, &'static str)> = Vec::new();
-    for (_, tokens) in segments(command, &tokens) {
-        let words: Vec<Cow<'_, str>> = tokens
-            .iter()
-            .filter(|token| matches!(token, Token::Word(..)))
-            .map(word)
-            .collect();
-        let words: Vec<&str> = words.iter().map(Cow::as_ref).collect();
-        let mut rest = words.as_slice();
-        // Look through env assignments, `sudo` and `rtk` to the real command.
-        while let [first, tail @ ..] = rest {
-            let program = first.rsplit('/').next().unwrap_or(first);
-            if is_env_assignment(first) {
-                rest = tail;
-            } else if program == "sudo" {
-                let hit = ("sudo", "runs the command with elevated privileges");
-                if !found.contains(&hit) {
-                    found.push(hit);
-                }
-                rest = tail;
-            } else if program == "rtk" {
-                rest = tail;
-            } else {
-                break;
-            }
-        }
-        if let Some(hit) = destructive_command(rest)
-            && !found.contains(&hit)
-        {
-            found.push(hit);
+/// The directory a `cd` with these arguments goes to. Options come first and
+/// `--` ends them, so the word after it is the target whatever it starts with.
+/// A lone `-` means the previous directory, which is not known here.
+fn cd_target<'a>(args: &[&'a str]) -> Option<&'a str> {
+    let mut args = args.iter().copied();
+    loop {
+        match args.next()? {
+            "--" => return args.next(),
+            "-" => return None,
+            arg if arg.starts_with('-') => {}
+            arg => return Some(arg),
         }
     }
-    if found.is_empty() {
-        return None;
-    }
-    let items: Vec<String> = found
-        .iter()
-        .map(|(name, effect)| format!("`{name}` {effect}"))
-        .collect();
-    Some(format!(
-        "ivar: this shell call contains a destructive command: {}. The call was allowed.",
-        items.join("; ")
-    ))
 }
 
 /// `NAME=value` with `NAME` a shell identifier.
@@ -170,78 +134,6 @@ fn is_env_assignment(word: &str) -> bool {
             && !name.starts_with(|c: char| c.is_ascii_digit())
             && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     })
-}
-
-fn short_flag(arg: &str, letters: &[char]) -> bool {
-    arg.strip_prefix('-')
-        .is_some_and(|f| !f.starts_with('-') && f.chars().any(|c| letters.contains(&c)))
-}
-
-fn destructive_command(words: &[&str]) -> Option<(&'static str, &'static str)> {
-    let (program, args) = words.split_first()?;
-    let program = program.rsplit('/').next().unwrap_or(program);
-    match program {
-        "rm" => {
-            let flag = |short: &[char], long: &str| {
-                args.iter()
-                    .take_while(|a| **a != "--")
-                    .any(|a| *a == long || short_flag(a, short))
-            };
-            (flag(&['r', 'R'], "--recursive") && flag(&['f'], "--force")).then_some((
-                "rm -rf",
-                "deletes files and directories recursively without prompting",
-            ))
-        }
-        "git" => {
-            let mut iter = args.iter();
-            let mut sub = None;
-            while let Some(arg) = iter.next() {
-                match *arg {
-                    "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
-                        iter.next();
-                    }
-                    option if option.starts_with('-') => {}
-                    other => {
-                        sub = Some(other);
-                        break;
-                    }
-                }
-            }
-            let rest: Vec<&str> = iter.copied().collect();
-            match sub? {
-                "push" => rest
-                    .iter()
-                    .any(|a| {
-                        *a == "--force"
-                            || a.starts_with("--force-with-lease")
-                            || short_flag(a, &['f'])
-                    })
-                    .then_some(("git push --force", "overwrites remote history")),
-                "reset" => rest
-                    .contains(&"--hard")
-                    .then_some(("git reset --hard", "discards uncommitted changes")),
-                "clean" => (rest
-                    .iter()
-                    .any(|a| *a == "--force" || short_flag(a, &['f']))
-                    && !rest
-                        .iter()
-                        .any(|a| *a == "--dry-run" || short_flag(a, &['n'])))
-                .then_some(("git clean -f", "deletes untracked files")),
-                "branch" => rest
-                    .contains(&"-D")
-                    .then_some(("git branch -D", "force-deletes a branch even if unmerged")),
-                "checkout" => rest
-                    .windows(2)
-                    .any(|w| w == ["--", "."])
-                    .then_some(("git checkout -- .", "discards unstaged changes in the tree")),
-                "restore" => (rest.contains(&".")
-                    && (!rest.contains(&"--staged") || rest.contains(&"--worktree")))
-                .then_some(("git restore .", "discards changes in the tree")),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
 }
 
 /// Pair each simple command's source text with its tokens.
@@ -280,19 +172,73 @@ fn word(token: &Token) -> Cow<'_, str> {
     raw.into()
 }
 
+/// `word` with a leading `~`, `$HOME` or `${HOME}` replaced by `home`, when it
+/// is the whole word or is followed by `/`. The guard no longer knows which
+/// quotes the word had, so it expands in doubt: a folder literally named `~`
+/// is refused at worst, while skipping would let a checkout change.
+fn expand_home<'a>(word: Cow<'a, str>, home: Option<&Utf8Path>) -> Cow<'a, str> {
+    let Some(home) = home else {
+        return word;
+    };
+    let rest = ["~", "${HOME}", "$HOME"]
+        .iter()
+        .find_map(|prefix| word.strip_prefix(prefix))
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'));
+    match rest {
+        Some(rest) => format!("{}{rest}", home.as_str().trim_end_matches('/')).into(),
+        None => word,
+    }
+}
+
+/// The words of a segment that holds a substitution, read from its raw text.
+/// Each is compared whole and by every fragment between `(` and backticks.
+fn raw_candidates(segment: &str, home: Option<&Utf8Path>) -> Vec<String> {
+    let mut candidates = Vec::new();
+    for raw in segment.split_whitespace() {
+        let raw: String = raw.chars().filter(|c| !matches!(c, '\'' | '"')).collect();
+        let raw = raw.trim_end_matches([')', '`']);
+        for form in std::iter::once(raw).chain(raw.split(['(', '`'])) {
+            let form = form
+                .trim_start_matches(['>', '<'])
+                .trim_end_matches([')', '`']);
+            candidates.push(expand_home(form.into(), home).into_owned());
+        }
+    }
+    candidates
+}
+
 /// The repo whose default checkout this simple command reaches, run from `dir`.
 fn touched_checkout(
     words: &[&str],
     dir: &Utf8Path,
     checkouts: &[(String, Utf8PathBuf)],
+    home: Option<&Utf8Path>,
 ) -> Option<String> {
     let inside = |path: &Utf8Path| checkout_of(path, checkouts);
-    inside(dir).or_else(|| {
+    let names = |word: &str| {
+        (word.contains('/') || word.starts_with('.')).then(|| inside(&dir.join(word)))?
+    };
+    // Variables that only keep a value do not reach the path it holds.
+    let keeps = || {
         words
             .iter()
-            .map(|word| word.trim_start_matches(['>', '<']))
-            .filter(|word| word.contains('/') || word.starts_with('.'))
-            .find_map(|word| inside(&dir.join(word)))
+            .find(|w| !is_env_assignment(w))
+            .is_some_and(|program| {
+                ["export", "local", "declare", "typeset", "readonly", "alias"].contains(program)
+            })
+    };
+    inside(dir).or_else(|| {
+        words.iter().find_map(|word| {
+            let word = word.trim_start_matches(['>', '<']);
+            names(word).or_else(|| {
+                // A heredoc body is one word of many lines: not a value.
+                let (name, value) = word.split_once('=').filter(|_| !word.contains('\n'))?;
+                let counts = name.starts_with('-') || (is_env_assignment(word) && !keeps());
+                counts
+                    .then(|| names(&expand_home(value.into(), home)))
+                    .flatten()
+            })
+        })
     })
 }
 

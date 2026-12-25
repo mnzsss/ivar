@@ -3,10 +3,11 @@
 
 use camino::{Utf8Component, Utf8Path};
 
-use crate::domain::global::{GlobalConfig, GlobalSkill, is_github_repo};
+use crate::domain::global::{CONFIG_VERSION, GlobalConfig, GlobalSkill, is_github_repo};
 use crate::domain::name::RepoName;
 use crate::domain::skill::{ExternalRef, Source};
 use crate::error::Failure;
+use crate::infra::frontmatter::Quoted;
 use crate::infra::fs;
 use crate::infra::git_url::hide_credentials;
 
@@ -14,7 +15,75 @@ use super::layout::GlobalLayout;
 use super::skill::parse_frontmatter;
 use super::versioned::{self, Policy, Store};
 
-const CONFIG_VERSION: u32 = 1;
+#[derive(serde::Serialize)]
+struct PointerSource<'a> {
+    repo: &'a str,
+    path: &'a str,
+    #[serde(rename = "ref")]
+    git_ref: &'a str,
+    sha: Quoted<'a>,
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    categories: &'a [String],
+}
+
+#[derive(serde::Serialize)]
+struct Pointer<'a> {
+    name: &'a str,
+    description: String,
+    source: PointerSource<'a>,
+}
+
+fn slice_is_empty(value: &&[String]) -> bool {
+    value.is_empty()
+}
+
+/// Render the single-header skill that pins a downloaded global skill.
+///
+/// # Errors
+///
+/// Returns [`crate::infra::frontmatter::FrontmatterError`] if the pointer
+/// cannot be serialized.
+pub fn pointer(
+    id: &str,
+    source: &ExternalRef,
+) -> Result<String, crate::infra::frontmatter::FrontmatterError> {
+    crate::infra::frontmatter::replace(
+        "",
+        &Pointer {
+            name: id,
+            description: format!("External skill from {}", source.repo),
+            source: PointerSource {
+                repo: &source.repo,
+                path: &source.path,
+                git_ref: &source.git_ref,
+                sha: Quoted(source.sha.as_deref().unwrap_or_default()),
+                categories: &source.categories,
+            },
+        },
+    )
+}
+
+/// Replace only the source block of a global pointer.
+///
+/// # Errors
+///
+/// Returns [`FrontmatterError`](crate::infra::frontmatter::FrontmatterError) if the header cannot be rewritten.
+pub fn repin(
+    text: &str,
+    source: &ExternalRef,
+) -> Result<String, crate::infra::frontmatter::FrontmatterError> {
+    crate::infra::frontmatter::set_key(
+        text,
+        "source",
+        &PointerSource {
+            repo: &source.repo,
+            path: &source.path,
+            git_ref: &source.git_ref,
+            sha: Quoted(source.sha.as_deref().unwrap_or_default()),
+            categories: &source.categories,
+        },
+    )
+}
 
 fn config(layout: &GlobalLayout) -> Store<GlobalConfig> {
     Store::new(layout.config(), Vec::new(), CONFIG_VERSION, Policy::Local)
@@ -52,6 +121,14 @@ impl GlobalSkills {
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&GlobalSkill> {
         self.skills.iter().find(|skill| skill.id.as_str() == id)
+    }
+
+    /// Whether `id` is exactly the name of a skill, one that cannot be read
+    /// included. The disk is not asked: it would take `Notes` for `notes`, or
+    /// `..` for a folder.
+    #[must_use]
+    pub fn has(&self, id: &str) -> bool {
+        self.get(id).is_some() || self.unreadable.iter().any(|(name, _)| name == id)
     }
 }
 
@@ -94,9 +171,14 @@ pub fn read_skills(dir: &Utf8Path) -> Result<GlobalSkills, Failure> {
     Ok(found)
 }
 
+/// The reason an I/O error gives, with the cause the system reported.
+fn cause(error: fs::Error) -> String {
+    Failure::from(error).what
+}
+
 /// The skill in `dir`, or why there is none.
 fn read_skill(dir: &Utf8Path) -> Result<GlobalSkill, String> {
-    if !fs::is_real_dir(dir).map_err(|e| e.to_string())? {
+    if !fs::is_real_dir(dir).map_err(cause)? {
         return Err("it is a link, not a folder".to_owned());
     }
     let id = RepoName::new(dir.file_name().unwrap_or_default()).map_err(|e| e.to_string())?;
@@ -108,7 +190,7 @@ fn read_skill(dir: &Utf8Path) -> Result<GlobalSkill, String> {
         return Err("its SKILL.md is a link to a file outside the skill".to_owned());
     }
     let text = fs::read_text(&file)
-        .map_err(|e| e.to_string())?
+        .map_err(cause)?
         .ok_or("it has no SKILL.md")?;
     let header = parse_frontmatter(&text)
         .map_err(|failure| failure.what)?
