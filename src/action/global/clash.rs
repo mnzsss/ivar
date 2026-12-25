@@ -72,6 +72,57 @@ pub(super) fn is_env(path: &Utf8Path) -> bool {
     path.file_name() == Some(".env")
 }
 
+/// The `.env` files of the skills of `paths` that git knows, in the index or in
+/// one of `commits`, and that are on this disk, in order.
+pub(super) fn env_here(
+    repo: &Utf8Path,
+    commits: &[&str],
+    paths: &[Utf8PathBuf],
+) -> Result<Vec<Utf8PathBuf>, Failure> {
+    let ids = paths
+        .iter()
+        .filter_map(|path| skill_of(path))
+        .collect::<BTreeSet<_>>();
+    let mut known = linked::indexed(repo)?.into_iter().collect::<BTreeSet<_>>();
+    for commit in commits {
+        known.extend(linked::files(repo, commit)?);
+    }
+    Ok(known
+        .into_iter()
+        .filter(|file| is_env(file) && skill_of(file).is_some_and(|id| ids.contains(id)))
+        // An error means a folder of the path became a file: it is not there.
+        .filter(|file| matches!(fs::entry_id(&repo.join(file)), Ok(Some(_))))
+        .collect())
+}
+
+/// The `.env` files of `theirs` that a merge would take out of the repository
+/// though nobody asked for that. No sync commits the text of a `.env`, so one
+/// that a command of a conflict brought back, or that was moved away to let a
+/// new one arrive, reads in the commits of this machine as removed.
+pub(super) fn env_to_keep(
+    repo: &Utf8Path,
+    common: &str,
+    ours: &str,
+    theirs: &str,
+) -> Result<Vec<Utf8PathBuf>, Failure> {
+    let our_skills = skills_at(repo, Some(ours))?;
+    let our_files = linked::files(repo, ours)?;
+    let changed = linked::brought(repo, common, theirs)?;
+    let indexed = linked::indexed(repo)?;
+    let unlike = linked::unlike_index(repo, theirs)?;
+    Ok(linked::files(repo, theirs)?
+        .into_iter()
+        .filter(|file| {
+            is_env(file)
+                && skill_of(file).is_some_and(|id| our_skills.contains_key(id))
+                && !our_files
+                    .iter()
+                    .any(|mine| mine.starts_with(file) || file.starts_with(mine))
+                && (changed.contains(file) || indexed.contains(file) && !unlike.contains(file))
+        })
+        .collect())
+}
+
 /// Between machines that never synced, the skills of both where this one has
 /// what the repository lacks. A first sync that was cut short has no such file.
 pub(super) fn never_synced(
@@ -91,6 +142,8 @@ pub(super) fn never_synced(
 /// GitHub skills, and the other changed. Git merges file by file, so a file the
 /// other side added would stay in the folder with no conflict to show for it.
 /// Only deleting files is no change: a removal that was cut short leaves that.
+/// A `.env` that changed is one only for a skill this machine removed: merging
+/// the removal would take the new one from every machine.
 pub(super) fn left_and_changed(
     repo: &Utf8Path,
     common: &str,
@@ -103,6 +156,11 @@ pub(super) fn left_and_changed(
     let their_changes = brought(repo, common, theirs)?;
     let mut different = brought(repo, ours, theirs)?;
     different.extend(brought(repo, theirs, ours)?);
+    let their_env = linked::brought(repo, common, theirs)?
+        .iter()
+        .filter(|path| is_env(path))
+        .filter_map(|path| skill_of(path).map(str::to_owned))
+        .collect::<BTreeSet<_>>();
     let left = |commit: &str, skills: &Skills, id: &str| {
         !skills.contains_key(id) || is_pointer(repo, commit, id) && !is_pointer(repo, common, id)
     };
@@ -112,6 +170,7 @@ pub(super) fn left_and_changed(
             different.contains(id)
                 && (their_changes.contains(id) && left(ours, &our_skills, id)
                     || our_changes.contains(id) && left(theirs, &their_skills, id))
+                || !our_skills.contains_key(id) && their_env.contains(id)
         })
         .map(|id| Utf8PathBuf::from("skills").join(id))
         .collect())

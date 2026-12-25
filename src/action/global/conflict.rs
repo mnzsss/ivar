@@ -11,8 +11,16 @@ pub(super) const UNTOUCHED: &str =
     "nothing was received or sent, and the agents keep what they have";
 
 impl Global {
-    pub(super) fn conflict(&self, ours: &str, paths: &[Utf8PathBuf]) -> Failure {
-        // No command settles a `.env`, so it counts as a file outside the skills.
+    /// `env` holds the `.env` files that are on this disk, which no command
+    /// may change.
+    pub(super) fn conflict(
+        &self,
+        ours: &str,
+        paths: &[Utf8PathBuf],
+        env: &[Utf8PathBuf],
+    ) -> Failure {
+        // No command settles a `.env` that both sides wrote by hand, so one in
+        // conflict counts as a file outside the skills.
         let skill = |path: &Utf8PathBuf| !is_env(path) && skill_of(path).is_some();
         let ids = paths
             .iter()
@@ -43,10 +51,16 @@ impl Global {
         .actual(UNTOUCHED);
         if others.is_empty() {
             let repo = word(self.layout.repo().as_str());
-            let env = word(":(exclude,glob)**/.env");
+            let env = env
+                .iter()
+                .map(|path| format!(" {}", word(&format!(":(exclude,literal){path}"))))
+                .collect::<String>();
+            // Where two names that differ in case are one file, `restore`
+            // writes the new one and then deletes it as the old one. So what
+            // is missing afterwards is written again from the index.
             let restore = |commit: &str| {
                 format!(
-                    "git -C {repo} restore --source={commit} --staged --worktree -- {folders} {env}"
+                    "git -C {repo} restore --source={commit} --staged --worktree -- {folders}{env} && git -C {repo} ls-files -z --deleted -- {folders}{env} | git -C {repo} checkout-index -z --stdin"
                 )
             };
             let again = "If you changed these skills after this message, sync again first and use the new commands.";
