@@ -37,6 +37,9 @@ fn never_swept(path: &Utf8Path) -> bool {
 /// first (`git add -N`), which records no content and stages nothing. If the
 /// commit is refused, those entries are removed again so a refusal leaves the
 /// index as it found it.
+///
+/// `add`, `commit` and `reset` read the paths from their input: a folder of
+/// thousands of files is more than a command line holds.
 pub(crate) fn commit_paths(
     worktree: &Utf8Path,
     paths: &[Utf8PathBuf],
@@ -53,31 +56,30 @@ pub(crate) fn commit_paths(
     if pending.is_empty() {
         return Ok(CommitOutcome::Nothing);
     }
-    let untracked: Vec<&Utf8PathBuf> = pending
+    let untracked: Vec<&Utf8Path> = pending
         .iter()
         .filter(|entry| entry.untracked)
-        .map(|entry| &entry.path)
+        .map(|entry| entry.path.as_path())
         .collect();
     if !untracked.is_empty() {
-        run(&literal(worktree)
-            .arg("add")
-            .arg("--intent-to-add")
-            .arg("--")
-            .args(untracked.iter().map(|path| path.as_str())))?;
+        run(&on_paths(
+            literal(worktree).arg("add").arg("--intent-to-add"),
+            untracked.iter().copied(),
+        ))?;
     }
-    let committed = run(&literal(worktree)
-        .arg("commit")
-        .arg("--only")
-        .arg("-m")
-        .arg(message)
-        .arg("--")
-        .args(pending.iter().map(|entry| entry.path.as_str())));
+    let committed = run(&on_paths(
+        literal(worktree)
+            .arg("commit")
+            .arg("--only")
+            .arg("-m")
+            .arg(message),
+        pending.iter().map(|entry| entry.path.as_path()),
+    ));
     if committed.is_err() && !untracked.is_empty() {
-        let _ = run(&literal(worktree)
-            .arg("reset")
-            .arg("--quiet")
-            .arg("--")
-            .args(untracked.iter().map(|path| path.as_str())));
+        let _ = run(&on_paths(
+            literal(worktree).arg("reset").arg("--quiet"),
+            untracked.iter().copied(),
+        ));
     }
     committed?;
     Ok(CommitOutcome::Committed)
@@ -163,6 +165,18 @@ fn literal(worktree: &Utf8Path) -> crate::infra::proc::Command {
     git().cwd(worktree).arg("--literal-pathspecs")
 }
 
+/// `command` with `paths` on its input, where no length limit applies.
+fn on_paths<'a>(
+    command: crate::infra::proc::Command,
+    paths: impl Iterator<Item = &'a Utf8Path>,
+) -> crate::infra::proc::Command {
+    let input = paths.map(|path| format!("{path}\0")).collect::<String>();
+    command
+        .arg("--pathspec-from-file=-")
+        .arg("--pathspec-file-nul")
+        .stdin(input)
+}
+
 /// One path with something pending.
 struct Pending {
     path: Utf8PathBuf,
@@ -239,14 +253,12 @@ fn pending(worktree: &Utf8Path, paths: &[&Utf8PathBuf]) -> Result<Vec<Pending>, 
         .arg("--")
         .args(paths.iter().map(|path| path.as_str())))?;
     let mut found: Vec<Pending> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for record in stdout.split('\0') {
         let (Some(columns), Some(path)) = (record.get(..2), record.get(3..)) else {
             continue;
         };
-        if path.is_empty()
-            || never_swept(Utf8Path::new(path))
-            || found.iter().any(|entry| entry.path == path)
-        {
+        if path.is_empty() || never_swept(Utf8Path::new(path)) || !seen.insert(path) {
             continue;
         }
         found.push(Pending {

@@ -1,0 +1,200 @@
+//! Syncs that cannot simply finish: each one does, or says how.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use super::*;
+use crate::action::global::fixture::{Hook, Machine, Pair, moves, pair, paste, run, skill_text};
+use crate::action::skill::toggle::ToggleInput;
+use crate::infra::fs;
+use crate::test_support::write_executable;
+
+/// `mail` is on both machines; then `a` removes it, or renames it to `gmail`,
+/// and `b` adds a file to it.
+fn parted(rename: bool) -> Pair {
+    let p = pair();
+    p.a.write("mail", "one");
+    run(&p.a);
+    run(&p.b);
+    let mail = p.a.layout().skill("mail");
+    if rename {
+        fs::rename(&mail, &p.a.layout().skill("gmail")).unwrap();
+    } else {
+        fs::remove_path(&mail).unwrap();
+    }
+    fs::write_text(&p.b.layout().skill("mail/rules.md"), "rules").unwrap();
+    p
+}
+
+#[test]
+fn a_skill_removed_on_one_side_and_added_to_on_the_other_waits_for_the_person() {
+    for rename in [false, true] {
+        for remover_first in [false, true] {
+            for picks in [1, 2] {
+                let case = format!("{rename} {remover_first} {picks}");
+                let p = parted(rename);
+                let (first, last) = if remover_first {
+                    (&p.a, &p.b)
+                } else {
+                    (&p.b, &p.a)
+                };
+                run(first);
+                let before = last.keeps("mail");
+
+                let failure = sync(&last.ctx).unwrap_err();
+
+                assert_eq!(failure.code, "skill.global.conflict", "{case}");
+                assert_eq!(
+                    failure.what, "changed on this machine and in the repository: mail",
+                    "{case}"
+                );
+                assert_eq!(last.keeps("mail"), before, "{case}");
+                for action in failure.fix_actions.iter().take(picks) {
+                    paste(action.command.as_deref().unwrap());
+                    run(last);
+                }
+                run(first);
+                let kept = (picks == 2) == remover_first;
+                for machine in [first, last] {
+                    let rules = machine.layout().skill("mail/rules.md");
+                    assert_eq!(
+                        machine.keeps("mail"),
+                        kept.then(|| skill_text("mail", "one")),
+                        "{case}"
+                    );
+                    assert_eq!(fs::exists(&rules).unwrap(), kept, "{case}");
+                }
+            }
+        }
+    }
+}
+
+/// Refuses a push in which some new commit has `FORBIDDEN` in a file.
+const REFUSE: &str = r#"#!/bin/sh
+while read old new ref; do
+  case "$old" in *[!0]*) range="$old..$new" ;; *) range="$new" ;; esac
+  for commit in $(git rev-list "$range"); do
+    if git grep -q FORBIDDEN "$commit"; then echo 'that word is not allowed' >&2; exit 1; fi
+  done
+done
+"#;
+
+#[test]
+fn what_the_repository_refuses_can_be_taken_out() {
+    for sent_before in [false, true] {
+        let p = pair();
+        if sent_before {
+            p.a.write("base", "one");
+            run(&p.a);
+        }
+        write_executable(&p.remote.join("hooks/pre-receive"), REFUSE);
+        p.a.write("notes", "one");
+        let secret = p.a.layout().skill("notes/big.md");
+        fs::write_text(&secret, "FORBIDDEN").unwrap();
+
+        let failure = sync(&p.a.ctx).unwrap_err();
+
+        assert_eq!(failure.code, "skill.global.push_refused", "{sent_before}");
+        let actual = failure.actual.as_deref().unwrap();
+        assert!(actual.contains("that word is not allowed"), "{actual}");
+        fs::remove_path(&secret).unwrap();
+        p.a.write("audit", "one");
+        let failure = sync(&p.a.ctx).unwrap_err();
+        assert_eq!(failure.code, "skill.global.push_refused", "{sent_before}");
+
+        paste(
+            failure
+                .fix_actions
+                .first()
+                .unwrap()
+                .command
+                .as_deref()
+                .unwrap(),
+        );
+
+        assert_eq!(
+            run(&p.a).sent,
+            moves(&[("audit", Change::Added), ("notes", Change::Added)]),
+            "{sent_before}"
+        );
+        run(&p.b);
+        assert!(p.b.reads("notes").is_some() && p.b.reads("audit").is_some());
+    }
+}
+
+#[test]
+fn a_race_lost_on_the_server_is_one_more_round() {
+    let p = pair();
+    p.a.write("base", "one");
+    run(&p.a);
+    run(&p.b);
+    p.b.write("audit", "one");
+    let text = skill_text("notes", "raced");
+    let script = format!(
+        "#!/bin/sh\nrm \"$0\"\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\ncd '{}' || exit 1\n\
+         mkdir skills/notes && printf '%s' '{text}' > skills/notes/SKILL.md\n\
+         git add skills/notes && git commit --quiet -m notes && git push --quiet origin HEAD:main\n",
+        p.a.layout().repo()
+    );
+    write_executable(&p.b.layout().repo().join(".git/hooks/pre-push"), &script);
+    p.b.repo_git(&["config", "core.hooksPath", ".git/hooks"]);
+
+    let result = run(&p.b);
+
+    assert_eq!(result.received, moves(&[("notes", Change::Added)]));
+    assert_eq!(result.sent, moves(&[("audit", Change::Added)]));
+}
+
+#[test]
+fn what_an_interrupted_removal_left_goes_away() {
+    let machine = Machine::new();
+    let left = machine.layout().staging().join("removed-old");
+
+    fs::ensure_dir(&left).unwrap();
+    run(&machine);
+    assert!(!fs::exists(&left).unwrap());
+
+    fs::ensure_dir(&left).unwrap();
+    crate::action::global::initialize(&machine.ctx, &Default::default()).unwrap();
+    assert!(!fs::exists(&left).unwrap());
+}
+
+#[test]
+fn a_skill_turned_off_stays_off_while_its_header_is_broken() {
+    let machine = Machine::new();
+    machine.author("notes");
+    let input = ToggleInput {
+        skill: "notes".to_owned(),
+    };
+    crate::action::global::disable(&machine.ctx, &input).unwrap();
+    let file = machine.layout().skill("notes/SKILL.md");
+    let good = fs::read_text(&file).unwrap().unwrap();
+    let broken = "---\nname: notes\ndescription: Use when: x: y\n---\n";
+    fs::write_text(&file, broken).unwrap();
+
+    run(&machine);
+    fs::write_text(&file, &good).unwrap();
+    run(&machine);
+
+    let config = Global::read(&machine.ctx).unwrap().config;
+    assert!(config.disabled.contains("notes"));
+    assert_eq!(machine.reads("notes"), None);
+}
+
+#[test]
+fn an_error_after_everything_was_sent_is_only_a_warning() {
+    let p = pair();
+    p.a.write("notes", "one");
+    let index = p.a.layout().repo().join(".git/index");
+    // The second line cleared is the one of the push.
+    let ctx = Hook::ctx(&p.a.ctx, move |step, count| {
+        if step == "clear" && count == 2 {
+            fs::write_text(&index, "not an index").unwrap();
+        }
+    });
+
+    let result = sync(&ctx).unwrap();
+
+    assert_eq!(result.value.sent, moves(&[("notes", Change::Added)]));
+    let warning = result.warnings.first().unwrap();
+    assert_eq!(warning.subject, "skills", "{warning:?}");
+}

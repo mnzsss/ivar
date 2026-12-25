@@ -426,6 +426,8 @@ pub fn files(dir: &Utf8Path, revision: &str) -> Result<Vec<Utf8PathBuf>, Error> 
 }
 
 /// Merge a commit, preserving an in-progress merge for the caller on conflict.
+/// No file is ever moved to follow a folder that was renamed: a renamed skill
+/// is one that left and another that arrived.
 ///
 /// # Errors
 ///
@@ -433,6 +435,10 @@ pub fn files(dir: &Utf8Path, revision: &str) -> Result<Vec<Utf8PathBuf>, Error> 
 pub fn merge(worktree: &Utf8Path, revision: &str, message: &str) -> Result<(), Error> {
     exec::run(&exec::git().cwd(worktree).args([
         "merge",
+        // The default strategy of a git older than 2.50 ignores `no-renames`.
+        // There this is another strategy; since 2.50 it is the same one.
+        "--strategy",
+        "recursive",
         "--no-ff",
         "--allow-unrelated-histories",
         "--strategy-option",

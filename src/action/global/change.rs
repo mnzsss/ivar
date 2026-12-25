@@ -217,16 +217,7 @@ impl Global {
             warnings
                 .push(Warning::new(error.code, self.layout.all_downloads(), error.what).advisory());
         }
-        if let Ok(entries) = fs::read_dir(&self.layout.staging()) {
-            for entry in entries {
-                if entry
-                    .file_name()
-                    .is_some_and(|name| name.starts_with("removed-"))
-                {
-                    let _ = fs::remove_path(&entry);
-                }
-            }
-        }
+        self.clear_removals();
         Ok(Report::with_warnings(
             GlobalChange {
                 root: self.layout.root().to_path_buf(),
@@ -239,6 +230,28 @@ impl Global {
             },
             warnings,
         ))
+    }
+}
+
+impl Global {
+    /// Delete what a removal that was interrupted left in `staging/`. Only
+    /// after [`Self::link`]: while the link of the skill exists, that folder is
+    /// what says the removal did not finish. A failure leaves it for the next
+    /// command, and changes nothing about this one.
+    pub(super) fn clear_removals(&self) {
+        let staging = self.layout.staging();
+        let Ok(entries) = fs::read_dir(&staging) else {
+            return;
+        };
+        for entry in entries {
+            if entry
+                .file_name()
+                .is_some_and(|name| name.starts_with("removed-"))
+            {
+                let _ = fs::remove_path(&entry);
+            }
+        }
+        let _ = fs::remove_empty_dir(&staging);
     }
 }
 

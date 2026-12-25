@@ -95,6 +95,7 @@ pub fn init(ctx: &Ctx, input: &GlobalInitInput) -> Outcome<GlobalInitOutcome> {
     } else {
         global.link()?
     };
+    global.clear_removals();
     let warnings = issues.into_iter().map(Warning::from).collect();
     Ok(crate::error::Report::with_warnings(
         GlobalInitOutcome {
