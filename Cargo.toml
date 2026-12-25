@@ -98,6 +98,8 @@ walkdir = "2"
 uuid = { version = "1", features = ["v4"] }
 tempfile = "3"
 rustix = { version = "1", features = ["fs"] }
+# Tells another way to write an accent from another name.
+unicode-normalization = "0.1.26"
 
 # --- tokens ----------------------------------------------------------------
 # Embeds the o200k_base and cl100k_base vocabularies with include_str!: no
@@ -129,7 +131,6 @@ notify = { version = "8.2", default-features = false, features = ["macos_fsevent
 regex = "1"
 regex-automata = { version = "0.4", features = ["dfa-search"] }
 toml_edit = "0.25"
-unicode-normalization = "0.1.26"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4"

@@ -36,6 +36,8 @@ pub(super) fn receive(
     let mut different = Vec::new();
     // Skills git would merge into a half: see `clash::left_and_changed`.
     let mut halved = Vec::new();
+    // See `clash::env_to_keep`.
+    let mut env = Vec::new();
     if let Some(head) = head {
         let common = linked::common_ancestor(repo, head, theirs)?;
         if common.as_deref() == Some(theirs) {
@@ -48,6 +50,7 @@ pub(super) fn receive(
             diverged = Some(head);
             if let Some(common) = common.as_deref() {
                 halved = clash::left_and_changed(repo, common, head, theirs)?;
+                env = clash::env_to_keep(repo, common, head, theirs)?;
             }
         }
     }
@@ -61,7 +64,7 @@ pub(super) fn receive(
         Some(head) if !different.is_empty() => {
             Err(refuse(global, repo, stage.path(), head, theirs, &different))
         }
-        _ => assemble(global, repo, stage.path(), diverged, theirs, halved),
+        _ => assemble(global, repo, stage.path(), diverged, theirs, halved, &env),
     }
     .map(|next| (system.fast_forward_to(repo, &next), next));
     // Whatever happened, git must not go on listing this folder.
@@ -88,18 +91,22 @@ fn assemble(
     ours: Option<&str>,
     theirs: &str,
     halved: Vec<Utf8PathBuf>,
+    env: &[Utf8PathBuf],
 ) -> Result<String, Failure> {
     let system = git::System;
     let worktree = &stage.join("repo");
     system.add_detached_worktree(&repo.join(".git"), worktree, ours.unwrap_or(theirs))?;
     if let Some(ours) = ours {
         let mut paths = halved;
-        if let Err(error) = linked::merge(worktree, theirs, "chore(skills): Sync global skills") {
+        let message = "chore(skills): Sync global skills";
+        linked::take(worktree, theirs, env, message)?;
+        if let Err(error) = linked::merge(worktree, theirs, message) {
             let conflicts = system.conflicts(worktree)?;
             if conflicts.is_empty() {
                 return Err(Failure::from(error));
             }
-            paths.extend(conflict_paths(repo, &conflicts, Some(ours), theirs)?);
+            let found = conflict_paths(repo, &conflicts, Some(ours), theirs)?;
+            paths.extend(without_waiting_env(repo, found, ours, &paths)?);
         }
         if !paths.is_empty() {
             return Err(refuse(global, repo, stage, ours, theirs, &paths));
@@ -120,6 +127,26 @@ fn assemble(
     }
     keep_ignored(repo, worktree, &next)?;
     Ok(next)
+}
+
+/// `found` without each `.env` this machine only removed, of a skill that
+/// already waits as a whole in `halved`: the commands for the skill settle it,
+/// and naming it would ask for a merge by hand.
+fn without_waiting_env(
+    repo: &Utf8Path,
+    found: Vec<Utf8PathBuf>,
+    ours: &str,
+    halved: &[Utf8PathBuf],
+) -> Result<Vec<Utf8PathBuf>, Failure> {
+    let ours = linked::files(repo, ours)?;
+    Ok(found
+        .into_iter()
+        .filter(|path| {
+            !clash::is_env(path)
+                || ours.contains(path)
+                || !halved.iter().any(|folder| path.starts_with(folder))
+        })
+        .collect())
 }
 
 /// The files that differ only in how an accent is written, on a disk that takes
@@ -155,9 +182,10 @@ fn refuse(
         .add_detached_worktree(&repo.join(".git"), &worktree, theirs)
         .map_err(Failure::from)
         .and_then(|()| keep_ignored(repo, &worktree, theirs))
-        .and_then(|()| clash::unsent_in_the_way(repo, &clash::files_of(repo, theirs, paths)?));
+        .and_then(|()| clash::unsent_in_the_way(repo, &clash::files_of(repo, theirs, paths)?))
+        .and_then(|()| clash::env_of(repo, ours, theirs, paths));
     match checked {
-        Ok(()) => global.conflict(ours, paths),
+        Ok(env) => global.conflict(ours, paths, &env),
         Err(failure) => failure,
     }
 }

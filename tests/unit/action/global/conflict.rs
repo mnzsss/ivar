@@ -3,7 +3,9 @@
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::*;
-use crate::action::global::fixture::{Machine, bare, commit_to, paste, separates_case, skill_text};
+use crate::action::global::fixture::{
+    Machine, bare, commit_to, pair, paste, separates_case, skill_text,
+};
 use crate::action::global::sync::{described, sync};
 use crate::error::Warning;
 use crate::infra::fs;
@@ -391,7 +393,7 @@ fn a_conflict_outside_the_skills_is_left_to_the_person() {
     ]
     .map(Utf8PathBuf::from);
 
-    let failure = global.conflict("abc", &paths);
+    let failure = global.conflict("abc", &paths, &Env::default());
 
     assert_eq!(
         failure.what,
@@ -399,4 +401,110 @@ fn a_conflict_outside_the_skills_is_left_to_the_person() {
     );
     assert_eq!(failure.fix_actions.len(), 1);
     assert_eq!(failure.fix_actions[0].command, None);
+}
+
+#[test]
+fn keeping_yours_leaves_a_env_that_only_the_repository_has() {
+    // The second name is also a glob. A `.env` can be there when the conflict is
+    // told, or arrive after it.
+    for id in ["gmail", "no*"] {
+        for late in [false, true] {
+            let case = format!("{id} {late}");
+            let p = pair();
+            p.a.write(id, "one");
+            run(&p.a);
+            run(&p.b);
+            let folder = format!("skills/{id}");
+            let commit_env = |file: &str| {
+                let path = p.a.layout().skill(id).join(file);
+                fs::ensure_dir(path.parent().unwrap()).unwrap();
+                fs::write_text(&path, "A=1").unwrap();
+                let spec = format!(":(literal){folder}/{file}");
+                p.a.repo_git(&["add", "-f", &spec]);
+                p.a.repo_git(&["commit", "-qm", "by hand"]);
+            };
+            p.a.write(id, "there");
+            if !late {
+                commit_env(".env");
+                commit_env("deep/.env");
+            }
+            run(&p.a);
+            p.b.write(id, "here");
+            let failure = refused(&p.b);
+            if late {
+                commit_env(".env");
+                commit_env("deep/.env");
+                run(&p.a);
+            }
+
+            paste(&command_of(&failure, 0));
+            run(&p.b);
+            // Filled in here: git never had this text.
+            fs::write_text(&p.b.layout().skill(id).join(".env"), "TOKEN").unwrap();
+            paste(&command_of(&failure, 1));
+            run(&p.b);
+            run(&p.a);
+
+            for (machine, text) in [(&p.a, "A=1"), (&p.b, "TOKEN")] {
+                assert_eq!(machine.keeps(id), Some(skill_text(id, "here")), "{case}");
+                let skill = machine.layout().skill(id);
+                let env = fs::read_text(&skill.join(".env")).unwrap();
+                assert_eq!(env.as_deref(), Some(text), "{case}");
+                assert!(fs::exists(&skill.join("deep/.env")).unwrap(), "{case}");
+            }
+            let sent = crate::git::linked::files(&p.a.layout().repo(), "origin/HEAD").unwrap();
+            assert!(sent.contains(&format!("{folder}/.env").into()), "{case}");
+        }
+    }
+}
+
+/// Change only the case of a name, on any disk: through a name of its own.
+fn recase(machine: &Machine, from: &str, to: &str) {
+    let from = format!("skills/notes/{from}");
+    machine.repo_git(&["mv", &from, "skills/notes/passing"]);
+    machine.repo_git(&["mv", "skills/notes/passing", &format!("skills/notes/{to}")]);
+}
+
+#[test]
+fn a_file_whose_name_only_changed_case_is_kept_whatever_side_is_chosen() {
+    for (old, new) in [
+        ("README.md", "readme.md"),
+        ("readme.md", "README.md"),
+        ("Docs/a.md", "docs/a.md"),
+    ] {
+        for picks in [1, 2] {
+            let case = format!("{old} {new} {picks}");
+            let p = pair();
+            p.a.write("notes", "one");
+            let skill = p.a.layout().skill("notes");
+            fs::ensure_dir(skill.join(old).parent().unwrap()).unwrap();
+            fs::write_text(&skill.join(old), "one").unwrap();
+            run(&p.a);
+            run(&p.b);
+            // `Docs` is a folder: it is its name that changes.
+            let top = |name: &str| name.split('/').next().unwrap().to_owned();
+            recase(&p.a, &top(old), &top(new));
+            run(&p.a);
+            fs::write_text(&p.b.layout().skill("notes").join(old), "here").unwrap();
+
+            let failure = refused(&p.b);
+
+            assert_eq!(failure.code, "skill.global.conflict", "{case}");
+            for index in 0..picks {
+                paste(&command_of(&failure, index));
+                run(&p.b);
+            }
+            run(&p.a);
+            let (name, text) = if picks == 2 {
+                (old, "here")
+            } else {
+                (new, "one")
+            };
+            for machine in [&p.a, &p.b] {
+                let file = machine.layout().skill("notes").join(name);
+                let kept = fs::read_text(&file).unwrap();
+                assert_eq!(kept.as_deref(), Some(text), "{case}");
+            }
+        }
+    }
 }

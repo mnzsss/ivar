@@ -1,6 +1,8 @@
 //! Syncs that cannot simply finish: each one does, or says how.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use camino::Utf8PathBuf;
 
 use super::*;
 use crate::action::global::fixture::{Hook, Machine, Pair, moves, pair, paste, run, skill_text};
@@ -176,33 +178,200 @@ fn the_way_out_works_when_taking_it_out_is_all_that_changed() {
     }
 }
 
+/// The file of `base` that is taken out of git: one a rule names, and a `.env`,
+/// which needs none.
+const PRIVATE: [&str; 2] = ["config.json", ".env"];
+
+/// The first machine sent `base/<file>`, the repository then refused another
+/// skill, and the person took the file out of git, put a token in it and
+/// corrected that skill. `synced` runs one more refused sync before the way
+/// out. Returns the command of the last refusal.
+fn taken_out(file: &str, synced: bool) -> (Pair, String) {
+    let p = pair();
+    p.a.write("base", "one");
+    let private = p.a.layout().skill("base").join(file);
+    fs::write_text(&private, "one").unwrap();
+    // A `.env` only reaches git by hand.
+    p.a.repo_git(&["add", "-f", &format!("skills/base/{file}")]);
+    p.a.repo_git(&["commit", "-qm", "by hand"]);
+    run(&p.a);
+    write_executable(&p.remote.join("hooks/pre-receive"), REFUSE);
+    p.a.write("notes", "FORBIDDEN");
+    let mut failure = sync(&p.a.ctx).unwrap_err();
+    if file != ".env" {
+        fs::write_text(&p.a.layout().skill("base/.gitignore"), "config.json\n").unwrap();
+    }
+    p.a.repo_git(&["rm", "--quiet", "--cached", &format!("skills/base/{file}")]);
+    fs::write_text(&private, "TOKEN").unwrap();
+    p.a.write("notes", "one");
+    if synced {
+        // Refused for the commit that was not sent, which still has the word.
+        failure = sync(&p.a.ctx).unwrap_err();
+    }
+    assert_eq!(failure.code, "skill.global.push_refused", "{file} {synced}");
+    let command = failure.fix_actions.first().unwrap().command.clone();
+    (p, command.unwrap())
+}
+
+/// The token stayed here, and the other machine has the corrected skill.
+fn assert_stayed_out(p: &Pair, file: &str, case: &str) {
+    run(&p.b);
+    let private = p.a.layout().skill("base").join(file);
+    let kept = fs::read_text(&private).unwrap();
+    assert_eq!(kept.as_deref(), Some("TOKEN"), "{case}");
+    let other = p.b.layout().skill("base").join(file);
+    assert!(!fs::exists(&other).unwrap(), "{case}");
+    assert_eq!(
+        p.b.keeps("notes"),
+        Some(skill_text("notes", "one")),
+        "{case}"
+    );
+    let found = std::process::Command::new("git")
+        .args([
+            "-C",
+            p.remote.as_str(),
+            "log",
+            "--all",
+            "--oneline",
+            "-STOKEN",
+        ])
+        .output()
+        .unwrap();
+    assert!(found.status.success(), "{case}");
+    assert_eq!(String::from_utf8_lossy(&found.stdout), "", "{case}");
+}
+
 #[test]
 fn the_way_out_leaves_out_of_git_what_was_taken_out_of_it() {
-    for synced_since in [false, true] {
+    for file in PRIVATE {
+        for synced in [false, true] {
+            let (p, command) = taken_out(file, synced);
+
+            paste(&command);
+            run(&p.a);
+
+            assert_stayed_out(&p, file, &format!("{file} {synced}"));
+        }
+    }
+}
+
+/// Paste `command` with a `git` that fails from its call number `from` on.
+/// Returns whether the command still ran to the end.
+fn paste_cut(command: &str, from: usize) -> bool {
+    let (_guard, bin) = crate::test_support::canonical_temp_dir();
+    let found = std::process::Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap();
+    let real = String::from_utf8(found.stdout).unwrap();
+    let real = real.trim();
+    let count = bin.join("count");
+    write_executable(
+        &bin.join("git"),
+        &format!(
+            "#!/bin/sh\necho >> '{count}'\n[ \"$(wc -l < '{count}')\" -ge {from} ] && exit 1\nexec '{real}' \"$@\"\n"
+        ),
+    );
+    std::process::Command::new("sh")
+        .args(["-c", &format!("PATH='{bin}':\"$PATH\"\n{command}")])
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+#[test]
+fn a_way_out_that_was_cut_short_sends_nothing_taken_out_of_git() {
+    for file in PRIVATE {
+        for again in [false, true] {
+            for from in 1.. {
+                let case = format!("{file} {again} {from}");
+                let (p, command) = taken_out(file, false);
+
+                let ended = paste_cut(&command, from);
+
+                if again {
+                    paste(&command);
+                    run(&p.a);
+                } else if let Err(failure) = sync(&p.a.ctx) {
+                    assert_eq!(failure.code, "skill.global.push_refused", "{case}");
+                    assert!(!ended, "refused after the whole command: {case}");
+                    continue;
+                }
+                assert_stayed_out(&p, file, &case);
+                if ended {
+                    break;
+                }
+                assert!(from < 20, "{case}");
+            }
+        }
+    }
+}
+
+/// What the refused commits did to the names of `base`.
+#[derive(Debug, Clone, Copy)]
+enum Names {
+    FolderBecameLink,
+    FolderDeleted,
+    CaseOnly,
+}
+
+#[test]
+fn the_way_out_keeps_what_the_refused_commits_did_to_the_names() {
+    for names in [
+        Names::FolderBecameLink,
+        Names::FolderDeleted,
+        Names::CaseOnly,
+    ] {
+        let case = format!("{names:?}");
         let p = pair();
         p.a.write("base", "one");
-        let config = p.a.layout().skill("base/config.json");
-        fs::write_text(&config, "one").unwrap();
+        let base = p.a.layout().skill("base");
+        fs::ensure_dir(&base.join("docs")).unwrap();
+        fs::ensure_dir(&base.join("reference")).unwrap();
+        fs::write_text(&base.join("docs/a.md"), "a").unwrap();
+        fs::write_text(&base.join("reference/b.md"), "b").unwrap();
+        fs::write_text(&base.join("Notes.md"), "notes").unwrap();
         run(&p.a);
-        write_executable(&p.remote.join("hooks/pre-receive"), REFUSE);
-        fs::write_text(&config, "FORBIDDEN").unwrap();
-        let mut failure = sync(&p.a.ctx).unwrap_err();
-        fs::write_text(&p.a.layout().skill("base/.gitignore"), "config.json\n").unwrap();
-        p.a.repo_git(&["rm", "--quiet", "--cached", "skills/base/config.json"]);
-        if synced_since {
-            failure = sync(&p.a.ctx).unwrap_err();
+        run(&p.b);
+        write_executable(&p.remote.join("hooks/pre-receive"), "#!/bin/sh\nexit 1\n");
+        match names {
+            Names::FolderBecameLink => {
+                fs::remove_path(&base.join("docs")).unwrap();
+                fs::create_symlink("reference".into(), &base.join("docs")).unwrap();
+            }
+            Names::FolderDeleted => fs::remove_path(&base.join("docs")).unwrap(),
+            Names::CaseOnly => {
+                p.a.repo_git(&["mv", "skills/base/Notes.md", "skills/base/notes.md"]);
+            }
         }
-        assert_eq!(failure.code, "skill.global.push_refused", "{synced_since}");
+        let failure = sync(&p.a.ctx).unwrap_err();
+        assert_eq!(failure.code, "skill.global.push_refused", "{case}");
+        fs::remove_path(&p.remote.join("hooks/pre-receive")).unwrap();
 
-        let command = failure.fix_actions.first().unwrap().command.as_deref();
-        paste(command.unwrap());
+        paste(failure.fix_actions[0].command.as_deref().unwrap());
         run(&p.a);
         run(&p.b);
 
-        let kept = fs::read_text(&config).unwrap();
-        assert_eq!(kept.as_deref(), Some("FORBIDDEN"), "{synced_since}");
-        let other = p.b.layout().skill("base/config.json");
-        assert!(!fs::exists(&other).unwrap(), "{synced_since}");
+        let (docs, notes): (&[&str], &str) = match names {
+            Names::FolderBecameLink => (&["docs"], "Notes.md"),
+            Names::FolderDeleted => (&[], "Notes.md"),
+            Names::CaseOnly => (&["docs/a.md"], "notes.md"),
+        };
+        let mut expected = [notes, "SKILL.md", "reference/b.md"]
+            .iter()
+            .chain(docs)
+            .map(|file| Utf8PathBuf::from("skills/base").join(file))
+            .collect::<Vec<_>>();
+        expected.sort();
+        for machine in [&p.a, &p.b] {
+            let repo = machine.layout().repo();
+            let mut files = linked::files(&repo, "HEAD").unwrap();
+            files.sort();
+            assert_eq!(files, expected, "{case}");
+        }
+        let repository = linked::files(&p.a.layout().repo(), linked::REMOTE_HEAD).unwrap();
+        assert_eq!(repository.len(), expected.len(), "{case}");
     }
 }
 

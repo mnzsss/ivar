@@ -248,7 +248,7 @@ fn a_session_can_settle_a_conflict_of_the_global_skills() {
     let (_guard, hall, home) = setup();
     let (session, _) = crate::test_support::open_session(&hall, None);
     let command = format!(
-        "git -C {}/.ivar/global/repo restore --source=origin/HEAD --staged --worktree -- ':(literal)skills/notes' ':(exclude,glob)**/.env' && ivar skill sync -g",
+        "git -C {}/.ivar/global/repo restore --source=origin/HEAD --staged --worktree -- ':(literal)skills/notes' ':(exclude,literal)skills/notes/.env' && git -C {home}/.ivar/global/repo ls-files -z --deleted -- ':(literal)skills/notes' ':(exclude,literal)skills/notes/.env' | git -C {home}/.ivar/global/repo checkout-index -z --stdin && ivar skill sync -g",
         home
     );
     let payload = serde_json::json!({

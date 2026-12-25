@@ -468,6 +468,56 @@ pub fn brought(dir: &Utf8Path, from: &str, to: &str) -> Result<Vec<Utf8PathBuf>,
         .collect())
 }
 
+/// The paths in which the index of `dir` and `revision` differ.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the index or the commit.
+pub fn unlike_index(dir: &Utf8Path, revision: &str) -> Result<HashSet<Utf8PathBuf>, Error> {
+    let output = exec::run(&git_in(dir).args([
+        "diff-index",
+        "--cached",
+        "-z",
+        "--name-only",
+        "--no-renames",
+        revision,
+    ]))?;
+    Ok(output
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(Utf8PathBuf::from)
+        .collect())
+}
+
+/// Commit in `worktree` the `paths` as `revision` has them. Nothing is done
+/// without paths.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot check out or commit them.
+pub fn take(
+    worktree: &Utf8Path,
+    revision: &str,
+    paths: &[Utf8PathBuf],
+    message: &str,
+) -> Result<(), Error> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    exec::run(
+        &exec::git()
+            .cwd(worktree)
+            .args(["--literal-pathspecs", "checkout", "--quiet", revision, "--"])
+            .args(paths.iter().map(|path| path.as_str())),
+    )?;
+    exec::run(
+        &exec::git()
+            .cwd(worktree)
+            .args(["commit", "--quiet", "-m", message]),
+    )?;
+    Ok(())
+}
+
 /// Merge a commit, preserving an in-progress merge for the caller on conflict.
 /// No file is ever moved to follow a folder that was renamed: a renamed skill
 /// is one that left and another that arrived.

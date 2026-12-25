@@ -415,3 +415,153 @@ fn the_same_change_on_both_sides_is_no_conflict() {
     assert_eq!(p.b.keeps("mail"), p.a.keeps("mail"));
     assert_eq!(text(&p.b, "skills/mail/a.md"), None);
 }
+
+const TEMPLATE: &str = "TOKEN=";
+
+/// Both have `gmail` with a `.env` somebody committed, as it was committed.
+/// Then the second one removes the skill and the first one changes it, or only
+/// its `.env`, and sends that.
+fn removed_and_changed(skill: bool, env: bool) -> Pair {
+    let p = pair();
+    p.a.write("gmail", "one");
+    commit_by_hand(&p.a, ENV, TEMPLATE);
+    run(&p.a);
+    run(&p.b);
+    fs::remove_path(&p.b.layout().skill("gmail")).unwrap();
+    if skill {
+        p.a.write("gmail", "there");
+    }
+    if env {
+        commit_by_hand(&p.a, ENV, "TOKEN=\nURL=");
+    }
+    run(&p.a);
+    p
+}
+
+/// Choose with the first `picks` commands and see what every side ends with.
+fn choose(p: &Pair, picks: usize, case: &str) {
+    let theirs = (p.a.keeps("gmail"), text(&p.a, ENV));
+
+    let failure = refusal(&p.b);
+
+    assert_eq!(failure.code, CONFLICT, "{case}");
+    assert_eq!(
+        failure.what, "changed on this machine and in the repository: gmail",
+        "{case}"
+    );
+    for action in failure.fix_actions.iter().take(picks) {
+        paste(action.command.as_deref().unwrap());
+        run(&p.b);
+    }
+    run(&p.a);
+    let chosen = if picks == 2 { (None, None) } else { theirs };
+    for machine in [&p.a, &p.b] {
+        let has = (machine.keeps("gmail"), text(machine, ENV));
+        assert_eq!(has, chosen, "{case}");
+    }
+    assert_eq!(
+        sent(&p.remote).contains(&ENV.to_owned()),
+        picks == 1,
+        "{case}"
+    );
+}
+
+#[test]
+fn a_removed_skill_comes_back_with_the_env_file_of_the_repository() {
+    for env in [false, true] {
+        for picks in [1, 2] {
+            let p = removed_and_changed(true, env);
+            choose(&p, picks, &format!("{env} {picks}"));
+        }
+    }
+}
+
+#[test]
+fn a_skill_removed_here_whose_env_file_changed_there_waits_for_the_person() {
+    for picks in [1, 2] {
+        let p = removed_and_changed(false, true);
+        choose(&p, picks, &picks.to_string());
+    }
+}
+
+#[test]
+fn an_env_file_filled_in_after_the_skill_came_back_is_not_sent() {
+    for env in [false, true] {
+        let p = removed_and_changed(true, env);
+        let template = text(&p.a, ENV);
+        let failure = refusal(&p.b);
+        paste(failure.fix_actions[0].command.as_deref().unwrap());
+        put(&p.b, ENV, "TOKEN=mine");
+
+        run(&p.b);
+        run(&p.a);
+        run(&p.b);
+
+        assert_eq!(text(&p.b, ENV).as_deref(), Some("TOKEN=mine"), "{env}");
+        assert_eq!(text(&p.a, ENV), template, "{env}");
+        assert!(sent(&p.remote).contains(&ENV.to_owned()), "{env}");
+        let found = std::process::Command::new("git")
+            .args([
+                "-C",
+                p.remote.as_str(),
+                "log",
+                "--all",
+                "--oneline",
+                "-Smine",
+            ])
+            .output()
+            .unwrap();
+        assert!(found.status.success() && found.stdout.is_empty(), "{env}");
+    }
+}
+
+#[test]
+fn a_filled_in_env_file_that_was_moved_away_lets_the_new_one_arrive() {
+    for taken_out in [false, true] {
+        let p = shared_env();
+        if taken_out {
+            p.b.repo_git(&["rm", "-q", "--cached", ENV]);
+        }
+        commit_by_hand(&p.a, ENV, "TOKEN=\nURL=");
+        run(&p.a);
+        p.b.write("audit", "one");
+        let failure = refusal(&p.b);
+        assert_eq!(failure.code, UNSENT, "{taken_out}");
+        assert!(
+            failure.what.ends_with("`skills/gmail/.env`"),
+            "{}",
+            failure.what
+        );
+        fs::rename(&p.b.layout().repo().join(ENV), &p.b.home.join("mine.env")).unwrap();
+
+        run(&p.b);
+        run(&p.a);
+
+        for machine in [&p.a, &p.b] {
+            assert_eq!(
+                text(machine, ENV).as_deref(),
+                Some("TOKEN=\nURL="),
+                "{taken_out}"
+            );
+        }
+        assert_eq!(p.a.keeps("audit"), Some(skill_text("audit", "one")));
+        assert!(sent(&p.remote).contains(&ENV.to_owned()), "{taken_out}");
+    }
+}
+
+#[test]
+fn a_removed_skill_left_with_only_a_changed_env_file_is_merged_by_hand() {
+    let p = removed_and_changed(false, false);
+    p.a.repo_git(&["rm", "-q", "skills/gmail/SKILL.md"]);
+    commit_by_hand(&p.a, ENV, "TOKEN=\nURL=");
+    run(&p.a);
+
+    let failure = refusal(&p.b);
+
+    assert_eq!(failure.code, CONFLICT);
+    assert_eq!(
+        failure.what,
+        format!("changed on this machine and in the repository: {ENV}")
+    );
+    assert_eq!(failure.fix_actions[0].code, "skill.global.merge_by_hand");
+}
