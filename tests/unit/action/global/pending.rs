@@ -197,6 +197,8 @@ fn what_a_sync_never_sends_is_not_waiting() {
             "user.name=T",
             "-c",
             "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
             "commit",
             "-q",
             "-m",

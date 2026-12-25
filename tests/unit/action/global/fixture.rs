@@ -74,6 +74,7 @@ impl Machine {
         for (key, value) in [
             ("user.name", "Test User"),
             ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
         ] {
             std::process::Command::new("git")
                 .args(["-C", repo.as_str(), "config", key, value])

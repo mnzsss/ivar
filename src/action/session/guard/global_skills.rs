@@ -4,6 +4,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 use super::set::{canonicalize_lenient, within};
 use crate::domain::guard::GuardDecision;
+use crate::store::layout::GlobalLayout;
 
 #[derive(Debug)]
 pub(super) struct GlobalSkills {
@@ -14,12 +15,13 @@ pub(super) struct GlobalSkills {
 
 impl GlobalSkills {
     pub(super) fn at(home: &Utf8Path) -> Self {
-        let root = canonicalize_lenient(&home.join(".ivar/global"));
-        let repo = canonicalize_lenient(&root.join("repo"));
-        let raw_skills = root.join("repo/skills");
+        let layout = GlobalLayout::at(home);
+        let root = canonicalize_lenient(layout.root());
+        let repo = canonicalize_lenient(&layout.repo());
+        let raw_skills = layout.skills();
         let real_skills = canonicalize_lenient(&raw_skills);
         let skills = (!raw_skills.is_symlink()).then(|| canonicalize_lenient(&raw_skills));
-        let downloads = canonicalize_lenient(&root.join("downloads"));
+        let downloads = canonicalize_lenient(&layout.all_downloads());
         let roots = [root, repo, real_skills, downloads.clone()]
             .into_iter()
             .filter(|path| !path.as_str().is_empty())

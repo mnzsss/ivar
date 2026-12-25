@@ -27,11 +27,10 @@ impl Machine {
     }
 
     fn ivar(&self, args: &[&str]) -> Command {
-        let mut command = Command::cargo_bin("ivar").unwrap();
+        let mut command = crate::common::ivar();
         command
             .env("HOME", &self.home)
             .current_dir(&self.home)
-            .env("IVAR_NO_UPDATE_CHECK", "1")
             .args(args);
         command
     }
@@ -84,6 +83,43 @@ fn init_sets_the_machine_up_and_never_shows_a_credential() {
         .stderr
         .clone();
     assert!(!String::from_utf8_lossy(&output).contains("t0k3n"));
+}
+
+const SLASHED: &str = "https://ana:pa/ss@git.example.com/ana/skills.git";
+
+fn assert_no_password(output: &std::process::Output) -> String {
+    let text = [&output.stdout[..], &output.stderr[..]].concat();
+    let text = String::from_utf8_lossy(&text).into_owned();
+    for part in ["ana:", "pa/", "ss@"] {
+        assert!(!text.contains(part), "{text}");
+    }
+    text
+}
+
+#[test]
+fn a_password_with_a_slash_is_refused_and_never_shown() {
+    let machine = Machine::new();
+    let args = ["init", "-g", "--origin", SLASHED];
+    let plain = machine.ivar(&args).assert().code(2);
+    assert_no_password(plain.get_output());
+    let json = machine.ivar(&args).arg("--json").assert().code(2);
+    let text = assert_no_password(json.get_output());
+    assert!(text.contains("skill.global.origin_credential"), "{text}");
+    assert!(!machine.home.join(".ivar/global/repo/.git").exists());
+}
+
+#[test]
+fn a_hall_hides_a_password_with_a_slash() {
+    let machine = Machine::new();
+    let linked = machine
+        .ivar(&["init", "hall", "--origin", SLASHED, "--json"])
+        .assert()
+        .success();
+    let text = assert_no_password(linked.get_output());
+    assert!(
+        text.contains("https://***@git.example.com/ana/skills.git"),
+        "{text}"
+    );
 }
 
 #[test]
