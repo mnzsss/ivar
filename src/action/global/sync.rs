@@ -263,18 +263,27 @@ fn after_receiving(failure: Failure) -> Failure {
 /// It goes back to the last commit both sides have, not to the tip of the
 /// repository: that may move past what is in this copy before the command is
 /// pasted, and the next commit would record what is missing as removed.
+///
+/// Going back also puts in the index what was taken out of git since then, and
+/// no rule ignores a file that is in it. So what is gone from the index and
+/// ignored is listed first, and taken out again afterwards.
 fn push_refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
+    let list = word(repo.join(".git/ivar-taken-out").as_str());
     let repo = word(repo.as_str());
     let base = format!("git -C {repo} merge-base HEAD {}", linked::REMOTE_HEAD);
     // The index goes back too: an entry left in it for what was taken out has
     // nothing to commit, or stands in the way of what arrives later.
+    // `check-ignore` exits with 1 when it has nothing to list.
+    let back = format!(
+        "git -C {repo} diff-index --cached -z --name-only --diff-filter=D \"$base\" | git -C {repo} check-ignore --no-index -z --stdin > {list}; [ $? -le 1 ] && git -C {repo} reset --quiet \"$base\" && git -C {repo} update-index --force-remove -z --stdin < {list} && rm {list}"
+    );
     // An empty repository may have commits by the time this is pasted.
     let command = if empty {
         format!(
-            "if base=$({base} 2>/dev/null); then git -C {repo} reset --quiet \"$base\"; else git -C {repo} update-ref -d HEAD && git -C {repo} read-tree --empty; fi"
+            "if base=$({base} 2>/dev/null); then {back}; else git -C {repo} update-ref -d HEAD && git -C {repo} read-tree --empty; fi"
         )
     } else {
-        format!("git -C {repo} reset --quiet \"$({base})\"")
+        format!("base=$({base}) && {{ {back}; }}")
     };
     Failure::failed(
         "skill.global.push_refused",

@@ -176,6 +176,36 @@ fn the_way_out_works_when_taking_it_out_is_all_that_changed() {
     }
 }
 
+#[test]
+fn the_way_out_leaves_out_of_git_what_was_taken_out_of_it() {
+    for synced_since in [false, true] {
+        let p = pair();
+        p.a.write("base", "one");
+        let config = p.a.layout().skill("base/config.json");
+        fs::write_text(&config, "one").unwrap();
+        run(&p.a);
+        write_executable(&p.remote.join("hooks/pre-receive"), REFUSE);
+        fs::write_text(&config, "FORBIDDEN").unwrap();
+        let mut failure = sync(&p.a.ctx).unwrap_err();
+        fs::write_text(&p.a.layout().skill("base/.gitignore"), "config.json\n").unwrap();
+        p.a.repo_git(&["rm", "--quiet", "--cached", "skills/base/config.json"]);
+        if synced_since {
+            failure = sync(&p.a.ctx).unwrap_err();
+        }
+        assert_eq!(failure.code, "skill.global.push_refused", "{synced_since}");
+
+        let command = failure.fix_actions.first().unwrap().command.as_deref();
+        paste(command.unwrap());
+        run(&p.a);
+        run(&p.b);
+
+        let kept = fs::read_text(&config).unwrap();
+        assert_eq!(kept.as_deref(), Some("FORBIDDEN"), "{synced_since}");
+        let other = p.b.layout().skill("base/config.json");
+        assert!(!fs::exists(&other).unwrap(), "{synced_since}");
+    }
+}
+
 /// What the first machine does between a refusal and pasting its command,
 /// while the second one goes on sending.
 #[derive(Debug, Clone, Copy, PartialEq)]

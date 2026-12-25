@@ -39,8 +39,10 @@ fn never_swept(path: &Utf8Path) -> bool {
 ///
 /// `--only` also refuses an untracked path, so those get an intent-to-add entry
 /// first (`git add -N`), which records no content and stages nothing. If the
-/// commit is refused, those entries are removed again so a refusal leaves the
-/// index as it found it.
+/// commit is refused, those entries are removed again.
+///
+/// [`settle_staged`] may make a commit before this one. When a later step
+/// fails, the branch goes back to where it was, so that none is left.
 ///
 /// `add`, `commit` and `reset` read the paths from their input: a folder of
 /// thousands of files is more than a command line holds.
@@ -56,14 +58,40 @@ pub(crate) fn commit_paths(
     if inside.is_empty() {
         return Ok(CommitOutcome::Nothing);
     }
-    let mut found = pending(worktree, &inside)?;
-    let mut taken_out = false;
+    let mut removal = None;
+    let outcome = commit_pending(worktree, &inside, message, &mut removal);
+    if outcome.is_err()
+        && let Some(removal) = removal
+    {
+        // Only from the commit made here: a hook may have moved the branch.
+        let _ =
+            run(&git()
+                .cwd(worktree)
+                .args(["update-ref", "HEAD", &removal.before, &removal.made]));
+    }
+    outcome
+}
+
+/// The commit of removals [`settle_staged`] made, as object names.
+struct Removal {
+    before: String,
+    made: String,
+}
+
+/// The steps of [`commit_paths`] that change the repository.
+fn commit_pending(
+    worktree: &Utf8Path,
+    inside: &[&Utf8PathBuf],
+    message: &str,
+    removal: &mut Option<Removal>,
+) -> Result<CommitOutcome, Error> {
+    let mut found = pending(worktree, inside)?;
     if found.iter().any(|entry| entry.only_staged) {
-        taken_out = settle_staged(worktree, &inside, message, &mut found)?;
+        settle_staged(worktree, inside, message, &mut found, removal)?;
     }
     let pending = settle_kinds(worktree, &found)?;
     if pending.is_empty() {
-        return Ok(if taken_out {
+        return Ok(if removal.is_some() {
             CommitOutcome::Committed
         } else {
             CommitOutcome::Nothing
@@ -204,25 +232,23 @@ fn on_paths<'a>(
 /// The removal comes first because a disk that does not separate case shows
 /// `notes.md` as new only once the last commit no longer has `Notes.md`.
 ///
-/// Leaves in `found` what is still to be committed, and returns whether it made
-/// a commit.
+/// Leaves in `found` what is still to be committed, and in `removal` the commit
+/// it made, if any.
 fn settle_staged(
     worktree: &Utf8Path,
     paths: &[&Utf8PathBuf],
     message: &str,
     found: &mut Vec<Pending>,
-) -> Result<bool, Error> {
+    removal: &mut Option<Removal>,
+) -> Result<(), Error> {
     let stage = fs::TempDir::new()?;
     let index = stage.path().join("index");
     let apart = |command: proc::Command| command.env("GIT_INDEX_FILE", index.as_str());
     let head = git()
         .cwd(worktree)
         .args(["rev-parse", "--verify", "--quiet", "HEAD"]);
-    let start = if proc::capture(&head)?.success() {
-        "HEAD"
-    } else {
-        "--empty"
-    };
+    let head = proc::capture(&head)?;
+    let start = if head.success() { "HEAD" } else { "--empty" };
     run(&apart(git().cwd(worktree).arg("read-tree").arg(start)))?;
 
     // What cannot be inspected, such as a path through a file, is not there.
@@ -243,6 +269,11 @@ fn settle_staged(
             .arg("commit")
             .arg("-m")
             .arg(message))?;
+        let made = run(&git().cwd(worktree).args(["rev-parse", "HEAD"]))?;
+        *removal = Some(Removal {
+            before: head.stdout.trim().to_owned(),
+            made: made.trim().to_owned(),
+        });
     }
 
     let differs = records(&run(&apart(status(worktree, paths)))?)
@@ -259,7 +290,7 @@ fn settle_staged(
         ))?;
     }
     *found = kept;
-    Ok(!left.is_empty())
+    Ok(())
 }
 
 /// One path with something pending.

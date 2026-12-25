@@ -10,7 +10,7 @@ use std::os::unix::fs::symlink;
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::*;
-use crate::test_support::{canonical_temp_dir, git as sh, seeded_repo};
+use crate::test_support::{canonical_temp_dir, git as sh, seeded_repo, write_executable};
 
 const OUTSIDE: &str = "text that lives outside the repository";
 
@@ -311,6 +311,31 @@ fn a_file_taken_out_of_git_is_not_put_back_while_git_ignores_it() {
         "beside.md"
     );
     assert_eq!(commit_docs(&repo), CommitOutcome::Nothing);
+}
+
+#[test]
+fn a_refused_commit_leaves_no_commit_of_the_removals() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    write(&repo, "docs/config.json", "one\n");
+    write(&repo, "docs/notes.md", "one\n");
+    save(&repo, "docs");
+    write(&repo, ".git/info/exclude", "docs/config.json\n");
+    sh(&repo, &["rm", "--quiet", "--cached", "docs/config.json"]);
+    write(&repo, "docs/notes.md", "FORBIDDEN\n");
+    write_executable(
+        &repo.join(".git/hooks/pre-commit"),
+        "#!/bin/sh\n! git diff --cached | grep -q '^+FORBIDDEN'\n",
+    );
+    sh(&repo, &["config", "core.hooksPath", ".git/hooks"]);
+    let head = out(&repo, &["rev-parse", "HEAD"]);
+    let before = status(&repo);
+
+    let refused = commit_paths(&repo, &paths(&["docs"]), "docs");
+
+    assert!(matches!(refused, Err(Error::Refused { .. })), "{refused:?}");
+    assert_eq!(out(&repo, &["rev-parse", "HEAD"]), head);
+    assert_eq!(status(&repo), before);
 }
 
 #[test]
