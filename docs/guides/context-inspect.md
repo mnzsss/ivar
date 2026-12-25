@@ -48,6 +48,25 @@ clone is a catalog, so it is left out.
 The target is the session the working directory belongs to. In a feature
 session, promoted repos are read from the feature's worktrees.
 
+## Files several repos share
+
+One file on disk can reach several scopes (the hall, each repo, your user
+files) by an `@import`, by a chain of imports or by a link. Each scope that loads
+it lists it, with its own id. A file reached twice within one scope is listed
+once. With `--detail`, the note of a source that is the same file as another
+reads `same file as <id>`; a separate file with the same content reads
+`copy of <id>`.
+
+An instruction file counts once, because a harness loads it once. The source
+that counts is the first one loaded at session start, or else the first one in
+inventory order; the others name it in `derived_from` and are not in the totals.
+
+A skill counts in each repo, because a session gets one catalog entry per repo
+for it, as it does for a copied one. Using it through one path counts as use of
+all of them.
+
+A shared file is not a `context.duplicate`: there is one text to edit.
+
 ## MCP catalog cost
 
 Run `ivar context inspect --live-mcp --class tool_schema --json` to start the

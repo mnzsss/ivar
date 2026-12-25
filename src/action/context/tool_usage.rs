@@ -27,6 +27,25 @@ fn index_alias<'a>(aliases: &mut UsageAliases<'a>, alias: String, id: &'a str) {
         .or_insert(Some(id));
 }
 
+/// The source a skill's use is attributed to: the first of the sources that are
+/// one file, then the one it is a copy of.
+fn unit<'a>(
+    source: &'a ContextSource,
+    sources: &[&'a ContextSource],
+    scan: &DoctorScan,
+) -> &'a SourceId {
+    let first = source
+        .same_file_as
+        .as_ref()
+        .and_then(|id| sources.iter().find(|s| s.id == *id))
+        .map_or(source, |found| *found);
+    first
+        .derived_from
+        .as_ref()
+        .filter(|id| scan.skill_locations.contains_key(*id))
+        .unwrap_or(&first.id)
+}
+
 /// The tool patterns a skill's `uses` front matter declares. Only exact
 /// `mcp__<server>__<tool>` names and `mcp__<server>__*` count: a broader
 /// pattern, or a generic tool such as `Bash`, would mark the skill used by
@@ -101,12 +120,7 @@ impl<'a> UsageIndex<'a> {
             let Some(name) = location.path.parent().and_then(camino::Utf8Path::file_name) else {
                 continue;
             };
-            let id = source
-                .derived_from
-                .as_ref()
-                .filter(|id| scan.skill_locations.contains_key(*id))
-                .unwrap_or(&source.id)
-                .as_str();
+            let id = unit(source, sources, scan).as_str();
             // A hook injects the skill: it is used by construction.
             if !scan.hook_injected.contains(&source.id) {
                 index

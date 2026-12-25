@@ -487,8 +487,9 @@ impl WriteHuman for InspectReport {
             let mut table =
                 crate::infra::table::new(&["SOURCE", "PART", "BYTES", "TOKENS", "NOTE"]);
             for s in &self.sources {
-                let note = match (&s.derived_from, s.counted) {
-                    (Some(from), false) => format!("copy of {from}"),
+                let note = match (&s.same_file_as, &s.derived_from, s.counted) {
+                    (Some(file), _, _) => format!("same file as {file}"),
+                    (None, Some(from), false) => format!("copy of {from}"),
                     _ => s.observability.clone(),
                 };
                 table.add_row(vec![

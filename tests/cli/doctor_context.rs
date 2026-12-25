@@ -552,3 +552,6 @@ fn semantic_without_an_agent_tool_says_so_sends_nothing_and_keeps_the_exit_code(
 
 #[path = "doctor_context/usage.rs"]
 mod usage;
+
+#[path = "doctor_context/shared.rs"]
+mod shared;

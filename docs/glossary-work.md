@@ -142,7 +142,7 @@ deferred checks. Unrelated to the tasks of a feature plan. See
 
 ## Context
 
-**Context source** — a file, or a region of a file that ivar manages, that an agent can load into its context. Identified as `class:logical-path`, relative to the hall or the repo and never the physical path, and versioned by the sha256 of its content. A generated copy (the view dir's `CLAUDE.md`) records the source it is `derived_from` and is not counted twice.
+**Context source** — a file, or a region of a file that ivar manages, that an agent can load into its context. Identified as `class:logical-path`, relative to the hall or the repo and never the physical path, and versioned by the sha256 of its content. A generated copy (the view dir's `CLAUDE.md`) records the source it is `derived_from` and is not counted twice. An instruction file that several scopes reach is one source per scope and is counted once.
 
 **Source class** — one of seven kinds of context source: `policy`, `instruction`, `skill`, `tool_schema`, `memory`, `injected` and `external`. The class, with the owner, decides the source's **Trust**.
 
