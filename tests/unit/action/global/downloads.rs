@@ -183,6 +183,12 @@ fn a_folder_in_use_that_cannot_be_read_is_reported() {
         }
         let problems = examined.unwrap().value.problems;
         assert_eq!(problems.iter().map(|p| p.code).collect::<Vec<_>>(), [code]);
+        let named_folder = format!("`{folder}`");
+        assert!(
+            problems
+                .iter()
+                .all(|p| p.fix.action.contains(&named_folder))
+        );
         assert!(!updated.unwrap().warnings.is_empty());
         let refused = [removed.unwrap_err().code, detached.unwrap_err().code];
         assert!(
@@ -226,7 +232,7 @@ fn an_orphan_an_agent_links_to_keeps_its_link_when_it_cannot_be_read() {
     assert_eq!(fs::read_symlink(&link).unwrap(), linked);
 }
 
-fn with_lint() -> Machine {
+pub(super) fn with_lint() -> Machine {
     let machine = Machine::new();
     add(&machine.ctx, &from("owner/toolkit", Some("skills/lint"))).unwrap();
     machine
@@ -391,38 +397,6 @@ fn the_only_version_of_a_skill_that_is_off_waits_for_its_replacement() {
     prune(&machine);
     assert!(!layout.download("lint", OLD).exists());
     assert!(layout.download("lint", NEW).exists());
-}
-
-/// Put a file where `downloads/` was, so that it cannot be listed.
-fn block_downloads(machine: &Machine) {
-    let root = machine.layout().all_downloads();
-    fs::rename(&root, &machine.home.join("elsewhere")).unwrap();
-    fs::write_text(&root, "a file").unwrap();
-}
-
-#[test]
-fn downloads_that_cannot_be_listed_leave_the_links_as_they_are() {
-    // The second time, the link is all that is left of the skill.
-    for orphan in [false, true] {
-        let machine = with_lint();
-        let link = machine.installed("lint");
-        let linked = fs::read_symlink(&link).unwrap();
-        if orphan {
-            fs::remove_path(&machine.layout().skill("lint")).unwrap();
-        }
-        block_downloads(&machine);
-
-        let issues = Global::write(&machine.ctx).unwrap().link().unwrap();
-
-        assert_eq!(fs::read_symlink(&link).unwrap(), linked);
-        assert_eq!(
-            issues
-                .iter()
-                .map(|issue| (issue.code, issue.subject.as_str()))
-                .collect::<Vec<_>>(),
-            [("skill.global.download_unreadable", "lint")]
-        );
-    }
 }
 
 #[test]

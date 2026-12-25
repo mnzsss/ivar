@@ -38,6 +38,9 @@ pub(super) struct Scan {
     /// Nothing is known about their versions, so a command that needs one of
     /// them must report this rather than act as if it were not there.
     pub(super) unread: BTreeMap<String, Failure>,
+    /// Whether `downloads/` itself could not be listed, so the fix is there
+    /// and not in the folder of a skill, which may not exist.
+    pub(super) unlisted: bool,
 }
 
 impl Scan {
@@ -194,6 +197,7 @@ impl Global {
         Ok(Scan {
             versions: result,
             unread,
+            unlisted: false,
         })
     }
 
@@ -452,3 +456,7 @@ fn unsafe_download(id: &str, path: &Utf8Path, reason: &str) -> Failure {
 #[cfg(test)]
 #[path = "../../../tests/unit/action/global/downloads.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/downloads_unlisted.rs"]
+mod unlisted_tests;

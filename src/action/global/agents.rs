@@ -204,6 +204,7 @@ impl Global {
         Scan {
             versions: Vec::new(),
             unread,
+            unlisted: true,
         }
     }
 
@@ -244,11 +245,11 @@ impl Global {
         let changed = scan.changed(skills);
         let unread = self.unread_in_use(skills, scan);
         for (id, failure) in &unread {
-            issues.push(Issue::download_unreadable(
-                id,
-                &self.layout.downloads(id),
-                failure,
-            ));
+            issues.push(if scan.unlisted {
+                Issue::downloads_unlisted(id, &self.layout.all_downloads(), failure)
+            } else {
+                Issue::download_unreadable(id, &self.layout.downloads(id), failure)
+            });
         }
         for skill in &skills.skills {
             let id = skill.id.as_str();
