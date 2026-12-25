@@ -260,11 +260,19 @@ fn after_receiving(failure: Failure) -> Failure {
 
 /// The content may be in a commit that was not sent, where taking it out of the
 /// skill does not reach: the way out drops those commits and keeps the files.
+/// It goes back to the last commit both sides have, not to the tip of the
+/// repository: that may move past what is in this copy before the command is
+/// pasted, and the next commit would record what is missing as removed.
 fn push_refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
-    let drop = if empty {
-        "update-ref -d HEAD"
+    let repo = word(repo.as_str());
+    let base = format!("git -C {repo} merge-base HEAD {}", linked::REMOTE_HEAD);
+    // An empty repository may have commits by the time this is pasted.
+    let command = if empty {
+        format!(
+            "if base=$({base} 2>/dev/null); then git -C {repo} reset --soft \"$base\"; else git -C {repo} update-ref -d HEAD; fi"
+        )
     } else {
-        "reset --soft refs/remotes/origin/HEAD"
+        format!("git -C {repo} reset --soft \"$({base})\"")
     };
     Failure::failed(
         "skill.global.push_refused",
@@ -275,9 +283,9 @@ fn push_refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
     .fix(
         FixAction::unsafe_(
             "skill.global.send_again",
-            "When it refuses something a skill has, take it out. Then run this, so that the commits that were not sent become one without it, and sync again.",
+            "When it refuses something a skill has, take it out. Then run this, so that the commits that were not sent become one without it, and sync again. When it refuses for another reason, such as a protected branch or a quota, fix that in the repository and sync again, without running this.",
         )
-        .command(format!("git -C {} {drop}", word(repo.as_str()))),
+        .command(command),
     )
 }
 

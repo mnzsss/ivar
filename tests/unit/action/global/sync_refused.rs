@@ -121,6 +121,77 @@ fn what_the_repository_refuses_can_be_taken_out() {
     }
 }
 
+/// What the first machine does between a refusal and pasting its command,
+/// while the second one goes on sending.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Since {
+    Fetched,
+    Synced,
+    SyncedThenRemoved,
+    SyncedThenChanged,
+}
+
+#[test]
+fn the_way_out_keeps_what_arrived_since_the_refusal() {
+    for sent_before in [false, true] {
+        for since in [
+            Since::Fetched,
+            Since::Synced,
+            Since::SyncedThenRemoved,
+            Since::SyncedThenChanged,
+        ] {
+            let case = format!("{sent_before} {since:?}");
+            let p = pair();
+            if sent_before {
+                p.a.write("base", "one");
+                run(&p.a);
+            }
+            write_executable(&p.remote.join("hooks/pre-receive"), REFUSE);
+            p.a.write("notes", "one");
+            let secret = p.a.layout().skill("notes/big.md");
+            fs::write_text(&secret, "FORBIDDEN").unwrap();
+            let refusal = sync(&p.a.ctx).unwrap_err();
+            let command = refusal.fix_actions.first().unwrap().command.as_deref();
+            fs::remove_path(&secret).unwrap();
+            p.b.write("other", "one");
+            run(&p.b);
+
+            if since == Since::Fetched {
+                linked::fetch(&p.a.layout().repo()).unwrap();
+            } else {
+                let again = sync(&p.a.ctx).unwrap_err();
+                assert_eq!(again.code, "skill.global.push_refused", "{case}");
+                assert!(p.a.keeps("other").is_some(), "{case}");
+            }
+            if since == Since::SyncedThenRemoved {
+                fs::remove_path(&p.b.layout().skill("other")).unwrap();
+                run(&p.b);
+            }
+            if since == Since::SyncedThenChanged {
+                p.b.write("other", "two");
+                run(&p.b);
+            }
+            paste(command.unwrap());
+            run(&p.a);
+            run(&p.b);
+
+            let other = match since {
+                Since::SyncedThenRemoved => None,
+                Since::SyncedThenChanged => Some(skill_text("other", "two")),
+                Since::Fetched | Since::Synced => Some(skill_text("other", "one")),
+            };
+            for machine in [&p.a, &p.b] {
+                assert_eq!(
+                    machine.keeps("notes"),
+                    Some(skill_text("notes", "one")),
+                    "{case}"
+                );
+                assert_eq!(machine.keeps("other"), other, "{case}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_race_lost_on_the_server_is_one_more_round() {
     let p = pair();

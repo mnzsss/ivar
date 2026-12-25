@@ -256,7 +256,7 @@ fn a_commit_takes_more_paths_than_a_command_line_holds() {
     let top = "a".repeat(240);
     let folder = format!("{top}/{}/{}", "b".repeat(240), "c".repeat(240));
     let names: Vec<String> = (0..3000)
-        .map(|index| format!("{folder}/{index:f>240}"))
+        .map(|index| format!("{folder}/{index:04}.md"))
         .collect();
     assert!(names.iter().map(String::len).sum::<usize>() > 2 * 1024 * 1024);
     for name in &names {
