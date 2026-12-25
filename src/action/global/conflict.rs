@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
-use super::clash::is_env;
+use super::clash::{Env, is_env};
 use super::sync::skill_of;
 use super::{Global, word};
 use crate::error::{Failure, FixAction};
@@ -11,14 +11,7 @@ pub(super) const UNTOUCHED: &str =
     "nothing was received or sent, and the agents keep what they have";
 
 impl Global {
-    /// `env` holds the `.env` files that are on this disk, which no command
-    /// may change.
-    pub(super) fn conflict(
-        &self,
-        ours: &str,
-        paths: &[Utf8PathBuf],
-        env: &[Utf8PathBuf],
-    ) -> Failure {
+    pub(super) fn conflict(&self, ours: &str, paths: &[Utf8PathBuf], env: &Env) -> Failure {
         // No command settles a `.env` that both sides wrote by hand, so one in
         // conflict counts as a file outside the skills.
         let skill = |path: &Utf8PathBuf| !is_env(path) && skill_of(path).is_some();
@@ -51,27 +44,60 @@ impl Global {
         .actual(UNTOUCHED);
         if others.is_empty() {
             let repo = word(self.layout.repo().as_str());
-            let env = env
+            let here = env
+                .here
                 .iter()
                 .map(|path| format!(" {}", word(&format!(":(exclude,literal){path}"))))
+                .collect::<String>();
+            let kept = env
+                .kept
+                .iter()
+                .map(|id| {
+                    let id = glob_literal(id);
+                    format!(" {}", word(&format!(":(exclude,glob)skills/{id}/**/.env")))
+                })
+                .collect::<String>();
+            let missing = env
+                .missing
+                .iter()
+                .map(|path| format!(" {}", word(&format!(":(literal){path}"))))
                 .collect::<String>();
             // Where two names that differ in case are one file, `restore`
             // writes the new one and then deletes it as the old one. So what
             // is missing afterwards is written again from the index.
-            let restore = |commit: &str| {
+            let restore = |commit: &str, left: &str, by_name: &str| {
+                let by_name = if by_name.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " && git -C {repo} restore --source={commit} --staged --worktree --{by_name}"
+                    )
+                };
                 format!(
-                    "git -C {repo} restore --source={commit} --staged --worktree -- {folders}{env} && git -C {repo} ls-files -z --deleted -- {folders}{env} | git -C {repo} checkout-index -z --stdin"
+                    "git -C {repo} restore --source={commit} --staged --worktree -- {folders}{left}{by_name} && git -C {repo} ls-files -z --deleted -- {folders}{left} | git -C {repo} checkout-index -z --stdin"
                 )
             };
             let again = "If you changed these skills after this message, sync again first and use the new commands.";
             failure = failure
-                .fix(FixAction::unsafe_("skill.global.keep_theirs", format!("To keep the repository's version, run this and sync again. Yours stays in git's history. {again}")).command(restore("origin/HEAD")))
-                .fix(FixAction::unsafe_("skill.global.keep_ours", format!("To keep yours, do that first, then bring it back with this and sync once more. {again}")).command(restore(ours)));
+                .fix(FixAction::unsafe_("skill.global.keep_theirs", format!("To keep the repository's version, run this and sync again. Yours stays in git's history. {again}")).command(restore("origin/HEAD", &here, "")))
+                .fix(FixAction::unsafe_("skill.global.keep_ours", format!("To keep yours, do that first, then bring it back with this and sync once more. {again}")).command(restore(ours, &format!("{here}{kept}"), &missing)));
         } else {
             failure = failure.fix(FixAction::unsafe_("skill.global.merge_by_hand", format!("Merge `origin/HEAD` with git in `{}`, with `--allow-unrelated-histories` if git asks for it: ivar does not choose for a `.env`, or for a file outside `skills/`. Then sync again.", self.layout.repo())));
         }
         failure
     }
+}
+
+/// `name` as a glob that matches only itself.
+fn glob_literal(name: &str) -> String {
+    let mut glob = String::new();
+    for character in name.chars() {
+        if matches!(character, '*' | '?' | '[' | '\\') {
+            glob.push('\\');
+        }
+        glob.push(character);
+    }
+    glob
 }
 
 pub(super) fn same_name(pairs: &[(Utf8PathBuf, Utf8PathBuf)], repo: &str) -> Failure {

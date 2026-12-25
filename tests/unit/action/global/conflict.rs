@@ -393,7 +393,7 @@ fn a_conflict_outside_the_skills_is_left_to_the_person() {
     ]
     .map(Utf8PathBuf::from);
 
-    let failure = global.conflict("abc", &paths, &[]);
+    let failure = global.conflict("abc", &paths, &Env::default());
 
     assert_eq!(
         failure.what,
@@ -401,6 +401,61 @@ fn a_conflict_outside_the_skills_is_left_to_the_person() {
     );
     assert_eq!(failure.fix_actions.len(), 1);
     assert_eq!(failure.fix_actions[0].command, None);
+}
+
+#[test]
+fn keeping_yours_leaves_a_env_that_only_the_repository_has() {
+    // The second name is also a glob. A `.env` can be there when the conflict is
+    // told, or arrive after it.
+    for id in ["gmail", "no*"] {
+        for late in [false, true] {
+            let case = format!("{id} {late}");
+            let p = pair();
+            p.a.write(id, "one");
+            run(&p.a);
+            run(&p.b);
+            let folder = format!("skills/{id}");
+            let commit_env = |file: &str| {
+                let path = p.a.layout().skill(id).join(file);
+                fs::ensure_dir(path.parent().unwrap()).unwrap();
+                fs::write_text(&path, "A=1").unwrap();
+                let spec = format!(":(literal){folder}/{file}");
+                p.a.repo_git(&["add", "-f", &spec]);
+                p.a.repo_git(&["commit", "-qm", "by hand"]);
+            };
+            p.a.write(id, "there");
+            if !late {
+                commit_env(".env");
+                commit_env("deep/.env");
+            }
+            run(&p.a);
+            p.b.write(id, "here");
+            let failure = refused(&p.b);
+            if late {
+                commit_env(".env");
+                commit_env("deep/.env");
+                run(&p.a);
+            }
+
+            paste(&command_of(&failure, 0));
+            run(&p.b);
+            // Filled in here: git never had this text.
+            fs::write_text(&p.b.layout().skill(id).join(".env"), "TOKEN").unwrap();
+            paste(&command_of(&failure, 1));
+            run(&p.b);
+            run(&p.a);
+
+            for (machine, text) in [(&p.a, "A=1"), (&p.b, "TOKEN")] {
+                assert_eq!(machine.keeps(id), Some(skill_text(id, "here")), "{case}");
+                let skill = machine.layout().skill(id);
+                let env = fs::read_text(&skill.join(".env")).unwrap();
+                assert_eq!(env.as_deref(), Some(text), "{case}");
+                assert!(fs::exists(&skill.join("deep/.env")).unwrap(), "{case}");
+            }
+            let sent = crate::git::linked::files(&p.a.layout().repo(), "origin/HEAD").unwrap();
+            assert!(sent.contains(&format!("{folder}/.env").into()), "{case}");
+        }
+    }
 }
 
 /// Change only the case of a name, on any disk: through a name of its own.

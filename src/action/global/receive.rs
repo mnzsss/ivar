@@ -183,7 +183,7 @@ fn refuse(
         .map_err(Failure::from)
         .and_then(|()| keep_ignored(repo, &worktree, theirs))
         .and_then(|()| clash::unsent_in_the_way(repo, &clash::files_of(repo, theirs, paths)?))
-        .and_then(|()| clash::env_here(repo, &[ours, theirs], paths));
+        .and_then(|()| clash::env_of(repo, ours, theirs, paths));
     match checked {
         Ok(env) => global.conflict(ours, paths, &env),
         Err(failure) => failure,
