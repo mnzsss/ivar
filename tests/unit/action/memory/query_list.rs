@@ -78,6 +78,23 @@ fn the_list_is_pinned_first_then_newest_then_by_path() {
 }
 
 #[test]
+fn a_touched_file_moves_up_though_its_content_is_unchanged() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    page(&layout, "docs/memory/gotcha/a.md", "# A\n", 1_000);
+    page(&layout, "docs/memory/gotcha/b.md", "# B\n", 2_000);
+    let _ = ask(&layout, &input(""));
+
+    page(&layout, "docs/memory/gotcha/a.md", "# A\n", 3_000);
+    let outcome = ask(&layout, &input(""));
+
+    assert_eq!(
+        paths(&outcome),
+        ["docs/memory/gotcha/a.md", "docs/memory/gotcha/b.md"]
+    );
+}
+
+#[test]
 fn text_without_words_lists_and_a_word_beside_a_star_searches() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root);

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::action::memory::drain::epoch_secs_now;
 use crate::action::memory::query::{MAX_LIMIT, QueryInput, search};
 use crate::action::{Ctx, discover_hall};
+use crate::domain::memory_rank::asks_for_everything;
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
 use crate::store::memory::db::{ReadOnlyOpen, open_current_read_only};
@@ -79,16 +80,16 @@ pub fn sample(ctx: &Ctx, days: u64, limit: usize, out: Option<PathBuf>) -> Outco
     let mut stmt = conn
         .prepare(
             "SELECT query FROM memory_usage
-              WHERE source != 'hook' AND ts >= ?1 AND query IS NOT NULL AND trim(query) != ''
-              GROUP BY query ORDER BY max(ts) DESC, query LIMIT ?2",
+              WHERE source != 'hook' AND ts >= ?1 AND query IS NOT NULL
+              GROUP BY query ORDER BY max(ts) DESC, query",
         )
         .map_err(read_failed)?;
     let queries = stmt
-        .query_map(
-            rusqlite::params![since, i64::try_from(limit).unwrap_or(i64::MAX)],
-            |row| row.get::<_, String>(0),
-        )
+        .query_map([since], |row| row.get::<_, String>(0))
         .map_err(read_failed)?
+        // A list request has no ranking to score, and must not take a slot of `limit`.
+        .filter(|row| !matches!(row, Ok(query) if asks_for_everything(query)))
+        .take(limit)
         .map(|row| {
             row.map(|query| Label {
                 query,

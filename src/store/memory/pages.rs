@@ -112,6 +112,19 @@ fn target_text(target: &LinkTarget) -> String {
     }
 }
 
+/// Records the new date of a file whose content is already indexed.
+///
+/// # Errors
+///
+/// Returns the `SQLite` error; the caller decides whether to roll `tx` back.
+pub fn set_mtime(tx: &Transaction<'_>, path: &str, mtime_ns: i64) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE pages SET mtime_ns = ?2 WHERE path = ?1",
+        params![path, mtime_ns],
+    )?;
+    Ok(())
+}
+
 /// Replaces every row of `page` inside `tx`; links stay unresolved until `resolve_links`.
 ///
 /// # Errors

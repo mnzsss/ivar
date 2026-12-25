@@ -140,6 +140,14 @@ fn unchanged(
             || source().is_some_and(|text| hash::text(&text) == row.content_hash))
 }
 
+/// An equal hash leaves the row, but pages are listed by the date of the file.
+fn record_date(tx: &Transaction<'_>, row: &IndexedFile, mtime_ns: i64) -> rusqlite::Result<()> {
+    if row.mtime_ns == mtime_ns {
+        return Ok(());
+    }
+    pages::set_mtime(tx, &row.path, mtime_ns)
+}
+
 fn mtime_ns(metadata: &std::fs::Metadata) -> i64 {
     metadata
         .modified()
@@ -251,6 +259,7 @@ fn index_attached(
             && !stale.contains(&file.rel)
             && unchanged(row, size, mtime, read)
         {
+            record_date(&tx, row, mtime).map_err(sql)?;
             kept.insert(file.rel);
             report.unchanged += 1;
             continue;

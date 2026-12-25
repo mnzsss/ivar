@@ -197,12 +197,12 @@ Misses and usage rows are pruned after 30 days, the window `ivar graph stats` re
 | `repo.worktree_unregistered` | a checkout under `repos/<repo>/` that git does not list as a worktree, often from a failed removal | if unneeded, `rm -rf` it (`chmod u+w` first if read-only) |
 | `hall.sync_*` | hall sync diverged, unpushed or stopped | [details](doctor-hall-sync.md) |
 
-**`ivar memory query` searches the pages under `docs/memory/`.** `ivar memory query <TEXT>`
+**`ivar memory query` searches the pages under `docs/memory/`.** `ivar memory query [TEXT]`
 takes `--kind` (repeatable), `--tier`, `--tag`, `--limit` (default 10, at most 20),
-`--include-expired` and `--explain`, and `--json`. Results carry kind, tier, path, snippet
-and `pinned`. With no page hit and no filter it returns retained observations instead.
-`ivar memory reindex` rebuilds the index from disk and never touches observations. The
-page format is in [on-disk format: pages](on-disk-format-pages.md).
+`--include-expired`, `--explain` and `--json`. Results carry kind, tier, path, snippet
+and `pinned`. With no words in `TEXT` it lists the pages passing the filters; a search with
+no hit and no filter returns observations. `ivar memory reindex` rebuilds the index,
+keeping observations. See [page format](on-disk-format-pages.md).
 
 Page findings of `ivar doctor`:
 
