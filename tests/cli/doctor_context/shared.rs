@@ -63,6 +63,29 @@ fn a_file_two_repos_import_shows_in_both_and_is_not_a_duplicate() {
     );
 }
 
+#[test]
+fn a_missing_import_of_hall_md_is_an_error() {
+    let fixture = two_repos();
+    let hall_md = fixture.root.join("HALL.md");
+    let text = std::fs::read_to_string(&hall_md).unwrap();
+    fixture.write(&hall_md, &format!("{text}\n@rules/hall.md\n"));
+
+    let (status, doctor) = fixture.doctor(&[]);
+
+    let broken = findings(&doctor, "context.reference_broken");
+    assert_eq!(broken.len(), 1, "{doctor}");
+    assert_eq!(broken[0]["severity"], "error", "{doctor}");
+    assert_eq!(status, 1, "{doctor}");
+
+    fixture.write(&fixture.root.join("rules/hall.md"), "Hall rules.\n");
+    let (_, doctor) = fixture.doctor(&[]);
+
+    assert!(
+        findings(&doctor, "context.reference_broken").is_empty(),
+        "{doctor}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn using_a_shared_skill_through_one_repo_uses_it_in_all() {

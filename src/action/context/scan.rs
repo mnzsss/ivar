@@ -148,6 +148,17 @@ impl Placement {
         }
     }
 
+    fn hall() -> Self {
+        Self {
+            class: SourceClass::Instruction,
+            owner: Owner::Project,
+            scope: Scope::Hall,
+            delivery: Delivery::Always,
+            part: Part::Whole,
+            observability: ObservabilityState::Known(Observability::Inferred),
+        }
+    }
+
     fn user() -> Self {
         Self {
             class: SourceClass::External,
@@ -318,6 +329,10 @@ impl Walker {
                 hall_ids.push(source.id.clone());
                 self.push(source, &hall_md, vec![(Part::Whole, slice)]);
             }
+            let real = canon(&hall_md);
+            self.visited.insert((Scope::Hall, real.clone()));
+            let imports = instructions::imports_of(&text);
+            self.follow("HALL.md", &Placement::hall(), &hall_md, &real, &imports, 0);
             hall_text = Some(text);
         }
         // The provider aliases are copies of HALL.md (the whole of it, or its

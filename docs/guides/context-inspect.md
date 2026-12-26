@@ -27,7 +27,7 @@ Every source belongs to one class.
 | Class | What lands there |
 | --- | --- |
 | `policy` | `ivar:policy` blocks in `HALL.md`. Never cut. |
-| `instruction` | the rest of `HALL.md`, the provider aliases, repo `AGENTS.md`/`CLAUDE.md` and what they `@import`. Repo files are loaded on use, not at session start. |
+| `instruction` | the rest of `HALL.md` and what it `@import`s, the provider aliases, repo `AGENTS.md`/`CLAUDE.md` and what they `@import`. What `HALL.md` imports is loaded at session start, even when the line sits in an `ivar:policy` block. Repo files are loaded on use, not at session start. |
 | `skill` | hall and repo skills, as two parts: the catalog entry that is always loaded and the body loaded on use |
 | `tool_schema` | One source per MCP server declared in `ivar.json`. Catalog cost is `unknown` by default. |
 | `memory` | the memory brief injected at session start |
@@ -50,9 +50,9 @@ session, promoted repos are read from the feature's worktrees.
 
 ## Files several repos share
 
-One file on disk can reach several scopes (the hall, each repo, your user
-files) by an `@import`, by a chain of imports or by a link. Each scope that loads
-it lists it, with its own id. A file reached twice within one scope is listed
+The hall, a repo or your user's home can reach the same file on disk, by an
+`@import`, by a chain of imports or by a link. Each scope that loads it lists
+it, with its own id. A file reached twice within one scope is listed
 once. With `--detail`, the note of a source that is the same file as another
 reads `same file as <id>`; a separate file with the same content reads
 `copy of <id>`.
