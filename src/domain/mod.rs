@@ -25,6 +25,7 @@ pub mod fingerprint;
 pub mod global;
 pub mod graph;
 pub mod guard;
+pub mod harness_profile;
 pub mod health;
 pub mod mcp;
 pub mod memory_anchor;

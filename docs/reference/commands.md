@@ -1,14 +1,7 @@
 # Command reference
 
-Every verb `ivar` has, what it does, and what it takes.
-
-The verb pages linked below — flags, arguments, defaults — are **generated from the binary's
-own argument parser**, so they cannot drift from what your `ivar` actually
-accepts. The prose around them is written by hand, because when to reach for a
-verb is a judgement call and a generator has no opinion about it.
-
-For the shape of the tool rather than its surface, read
-[Concepts](../concepts.md) first.
+Ivar generates the verb pages below from its argument parser. For an overview
+of how the tool works, see [Concepts](../concepts.md).
 
 ## How to read this
 
@@ -73,6 +66,7 @@ Multi-repo worktrees for coding agents: one feature across repos, on one branch,
 | [`ivar automation`](commands/automation.md) | Find the requests users keep repeating, as candidates to automate |
 | [`ivar agent`](commands/agent.md) | Schedule and run unattended agents in containers |
 | [`ivar context`](commands/context.md) | Inspect the context agents receive: what it is and what it costs |
+| [`ivar profile`](commands/profile.md) | Manage the portable personal harness profile |
 | [`ivar guard`](commands/guard.md) | Guard: evaluate a tool request against the session's writable set |
 | [`ivar upgrade`](commands/upgrade.md) | Upgrade ivar through the channel that installed it |
 <!-- END GENERATED COMMANDS -->

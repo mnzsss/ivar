@@ -379,7 +379,31 @@ pub fn folders(
     revision: &str,
     folder: &str,
 ) -> Result<BTreeMap<String, String>, Error> {
-    let output = exec::run(&git_in(dir).args([
+    folders_with(git_in(dir), revision, folder)
+}
+
+/// The same folder enumeration without replacement refs or lazy fetching.
+pub(crate) fn offline_folders(
+    dir: &Utf8Path,
+    revision: &str,
+    folder: &str,
+) -> Result<BTreeMap<String, String>, Error> {
+    folders_with(
+        git_in(dir)
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", ""),
+        revision,
+        folder,
+    )
+}
+
+fn folders_with(
+    git: proc::Command,
+    revision: &str,
+    folder: &str,
+) -> Result<BTreeMap<String, String>, Error> {
+    let output = exec::run(&git.args([
         "ls-tree",
         "-z",
         "--full-tree",

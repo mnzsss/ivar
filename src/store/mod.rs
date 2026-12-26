@@ -18,6 +18,7 @@ pub mod feedback;
 pub mod gitignore;
 pub mod global;
 pub mod graph;
+pub mod harness_profile;
 pub mod layout;
 pub mod local_overlay;
 pub mod manifest;

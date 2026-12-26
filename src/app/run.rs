@@ -212,6 +212,12 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Feedback(cmd) => {
             super::skill_dispatch::dispatch_feedback(cmd, &ctx, json, &mut stdout, &mut stderr)
         }
+        Command::Profile(crate::cli::profile::ProfileCommand::Import(args)) => respond(
+            crate::action::harness_profile::import(&ctx, &args.into()),
+            json,
+            &mut stdout,
+            &mut stderr,
+        ),
         Command::Context(cmd) => match cmd {
             crate::cli::context::ContextCommand::Suggest { feature, task } => respond(
                 crate::action::context::suggest::suggest(
