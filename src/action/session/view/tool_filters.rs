@@ -16,14 +16,15 @@ use crate::store::manifest::Manifest;
 /// Write the session's MCP tool filters where its harness reads them: the
 /// server's own `tools` from `ivar.json`, narrowed by the profile.
 ///
-/// Claude Code gets `disallowedTools` in the view's `.claude/settings.local.json`,
+/// Claude Code gets `permissions.deny` rules in the view's `.claude/settings.local.json`,
 /// Codex gets `enabled_tools` / `disabled_tools` per server in the view's
 /// `.codex/config.toml` (and only when it trusts the hall, since it loads
 /// project config from nothing else). Only ivar's own entries are touched. A
 /// server the harness cannot filter is reported `unsupported`, never filtered
 /// by guesswork.
 ///
-/// A filter is visibility, not permission: the guard still decides what runs.
+/// A filter grants nothing and is not the guard, which still decides what runs.
+/// Claude Code neither shows nor runs a tool its rules deny.
 /// A profile that does not resolve fails open and warns. Codex's entries are
 /// cleared when the hall is untrusted; T3, OpenCode and Omp have no file ivar
 /// writes, so there is nothing to clear.

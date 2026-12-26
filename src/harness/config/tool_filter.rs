@@ -1,79 +1,173 @@
-//! Claude Code's `disallowedTools` in a session's `.claude/settings.local.json`.
+//! The MCP tool filters in a session's `.claude/settings.local.json`, as
+//! `permissions.deny` rules: Claude Code neither shows nor runs a denied tool.
 //!
-//! ivar owns the entries of `disallowedTools` that name this hall's servers
-//! (`mcp__<hall>-…`). Every other entry, and every other key, is the user's
-//! and survives byte for byte. A filter is visibility, not permission: the
-//! guard still decides what may run.
+//! ivar owns only the rules listed in `ivar/tool-filters.json` next to that
+//! file. Every other rule and key is the user's. Earlier versions wrote the
+//! filters to `disallowedTools`, which Claude Code ignores in a settings file;
+//! this hall's entries there are removed.
 
 use camino::Utf8Path;
+use serde_json::{Map, Value};
 
 use crate::domain::context::tool_filter::claude_owned_prefix;
 use crate::domain::name::HallName;
+use crate::infra::fs;
 use crate::infra::json;
 
 use super::doc;
 use super::{Change, Error};
 
-const KEY: &str = "disallowedTools";
+const LEGACY_KEY: &str = "disallowedTools";
 
-/// Make this hall's entries in `disallowedTools` at `path` exactly `rules`.
-/// An emptied array is dropped, and the file with it when nothing else is in
-/// it. A file that is not a JSON object, or a `disallowedTools` that is not an
-/// array, is refused, never replaced.
+/// Make ivar's rules in `permissions.deny` at `path` exactly `rules`, and
+/// record which ones it added. A rule the user already had is not recorded,
+/// so it is never removed. Without a readable record, nothing in
+/// `permissions.deny` is removed.
+///
+/// An emptied key is dropped, and the file with it when nothing else is in it.
+/// A file that is not a JSON object, a `permissions` that is not an object, or
+/// a `deny` or `disallowedTools` that is not an array is refused, never
+/// replaced. A call that changes nothing leaves the file's bytes alone.
+///
+/// The settings are written before the record: a crash in between leaves a
+/// rule nobody owns, and the tool stays hidden.
 ///
 /// # Errors
 ///
-/// Returns [`Error`] if the file cannot be parsed as a JSON object or written.
+/// Returns [`Error`] if the settings cannot be parsed as a JSON object, or the
+/// settings or the record cannot be written.
 pub fn materialise_claude_tool_filters(
     path: &Utf8Path,
     hall: &HallName,
     rules: &[String],
 ) -> Result<Change, Error> {
+    let record = path.with_file_name("ivar").join("tool-filters.json");
+    // Unreadable or unparsable means ivar owns nothing: keeping a stale rule
+    // is safer than removing one of the user's.
+    let owned: Vec<String> = json::read(&record).ok().flatten().unwrap_or_default();
+
     let (existing, raw) = doc::read_doc(path)?;
     let created = existing.is_none();
-    if created && rules.is_empty() {
-        return Ok(Change::Unchanged);
-    }
-    let mut document =
-        existing.unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+    let original = existing.unwrap_or_else(|| Value::Object(Map::new()));
+    let mut document = original.clone();
     let not_object = || Error::McpNotObject {
         path: path.to_path_buf(),
     };
     let object = document.as_object_mut().ok_or_else(not_object)?;
 
-    let prefix = claude_owned_prefix(hall);
-    let mut entries: Vec<serde_json::Value> = match object.get(KEY) {
-        None => Vec::new(),
-        Some(serde_json::Value::Array(items)) => items.clone(),
-        Some(_) => return Err(not_object()),
-    };
-    entries.retain(|entry| !entry.as_str().is_some_and(|rule| rule.starts_with(&prefix)));
-    entries.extend(rules.iter().cloned().map(serde_json::Value::String));
-    if entries.is_empty() {
-        object.remove(KEY);
-    } else {
-        object.insert(KEY.to_owned(), serde_json::Value::Array(entries));
-    }
+    drop_legacy_entries(path, object, &claude_owned_prefix(hall))?;
+    let ours = replace_deny_rules(path, object, &owned, rules)?;
 
-    if object.is_empty() {
-        if raw.is_none() {
-            return Ok(Change::Unchanged);
-        }
-        return doc::finish_removal(path, true, &document);
-    }
-    let rendered = json::to_canonical_string(&document).map_err(|source| Error::Mcp {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    if raw.as_deref() == Some(rendered.as_str()) {
-        return Ok(Change::Unchanged);
-    }
-    doc::write_doc(path, &document)?;
-    Ok(if created {
-        Change::Created
+    let change = if document == original {
+        Change::Unchanged
+    } else if document.as_object().is_some_and(Map::is_empty) && raw.is_some() {
+        doc::finish_removal(path, true, &document)?
     } else {
-        Change::Updated
-    })
+        doc::write_doc(path, &document)?;
+        if created {
+            Change::Created
+        } else {
+            Change::Updated
+        }
+    };
+    if ours != owned {
+        write_record(&record, &ours)?;
+    }
+    Ok(change)
+}
+
+/// Remove this hall's entries from `disallowedTools`, and the key once empty.
+fn drop_legacy_entries(
+    path: &Utf8Path,
+    object: &mut Map<String, Value>,
+    prefix: &str,
+) -> Result<(), Error> {
+    let Some(value) = object.get_mut(LEGACY_KEY) else {
+        return Ok(());
+    };
+    let entries = value.as_array_mut().ok_or_else(|| Error::SettingsShape {
+        path: path.to_path_buf(),
+        key: LEGACY_KEY,
+        expected: "an array",
+    })?;
+    let before = entries.len();
+    entries.retain(|entry| !entry.as_str().is_some_and(|rule| rule.starts_with(prefix)));
+    if entries.len() != before && entries.is_empty() {
+        object.remove(LEGACY_KEY);
+    }
+    Ok(())
+}
+
+/// Take the `owned` rules no longer wanted out of `permissions.deny` and add
+/// the `rules` not already there. Returns the rules ivar now owns: the ones it
+/// added, now or before.
+fn replace_deny_rules(
+    path: &Utf8Path,
+    object: &mut Map<String, Value>,
+    owned: &[String],
+    rules: &[String],
+) -> Result<Vec<String>, Error> {
+    let shape = |key, expected| Error::SettingsShape {
+        path: path.to_path_buf(),
+        key,
+        expected,
+    };
+    let mut permissions = match object.get("permissions") {
+        None => Map::new(),
+        Some(Value::Object(map)) => map.clone(),
+        Some(_) => return Err(shape("permissions", "an object")),
+    };
+    let mut deny = match permissions.get("deny") {
+        None => Vec::new(),
+        Some(Value::Array(items)) => items.clone(),
+        Some(_) => return Err(shape("permissions.deny", "an array")),
+    };
+    let before = deny.clone();
+    let holds = |list: &[String], entry: &Value| {
+        entry
+            .as_str()
+            .is_some_and(|rule| list.iter().any(|item| item == rule))
+    };
+    // A rule still wanted keeps its place, so an unchanged filter is a no-op.
+    deny.retain(|entry| !holds(owned, entry) || holds(rules, entry));
+    let mut ours = Vec::new();
+    for rule in rules {
+        if !deny.iter().any(|entry| entry.as_str() == Some(rule)) {
+            deny.push(Value::String(rule.clone()));
+            ours.push(rule.clone());
+        } else if owned.contains(rule) {
+            ours.push(rule.clone());
+        }
+    }
+    // An empty `deny` or `permissions` the user wrote stays as it is.
+    if deny != before {
+        if deny.is_empty() {
+            permissions.remove("deny");
+        } else {
+            permissions.insert("deny".to_owned(), Value::Array(deny));
+        }
+        if permissions.is_empty() {
+            object.remove("permissions");
+        } else {
+            object.insert("permissions".to_owned(), Value::Object(permissions));
+        }
+    }
+    Ok(ours)
+}
+
+/// Write the record of ivar's rules; an empty one is deleted.
+fn write_record(record: &Utf8Path, rules: &[String]) -> Result<(), Error> {
+    let failed = |source| Error::Mcp {
+        path: record.to_path_buf(),
+        source,
+    };
+    if !rules.is_empty() {
+        return json::write_canonical(record, &rules).map_err(failed);
+    }
+    if record.exists() {
+        fs::remove_file(record).map_err(|source| failed(json::Error::Fs(source)))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

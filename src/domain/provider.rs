@@ -339,9 +339,11 @@ impl Provider {
                 "opencode.json",
                 "opencode.jsonc",
             ],
-            // The session's profile agents: an agent that could rewrite its own
-            // definition could lift its own filter.
-            Self::ClaudeCode | Self::T3 => &[".claude/agents/**"],
+            // The session's profile agents, and the record of the deny rules
+            // ivar wrote: an agent that could rewrite its own definition could
+            // lift its own filter, and one that could rewrite the record could
+            // have ivar remove a rule the user wrote.
+            Self::ClaudeCode | Self::T3 => &[".claude/agents/**", ".claude/ivar/tool-filters.json"],
             Self::Codex => &[".codex/agents/**"],
             Self::OpenCode => &[],
         }
