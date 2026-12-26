@@ -1,6 +1,8 @@
 //! Instruction files: what a harness reads as instructions, and the files
 //! they `@import`.
 
+use std::collections::HashSet;
+
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::{BrokenImport, MAX_IMPORT_DEPTH, Placement, Walker, Why, canon};
@@ -22,6 +24,14 @@ fn non_blank_lines(text: &str) -> impl Iterator<Item = &str> {
 fn is_import_only(text: &str) -> bool {
     let mut lines = non_blank_lines(text).peekable();
     lines.peek().is_some() && lines.all(|line| import_path(line).is_some())
+}
+
+/// What `text` `@import`s, in order.
+pub(super) fn imports_of(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(import_path)
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Where a missing `target` would be: two scopes that import one shared file
@@ -53,11 +63,7 @@ impl Walker {
         if !self.visited.insert((placement.scope.clone(), real.clone())) {
             return;
         }
-        let imports: Vec<String> = text
-            .lines()
-            .filter_map(import_path)
-            .map(str::to_owned)
-            .collect();
+        let imports = imports_of(&text);
         let mut source = ContextSource::new(
             placement.class,
             origin,
@@ -67,20 +73,33 @@ impl Walker {
             placement.observability.clone(),
             text.as_bytes(),
         );
-        source.import_only = !imports.is_empty() && imports.len() == non_blank_lines(&text).count();
+        source.import_only = is_import_only(&text);
         self.push(source, path, vec![(placement.part, text)]);
+        self.follow(origin, placement, path, &real, &imports, depth);
+    }
+
+    /// List the files `imports` names. `real` is the file that holds them.
+    pub(super) fn follow(
+        &mut self,
+        origin: &str,
+        placement: &Placement,
+        path: &Utf8Path,
+        real: &Utf8Path,
+        imports: &[String],
+        depth: usize,
+    ) {
         let dir = path.parent().map(Utf8Path::to_owned).unwrap_or_default();
-        self.importing.push(real.clone());
+        self.importing.push(real.to_owned());
         for import in imports {
             // Claude Code resolves `@~/x` against the home. With no home the
             // import cannot be resolved: skip it rather than call it broken.
             let target = match (import.strip_prefix("~/"), self.home.as_deref()) {
                 (Some(rest), Some(home)) => home.join(rest),
                 (Some(_), None) => continue,
-                (None, _) => dir.join(&import),
+                (None, _) => dir.join(import),
             };
             // An id never carries an absolute path; `~/x` keeps its spelling.
-            let named = match Utf8Path::new(&import) {
+            let named = match Utf8Path::new(import) {
                 p if p.is_absolute() => p.file_name().unwrap_or_default(),
                 p => p.as_str(),
             };
@@ -90,9 +109,13 @@ impl Walker {
                 continue;
             }
             if let Some(t) = self.read(&target, &shown) {
+                if placement.scope == Scope::Hall {
+                    self.hall_edges
+                        .push((real.to_owned(), import.clone(), canon(&target)));
+                }
                 self.instruction(&shown, placement, &target, t, depth + 1);
             } else if matches!(fs::exists(&target), Ok(false))
-                && self.missing.insert((real.clone(), resolved(&target)))
+                && self.missing.insert((real.to_owned(), resolved(&target)))
             {
                 self.scan.broken_imports.push(BrokenImport {
                     origin: origin.to_owned(),
@@ -101,6 +124,53 @@ impl Walker {
             }
         }
         self.importing.pop();
+    }
+
+    /// Record which `@` lines of `HALL.md` (the file `hall`, holding `text`)
+    /// reach each file it imports, directly or through other imports.
+    pub(super) fn trace_hall_imports(&mut self, hall: &Utf8Path, text: &str) {
+        let files: Vec<_> = self
+            .scan
+            .items
+            .iter()
+            .filter(|item| {
+                item.source.scope == Scope::Hall && item.source.origin.starts_with("HALL.md@")
+            })
+            .filter_map(|item| Some((item.source.id.clone(), canon(item.path.as_deref()?))))
+            .collect();
+        for (number, line) in text.lines().enumerate() {
+            let Some(written) = import_path(line) else {
+                continue;
+            };
+            let mut next: Vec<&Utf8Path> = self
+                .hall_edges
+                .iter()
+                .filter(|(from, import, _)| from == hall && import == written)
+                .map(|(_, _, to)| to.as_path())
+                .collect();
+            // `HALL.md` itself is never expanded: an import of it must not
+            // lend this line to everything else it imports.
+            let mut reached = HashSet::from([hall]);
+            while let Some(file) = next.pop() {
+                if reached.insert(file) {
+                    next.extend(
+                        self.hall_edges
+                            .iter()
+                            .filter(|(from, _, _)| from == file)
+                            .map(|(_, _, to)| to.as_path()),
+                    );
+                }
+            }
+            for (id, file) in &files {
+                if file != hall && reached.contains(file.as_path()) {
+                    self.scan
+                        .hall_imports
+                        .entry(id.clone())
+                        .or_default()
+                        .insert(number + 1);
+                }
+            }
+        }
     }
 
     /// Instruction files in the directories above the hall: they are loaded by

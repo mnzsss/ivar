@@ -7,7 +7,7 @@ use std::os::unix::fs::symlink;
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::context::scan::{Scan, walk};
-use crate::domain::context::{ContextSource, Scope, counted};
+use crate::domain::context::{ContextSource, Delivery, Owner, Scope, SourceClass, counted};
 use crate::store::layout::Layout;
 use crate::test_support::hall_root;
 
@@ -206,4 +206,38 @@ fn a_skill_two_repos_link_counts_in_each() {
     assert_eq!(second.derived_from, None);
     assert!(is_counted(&sources, api));
     assert!(is_counted(&sources, web));
+}
+
+#[test]
+fn what_hall_md_imports_is_listed_and_loaded_at_session_start() {
+    let (_g, root) = hall_root();
+    write(&root.join("HALL.md"), "@rules/hall.md\n@rules/gone.md\n");
+    write(&root.join("rules/hall.md"), "Hall rules.\n@deep.md\n");
+    write(&root.join("rules/deep.md"), "Deep.\n@../HALL.md\n");
+    write(
+        &worktree(&root, "api").join("CLAUDE.md"),
+        "@../../../../rules/hall.md\n",
+    );
+
+    let scan = walk_repos(&root, None);
+    let sources = sources(&scan);
+
+    let hall = source(&sources, "HALL.md@rules/hall.md");
+    assert_eq!(hall.id.to_string(), "instruction:HALL.md@rules/hall.md");
+    assert_eq!(hall.class, SourceClass::Instruction);
+    assert_eq!(hall.scope, Scope::Hall);
+    assert_eq!(hall.delivery, Delivery::Always);
+    assert_eq!(hall.owner, Owner::Project);
+    assert!(is_counted(&sources, "HALL.md@rules/hall.md@deep.md"));
+    let repo = source(&sources, "api/CLAUDE.md@../../../../rules/hall.md");
+    assert_eq!(repo.derived_from.as_ref(), Some(&hall.id));
+    assert_eq!(broken_origins(&scan), ["HALL.md"]);
+    assert!(
+        sources
+            .iter()
+            .all(|s| s.origin != "HALL.md@rules/hall.md@deep.md@../HALL.md")
+    );
+    let through_repo = "api/CLAUDE.md@../../../../rules/hall.md@deep.md@../HALL.md";
+    source(&sources, through_repo);
+    assert!(!is_counted(&sources, through_repo));
 }
