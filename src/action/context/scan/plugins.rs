@@ -76,7 +76,7 @@ impl Walker {
             }
             if is_skill {
                 let shown = format!("~/{}", logical(home, &path));
-                if let Some(text) = self.read_skill(&real, &shown) {
+                if let Some(text) = self.read_skill(&real, &shown, &Scope::User) {
                     if let Some(skill) = path.parent().and_then(Utf8Path::file_name) {
                         let id = SourceId::new(SourceClass::External, &shown);
                         found.push((id.clone(), path.parent().unwrap_or(&path).to_owned()));

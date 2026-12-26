@@ -4,7 +4,7 @@ use super::*;
 
 /// One `session.tool` observation per session, sessions `from..from + count`,
 /// each with `body`, recorded now.
-fn observe(fixture: &Fixture, from: usize, count: usize, body: &str) {
+pub(super) fn observe(fixture: &Fixture, from: usize, count: usize, body: &str) {
     observe_at(
         fixture,
         from,

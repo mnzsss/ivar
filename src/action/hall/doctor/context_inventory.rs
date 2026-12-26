@@ -1,6 +1,9 @@
 struct Inventory<'a> {
     scan: &'a DoctorScan,
+    /// What totals add up: a shared file once.
     entries: Vec<&'a Entry>,
+    /// What each scope loads: a shared file once per scope.
+    scoped: Vec<&'a Entry>,
     sources: Vec<&'a ContextSource>,
     bytes: BTreeMap<String, u64>,
 }
@@ -21,6 +24,7 @@ impl<'a> Inventory<'a> {
         Self {
             scan,
             entries: counted_entries(&scan.entries),
+            scoped: scoped_entries(&scan.entries),
             sources,
             bytes,
         }
@@ -31,9 +35,9 @@ impl<'a> Inventory<'a> {
     }
 
     /// Bytes an instruction file puts in front of the harness, by file.
-    fn instruction_files(&self) -> BTreeMap<&str, u64> {
+    fn instruction_files<'e>(entries: &[&'e Entry]) -> BTreeMap<&'e str, u64> {
         let mut files = BTreeMap::new();
-        for entry in &self.entries {
+        for entry in entries {
             let source = &entry.source;
             if matches!(source.class, SourceClass::Instruction | SourceClass::Policy)
                 && matches!(source.delivery, Delivery::Always | Delivery::PathScoped)
@@ -46,7 +50,7 @@ impl<'a> Inventory<'a> {
 
     /// `context.size`, only against a limit a provider declares.
     fn size(&self, capabilities: &[ContextCapabilities]) -> Vec<Finding> {
-        let files = self.instruction_files();
+        let files = Self::instruction_files(&self.scoped);
         let mut limits: Vec<(Provider, u64)> = capabilities
             .iter()
             .filter_map(|c| Some((c.provider, c.features.instruction_limit_bytes?)))
@@ -92,7 +96,7 @@ impl<'a> Inventory<'a> {
                 );
             }
         }
-        let total: u64 = files.values().sum();
+        let total: u64 = Self::instruction_files(&self.entries).values().sum();
         let mut gaps = BTreeSet::new();
         for c in capabilities {
             if c.features.instruction_limit_bytes.is_none() && gaps.insert(c.provider) {
@@ -145,8 +149,8 @@ impl<'a> Inventory<'a> {
     }
 
     fn overlaps(&self) -> Vec<Finding> {
-        let counted: Vec<&ContextSource> = self.entries.iter().map(|e| &e.source).collect();
-        diagnosis::scope_overlaps(&counted)
+        let scoped: Vec<&ContextSource> = self.scoped.iter().map(|e| &e.source).collect();
+        diagnosis::scope_overlaps(&scoped)
             .into_iter()
             .map(|(scope, class, origins)| {
                 Finding::new(

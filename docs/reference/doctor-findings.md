@@ -136,7 +136,7 @@ the origin, such as a source id or a file.
 | `context.size` | a file against the instruction limit its provider declares (Codex: `project_doc_max_bytes`, 32 KiB) |
 | `context.capture_proxy_down` | the hall `.claude/settings.local.json` points `env.ANTHROPIC_BASE_URL` at the capture proxy recorded in `.ivar/context/capture-proxy.json`, and that process is not running. An `error`: run `ivar context capture off`, or `on` to start it again |
 | `context.measurement_gap` | ivar cannot measure something: a provider that declares no limit, or a file above the hall a harness may or may not load. It never invents a limit |
-| `context.duplicate` | the same content, or copies of one source, in several places. Instruction files containing only imports and blank lines are excluded from comparison |
+| `context.duplicate` | the same content, or copies of one source, in several places, across repos too. Only byte-identical content matches. One file that several repos import or link is left out. Instruction files containing only imports and blank lines are excluded from comparison |
 | `context.scope_overlap` | two instruction files in one scope that load together. A file that only imports another (an import-only `CLAUDE.md`) is left out |
 | `context.reference_broken` | an `@import` of a missing file, or a broken memory link or citation (read from `ivar memory lint`) |
 | `context.symlink_outside` | a link resolving outside the hall, its repos and the home directory. A user file may also link into `/nix/store` (where home-manager links from); a hall or repo file may not. Not suppressible |

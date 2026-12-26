@@ -27,6 +27,47 @@ fn index_alias<'a>(aliases: &mut UsageAliases<'a>, alias: String, id: &'a str) {
         .or_insert(Some(id));
 }
 
+/// The source each source's use is attributed to. Sources joined by
+/// `derived_from` or by `same_file_as` are one unit, in any order: its first
+/// skill that is neither, else its first skill.
+fn units<'a>(
+    sources: &[&'a ContextSource],
+    scan: &DoctorScan,
+) -> BTreeMap<&'a SourceId, &'a SourceId> {
+    let mut group: BTreeMap<&SourceId, &SourceId> =
+        sources.iter().map(|s| (&s.id, &s.id)).collect();
+    for source in sources {
+        for other in [&source.derived_from, &source.same_file_as]
+            .into_iter()
+            .flatten()
+        {
+            if let (Some(&from), Some(&to)) = (group.get(&source.id), group.get(other))
+                && from != to
+            {
+                for label in group.values_mut().filter(|label| **label == from) {
+                    *label = to;
+                }
+            }
+        }
+    }
+    let mut skills: Vec<&ContextSource> = sources
+        .iter()
+        .copied()
+        .filter(|s| scan.skill_locations.contains_key(&s.id))
+        .collect();
+    skills.sort_by_key(|s| s.derived_from.is_some() || s.same_file_as.is_some());
+    let mut first = BTreeMap::new();
+    for skill in skills {
+        if let Some(label) = group.get(&skill.id) {
+            first.entry(*label).or_insert(&skill.id);
+        }
+    }
+    group
+        .into_iter()
+        .filter_map(|(id, label)| Some((id, *first.get(label)?)))
+        .collect()
+}
+
 /// The tool patterns a skill's `uses` front matter declares. Only exact
 /// `mcp__<server>__<tool>` names and `mcp__<server>__*` count: a broader
 /// pattern, or a generic tool such as `Bash`, would mark the skill used by
@@ -94,6 +135,11 @@ impl<'a> UsageIndex<'a> {
             index.server_names.insert(id.clone(), server.name.clone());
             index.candidates.insert(id.clone(), vec![id]);
         }
+        let units = units(sources, scan);
+        let unit_of = |id| units.get(id).map_or(id, |unit| *unit);
+        // A hook injects the skill, so its whole unit is used by construction,
+        // whichever of its paths the hook names.
+        let injected: BTreeSet<&SourceId> = scan.hook_injected.iter().map(unit_of).collect();
         for source in sources {
             let Some(location) = scan.skill_locations.get(&source.id) else {
                 continue;
@@ -101,14 +147,9 @@ impl<'a> UsageIndex<'a> {
             let Some(name) = location.path.parent().and_then(camino::Utf8Path::file_name) else {
                 continue;
             };
-            let id = source
-                .derived_from
-                .as_ref()
-                .filter(|id| scan.skill_locations.contains_key(*id))
-                .unwrap_or(&source.id)
-                .as_str();
-            // A hook injects the skill: it is used by construction.
-            if !scan.hook_injected.contains(&source.id) {
+            let unit = unit_of(&source.id);
+            let id = unit.as_str();
+            if !injected.contains(unit) {
                 index
                     .candidates
                     .entry(id.to_owned())

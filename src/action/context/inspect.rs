@@ -158,6 +158,9 @@ pub struct SourceRow {
     pub mcp: Option<catalog::Evidence>,
     pub observability: String,
     pub derived_from: Option<String>,
+    /// The source of another scope that is this same file, for the human view.
+    #[serde(skip)]
+    pub same_file_as: Option<String>,
     /// False for a copy whose canonical source is also listed.
     pub counted: bool,
     /// 12 hex characters; all 64 with `--full`.
@@ -413,6 +416,7 @@ fn source_rows(
             mcp: None,
             observability: observability_text(&e.source.observability),
             derived_from: e.source.derived_from.as_ref().map(ToString::to_string),
+            same_file_as: e.source.same_file_as.as_ref().map(ToString::to_string),
             counted: counted_ids.contains(&e.source.id),
             version: e.source.version.clone(),
             path: None,
@@ -440,6 +444,7 @@ fn catalog_row(catalog: &catalog::Catalog) -> SourceRow {
         mcp: Some(catalog.evidence.clone()),
         observability: observability_text(&source.observability),
         derived_from: None,
+        same_file_as: None,
         counted: catalog.tokens.is_some(),
         version: source.version.clone(),
         path: None,

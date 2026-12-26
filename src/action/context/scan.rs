@@ -24,6 +24,7 @@ use crate::store::layout::Layout;
 mod hooks;
 mod instructions;
 mod plugins;
+mod shared;
 
 /// Files above this size are never tokenized.
 pub(super) const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -116,7 +117,10 @@ impl Scan {
 struct Walker {
     roots: Vec<Utf8PathBuf>,
     scan: Scan,
-    visited: HashSet<Utf8PathBuf>,
+    /// The files each scope has already listed.
+    visited: HashSet<(Scope, Utf8PathBuf)>,
+    /// The importing file and the missing path of each broken import.
+    missing: HashSet<(Utf8PathBuf, Utf8PathBuf)>,
     /// The instruction files whose imports are being followed.
     importing: Vec<Utf8PathBuf>,
     home: Option<Utf8PathBuf>,
@@ -183,6 +187,7 @@ fn walk_with_store(
         roots,
         scan: Scan::default(),
         visited: HashSet::new(),
+        missing: HashSet::new(),
         importing: Vec::new(),
         home: home.map(Utf8Path::to_owned),
     };
@@ -197,6 +202,7 @@ fn walk_with_store(
     if let Some(home) = home {
         w.user(layout.root(), home);
     }
+    w.link_shared();
     w.scan
 }
 
@@ -471,19 +477,19 @@ impl Walker {
         class: SourceClass,
         owner: Owner,
     ) {
-        if let Some(text) = self.read_skill(path, shown) {
+        if let Some(text) = self.read_skill(path, shown, scope) {
             self.record_skill(path, shown, scope, class, owner, &text);
         }
     }
 
-    fn read_skill(&mut self, path: &Utf8Path, shown: &str) -> Option<String> {
-        // Two skill dirs linked to one another hold one skill.
-        let real = canon(path);
-        if self.visited.contains(&real) {
+    fn read_skill(&mut self, path: &Utf8Path, shown: &str, scope: &Scope) -> Option<String> {
+        // Two skill dirs of one scope linked to one another hold one skill.
+        let key = (scope.clone(), canon(path));
+        if self.visited.contains(&key) {
             return None;
         }
         let text = self.read(path, shown)?;
-        self.visited.insert(real);
+        self.visited.insert(key);
         Some(text)
     }
 

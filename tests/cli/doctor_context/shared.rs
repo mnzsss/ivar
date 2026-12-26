@@ -1,0 +1,194 @@
+//! Files that several repos share.
+
+use super::usage::observe;
+use super::*;
+
+const IMPORT: &str = "@../../../../shared/rules.md\n";
+
+/// A hall with the repos `api` and `web`.
+fn two_repos() -> Fixture {
+    let fixture = Fixture::new("claude-code");
+    let path = fixture.root.join("ivar.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["repos"] = json!([
+        {"name": "api", "url": "https://example.invalid/api.git", "default_branch": "main"},
+        {"name": "web", "url": "https://example.invalid/web.git", "default_branch": "main"}
+    ]);
+    fixture.write(&path, &manifest.to_string());
+    fixture
+}
+
+fn worktree(fixture: &Fixture, repo: &str) -> Utf8PathBuf {
+    fixture.root.join(".ivar/repos").join(repo).join("main")
+}
+
+#[test]
+fn a_file_two_repos_import_shows_in_both_and_is_not_a_duplicate() {
+    let fixture = two_repos();
+    fixture.write(&fixture.root.join("shared/rules.md"), "Run tests.\n");
+    for repo in ["api", "web"] {
+        fixture.write(&worktree(&fixture, repo).join("CLAUDE.md"), IMPORT);
+    }
+    let first = "instruction:api/CLAUDE.md@../../../../shared/rules.md";
+    let second = "instruction:web/CLAUDE.md@../../../../shared/rules.md";
+
+    let human = fixture.run(&["context", "inspect", "--detail"]);
+    let text = String::from_utf8_lossy(&human.stdout).into_owned();
+    let row = text
+        .lines()
+        .find(|line| line.contains(second))
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(
+        row.trim_end_matches([' ', '|', '│'])
+            .ends_with(&format!("same file as {first}")),
+        "{row}"
+    );
+
+    let inspect = fixture.run(&["--json", "context", "inspect", "--detail"]);
+    let inspect: Value = serde_json::from_slice(&inspect.stdout).unwrap();
+    let source = inspect["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == second)
+        .unwrap_or_else(|| panic!("{inspect}"));
+    assert_eq!(source["counted"], false);
+    assert_eq!(source["derived_from"], first);
+    assert!(source.get("same_file_as").is_none(), "{source}");
+
+    let (_, doctor) = fixture.doctor(&[]);
+    assert!(
+        findings(&doctor, "context.duplicate").is_empty(),
+        "{doctor}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn using_a_shared_skill_through_one_repo_uses_it_in_all() {
+    let fixture = two_repos();
+    fixture.write(&fixture.root.join("shared/review/SKILL.md"), SKILL);
+    for repo in ["api", "web"] {
+        let skills = worktree(&fixture, repo).join(".claude/skills");
+        std::fs::create_dir_all(&skills).unwrap();
+        std::os::unix::fs::symlink(fixture.root.join("shared/review"), skills.join("review"))
+            .unwrap();
+    }
+    let unused = |doctor: &Value| {
+        findings(doctor, "context.unused")
+            .iter()
+            .filter(|f| f["subject"].as_str().unwrap().contains("/review/"))
+            .count()
+    };
+    observe(&fixture, 0, 10, r#"{"tool":"Read"}"#);
+    let (_, doctor) = fixture.doctor(&[]);
+    assert_eq!(unused(&doctor), 1, "{doctor}");
+
+    let path = worktree(&fixture, "web").join(".claude/skills/review/SKILL.md");
+    observe(
+        &fixture,
+        10,
+        1,
+        &json!({"tool": "Read", "path": path}).to_string(),
+    );
+    let (_, doctor) = fixture.doctor(&[]);
+    assert_eq!(unused(&doctor), 0, "{doctor}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_skill_and_its_copy_are_one_unit_in_either_dir() {
+    for (linked, copied) in [(".claude", ".agents"), (".agents", ".claude")] {
+        let fixture = two_repos();
+        fixture.write(&fixture.root.join("shared/review/SKILL.md"), SKILL);
+        for repo in ["api", "web"] {
+            let skills = worktree(&fixture, repo).join(linked).join("skills");
+            std::fs::create_dir_all(&skills).unwrap();
+            std::os::unix::fs::symlink(fixture.root.join("shared/review"), skills.join("review"))
+                .unwrap();
+        }
+        let copy = worktree(&fixture, "web")
+            .join(copied)
+            .join("skills/review/SKILL.md");
+        fixture.write(&copy, SKILL);
+        let unused = |doctor: &Value| {
+            findings(doctor, "context.unused")
+                .iter()
+                .filter(|f| f["subject"].as_str().unwrap().contains("/review/"))
+                .count()
+        };
+        observe(&fixture, 0, 10, r#"{"tool":"Read"}"#);
+        let (_, doctor) = fixture.doctor(&[]);
+        assert_eq!(unused(&doctor), 1, "{linked}: {doctor}");
+
+        observe(
+            &fixture,
+            10,
+            1,
+            &json!({"tool": "Read", "path": copy}).to_string(),
+        );
+        let (_, doctor) = fixture.doctor(&[]);
+        assert_eq!(unused(&doctor), 0, "{linked}: {doctor}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hook_naming_one_path_of_a_shared_skill_injects_it_in_all() {
+    for named in ["api", "web"] {
+        let fixture = two_repos();
+        fixture.write(&fixture.root.join("shared/review/SKILL.md"), SKILL);
+        for repo in ["api", "web"] {
+            let skills = worktree(&fixture, repo).join(".claude/skills");
+            std::fs::create_dir_all(&skills).unwrap();
+            std::os::unix::fs::symlink(fixture.root.join("shared/review"), skills.join("review"))
+                .unwrap();
+        }
+        let command = format!(
+            "cat $CLAUDE_PROJECT_DIR/.ivar/repos/{named}/main/.claude/skills/review/SKILL.md"
+        );
+        fixture.write(
+            &fixture.root.join(".claude/settings.json"),
+            &json!({"hooks": {"SessionStart": [{"hooks": [{
+                "type": "command", "command": command
+            }]}]}})
+            .to_string(),
+        );
+        observe(&fixture, 0, 10, r#"{"tool":"Read"}"#);
+
+        let (_, doctor) = fixture.doctor(&[]);
+
+        assert!(
+            !findings(&doctor, "context.unused")
+                .iter()
+                .any(|f| f["subject"].as_str().unwrap().contains("/review/")),
+            "{named}: {doctor}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shared_instruction_file_overlaps_in_every_repo_that_loads_it() {
+    let fixture = two_repos();
+    fixture.write(&fixture.root.join("shared/AGENTS.md"), "Run tests.\n");
+    for repo in ["api", "web"] {
+        std::fs::create_dir_all(worktree(&fixture, repo)).unwrap();
+        std::os::unix::fs::symlink(
+            fixture.root.join("shared/AGENTS.md"),
+            worktree(&fixture, repo).join("AGENTS.md"),
+        )
+        .unwrap();
+    }
+    fixture.write(&worktree(&fixture, "web").join("CLAUDE.md"), "Use tabs.\n");
+
+    let (_, doctor) = fixture.doctor(&[]);
+
+    let overlaps = findings(&doctor, "context.scope_overlap");
+    assert!(
+        overlaps
+            .iter()
+            .any(|f| f["subject"] == "repo:web/instruction"),
+        "{doctor}"
+    );
+}

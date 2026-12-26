@@ -1,7 +1,7 @@
 //! Instruction files: what a harness reads as instructions, and the files
 //! they `@import`.
 
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 
 use super::{BrokenImport, MAX_IMPORT_DEPTH, Placement, Walker, Why, canon};
 use crate::domain::context::{
@@ -24,6 +24,15 @@ fn is_import_only(text: &str) -> bool {
     lines.peek().is_some() && lines.all(|line| import_path(line).is_some())
 }
 
+/// Where a missing `target` would be: two scopes that import one shared file
+/// miss the same path, two links to it may miss different ones.
+fn resolved(target: &Utf8Path) -> Utf8PathBuf {
+    match (target.parent(), target.file_name()) {
+        (Some(dir), Some(name)) => canon(dir).join(name),
+        _ => target.to_owned(),
+    }
+}
+
 impl Walker {
     /// An instruction file, then the files it `@import`s, up to
     /// [`MAX_IMPORT_DEPTH`] levels.
@@ -41,7 +50,7 @@ impl Walker {
             return;
         }
         // Already a source: `CLAUDE.md` importing `AGENTS.md` leaves nothing out.
-        if !self.visited.insert(real.clone()) {
+        if !self.visited.insert((placement.scope.clone(), real.clone())) {
             return;
         }
         let imports: Vec<String> = text
@@ -61,7 +70,7 @@ impl Walker {
         source.import_only = !imports.is_empty() && imports.len() == non_blank_lines(&text).count();
         self.push(source, path, vec![(placement.part, text)]);
         let dir = path.parent().map(Utf8Path::to_owned).unwrap_or_default();
-        self.importing.push(real);
+        self.importing.push(real.clone());
         for import in imports {
             // Claude Code resolves `@~/x` against the home. With no home the
             // import cannot be resolved: skip it rather than call it broken.
@@ -82,7 +91,9 @@ impl Walker {
             }
             if let Some(t) = self.read(&target, &shown) {
                 self.instruction(&shown, placement, &target, t, depth + 1);
-            } else if matches!(fs::exists(&target), Ok(false)) {
+            } else if matches!(fs::exists(&target), Ok(false))
+                && self.missing.insert((real.clone(), resolved(&target)))
+            {
                 self.scan.broken_imports.push(BrokenImport {
                     origin: origin.to_owned(),
                     target: named.to_owned(),

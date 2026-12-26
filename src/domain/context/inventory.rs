@@ -50,6 +50,14 @@ pub fn counted_entries(entries: &[Entry]) -> Vec<&Entry> {
         .collect()
 }
 
+/// The entries each scope loads: a file several scopes reach is there once for
+/// each, and copies are left out. For checks of what one scope or file holds;
+/// totals use [`counted_entries`].
+#[must_use]
+pub fn scoped_entries(entries: &[Entry]) -> Vec<&Entry> {
+    entries.iter().filter(|e| !e.source.is_copy()).collect()
+}
+
 /// Totals per class, heaviest first (by the top of the up-front token range,
 /// then by class order). A class with nothing counted is left out.
 #[must_use]

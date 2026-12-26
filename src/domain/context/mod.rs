@@ -24,7 +24,7 @@ pub mod source;
 pub mod tool_filter;
 pub mod usage;
 
-pub use inventory::{ClassTotal, Entry, by_class, counted_entries};
+pub use inventory::{ClassTotal, Entry, by_class, counted_entries, scoped_entries};
 pub use measurement::{Part, TokenRange};
 pub use snapshot::{Change, Diff, Record, diff};
 pub use source::{
