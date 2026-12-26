@@ -41,6 +41,92 @@ fn handoff(layout: &Layout, id: &str, age_secs: i64, summary: &str, address: Opt
 }
 
 #[test]
+fn supported_feature_sessions_defer_only_unaddressed_hall_summaries() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    let general = "An optional historical summary for the shared hall. ".repeat(3);
+    handoff(&layout, "h-general", 60, &general, None);
+    handoff(
+        &layout,
+        "h-addressed",
+        120,
+        "keep addressed summary",
+        Some(Address::Session("s-reader".to_owned())),
+    );
+    handoff(
+        &layout,
+        "h-hidden",
+        180,
+        "hidden summary",
+        Some(Address::Session("s-other".to_owned())),
+    );
+    let feature = crate::domain::name::FeatureName::new("launch-work").unwrap();
+    let db = MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
+    insert_handoff(
+        db.conn(),
+        &NewHandoff {
+            id: "h-feature".to_owned(),
+            queue: Queue::Feature(feature.clone()),
+            address: None,
+            owner: Owner {
+                key: "s-writer".to_owned(),
+                provider: "claude-code".to_owned(),
+            },
+            summary: "keep feature summary".to_owned(),
+            pending_tasks: vec![],
+            open_decisions: vec![],
+            modified_files: vec![],
+            created_at: NOW - 90,
+            expires_at: NOW + 86_400,
+        },
+    )
+    .unwrap();
+    drop(db);
+    let mut baseline = viewer("omp");
+    baseline.feature = Some(feature.clone());
+    let baseline = render(&layout, &baseline, NOW).unwrap();
+    assert!(baseline.contains("An optional historical summary"));
+    for provider in ["claude-code", "codex"] {
+        let mut reader = viewer(provider);
+        reader.feature = Some(feature.clone());
+        let text = render(&layout, &reader, NOW).unwrap();
+        assert!(text.len() < baseline.len());
+        let headers = |s: &str| {
+            s.lines()
+                .filter(|line| line.starts_with("- "))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(headers(&text), headers(&baseline));
+        assert!(text.contains("3 open handoffs"));
+        assert!(!text.contains("An optional historical summary"));
+        assert!(text.contains("keep addressed summary"));
+        assert!(text.contains("keep feature summary"));
+        assert!(!text.contains("h-hidden"));
+        assert_eq!(text.matches("memory_handoff_list").count(), 1);
+    }
+    assert!(
+        render(&layout, &viewer("codex"), NOW)
+            .unwrap()
+            .contains("An optional historical summary")
+    );
+}
+
+#[test]
+fn short_general_summary_keeps_original_output_when_hint_would_cost_more() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    handoff(&layout, "h-small", 60, "ok", None);
+    let ordinary = viewer("codex");
+    let mut feature = ordinary.clone();
+    feature.feature = Some(crate::domain::name::FeatureName::new("launch-work").unwrap());
+    assert_eq!(
+        render(&layout, &feature, NOW).unwrap(),
+        render(&layout, &ordinary, NOW).unwrap()
+    );
+}
+
+#[test]
 fn nothing_to_show_renders_an_empty_string() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root);

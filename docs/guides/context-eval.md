@@ -80,6 +80,30 @@ To return to the baseline, restore each file from
 `.ivar/context/proposals/backup/<id>/` as the apply report describes, or check
 out the baseline revision.
 
+## Scenario: deferred Hall handoff summaries
+
+Run the paired procedure above in an authorized Hall for both Claude Code and Codex.
+For each harness, freeze the same prompts, task state, configuration, model and skill
+inventory for baseline and intervention; record harness versions and the inventory by
+scope, name and description. Include open unaddressed Hall handoffs, addressed Hall
+handoffs, feature handoffs and expired records. Include prompts that do not name a skill,
+tasks requiring no skill, a change of objective and a forced return to an earlier task.
+Freeze the expected first skill opened, evidence of actual application, and scoring for
+each control before running. Verify native availability and indexing as well as automatic
+opening and application; score the no-skill, objective-change and resumption controls.
+
+For a deferred summary, call `memory_handoff_list` with `hall: true, limit: 5` and
+identify the same ID shown in the brief. Compare initial input and peak input across the
+session, including cache in both, using the same accounting for each variant. Record new
+input, cache and output tokens separately. Acceptance requires a reduction in initial
+input or peak input without increasing the other, and no regression in skill indexing or
+automatic opening and application for prompts that do not name the skill. Record missing
+evidence as unknown with its reason; do not treat unknown as a pass. Repeat only failed
+criteria and stop after acceptance. Keep private history and credentials in the Hall.
+
+The offline implementation and tests do not establish product acceptance: the paired
+session evidence is unknown until this scenario is run in an authorized Hall.
+
 ## Baseline report template
 
 Copy this template into a local report for your hall.
