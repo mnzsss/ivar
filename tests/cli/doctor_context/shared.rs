@@ -94,3 +94,40 @@ fn using_a_shared_skill_through_one_repo_uses_it_in_all() {
     let (_, doctor) = fixture.doctor(&[]);
     assert_eq!(unused(&doctor), 0, "{doctor}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_linked_skill_and_its_copy_are_one_unit_in_either_dir() {
+    for (linked, copied) in [(".claude", ".agents"), (".agents", ".claude")] {
+        let fixture = two_repos();
+        fixture.write(&fixture.root.join("shared/review/SKILL.md"), SKILL);
+        for repo in ["api", "web"] {
+            let skills = worktree(&fixture, repo).join(linked).join("skills");
+            std::fs::create_dir_all(&skills).unwrap();
+            std::os::unix::fs::symlink(fixture.root.join("shared/review"), skills.join("review"))
+                .unwrap();
+        }
+        let copy = worktree(&fixture, "web")
+            .join(copied)
+            .join("skills/review/SKILL.md");
+        fixture.write(&copy, SKILL);
+        let unused = |doctor: &Value| {
+            findings(doctor, "context.unused")
+                .iter()
+                .filter(|f| f["subject"].as_str().unwrap().contains("/review/"))
+                .count()
+        };
+        observe(&fixture, 0, 10, r#"{"tool":"Read"}"#);
+        let (_, doctor) = fixture.doctor(&[]);
+        assert_eq!(unused(&doctor), 1, "{linked}: {doctor}");
+
+        observe(
+            &fixture,
+            10,
+            1,
+            &json!({"tool": "Read", "path": copy}).to_string(),
+        );
+        let (_, doctor) = fixture.doctor(&[]);
+        assert_eq!(unused(&doctor), 0, "{linked}: {doctor}");
+    }
+}

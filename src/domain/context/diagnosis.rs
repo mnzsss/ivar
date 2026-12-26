@@ -276,16 +276,16 @@ pub fn imperative_lines(text: &str) -> u64 {
 /// Groups of sources that carry the same content: the same hash, or copies of
 /// one canonical source. A copy ivar generates itself (`Owner::Ivar`) is never
 /// reported: `context.generated_drift` covers it. Import-only instruction files
-/// are also excluded, and so is a source that is the same file as another: there
-/// is one text to edit. Each returned member shares its content with another
-/// source loaded by the same available provider.
+/// are also excluded. A group needs two different files that the same available
+/// provider loads: sources that are one file on disk have one text to edit, so
+/// they never make a group by themselves and are one member of it.
 #[must_use]
 pub fn duplicates(sources: &[&ContextSource], providers: &[Provider]) -> Vec<Vec<SourceId>> {
     let mut groups: BTreeMap<String, BTreeSet<SourceId>> = BTreeMap::new();
     let mut by_id = BTreeMap::new();
     let comparable = sources
         .iter()
-        .filter(|s| s.owner != Owner::Ivar && !s.import_only && s.same_file_as.is_none());
+        .filter(|s| s.owner != Owner::Ivar && !s.import_only);
     for source in comparable.clone() {
         by_id.insert(&source.id, *source);
     }
@@ -313,20 +313,45 @@ pub fn duplicates(sources: &[&ContextSource], providers: &[Provider]) -> Vec<Vec
         .filter_map(|ids| {
             let mut participants = BTreeSet::new();
             for provider in providers {
-                let mut loaded = ids.iter().filter(|id| {
-                    by_id
-                        .get(*id)
-                        .is_some_and(|source| loads(source, *provider))
-                });
-                if let Some(first) = loaded.next()
-                    && let Some(second) = loaded.next()
-                {
-                    participants.extend([first, second].into_iter().chain(loaded).cloned());
+                let loaded: Vec<&SourceId> = ids
+                    .iter()
+                    .filter(|id| {
+                        by_id
+                            .get(*id)
+                            .is_some_and(|source| loads(source, *provider))
+                    })
+                    .collect();
+                let files: BTreeSet<&SourceId> =
+                    loaded.iter().map(|id| file_of(id, &by_id)).collect();
+                if files.len() > 1 {
+                    participants.extend(loaded);
                 }
             }
-            (!participants.is_empty()).then(|| participants.into_iter().collect())
+            // One member per file: the source the others are the same file as,
+            // when it takes part.
+            let mut members: BTreeMap<&SourceId, &SourceId> = BTreeMap::new();
+            for id in participants {
+                let file = file_of(id, &by_id);
+                let member = members.entry(file).or_insert(id);
+                if id == file {
+                    *member = id;
+                }
+            }
+            let members: BTreeSet<SourceId> = members.into_values().cloned().collect();
+            (!members.is_empty()).then(|| members.into_iter().collect())
         })
         .collect()
+}
+
+/// The id that stands for the file `id` is. A skill and an instruction file can
+/// name each other's source, so the link is followed once more.
+fn file_of<'a>(
+    id: &'a SourceId,
+    by_id: &BTreeMap<&'a SourceId, &'a ContextSource>,
+) -> &'a SourceId {
+    let next = |id: &'a SourceId| by_id.get(id).and_then(|s| s.same_file_as.as_ref());
+    let first = next(id).unwrap_or(id);
+    next(first).unwrap_or(first)
 }
 
 fn loads(source: &ContextSource, provider: Provider) -> bool {
