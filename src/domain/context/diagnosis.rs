@@ -346,7 +346,7 @@ pub fn duplicates(sources: &[&ContextSource], providers: &[Provider]) -> Vec<Vec
 
 /// The id that stands for the file `id` is. A skill and an instruction file can
 /// name each other's source, so the link is followed once more.
-fn file_of<'a>(
+pub(super) fn file_of<'a>(
     id: &'a SourceId,
     by_id: &BTreeMap<&'a SourceId, &'a ContextSource>,
 ) -> &'a SourceId {

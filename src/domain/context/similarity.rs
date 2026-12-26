@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use super::diagnosis::loads;
+use super::diagnosis::{file_of, loads};
 use super::source::{ContextSource, Owner, SourceClass, SourceId};
 use crate::domain::provider::Provider;
 
@@ -34,7 +34,8 @@ pub fn lines_of(text: &str) -> Lines {
 pub struct NearDuplicate {
     /// Sorted.
     pub ids: Vec<SourceId>,
-    /// The lowest share among the pairs that link them.
+    /// Each shares at least this much with another of them: the lowest share
+    /// among the pairs that link them. Two of them may share less.
     pub percent: usize,
 }
 
@@ -54,16 +55,18 @@ fn near(a: &Lines, b: &Lines) -> Option<usize> {
 /// Groups of authored instruction files and skills that one of `providers`
 /// loads together and that are almost, but not exactly, the same.
 ///
-/// Policy, plugin files, what ivar generates, import-only files, copies and
-/// files another scope already lists are left out. Identical sources are
-/// `context.duplicate`'s: only the first of them is compared.
+/// Policy, plugin files, what ivar generates and import-only files are left
+/// out, and a file is never compared with itself. Identical sources are
+/// `context.duplicate`'s: of those a provider loads, one is compared, a
+/// canonical source before a copy or another scope's listing of it.
 #[must_use]
 pub fn near_duplicates(
     sources: &[&ContextSource],
     lines: &BTreeMap<SourceId, Lines>,
     providers: &[Provider],
 ) -> Vec<NearDuplicate> {
-    let comparable: Vec<(&ContextSource, &Lines)> = sources
+    let by_id: BTreeMap<&SourceId, &ContextSource> = sources.iter().map(|s| (&s.id, *s)).collect();
+    let mut comparable: Vec<(&ContextSource, &Lines)> = sources
         .iter()
         .filter(|s| {
             matches!(
@@ -71,12 +74,12 @@ pub fn near_duplicates(
                 SourceClass::Instruction | SourceClass::Skill | SourceClass::External
             ) && matches!(s.owner, Owner::Project | Owner::User)
                 && !s.import_only
-                && s.derived_from.is_none()
-                && s.same_file_as.is_none()
         })
         .filter_map(|s| Some((*s, lines.get(&s.id)?)))
         .filter(|(_, lines)| lines.len() >= NEAR_MIN_LINES)
         .collect();
+    // Canonical sources first, so that one stands for its identical copies.
+    comparable.sort_by_key(|(s, _)| s.derived_from.is_some() || s.same_file_as.is_some());
     let mut groups: Vec<(BTreeSet<SourceId>, usize)> = Vec::new();
     for provider in providers {
         let mut versions = BTreeSet::new();
@@ -86,7 +89,9 @@ pub fn near_duplicates(
             .collect();
         for (index, (a, a_lines)) in loaded.iter().enumerate() {
             for (b, b_lines) in loaded.iter().skip(index + 1) {
-                if let Some(percent) = near(a_lines, b_lines) {
+                if file_of(&a.id, &by_id) != file_of(&b.id, &by_id)
+                    && let Some(percent) = near(a_lines, b_lines)
+                {
                     join(&mut groups, &a.id, &b.id, percent);
                 }
             }
@@ -94,9 +99,18 @@ pub fn near_duplicates(
     }
     let mut found: Vec<NearDuplicate> = groups
         .into_iter()
-        .map(|(ids, percent)| NearDuplicate {
-            ids: ids.into_iter().collect(),
-            percent,
+        .map(|(ids, percent)| {
+            // Providers may have compared different copies of one version.
+            let mut versions = BTreeSet::new();
+            let ids: BTreeSet<&SourceId> = comparable
+                .iter()
+                .filter(|(s, _)| ids.contains(&s.id) && versions.insert(&s.version))
+                .map(|(s, _)| &s.id)
+                .collect();
+            NearDuplicate {
+                ids: ids.into_iter().cloned().collect(),
+                percent,
+            }
         })
         .collect();
     found.sort_by(|a, b| a.ids.cmp(&b.ids));

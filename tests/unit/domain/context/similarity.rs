@@ -101,6 +101,62 @@ fn a_file_another_scope_lists_is_compared_once() {
 }
 
 #[test]
+fn a_copy_is_compared_for_the_provider_that_loads_it() {
+    let claude = file("a/.claude/skills/x/SKILL.md", &text(40, 0, ""));
+    let mut agents = file("a/.agents/skills/x/SKILL.md", &text(40, 0, ""));
+    agents.0.derived_from = Some(claude.0.id.clone());
+    let near = file("b/.agents/skills/y/SKILL.md", &text(40, 1, "y"));
+    let expected = group(&[&agents, &near], 95);
+
+    assert_eq!(
+        run(
+            &[claude, agents, near],
+            &[Provider::ClaudeCode, Provider::Codex]
+        ),
+        [expected]
+    );
+}
+
+#[test]
+fn a_shared_file_is_compared_under_the_name_a_provider_loads() {
+    let api = file("api/AGENTS.md", &text(40, 0, ""));
+    let mut web = file("web/CLAUDE.md", &text(40, 0, ""));
+    web.0.same_file_as = Some(api.0.id.clone());
+    web.0.derived_from = Some(api.0.id.clone());
+    let near = file("c/CLAUDE.md", &text(40, 1, "c"));
+    let expected = group(&[&near, &web], 95);
+
+    assert_eq!(claude(&[api, web, near]), [expected]);
+}
+
+#[test]
+fn a_file_is_never_compared_with_itself() {
+    let region = file("HALL.md", &text(40, 0, ""));
+    let mut whole = file("web/CLAUDE.md", &text(41, 0, ""));
+    whole.0.same_file_as = Some(region.0.id.clone());
+
+    assert_eq!(claude(&[region, whole]), []);
+}
+
+#[test]
+fn copies_two_providers_compare_are_listed_once() {
+    let first = file("a/.claude/skills/x/SKILL.md", &text(40, 0, ""));
+    let mut copy = file("a/.agents/skills/x/SKILL.md", &text(40, 0, ""));
+    copy.0.derived_from = Some(first.0.id.clone());
+    // An imported file, which every provider loads.
+    let near = file("a/rules.md", &text(40, 1, "r"));
+    let expected = group(&[&first, &near], 95);
+
+    assert_eq!(
+        run(
+            &[copy, first, near],
+            &[Provider::ClaudeCode, Provider::Codex]
+        ),
+        [expected]
+    );
+}
+
+#[test]
 fn only_files_one_provider_loads_together_are_compared() {
     let files = [
         file("a/CLAUDE.md", &text(40, 0, "")),

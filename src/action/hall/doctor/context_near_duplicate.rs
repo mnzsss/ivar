@@ -11,11 +11,11 @@ impl Inventory<'_> {
                         "context.near_duplicate",
                         first,
                         format!(
-                            "{} sources share at least {}% of their lines without being identical, so a rule fixed in one can stay wrong in the others",
+                            "{} sources each share at least {}% of their lines with another of them without being identical, so a rule fixed in one can stay wrong in the others",
                             ids.len(),
                             group.percent
                         ),
-                        "Keep one version and import or link it from the others. Suppress the finding if they differ on purpose.",
+                        "Compare them, and where they should agree keep one version and import or link it. Suppress the finding if they differ on purpose.",
                     )
                     .with_command("ivar context inspect --detail")
                     .with_evidence(Evidence::new(
