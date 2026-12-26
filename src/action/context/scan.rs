@@ -6,7 +6,7 @@
 //! Nothing here fails the walk: what cannot be read is reported and the rest
 //! is still returned.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -89,6 +89,9 @@ pub(super) struct Scan {
     /// Skills a `SessionStart` hook names: the harness injects them, so no
     /// tool call needs to show their use.
     pub hook_injected: HashSet<SourceId>,
+    /// The `HALL.md` lines whose `@import` chain reaches each file `HALL.md`
+    /// imports: a file is listed once but may be reached from several.
+    pub hall_imports: HashMap<SourceId, BTreeSet<usize>>,
 }
 
 impl Scan {
@@ -123,6 +126,9 @@ struct Walker {
     missing: HashSet<(Utf8PathBuf, Utf8PathBuf)>,
     /// The instruction files whose imports are being followed.
     importing: Vec<Utf8PathBuf>,
+    /// Each import followed in the hall scope: importing file, import as
+    /// written, imported file.
+    hall_edges: Vec<(Utf8PathBuf, String, Utf8PathBuf)>,
     home: Option<Utf8PathBuf>,
 }
 
@@ -200,6 +206,7 @@ fn walk_with_store(
         visited: HashSet::new(),
         missing: HashSet::new(),
         importing: Vec::new(),
+        hall_edges: Vec::new(),
         home: home.map(Utf8Path::to_owned),
     };
     w.hall(layout);
@@ -333,6 +340,7 @@ impl Walker {
             self.visited.insert((Scope::Hall, real.clone()));
             let imports = instructions::imports_of(&text);
             self.follow("HALL.md", &Placement::hall(), &hall_md, &real, &imports, 0);
+            self.trace_hall_imports(&real, &text);
             hall_text = Some(text);
         }
         // The provider aliases are copies of HALL.md (the whole of it, or its

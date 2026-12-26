@@ -183,6 +183,11 @@ decision. ivar never defers on its own. Add the decision to a profile in
 - `source` is the id `ivar context inspect --detail` prints. Only
   `instruction:` ids of `HALL.md` regions are deferred; the rest of the hall is
   loaded as before.
+- A file `HALL.md` imports (`instruction:HALL.md@…`) cannot be deferred or
+  named in `sources`: both are refused with `profile.unknown_source`. Defer the
+  region that holds its `@` line. `ivar context suggest` lists the file as
+  deferred when every `@` line that reaches it is deferred, and as required when
+  one is in an `ivar:policy` block.
 - `version` is the sha256 of that region, or its first 12 to 64 hex digits. A
   region that changed since is loaded in full and `context.deferral_skipped`
   says so, because the decision was about other text.

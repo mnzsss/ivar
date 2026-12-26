@@ -1,6 +1,8 @@
 //! Instruction files: what a harness reads as instructions, and the files
 //! they `@import`.
 
+use std::collections::HashSet;
+
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::{BrokenImport, MAX_IMPORT_DEPTH, Placement, Walker, Why, canon};
@@ -107,6 +109,10 @@ impl Walker {
                 continue;
             }
             if let Some(t) = self.read(&target, &shown) {
+                if placement.scope == Scope::Hall {
+                    self.hall_edges
+                        .push((real.to_owned(), import.clone(), canon(&target)));
+                }
                 self.instruction(&shown, placement, &target, t, depth + 1);
             } else if matches!(fs::exists(&target), Ok(false))
                 && self.missing.insert((real.to_owned(), resolved(&target)))
@@ -118,6 +124,53 @@ impl Walker {
             }
         }
         self.importing.pop();
+    }
+
+    /// Record which `@` lines of `HALL.md` (the file `hall`, holding `text`)
+    /// reach each file it imports, directly or through other imports.
+    pub(super) fn trace_hall_imports(&mut self, hall: &Utf8Path, text: &str) {
+        let files: Vec<_> = self
+            .scan
+            .items
+            .iter()
+            .filter(|item| {
+                item.source.scope == Scope::Hall && item.source.origin.starts_with("HALL.md@")
+            })
+            .filter_map(|item| Some((item.source.id.clone(), canon(item.path.as_deref()?))))
+            .collect();
+        for (number, line) in text.lines().enumerate() {
+            let Some(written) = import_path(line) else {
+                continue;
+            };
+            let mut next: Vec<&Utf8Path> = self
+                .hall_edges
+                .iter()
+                .filter(|(from, import, _)| from == hall && import == written)
+                .map(|(_, _, to)| to.as_path())
+                .collect();
+            // `HALL.md` itself is never expanded: an import of it must not
+            // lend this line to everything else it imports.
+            let mut reached = HashSet::from([hall]);
+            while let Some(file) = next.pop() {
+                if reached.insert(file) {
+                    next.extend(
+                        self.hall_edges
+                            .iter()
+                            .filter(|(from, _, _)| from == file)
+                            .map(|(_, _, to)| to.as_path()),
+                    );
+                }
+            }
+            for (id, file) in &files {
+                if file != hall && reached.contains(file.as_path()) {
+                    self.scan
+                        .hall_imports
+                        .entry(id.clone())
+                        .or_default()
+                        .insert(number + 1);
+                }
+            }
+        }
     }
 
     /// Instruction files in the directories above the hall: they are loaded by
