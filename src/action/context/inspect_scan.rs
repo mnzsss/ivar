@@ -354,14 +354,7 @@ pub(super) fn inspect_with(
         .filter_map(|catalog| catalog.finding)
         .collect();
 
-    let mut exclusions: Vec<ExclusionRow> = scan
-        .exclusions
-        .iter()
-        .map(|e| ExclusionRow {
-            path: e.path.clone(),
-            why: e.why.as_str(),
-        })
-        .collect();
+    let mut exclusions = exclusion_rows(&scan);
     export(
         &mut target,
         &mut sources,
@@ -388,6 +381,7 @@ pub(super) fn inspect_with(
             .collect(),
         totals,
         by_class: by_class_rows,
+        by_repo: repo_rows(&entries, class_filter, &sample),
         sources,
         selection,
         not_covered: NOT_COVERED.to_vec(),
@@ -399,6 +393,16 @@ pub(super) fn inspect_with(
         detail: input.detail || class_filter.is_some(),
     };
     Ok(Report::with_warnings(report, warnings))
+}
+
+fn exclusion_rows(scan: &Scan) -> Vec<ExclusionRow> {
+    scan.exclusions
+        .iter()
+        .map(|e| ExclusionRow {
+            path: e.path.clone(),
+            why: e.why.as_str(),
+        })
+        .collect()
 }
 
 fn selection_rows(
@@ -482,6 +486,7 @@ impl WriteHuman for InspectReport {
             ]);
         }
         crate::infra::table::write(w, &table)?;
+        self.write_repos(w)?;
         if self.detail && !self.sources.is_empty() {
             writeln!(w)?;
             let mut table =
