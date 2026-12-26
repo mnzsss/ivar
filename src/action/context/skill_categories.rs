@@ -45,7 +45,6 @@ struct RankEntry {
     name: String,
     description: String,
     observed_repo: Option<String>,
-    observed_phase: Option<SkillPhase>,
 }
 
 #[derive(Debug, Serialize)]
@@ -202,10 +201,6 @@ fn rank_with_mode(
                     u32::from(repo.is_some() && entry.observed_repo.as_deref() == repo),
                     "observed:repo",
                 ),
-                (
-                    u32::from(phase.is_some() && entry.observed_phase == phase),
-                    "observed:phase",
-                ),
             ] {
                 if points > 0 {
                     row.score += points;
@@ -231,6 +226,8 @@ pub struct SkillCategoryReport {
     phase: Option<SkillPhase>,
     history: &'static str,
     candidates: Vec<RankedSkill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    flat_candidates: Option<Vec<RankedSkill>>,
 }
 
 impl crate::error::WriteHuman for SkillCategoryReport {
@@ -244,24 +241,36 @@ impl crate::error::WriteHuman for SkillCategoryReport {
                 .map_or("none".to_owned(), |p| p.get_name().to_owned()),
             self.history
         )?;
-        for row in &self.candidates {
-            writeln!(
-                w,
-                "  {} [{}] {} — {} (score {}, exposure {}, category {})",
-                row.id,
-                row.scope,
-                row.name,
-                row.description,
-                row.score,
-                row.exposure,
-                row.category.join("/")
-            )?;
-            if !row.reasons.is_empty() {
-                writeln!(w, "    {}", row.reasons.join(", "))?;
-            }
+        write_candidates(w, &self.candidates)?;
+        if let Some(flat) = &self.flat_candidates {
+            writeln!(w, "Metadata-only control")?;
+            write_candidates(w, flat)?;
         }
         Ok(())
     }
+}
+
+fn write_candidates(
+    w: &mut impl std::io::Write,
+    candidates: &[RankedSkill],
+) -> std::io::Result<()> {
+    for row in candidates {
+        writeln!(
+            w,
+            "  {} [{}] {} — {} (score {}, exposure {}, category {})",
+            row.id,
+            row.scope,
+            row.name,
+            row.description,
+            row.score,
+            row.exposure,
+            row.category.join("/")
+        )?;
+        if !row.reasons.is_empty() {
+            writeln!(w, "    {}", row.reasons.join(", "))?;
+        }
+    }
+    Ok(())
 }
 
 /// Rank the local catalog and any directly attributable retained use.
@@ -271,7 +280,25 @@ impl crate::error::WriteHuman for SkillCategoryReport {
 /// Returns a failure when the query is empty, the explicit repo is invalid,
 /// or the Hall and its repository view cannot be resolved.
 pub fn suggest(ctx: &Ctx, input: SkillCategoryInput) -> Outcome<SkillCategoryReport> {
-    if input.query.trim().is_empty() {
+    suggest_with_control(ctx, input, false)
+}
+
+/// Compare ranked suggestions with a metadata-only control on the same local inventory.
+///
+/// # Errors
+///
+/// Returns the same input and inventory failures as [`suggest`].
+pub fn evaluate(ctx: &Ctx, input: SkillCategoryInput) -> Outcome<SkillCategoryReport> {
+    suggest_with_control(ctx, input, true)
+}
+
+fn suggest_with_control(
+    ctx: &Ctx,
+    input: SkillCategoryInput,
+    compare_flat: bool,
+) -> Outcome<SkillCategoryReport> {
+    let SkillCategoryInput { query, repo, phase } = input;
+    if query.trim().is_empty() {
         return Err(Failure::blocked(
             "context.empty_query",
             "The skill query must be non-empty.",
@@ -284,7 +311,7 @@ pub fn suggest(ctx: &Ctx, input: SkillCategoryInput) -> Outcome<SkillCategoryRep
         .map(|layout| repo_worktrees(layout, &ctx.cwd))
         .transpose()?
         .unwrap_or_default();
-    let repo = resolve_repo(input.repo, hall.as_ref(), &repos, &ctx.cwd)?;
+    let repo = resolve_repo(repo, hall.as_ref(), &repos, &ctx.cwd)?;
     let global = ctx.home().and_then(|_| Global::read(ctx).ok());
     let scan = scan::walk_for_skill_ranking(layout.as_ref(), &repos, ctx.home());
     let inventory = inventory(&scan);
@@ -325,7 +352,6 @@ pub fn suggest(ctx: &Ctx, input: SkillCategoryInput) -> Outcome<SkillCategoryRep
             name: skill.name.clone(),
             description: skill.description.clone(),
             observed_repo: None,
-            observed_phase: None,
         };
         if id == skill.source.id.as_str() {
             entries.insert(id, entry);
@@ -338,12 +364,13 @@ pub fn suggest(ctx: &Ctx, input: SkillCategoryInput) -> Outcome<SkillCategoryRep
         .and_then(|layout| observed_repos(layout, &index))
         .unwrap_or_default();
     Ok(Report::new(ranked_report(
-        &input.query,
+        &query,
         repo,
-        input.phase,
+        phase,
         entries,
         &available,
         evidence,
+        compare_flat,
     )))
 }
 
@@ -354,6 +381,7 @@ fn ranked_report(
     mut entries: BTreeMap<String, RankEntry>,
     available: &BTreeSet<String>,
     mut evidence: BTreeMap<String, BTreeSet<String>>,
+    compare_flat: bool,
 ) -> SkillCategoryReport {
     evidence.retain(|id, _| entries.contains_key(id));
     for (id, labels) in &evidence {
@@ -366,16 +394,19 @@ fn ranked_report(
     } else {
         "observed"
     };
-    let mut candidates = rank(
-        query,
-        entries.into_values().collect(),
-        repo.as_deref(),
-        phase,
-    );
-    for row in &mut candidates {
+    let entries: Vec<_> = entries.into_values().collect();
+    let mut flat_candidates =
+        compare_flat.then(|| rank_with_mode(query, entries.clone(), repo.as_deref(), phase, true));
+    let mut candidates = rank(query, entries, repo.as_deref(), phase);
+    for row in candidates
+        .iter_mut()
+        .chain(flat_candidates.iter_mut().flatten())
+    {
         if available.contains(&row.id) {
             row.exposure = "available";
         }
+    }
+    for row in &mut candidates {
         if let Some(labels) = evidence.get(&row.id) {
             row.reasons.push("observed:direct".into());
             if labels.len() > 1 {
@@ -389,6 +420,7 @@ fn ranked_report(
         phase,
         history,
         candidates,
+        flat_candidates,
     }
 }
 
@@ -553,14 +585,6 @@ fn exposure(
         {
             return Exposure::Excluded;
         }
-        let filtered = hall
-            .profile
-            .as_ref()
-            .and_then(|p| p.skills.as_ref())
-            .is_some_and(|filter| !filter.value.admits(skill.folder));
-        if filtered && !hall.root_exposed {
-            return Exposure::Excluded;
-        }
         if hall.root_exposed
             && Provider::ALL.into_iter().any(|provider| {
                 same_file(
@@ -575,6 +599,14 @@ fn exposure(
             })
         {
             return Exposure::Available;
+        }
+        if hall
+            .profile
+            .as_ref()
+            .and_then(|p| p.skills.as_ref())
+            .is_some_and(|filter| !filter.value.admits(skill.folder))
+        {
+            return Exposure::Excluded;
         }
     }
     Exposure::Unknown

@@ -40,6 +40,7 @@ Rank local skills for a query using catalog metadata and retained direct use. Se
 | `--query` | `<QUERY>` |  | Search terms for ranking |
 | `--repo` | `<REPO>` |  | Registered repo to use for ranking |
 | `--phase` | `<PHASE>` |  | Explicit phase to align with skill metadata |
+| `--compare-flat` |  |  | Compare ranked results with a metadata-only control on the same eligible pool |
 
 
 ## `ivar context profile`

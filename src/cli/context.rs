@@ -408,6 +408,10 @@ pub struct SkillCategoryArgs {
     /// Explicit phase to align with skill metadata.
     #[arg(long, value_enum)]
     pub phase: Option<crate::action::context::skill_categories::SkillPhase>,
+
+    /// Compare ranked results with a metadata-only control on the same eligible pool.
+    #[arg(long)]
+    pub compare_flat: bool,
 }
 
 fn parse_query(query: &str) -> Result<String, String> {

@@ -10,7 +10,6 @@ fn rank_keeps_the_global_pool_and_falls_back_without_observations() {
         name: "worker-tests".into(),
         description: "Write tests for workers".into(),
         observed_repo: None,
-        observed_phase: None,
     };
     let entries = vec![
         entry("skill:global:worker-tests", "user"),
@@ -58,7 +57,6 @@ fn flat_control_uses_the_same_pool_and_top_eight_limit() {
             name: "workers".into(),
             description: if n == 9 { "implement" } else { "review" }.into(),
             observed_repo: None,
-            observed_phase: None,
         })
         .collect::<Vec<_>>();
     let flat = rank_with_mode(
@@ -128,6 +126,7 @@ fn outside_hall_json_includes_native_home_skills_with_unknown_exposure() {
     )
     .unwrap();
     assert_eq!(json["schema"], "ivar.context.skills/1");
+    assert!(json.get("flat_candidates").is_none());
     assert_eq!(json["repo"], serde_json::Value::Null);
     assert_eq!(json["phase"], serde_json::Value::Null);
     assert_eq!(json["history"], "unknown");
@@ -143,8 +142,13 @@ fn outside_hall_json_includes_native_home_skills_with_unknown_exposure() {
 fn disabled_hall_skills_are_excluded_with_missing_history() {
     let (_dir, root) = crate::test_support::seeded_hall();
     let layout = Layout::discover(&root).unwrap().unwrap();
-    write_skill(&layout.hall_skills(), "disabled", "name: disabled");
-    write_skill(&layout.hall_skills_local(), "enabled", "name: enabled");
+    write_skill(&layout.hall_skills(), "disabled", "name: workers disabled");
+    write_skill(&layout.hall_skills_local(), "enabled-a", "name: workers");
+    write_skill(
+        &layout.hall_skills_local(),
+        "enabled-b",
+        "name: workers\ndescription: plan",
+    );
     crate::store::skill::write_disabled(
         &root,
         &crate::store::skill::DisabledSkills {
@@ -156,10 +160,10 @@ fn disabled_hall_skills_are_excluded_with_missing_history() {
     if path.is_file() {
         std::fs::remove_file(&path).unwrap();
     }
-    let report = suggest(
+    let report = evaluate(
         &Ctx::new(root),
         SkillCategoryInput {
-            query: "enabled disabled".into(),
+            query: "workers disabled".into(),
             repo: None,
             phase: Some(SkillPhase::Plan),
         },
@@ -167,8 +171,13 @@ fn disabled_hall_skills_are_excluded_with_missing_history() {
     .unwrap()
     .value;
     assert_eq!(report.history, "unknown");
-    assert_eq!(report.candidates.len(), 1);
-    assert_eq!(report.candidates[0].name, "enabled");
+    let flat = report.flat_candidates.unwrap();
+    assert_eq!(report.candidates.len(), 2);
+    assert_eq!(flat.len(), 2);
+    assert_eq!(report.candidates[0].description, "plan");
+    assert_eq!(flat[0].description, "");
+    assert_eq!(report.candidates[0].id, flat[1].id);
+    assert_eq!(report.candidates[1].id, flat[0].id);
     assert!(!path.exists());
 }
 
@@ -213,7 +222,6 @@ fn homonyms_require_a_direct_path_and_disputed_repos_supply_no_boost() {
             name: "workers".into(),
             description: "test".into(),
             observed_repo: unique_repo(&history[&id]).cloned(),
-            observed_phase: None,
         };
         let ranked = rank(
             "workers",
@@ -225,7 +233,6 @@ fn homonyms_require_a_direct_path_and_disputed_repos_supply_no_boost() {
             ranked[0].reasons.iter().any(|r| r == "observed:repo"),
             repo == "service"
         );
-        assert!(!ranked[0].reasons.iter().any(|r| r == "observed:phase"));
     }
 }
 
@@ -237,7 +244,6 @@ fn explicit_phase_and_resolved_repo_can_reorder_the_same_candidates() {
         name: "workers".into(),
         description: description.into(),
         observed_repo: None,
-        observed_phase: None,
     };
     let entries = vec![entry("a", "plan"), entry("b", "test")];
     assert_eq!(
@@ -343,10 +349,13 @@ fn a_verified_root_link_bypasses_the_session_profile() {
 
     manifest["skills"] = serde_json::json!({"expose_at_root": true});
     std::fs::write(&manifest_path, manifest.to_string()).unwrap();
-    assert_eq!(candidates()[0].exposure, "unknown");
+    assert!(candidates().is_empty());
 
     let root_skills = root.join(Provider::ClaudeCode.skills_dir());
-    fs::ensure_dir(&root_skills).unwrap();
+    write_skill(&root_skills, "workers", "name: workers");
+    assert!(candidates().is_empty());
+    std::fs::remove_dir_all(root_skills.join("workers")).unwrap();
+
     fs::create_symlink(source.parent().unwrap(), &root_skills.join("workers")).unwrap();
     assert_eq!(candidates()[0].exposure, "available");
 }

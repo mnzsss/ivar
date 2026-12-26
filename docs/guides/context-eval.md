@@ -114,12 +114,20 @@ ambiguous history. Freeze the Hall and worktree revisions, catalog, history
 cutoff, provider settings, profiles, phase inputs, harness versions and models
 for both variants. Keep requests, labels and traces inside the Hall.
 
-1. Run both retrieval variants against the same eligible pool and snapshot of the
-   local inputs. The evaluator runs the metadata-only control through the private
-   Rust ranker with the same tokenization, top-eight limit and ID tie-break.
-   Compare the ordered canonical IDs with the ranked command's IDs and record
-   hit@8 and recall@8 against the frozen labels. Record aggregate metrics in a
-   local evaluation report. Deterministic fixtures cover the control in CI.
+1. From the Hall or session view being evaluated, run the paired evaluator once
+   per frozen request. Supply the frozen `--repo` and `--phase` when the task
+   specifies them.
+
+   ```sh
+   ivar --json context skills --query "$request" --compare-flat > "$local_report"
+   jq '{ranked: [.candidates[].id], flat: [.flat_candidates[].id]}' "$local_report"
+   ```
+
+   Both lists come from one inventory and eligibility pass. The metadata-only
+   control uses name and description matches. Both variants use the same
+   tokenization, top-eight limit and canonical ID tie-break. Score each ordered
+   list against the frozen labels and record hit@8 and recall@8 in a local
+   evaluation report.
 2. For each harness, pair fresh sessions as described above. Use the flat control
    and ranked suggestions under the same on-demand conditions. Give the harness
    neither an explicit skill name in the request nor any added initial context.
