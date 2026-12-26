@@ -23,9 +23,10 @@ pub struct RepoTotal {
 }
 
 /// Totals per repo, heaviest first, then by name. A skill copied into several
-/// directories of one repo counts once.
+/// directories of one repo counts once. `only` limits the totals to one class,
+/// not which files count as shared.
 #[must_use]
-pub fn by_repo(entries: &[Entry]) -> Vec<RepoTotal> {
+pub fn by_repo(entries: &[Entry], only: Option<SourceClass>) -> Vec<RepoTotal> {
     let pointed_at: HashSet<&SourceId> = entries
         .iter()
         .filter_map(|e| e.source.same_file_as.as_ref())
@@ -33,6 +34,9 @@ pub fn by_repo(entries: &[Entry]) -> Vec<RepoTotal> {
     let mut repos: BTreeMap<&str, (HashSet<&SourceId>, RepoTotal)> = BTreeMap::new();
     for entry in entries {
         let source = &entry.source;
+        if only.is_some_and(|class| class != source.class) {
+            continue;
+        }
         let Scope::Repo(name) = &source.scope else {
             continue;
         };

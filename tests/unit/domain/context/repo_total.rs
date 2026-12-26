@@ -55,13 +55,16 @@ fn a_shared_file_is_in_the_total_of_each_repo_that_uses_it() {
     second.derived_from = Some(first.id.clone());
     let skill = source(SourceClass::Skill, "web/review/SKILL.md", repo("web"));
 
-    let totals = by_repo(&[
-        entry(&policy, Part::Whole, 900),
-        entry(&first, Part::Body, 100),
-        entry(&second, Part::Body, 100),
-        entry(&skill, Part::Catalog, 7),
-        entry(&skill, Part::Body, 30),
-    ]);
+    let totals = by_repo(
+        &[
+            entry(&policy, Part::Whole, 900),
+            entry(&first, Part::Body, 100),
+            entry(&second, Part::Body, 100),
+            entry(&skill, Part::Catalog, 7),
+            entry(&skill, Part::Body, 30),
+        ],
+        None,
+    );
 
     assert_eq!(
         summary(&totals),
@@ -83,10 +86,27 @@ fn a_skill_copied_for_two_providers_of_one_repo_counts_once() {
     )
     .derived_from(first.id.clone());
 
-    let totals = by_repo(&[
-        entry(&first, Part::Catalog, 7),
-        entry(&copy, Part::Catalog, 7),
-    ]);
+    let totals = by_repo(
+        &[
+            entry(&first, Part::Catalog, 7),
+            entry(&copy, Part::Catalog, 7),
+        ],
+        None,
+    );
 
     assert_eq!(summary(&totals), vec![("api", 1, 7, 0, 0)]);
+}
+
+#[test]
+fn a_class_filter_keeps_files_shared_with_another_class() {
+    let skill = source(SourceClass::Skill, "api/review/SKILL.md", repo("api"));
+    let mut link = source(SourceClass::External, "~/review/SKILL.md", Scope::User);
+    link.same_file_as = Some(skill.id.clone());
+
+    let totals = by_repo(
+        &[entry(&skill, Part::Body, 30), entry(&link, Part::Body, 30)],
+        Some(SourceClass::Skill),
+    );
+
+    assert_eq!(summary(&totals), vec![("api", 1, 0, 30, 30)]);
 }

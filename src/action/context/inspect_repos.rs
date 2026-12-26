@@ -13,12 +13,7 @@ pub struct RepoRow {
 
 /// One row per repo, over the sources of `only` when a class is given.
 fn repo_rows(entries: &[Entry], only: Option<SourceClass>, sample: &TokenRow) -> Vec<RepoRow> {
-    let entries: Vec<Entry> = entries
-        .iter()
-        .filter(|e| only.is_none_or(|c| c == e.source.class))
-        .cloned()
-        .collect();
-    by_repo(&entries)
+    by_repo(entries, only)
         .into_iter()
         .map(|t| RepoRow {
             repo: t.repo,
