@@ -28,8 +28,13 @@ fn read(path: &Utf8Path) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
+fn try_apply(path: &Utf8Path, items: &[&str]) -> Result<Change, Error> {
+    let record = record(path.parent().unwrap());
+    materialise_claude_tool_filters(path, &record, &hall(), &rules(items))
+}
+
 fn apply(path: &Utf8Path, items: &[&str]) -> Change {
-    materialise_claude_tool_filters(path, &hall(), &rules(items)).unwrap()
+    try_apply(path, items).unwrap()
 }
 
 #[test]
@@ -200,13 +205,51 @@ fn a_shape_ivar_cannot_edit_is_refused_without_changing_the_file() {
         let path = root.join("settings.local.json");
         std::fs::write(&path, original).unwrap();
 
-        assert!(
-            materialise_claude_tool_filters(&path, &hall(), &rules(&[DROP])).is_err(),
-            "{original}"
-        );
+        assert!(try_apply(&path, &[DROP]).is_err(), "{original}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         assert!(!record(&root).exists());
     }
+}
+
+#[test]
+fn a_record_that_cannot_be_written_leaves_the_settings_alone() {
+    let (_d, root) = dir();
+    let path = root.join("settings.local.json");
+    let original = r#"{"model":"opus"}"#;
+    std::fs::write(&path, original).unwrap();
+    // A file where the record's dir goes.
+    std::fs::write(root.join("ivar"), "").unwrap();
+
+    assert!(try_apply(&path, &[DROP]).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+
+    std::fs::remove_file(root.join("ivar")).unwrap();
+    apply(&path, &[DROP]);
+    apply(&path, &[]);
+    assert_eq!(read(&path), serde_json::json!({"model": "opus"}));
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_that_cannot_be_written_leave_the_record_as_it_was() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_d, root) = dir();
+    let locked = root.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    let path = locked.join("settings.local.json");
+    let record = record(&root);
+    materialise_claude_tool_filters(&path, &record, &hall(), &rules(&[DROP])).unwrap();
+    let mode = |bits| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(bits));
+    mode(0o500).unwrap();
+    // Root writes into a read-only dir anyway, so there is nothing to observe.
+    if std::fs::write(locked.join("probe"), "").is_err() {
+        let result = materialise_claude_tool_filters(&path, &record, &hall(), &rules(&[DELETE]));
+
+        assert!(result.is_err());
+        assert_eq!(read(&record), serde_json::json!([DROP]));
+    }
+    mode(0o700).unwrap();
 }
 
 mod codex {

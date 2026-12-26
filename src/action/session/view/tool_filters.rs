@@ -101,7 +101,8 @@ pub(super) fn materialise_tool_filters_trusting(
                 None => Ok(()),
             };
             lifted.and_then(|()| {
-                config::materialise_claude_tool_filters(&local_settings, hall, &rules)
+                let record = view_dir.join(Provider::CLAUDE_TOOL_FILTER_RECORD);
+                config::materialise_claude_tool_filters(&local_settings, &record, hall, &rules)
             })
         }
         Provider::Codex => {
@@ -144,7 +145,7 @@ pub(super) fn materialise_tool_filters_trusting(
         report.warnings.push(Warning::new(
             "context.tool_filter_unwritten",
             view_dir.as_str(),
-            format!("the tool filters were not written: {error}"),
+            format!("the tool filters were not fully written: {error}"),
         ));
     }
 }

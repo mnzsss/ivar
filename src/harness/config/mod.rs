@@ -198,14 +198,14 @@ impl From<Error> for Failure {
                 key,
                 expected,
             } => Failure::blocked(
-                "harness.mcp_not_an_object",
+                "harness.settings_shape",
                 format!("`{key}` in `{path}` is not {expected}"),
             )
             .expected(format!("`{key}` to be {expected}"))
             .actual("some other JSON shape")
             .fix(FixAction::safe(
                 "harness.fix_settings_shape",
-                format!("Make `{key}` in `{path}` {expected} (or remove it), then run `ivar sync` again."),
+                format!("Make `{key}` in `{path}` {expected} (or remove it), then run `ivar session connect` for this session again."),
             )),
             Error::McpServerConflict { path, name } => Failure::blocked(
                 "harness.mcp_server_conflict",

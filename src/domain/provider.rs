@@ -247,6 +247,8 @@ impl Provider {
     pub const CLAUDE_SETTINGS: &'static str = ".claude/settings.json";
     /// Claude Code's personal settings, which can carry hooks too.
     pub const CLAUDE_LOCAL_SETTINGS: &'static str = ".claude/settings.local.json";
+    /// The rules ivar added to a view's [`Self::CLAUDE_LOCAL_SETTINGS`].
+    pub const CLAUDE_TOOL_FILTER_RECORD: &'static str = ".claude/ivar/tool-filters.json";
     /// Where OpenCode loads plugin code from.
     pub const OPENCODE_PLUGINS_DIR: &'static str = ".opencode/plugins";
     /// The singular spelling of [`Self::OPENCODE_PLUGINS_DIR`]: OpenCode scans
@@ -343,7 +345,7 @@ impl Provider {
             // ivar wrote: an agent that could rewrite its own definition could
             // lift its own filter, and one that could rewrite the record could
             // have ivar remove a rule the user wrote.
-            Self::ClaudeCode | Self::T3 => &[".claude/agents/**", ".claude/ivar/tool-filters.json"],
+            Self::ClaudeCode | Self::T3 => &[".claude/agents/**", Self::CLAUDE_TOOL_FILTER_RECORD],
             Self::Codex => &[".codex/agents/**"],
             Self::OpenCode => &[],
         }

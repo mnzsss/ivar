@@ -1,8 +1,9 @@
 //! The MCP tool filters in a session's `.claude/settings.local.json`, as
 //! `permissions.deny` rules: Claude Code neither shows nor runs a denied tool.
 //!
-//! ivar owns only the rules listed in `ivar/tool-filters.json` next to that
-//! file. Every other rule and key is the user's. Earlier versions wrote the
+//! ivar owns only the rules listed in its record,
+//! [`Provider::CLAUDE_TOOL_FILTER_RECORD`](crate::domain::provider::Provider::CLAUDE_TOOL_FILTER_RECORD).
+//! Every other rule and key is the user's. Earlier versions wrote the
 //! filters to `disallowedTools`, which Claude Code ignores in a settings file;
 //! this hall's entries there are removed.
 
@@ -20,7 +21,7 @@ use super::{Change, Error};
 const LEGACY_KEY: &str = "disallowedTools";
 
 /// Make ivar's rules in `permissions.deny` at `path` exactly `rules`, and
-/// record which ones it added. A rule the user already had is not recorded,
+/// list in `record` which ones it added. A rule the user already had is not recorded,
 /// so it is never removed. Without a readable record, nothing in
 /// `permissions.deny` is removed.
 ///
@@ -29,8 +30,11 @@ const LEGACY_KEY: &str = "disallowedTools";
 /// a `deny` or `disallowedTools` that is not an array is refused, never
 /// replaced. A call that changes nothing leaves the file's bytes alone.
 ///
-/// The settings are written before the record: a crash in between leaves a
-/// rule nobody owns, and the tool stays hidden.
+/// The record is written first with the old and the new rules together, and
+/// narrowed once the settings are written, so no rule ivar adds is ever left
+/// without an owner. If the settings cannot be written, the old record is put
+/// back. A crash in between, or a failed narrowing, leaves the record naming a
+/// rule the settings do not hold.
 ///
 /// # Errors
 ///
@@ -38,16 +42,15 @@ const LEGACY_KEY: &str = "disallowedTools";
 /// settings or the record cannot be written.
 pub fn materialise_claude_tool_filters(
     path: &Utf8Path,
+    record: &Utf8Path,
     hall: &HallName,
     rules: &[String],
 ) -> Result<Change, Error> {
-    let record = path.with_file_name("ivar").join("tool-filters.json");
     // Unreadable or unparsable means ivar owns nothing: keeping a stale rule
     // is safer than removing one of the user's.
-    let owned: Vec<String> = json::read(&record).ok().flatten().unwrap_or_default();
+    let owned: Vec<String> = json::read(record).ok().flatten().unwrap_or_default();
 
     let (existing, raw) = doc::read_doc(path)?;
-    let created = existing.is_none();
     let original = existing.unwrap_or_else(|| Value::Object(Map::new()));
     let mut document = original.clone();
     let not_object = || Error::McpNotObject {
@@ -58,22 +61,44 @@ pub fn materialise_claude_tool_filters(
     drop_legacy_entries(path, object, &claude_owned_prefix(hall))?;
     let ours = replace_deny_rules(path, object, &owned, rules)?;
 
-    let change = if document == original {
-        Change::Unchanged
-    } else if document.as_object().is_some_and(Map::is_empty) && raw.is_some() {
-        doc::finish_removal(path, true, &document)?
-    } else {
-        doc::write_doc(path, &document)?;
-        if created {
-            Change::Created
-        } else {
-            Change::Updated
+    // Owned before the settings name them: every old rule and every added one.
+    let mut claimed = owned.clone();
+    claimed.extend(ours.iter().filter(|rule| !owned.contains(rule)).cloned());
+    if claimed != owned {
+        write_record(record, &claimed)?;
+    }
+    let change = write_settings(path, &original, &document, raw.is_some()).inspect_err(|_| {
+        if claimed != owned {
+            // Best effort: the settings error is the one to report.
+            write_record(record, &owned).ok();
         }
-    };
-    if ours != owned {
-        write_record(&record, &ours)?;
+    })?;
+    if ours != claimed {
+        write_record(record, &ours)?;
     }
     Ok(change)
+}
+
+/// Write `document` over `original`; an emptied file that existed is removed.
+fn write_settings(
+    path: &Utf8Path,
+    original: &Value,
+    document: &Value,
+    existed: bool,
+) -> Result<Change, Error> {
+    if document == original {
+        return Ok(Change::Unchanged);
+    }
+    if existed && document.as_object().is_some_and(Map::is_empty) {
+        return doc::finish_removal(path, true, document);
+    }
+    doc::write_doc(path, document)?;
+    // A missing file reads as `{}`, so only `existed` tells the two apart.
+    Ok(if existed {
+        Change::Updated
+    } else {
+        Change::Created
+    })
 }
 
 /// Remove this hall's entries from `disallowedTools`, and the key once empty.
