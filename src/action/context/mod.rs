@@ -20,6 +20,7 @@ pub mod report;
 pub(crate) mod request_capture;
 mod scan;
 mod selection;
+pub mod skill_categories;
 pub(crate) mod snapshot;
 pub mod suggest;
 mod task_records;

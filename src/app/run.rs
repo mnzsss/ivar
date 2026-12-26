@@ -213,6 +213,12 @@ pub fn run(cli: Cli) -> ExitCode {
             super::skill_dispatch::dispatch_feedback(cmd, &ctx, json, &mut stdout, &mut stderr)
         }
         Command::Context(cmd) => match cmd {
+            crate::cli::context::ContextCommand::Skills(args) => respond(
+                crate::action::context::skill_categories::suggest(&ctx, args.into()),
+                json,
+                &mut stdout,
+                &mut stderr,
+            ),
             crate::cli::context::ContextCommand::Suggest { feature, task } => respond(
                 crate::action::context::suggest::suggest(
                     &ctx,

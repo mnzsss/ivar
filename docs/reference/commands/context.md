@@ -31,6 +31,17 @@ Suggest context sources for a feature task packet. A skill in the task's scope i
 | `task` | yes |  |
 
 
+## `ivar context skills`
+
+Rank local skills for a query using catalog metadata and retained direct use. Searches the current Hall and repo inventory plus global user skills. Outside a Hall, searches global user skills. Categories and the optional phase affect ordering. The report keeps candidates with unknown exposure and shows unknown history when direct use could not be established. Returns up to eight suggestions and leaves native activation intact. `--json` prints the `ivar.context.skills/1` schema.
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--query` | `<QUERY>` |  | Search terms for ranking |
+| `--repo` | `<REPO>` |  | Registered repo to use for ranking |
+| `--phase` | `<PHASE>` |  | Explicit phase to align with skill metadata |
+
+
 ## `ivar context profile`
 
 Show the context profile a session here would use, and where each setting comes from. Layers apply hall, then `.ivar/local.json`; `--profile` chooses which profile resolves. Names the profile cites that the hall does not have are errors, as they are for `session start`.
