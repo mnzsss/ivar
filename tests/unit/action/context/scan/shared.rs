@@ -241,3 +241,35 @@ fn what_hall_md_imports_is_listed_and_loaded_at_session_start() {
     source(&sources, through_repo);
     assert!(!is_counted(&sources, through_repo));
 }
+
+#[test]
+fn an_import_line_in_a_code_block_imports_nothing() {
+    let (_g, root) = hall_root();
+    let hall_md = "\
+```md
+@rules/example.md
+```
+- ~~~
+  @rules/listed.md
+  ```
+  ~~~
+```inline```
+@rules/hall.md
+````
+```
+@rules/unclosed.md
+";
+    write(&root.join("HALL.md"), hall_md);
+    write(&root.join("rules/hall.md"), "Hall rules.\n");
+
+    let scan = walk_repos(&root, None);
+
+    assert!(broken_origins(&scan).is_empty());
+    let hall = source(&sources(&scan), "HALL.md@rules/hall.md").id.clone();
+    let lines: Vec<_> = scan
+        .hall_imports
+        .iter()
+        .map(|(id, lines)| (id.clone(), lines.iter().copied().collect::<Vec<_>>()))
+        .collect();
+    assert_eq!(lines, [(hall, vec![9])]);
+}

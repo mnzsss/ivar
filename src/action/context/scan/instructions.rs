@@ -28,10 +28,52 @@ fn is_import_only(text: &str) -> bool {
 
 /// What `text` `@import`s, in order.
 pub(super) fn imports_of(text: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(import_path)
-        .map(str::to_owned)
+    import_lines(text)
+        .map(|(_, path)| path.to_owned())
         .collect()
+}
+
+/// Each `@import` of `text` with its line number. An `@` line in a fenced code
+/// block is an example, so it imports nothing.
+fn import_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut open: Option<(char, usize)> = None;
+    text.lines().enumerate().filter_map(move |(index, line)| {
+        if let Some((mark, len)) = open {
+            let line = line.trim();
+            if line.len() >= len && line.chars().all(|c| c == mark) {
+                open = None;
+            }
+            return None;
+        }
+        open = opened_fence(line);
+        if open.is_some() {
+            return None;
+        }
+        import_path(line).map(|path| (index + 1, path))
+    })
+}
+
+/// The mark and length of the code fence `line` opens, which may be on the
+/// line of a list item.
+fn opened_fence(line: &str) -> Option<(char, usize)> {
+    let mut line = line.trim();
+    while let Some((marker, rest)) = line.split_once(' ')
+        && (matches!(marker, "-" | "*" | "+") || is_ordinal(marker))
+    {
+        line = rest.trim_start();
+    }
+    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let info = line.trim_start_matches(mark);
+    let count = line.len() - info.len();
+    // A backtick after the opening run makes it inline code.
+    (count >= 3 && !(mark == '`' && info.contains('`'))).then_some((mark, count))
+}
+
+/// Whether `marker` opens an ordered list item: `1.` or `1)`.
+fn is_ordinal(marker: &str) -> bool {
+    marker
+        .strip_suffix(['.', ')'])
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Where a missing `target` would be: two scopes that import one shared file
@@ -138,10 +180,7 @@ impl Walker {
             })
             .filter_map(|item| Some((item.source.id.clone(), canon(item.path.as_deref()?))))
             .collect();
-        for (number, line) in text.lines().enumerate() {
-            let Some(written) = import_path(line) else {
-                continue;
-            };
+        for (number, written) in import_lines(text) {
             let mut next: Vec<&Utf8Path> = self
                 .hall_edges
                 .iter()
@@ -167,7 +206,7 @@ impl Walker {
                         .hall_imports
                         .entry(id.clone())
                         .or_default()
-                        .insert(number + 1);
+                        .insert(number);
                 }
             }
         }

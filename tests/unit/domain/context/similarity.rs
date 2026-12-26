@@ -138,6 +138,37 @@ fn a_file_is_never_compared_with_itself() {
     assert_eq!(claude(&[region, whole]), []);
 }
 
+/// `HALL.md` split into a small policy block and a large body, and a repo's
+/// link to it, which names only the policy block.
+fn hall_and_a_link_to_it() -> [(ContextSource, Lines); 3] {
+    let policy_text = "Never push.\n";
+    let body_text = text(40, 0, "");
+    let mut policy = file("HALL.md", policy_text);
+    policy.0.class = SourceClass::Policy;
+    policy.0.id = SourceId::new(SourceClass::Policy, "HALL.md#L1-1");
+    let mut body = file("HALL.md", &body_text);
+    body.0.id = SourceId::new(SourceClass::Instruction, "HALL.md#L2-41");
+    let mut link = file("web/CLAUDE.md", &format!("{policy_text}{body_text}"));
+    link.0.scope = Scope::Repo("web".to_owned());
+    link.0.same_file_as = Some(policy.0.id.clone());
+    link.0.derived_from = Some(policy.0.id.clone());
+    [policy, body, link]
+}
+
+#[test]
+fn a_region_is_never_compared_with_a_link_to_its_file() {
+    assert_eq!(claude(&hall_and_a_link_to_it()), []);
+}
+
+#[test]
+fn a_file_close_to_a_region_and_to_a_link_lists_the_region() {
+    let [policy, body, link] = hall_and_a_link_to_it();
+    let near = file("api/CLAUDE.md", &text(40, 1, "api"));
+    let found = claude(&[policy, body.clone(), link, near.clone()]);
+
+    assert_eq!(found, [group(&[&body, &near], 92)]);
+}
+
 #[test]
 fn copies_two_providers_compare_are_listed_once() {
     let first = file("a/.claude/skills/x/SKILL.md", &text(40, 0, ""));

@@ -237,7 +237,8 @@ Neither is ever reported as zero.
 The walk reads only inside closed roots: the hall, the worktrees the target sees
 and the user's home. An instruction file in a parent directory is read only in
 place. A symlink or path that leaves them is skipped, a file over
-1 MiB is listed but not tokenized, `@import` is followed four levels, and
+1 MiB is listed but not tokenized, `@import` is followed four levels
+(an `@` line in a fenced code block is not an import), and
 cycles are cut. Anything skipped is listed under "Left out" and the result is
 marked partial.
 

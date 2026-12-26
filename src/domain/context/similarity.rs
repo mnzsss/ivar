@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::diagnosis::{file_of, loads};
-use super::source::{ContextSource, Owner, SourceClass, SourceId};
+use super::source::{ContextSource, Owner, Scope, SourceClass, SourceId};
 use crate::domain::provider::Provider;
 
 /// The share of their distinct lines two sources must have in common.
@@ -89,7 +89,7 @@ pub fn near_duplicates(
             .collect();
         for (index, (a, a_lines)) in loaded.iter().enumerate() {
             for (b, b_lines) in loaded.iter().skip(index + 1) {
-                if file_of(&a.id, &by_id) != file_of(&b.id, &by_id)
+                if path_of(a, &by_id) != path_of(b, &by_id)
                     && let Some(percent) = near(a_lines, b_lines)
                 {
                     join(&mut groups, &a.id, &b.id, percent);
@@ -100,21 +100,36 @@ pub fn near_duplicates(
     let mut found: Vec<NearDuplicate> = groups
         .into_iter()
         .map(|(ids, percent)| {
-            // Providers may have compared different copies of one version.
-            let mut versions = BTreeSet::new();
-            let ids: BTreeSet<&SourceId> = comparable
-                .iter()
-                .filter(|(s, _)| ids.contains(&s.id) && versions.insert(&s.version))
-                .map(|(s, _)| &s.id)
-                .collect();
-            NearDuplicate {
-                ids: ids.into_iter().cloned().collect(),
-                percent,
+            // Providers may have compared different copies of one version, and
+            // a third file may match both a region and the whole of one file.
+            let mut kept: Vec<&ContextSource> = Vec::new();
+            for (source, _) in comparable.iter().filter(|(s, _)| ids.contains(&s.id)) {
+                if kept.iter().all(|k| {
+                    k.version != source.version && path_of(k, &by_id) != path_of(source, &by_id)
+                }) {
+                    kept.push(source);
+                }
             }
+            let mut ids: Vec<SourceId> = kept.into_iter().map(|s| s.id.clone()).collect();
+            ids.sort();
+            NearDuplicate { ids, percent }
         })
         .collect();
     found.sort_by(|a, b| a.ids.cmp(&b.ids));
     found
+}
+
+/// The file `source` is, or is a region of: the regions of `HALL.md` have an
+/// id each, and a link to it names only one of them.
+fn path_of<'a>(
+    source: &'a ContextSource,
+    by_id: &BTreeMap<&'a SourceId, &'a ContextSource>,
+) -> (&'a Scope, &'a str) {
+    let file = by_id
+        .get(file_of(&source.id, by_id))
+        .copied()
+        .unwrap_or(source);
+    (&file.scope, &file.origin)
 }
 
 /// Add a pair, merging the groups it links.
