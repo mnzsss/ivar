@@ -310,14 +310,41 @@ fn file_rules(
     Ok(())
 }
 
+/// Whether `path` is where tests live: a test directory, or a file name with
+/// the word `test`, as in `foo_test.go`, `test_foo.py`, `foo.test.ts` and
+/// `FooTest.kt`, or that ends with the word `spec`, as in `foo.spec.ts`.
+/// `inspect.rs`, `latest.rs` and `spec.rs` are not tests.
 fn looks_like_test(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    let name = lower.rsplit('/').next().unwrap_or_default();
-    lower
+    let (dirs, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let words = words(stem);
+    dirs.to_ascii_lowercase()
         .split('/')
-        .any(|part| matches!(part, "tests" | "test" | "__tests__" | "spec"))
-        || name.contains("test")
-        || name.contains("spec")
+        .any(|dir| matches!(dir, "tests" | "test" | "__tests__" | "spec"))
+        || words
+            .iter()
+            .any(|word| matches!(word.as_str(), "test" | "tests"))
+        || matches!(words.as_slice(), [_, .., last] if matches!(last.as_str(), "spec" | "specs"))
+}
+
+/// The lowercase words of a file name: `fooBar_baz.test` is `foo`, `bar`,
+/// `baz`, `test`.
+fn words(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut after_lowercase = false;
+    for c in name.chars() {
+        if !c.is_alphanumeric() || (c.is_uppercase() && after_lowercase) {
+            words.push(String::new());
+        }
+        if c.is_alphanumeric()
+            && let Some(word) = words.last_mut()
+        {
+            word.extend(c.to_lowercase());
+        }
+        after_lowercase = c.is_lowercase() || c.is_numeric();
+    }
+    words.retain(|word| !word.is_empty());
+    words
 }
 
 /// The first placeholder on `text`, as `(code, what)`.
