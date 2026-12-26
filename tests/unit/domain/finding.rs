@@ -139,6 +139,7 @@ const TABLE: &[(&str, Severity)] = &[
     ("context.budget_invalid", Severity::Error),
     ("context.data_imperative", Severity::Warning),
     ("context.duplicate", Severity::Warning),
+    ("context.near_duplicate", Severity::Info),
     ("context.generated_drift", Severity::Warning),
     ("context.measurement_gap", Severity::Info),
     ("context.pricing_stale", Severity::Info),

@@ -10,6 +10,7 @@ use std::io;
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
+use crate::domain::context::similarity::{Lines, lines_of};
 use crate::domain::context::tool_filter;
 use crate::domain::context::{
     ClassTotal, Entry, Observability, ObservabilityState, Record, SourceClass, SourceId,
@@ -535,6 +536,8 @@ pub(crate) struct DoctorScan {
     pub hook_injected: HashSet<SourceId>,
     /// Lines that read as commands, per source, for sources of any class.
     pub imperative: std::collections::BTreeMap<SourceId, u64>,
+    /// The hashed lines of each source, to find files that almost match.
+    pub lines: std::collections::BTreeMap<SourceId, Lines>,
     /// Links that resolve outside every allowed root, as shown in an export.
     pub outside_roots: Vec<String>,
     /// Imports of files that do not exist: `(importing file, import)`.

@@ -283,3 +283,40 @@ fn each_repo_has_a_row_that_includes_the_files_it_shares() {
     let filtered = inspect(&["--class", "skill"]);
     assert!(!filtered.contains("REPO"), "{filtered}");
 }
+
+#[test]
+fn files_that_almost_match_are_one_suppressible_info_finding() {
+    let fixture = two_repos();
+    let rules: String = (1..=20).map(|n| format!("- Rule {n}.\n")).collect();
+    for (repo, extra) in [("api", ""), ("web", "- Only web.\n")] {
+        fixture.write(&worktree(&fixture, repo).join("CLAUDE.md"), "@rules.md\n");
+        fixture.write(
+            &worktree(&fixture, repo).join("rules.md"),
+            &format!("{rules}{extra}"),
+        );
+    }
+
+    let (_, doctor) = fixture.doctor(&[]);
+
+    let found = findings(&doctor, "context.near_duplicate");
+    assert_eq!(found.len(), 1, "{doctor}");
+    let finding = found[0];
+    assert_eq!(finding["severity"], "info");
+    assert_eq!(finding["suppressible"], true);
+    assert_eq!(
+        finding["evidence"]["numbers"],
+        json!({"sources": 2, "shared_percent": 95})
+    );
+    assert!(!finding.to_string().contains("Rule 1"), "{finding}");
+
+    fixture.configure_context(&json!({"suppressions": [{
+        "code": "context.near_duplicate",
+        "scope": "instruction:api/CLAUDE.md@rules.md",
+        "reason": "each repo owns its rules"
+    }]}));
+    let (_, doctor) = fixture.doctor(&[]);
+    assert!(
+        findings(&doctor, "context.near_duplicate").is_empty(),
+        "{doctor}"
+    );
+}

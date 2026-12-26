@@ -20,6 +20,7 @@ pub const DEFAULT_INITIAL_PERCENT: u64 = 15;
 pub const SUPPRESSIBLE_CODES: &[&str] = &[
     "context.size",
     "context.duplicate",
+    "context.near_duplicate",
     "context.scope_overlap",
     "context.data_imperative",
     "context.budget",
@@ -345,7 +346,7 @@ pub fn duplicates(sources: &[&ContextSource], providers: &[Provider]) -> Vec<Vec
 
 /// The id that stands for the file `id` is. A skill and an instruction file can
 /// name each other's source, so the link is followed once more.
-fn file_of<'a>(
+pub(super) fn file_of<'a>(
     id: &'a SourceId,
     by_id: &BTreeMap<&'a SourceId, &'a ContextSource>,
 ) -> &'a SourceId {
@@ -354,7 +355,7 @@ fn file_of<'a>(
     next(first).unwrap_or(first)
 }
 
-fn loads(source: &ContextSource, provider: Provider) -> bool {
+pub(super) fn loads(source: &ContextSource, provider: Provider) -> bool {
     use Provider::{ClaudeCode, Codex, Omp, OpenCode, T3};
 
     let claude_skill_loader = matches!(provider, ClaudeCode | T3 | OpenCode | Omp);

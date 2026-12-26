@@ -326,6 +326,7 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("codex.guard_untrusted", Severity::Warning),
     // Context findings: advisory, except what is broken or truncated.
     ("context.duplicate", Severity::Warning),
+    ("context.near_duplicate", Severity::Info),
     ("context.scope_overlap", Severity::Info),
     ("context.data_imperative", Severity::Warning),
     ("context.budget", Severity::Warning),
