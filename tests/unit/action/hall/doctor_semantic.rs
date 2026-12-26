@@ -474,3 +474,24 @@ fn semantic_findings_enter_the_history_as_ids_and_a_plain_run_cannot_call_them_r
             .any(|k| k.code == "context.conflict")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_repo_file_linked_from_above_the_hall_is_sent_once() {
+    let (_guard, root) = hall();
+    let text = "Deploy on Fridays, orange-giraffe.\n";
+    let file = root.join(".ivar/repos/api/main/CLAUDE.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    std::os::unix::fs::symlink(&file, root.parent().unwrap().join("CLAUDE.md")).unwrap();
+    let agent = Agent::install(&root, &response("", ""));
+
+    agent.doctor(&root, &semantic());
+
+    let prompt = agent.prompt();
+    assert!(
+        prompt.contains("## instruction:api/CLAUDE.md\n"),
+        "{prompt}"
+    );
+    assert_eq!(prompt.matches(text).count(), 1, "{prompt}");
+}

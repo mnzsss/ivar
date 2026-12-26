@@ -227,6 +227,8 @@ pub struct ContextSource {
     pub import_only: bool,
     /// The canonical source this generated artifact is a copy of.
     pub derived_from: Option<SourceId>,
+    /// The source of another scope that is this same file on disk.
+    pub same_file_as: Option<SourceId>,
     pub freshness: Freshness,
     pub usage: Usage,
 }
@@ -254,6 +256,7 @@ impl ContextSource {
             version: content_hash(content),
             import_only: false,
             derived_from: None,
+            same_file_as: None,
             freshness: Freshness {
                 changed_at: None,
                 verified: Verified::Unknown,
@@ -266,6 +269,13 @@ impl ContextSource {
     pub fn derived_from(mut self, canonical: SourceId) -> Self {
         self.derived_from = Some(canonical);
         self
+    }
+
+    /// Whether this is a second copy of a canonical source, rather than that
+    /// source's own file reached from another scope.
+    #[must_use]
+    pub fn is_copy(&self) -> bool {
+        self.derived_from.is_some() && self.derived_from != self.same_file_as
     }
 
     #[must_use]

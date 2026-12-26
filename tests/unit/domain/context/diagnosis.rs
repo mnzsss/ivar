@@ -320,3 +320,24 @@ fn an_import_only_instruction_file_does_not_overlap_what_it_imports() {
 
     assert!(scope_overlaps(&[&agents, &claude]).is_empty());
 }
+
+#[test]
+fn a_shared_file_does_not_hide_a_real_copy_and_is_one_member() {
+    let file = |origin| source(SourceClass::Instruction, origin, Owner::Project, b"same");
+    let claude = file("api/CLAUDE.md");
+    let mut link = file("web/AGENTS.md").derived_from(claude.id.clone());
+    link.same_file_as = Some(claude.id.clone());
+    let copy = file("cli/AGENTS.md");
+    let providers = [Provider::ClaudeCode, Provider::Codex];
+
+    assert!(duplicates(&[&claude, &link], &providers).is_empty());
+    assert_eq!(
+        duplicates(&[&claude, &link, &copy], &providers),
+        [vec![copy.id.clone(), link.id.clone()]]
+    );
+    let other = file("cli/CLAUDE.md");
+    assert_eq!(
+        duplicates(&[&claude, &link, &copy, &other], &providers),
+        [vec![claude.id.clone(), copy.id.clone(), other.id.clone()]]
+    );
+}

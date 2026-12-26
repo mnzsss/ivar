@@ -24,6 +24,7 @@ use super::DoctorOutcome;
 const INVENTORY_CODES: &[&str] = &[
     "context.size",
     "context.duplicate",
+    "context.near_duplicate",
     "context.scope_overlap",
     "context.reference_broken",
     "context.symlink_outside",

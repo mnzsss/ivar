@@ -27,7 +27,7 @@ Every source belongs to one class.
 | Class | What lands there |
 | --- | --- |
 | `policy` | `ivar:policy` blocks in `HALL.md`. Never cut. |
-| `instruction` | the rest of `HALL.md`, the provider aliases, repo `AGENTS.md`/`CLAUDE.md` and what they `@import`. Repo files are loaded on use, not at session start. |
+| `instruction` | the rest of `HALL.md` and what it `@import`s, the provider aliases, repo `AGENTS.md`/`CLAUDE.md` and what they `@import`. What `HALL.md` imports is loaded at session start, even when the line sits in an `ivar:policy` block. Repo files are loaded on use, not at session start. |
 | `skill` | hall and repo skills, as two parts: the catalog entry that is always loaded and the body loaded on use |
 | `tool_schema` | One source per MCP server declared in `ivar.json`. Catalog cost is `unknown` by default. |
 | `memory` | the memory brief injected at session start |
@@ -47,6 +47,45 @@ clone is a catalog, so it is left out.
 
 The target is the session the working directory belongs to. In a feature
 session, promoted repos are read from the feature's worktrees.
+
+## Files several repos share
+
+The hall, a repo or your user's home can reach the same file on disk, by an
+`@import`, by a chain of imports or by a link. Each scope that loads it lists
+it, with its own id. A file reached twice within one scope is listed
+once. With `--detail`, the note of a source that is the same file as another
+reads `same file as <id>`; a separate file with the same content reads
+`copy of <id>`.
+
+An instruction file counts once, because a harness loads it once. The source
+that counts is the first one loaded at session start, or else the first one in
+inventory order; the others name it in `derived_from` and are not in the totals.
+`context.size` and `context.scope_overlap` still check it in every scope that
+loads it.
+
+A skill counts in each repo, because a session gets one catalog entry per repo
+for it, as it does for a copied one. Using it through one path counts as use of
+all of them, and so does a `SessionStart` hook that names one path.
+
+A shared file is not a `context.duplicate`: there is one text to edit.
+
+## Totals per repo
+
+After the table of classes, `ivar context inspect` prints one row per repo, the
+heaviest first:
+
+| Column | What it holds |
+| --- | --- |
+| `REPO` | the repo |
+| `SOURCES` | its sources; a skill copied into several directories counts once |
+| `BYTES`, `TOKENS` | what is loaded up front: the catalog entries of its skills |
+| `ON USE (BYTES)` | its instruction files and skill bodies |
+| `SHARED (BYTES)` | the part of `BYTES` and `ON USE (BYTES)` that is a file another scope also lists |
+
+A file that several repos share is in the row of each repo that uses it, so the
+rows can add up to more than the totals of the hall. `--class` limits both
+tables. A hall whose repos have no sources has no such table. `--json` holds the
+same rows in `by_repo`, and omits the key when there are none.
 
 ## MCP catalog cost
 
@@ -162,6 +201,11 @@ decision. ivar never defers on its own. Add the decision to a profile in
 - `source` is the id `ivar context inspect --detail` prints. Only
   `instruction:` ids of `HALL.md` regions are deferred; the rest of the hall is
   loaded as before.
+- A file `HALL.md` imports (`instruction:HALL.md@…`) cannot be deferred or
+  named in `sources`: both are refused with `profile.unknown_source`. Defer the
+  region that holds its `@` line. `ivar context suggest` lists the file as
+  deferred when every `@` line that reaches it is deferred, and as required when
+  one is in an `ivar:policy` block.
 - `version` is the sha256 of that region, or its first 12 to 64 hex digits. A
   region that changed since is loaded in full and `context.deferral_skipped`
   says so, because the decision was about other text.
@@ -193,7 +237,8 @@ Neither is ever reported as zero.
 The walk reads only inside closed roots: the hall, the worktrees the target sees
 and the user's home. An instruction file in a parent directory is read only in
 place. A symlink or path that leaves them is skipped, a file over
-1 MiB is listed but not tokenized, `@import` is followed four levels, and
+1 MiB is listed but not tokenized, `@import` is followed four levels
+(an `@` line in a fenced code block is not an import), and
 cycles are cut. Anything skipped is listed under "Left out" and the result is
 marked partial.
 

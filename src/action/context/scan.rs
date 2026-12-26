@@ -6,7 +6,7 @@
 //! Nothing here fails the walk: what cannot be read is reported and the rest
 //! is still returned.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -24,6 +24,7 @@ use crate::store::layout::Layout;
 mod hooks;
 mod instructions;
 mod plugins;
+mod shared;
 
 /// Files above this size are never tokenized.
 pub(super) const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -88,6 +89,9 @@ pub(super) struct Scan {
     /// Skills a `SessionStart` hook names: the harness injects them, so no
     /// tool call needs to show their use.
     pub hook_injected: HashSet<SourceId>,
+    /// The `HALL.md` lines whose `@import` chain reaches each file `HALL.md`
+    /// imports: a file is listed once but may be reached from several.
+    pub hall_imports: HashMap<SourceId, BTreeSet<usize>>,
 }
 
 impl Scan {
@@ -116,9 +120,15 @@ impl Scan {
 struct Walker {
     roots: Vec<Utf8PathBuf>,
     scan: Scan,
-    visited: HashSet<Utf8PathBuf>,
+    /// The files each scope has already listed.
+    visited: HashSet<(Scope, Utf8PathBuf)>,
+    /// The importing file and the missing path of each broken import.
+    missing: HashSet<(Utf8PathBuf, Utf8PathBuf)>,
     /// The instruction files whose imports are being followed.
     importing: Vec<Utf8PathBuf>,
+    /// Each import followed in the hall scope: importing file, import as
+    /// written, imported file.
+    hall_edges: Vec<(Utf8PathBuf, String, Utf8PathBuf)>,
     home: Option<Utf8PathBuf>,
 }
 
@@ -140,6 +150,17 @@ impl Placement {
             scope: Scope::Repo(name.to_owned()),
             delivery: Delivery::PathScoped,
             part: Part::Body,
+            observability: ObservabilityState::Known(Observability::Inferred),
+        }
+    }
+
+    fn hall() -> Self {
+        Self {
+            class: SourceClass::Instruction,
+            owner: Owner::Project,
+            scope: Scope::Hall,
+            delivery: Delivery::Always,
+            part: Part::Whole,
             observability: ObservabilityState::Known(Observability::Inferred),
         }
     }
@@ -183,7 +204,9 @@ fn walk_with_store(
         roots,
         scan: Scan::default(),
         visited: HashSet::new(),
+        missing: HashSet::new(),
         importing: Vec::new(),
+        hall_edges: Vec::new(),
         home: home.map(Utf8Path::to_owned),
     };
     w.hall(layout);
@@ -197,6 +220,7 @@ fn walk_with_store(
     if let Some(home) = home {
         w.user(layout.root(), home);
     }
+    w.link_shared();
     w.scan
 }
 
@@ -312,6 +336,11 @@ impl Walker {
                 hall_ids.push(source.id.clone());
                 self.push(source, &hall_md, vec![(Part::Whole, slice)]);
             }
+            let real = canon(&hall_md);
+            self.visited.insert((Scope::Hall, real.clone()));
+            let imports = instructions::imports_of(&text);
+            self.follow("HALL.md", &Placement::hall(), &hall_md, &real, &imports, 0);
+            self.trace_hall_imports(&real, &text);
             hall_text = Some(text);
         }
         // The provider aliases are copies of HALL.md (the whole of it, or its
@@ -471,19 +500,19 @@ impl Walker {
         class: SourceClass,
         owner: Owner,
     ) {
-        if let Some(text) = self.read_skill(path, shown) {
+        if let Some(text) = self.read_skill(path, shown, scope) {
             self.record_skill(path, shown, scope, class, owner, &text);
         }
     }
 
-    fn read_skill(&mut self, path: &Utf8Path, shown: &str) -> Option<String> {
-        // Two skill dirs linked to one another hold one skill.
-        let real = canon(path);
-        if self.visited.contains(&real) {
+    fn read_skill(&mut self, path: &Utf8Path, shown: &str, scope: &Scope) -> Option<String> {
+        // Two skill dirs of one scope linked to one another hold one skill.
+        let key = (scope.clone(), canon(path));
+        if self.visited.contains(&key) {
             return None;
         }
         let text = self.read(path, shown)?;
-        self.visited.insert(real);
+        self.visited.insert(key);
         Some(text)
     }
 

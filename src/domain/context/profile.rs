@@ -910,6 +910,10 @@ fn check_deferral(profile: &str, d: &Deferral, problems: &mut Vec<Problem>) {
     }
 }
 
+/// The ids of the files `HALL.md` imports. They are in the inventory, but a
+/// session view filters and defers only the regions of `HALL.md` itself.
+const HALL_IMPORT_PREFIX: &str = "instruction:HALL.md@";
+
 /// What exists in the hall, for [`check_known`].
 #[derive(Debug, Clone, Default)]
 pub struct World {
@@ -944,6 +948,18 @@ pub fn check_known(profile: &Resolved, world: &World) -> Vec<Problem> {
     }
     if let Some(sources) = &profile.sources {
         for entry in sources.value.names() {
+            if entry.starts_with(HALL_IMPORT_PREFIX) {
+                problems.push(Problem::new(
+                    "profile.unknown_source",
+                    subject("sources"),
+                    format!(
+                        "source `{entry}` ({}) is imported by `HALL.md`, which loads it with \
+                         its `@` line: a profile cannot select it on its own",
+                        sources.origin
+                    ),
+                ));
+                continue;
+            }
             let known = match entry.strip_prefix(CLASS_PREFIX) {
                 Some(class) => SourceClass::ALL.iter().any(|c| c.as_str() == class),
                 None => world.sources.contains_key(entry),
@@ -970,6 +986,18 @@ pub fn check_known(profile: &Resolved, world: &World) -> Vec<Problem> {
     }
     for t in &profile.on_demand {
         let id = &t.value.source;
+        if id.starts_with(HALL_IMPORT_PREFIX) {
+            problems.push(Problem::new(
+                "profile.unknown_source",
+                subject("on_demand"),
+                format!(
+                    "source `{id}` ({}) is imported by `HALL.md` and cannot be deferred on \
+                     its own: defer the `HALL.md#L…` region that holds its `@` line",
+                    t.origin
+                ),
+            ));
+            continue;
+        }
         match world.regions.get(id) {
             None => problems.push(Problem::new(
                 "profile.unknown_source",

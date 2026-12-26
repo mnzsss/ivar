@@ -320,6 +320,83 @@ fn context_suggest_includes_a_skill_only_when_the_packet_names_it() {
     assert_eq!(ledger()["status"], "excluded");
 }
 
+#[test]
+fn context_suggest_answers_for_what_hall_md_imports_by_the_line_that_imports_it() {
+    let (_guard, root) = hall_with_features(&[("checkout", &[])]);
+    let hall = "<!-- ivar:policy:start -->\n@rules/policy.md\n<!-- ivar:policy:end -->\n\
+                @rules/deferred.md\n@rules/both.md\n";
+    write(&root.join("HALL.md"), hall);
+    write(&root.join("rules/policy.md"), "Policy file.\n@shared.md\n");
+    write(&root.join("rules/shared.md"), "Reached from policy.\n");
+    write(
+        &root.join("rules/deferred.md"),
+        "Deferred file.\n@deep.md\n",
+    );
+    write(&root.join("rules/deep.md"), "Deep.\n@../HALL.md\n");
+    write(&root.join("rules/both.md"), "Both.\n@shared.md\n");
+    let report = || json(&root, &["context", "suggest", "checkout", "01-thing"], 0);
+    let find = |report: &Value, id: &str| {
+        report["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("{id} in {report}"))
+    };
+    const POLICY: &str = "instruction:HALL.md@rules/policy.md";
+    const SHARED: &str = "instruction:HALL.md@rules/policy.md@shared.md";
+    const DEFERRED: &str = "instruction:HALL.md@rules/deferred.md";
+    const DEEP: &str = "instruction:HALL.md@rules/deferred.md@deep.md";
+
+    let before = report();
+    for id in [POLICY, SHARED] {
+        assert_eq!(find(&before, id)["required"], true, "{id}");
+    }
+    for id in [DEFERRED, DEEP] {
+        assert_eq!(find(&before, id)["required"], false, "{id}");
+        assert_eq!(find(&before, id)["status"], "included", "{id}");
+    }
+
+    // Defer the region below the policy block, which holds two `@` lines.
+    let id = before["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["id"].as_str())
+        .find(|id| id.starts_with("instruction:HALL.md#L"))
+        .unwrap()
+        .to_owned();
+    let inspected = json(&root, &["context", "inspect", "--detail"], 0);
+    let version = inspected["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id.as_str())
+        .unwrap()["version"]
+        .clone();
+    let manifest_path = root.join("ivar.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    manifest["context"] = serde_json::json!({ "profiles": { "lean": { "on_demand": [{
+        "source": id, "version": version, "reason": "rarely needed",
+        "decided_by": "dev", "decided_at": "2026-12-26",
+    }] } } });
+    write(&manifest_path, &manifest.to_string());
+    write(
+        &root.join(".ivar/features/checkout/tasks/01-thing.md"),
+        &packet(&[]).replace("profile: none — no profile", "profile: lean — small task"),
+    );
+
+    let after = report();
+    for id in [DEFERRED, DEEP] {
+        assert_eq!(find(&after, id)["status"], "deferred", "{id}");
+        assert_eq!(find(&after, id)["required"], false, "{id}");
+    }
+    assert_eq!(find(&after, SHARED)["required"], true);
+    assert_eq!(after["required_tokens"], before["required_tokens"]);
+}
+
 #[path = "context_task_execute.rs"]
 mod execute;
 

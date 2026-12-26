@@ -15,17 +15,20 @@ pub mod policy;
 pub mod pricing;
 pub mod profile;
 pub mod proposal;
+pub mod repo_total;
 pub mod root_file;
 pub mod selection;
 pub mod semantic;
 pub mod semantic_cache;
+pub mod similarity;
 pub mod snapshot;
 pub mod source;
 pub mod tool_filter;
 pub mod usage;
 
-pub use inventory::{ClassTotal, Entry, by_class, counted_entries};
+pub use inventory::{ClassTotal, Entry, by_class, counted_entries, scoped_entries};
 pub use measurement::{Part, TokenRange};
+pub use repo_total::{RepoTotal, by_repo};
 pub use snapshot::{Change, Diff, Record, diff};
 pub use source::{
     ContextSource, Delivery, Freshness, HallRegion, Observability, ObservabilityState, Owner,

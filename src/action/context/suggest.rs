@@ -10,7 +10,7 @@ use super::inspect::DEFAULT_MODEL;
 use super::{scan, task_sources};
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::context::{
-    Part, Scope, SourceClass, TokenRange, content_hash, diagnosis::Budget, root_file,
+    Part, Scope, SourceClass, TokenRange, classify_hall, content_hash, diagnosis::Budget, root_file,
 };
 use crate::domain::feature::Feature;
 use crate::domain::name::FeatureName;
@@ -202,7 +202,7 @@ pub(crate) fn for_layout(layout: &Layout, input: SuggestInput) -> Result<Suggest
     if !layout.hall_instructions().is_file() {
         report.note("HALL.md", "unavailable", "Hall policy file is absent");
     }
-    for failure in scan.exclusions {
+    for failure in &scan.exclusions {
         let path = Utf8Path::new(&failure.path);
         let origin = if path.is_absolute() {
             path.strip_prefix(layout.root()).map_or_else(
@@ -214,15 +214,15 @@ pub(crate) fn for_layout(layout: &Layout, input: SuggestInput) -> Result<Suggest
         };
         report.note(origin, "unavailable", failure.why.as_str());
     }
-    for import in scan.broken_imports {
+    for import in &scan.broken_imports {
         report.note(
-            import.origin,
+            &import.origin,
             "unavailable",
             format!("Instruction import {} is missing", import.target),
         );
     }
     let hall = task_sources::confined(layout.root(), "HALL.md").and_then(|path| file_text(&path));
-    required_hall_aliases(&mut report, &scan.items, hall.as_deref());
+    required_hall_aliases(&mut report, &scan, hall.as_deref());
     let paths = scope::resolve(
         &mut report,
         &feature,
@@ -236,7 +236,7 @@ pub(crate) fn for_layout(layout: &Layout, input: SuggestInput) -> Result<Suggest
         &mut report,
         layout,
         &manifest,
-        &scan.items,
+        &scan,
         &entries,
         hall.as_deref(),
     );
@@ -353,15 +353,17 @@ fn apply_budget(report: &mut SuggestReport, manifest: &Manifest) {
     }
 }
 
-fn required_hall_aliases(report: &mut SuggestReport, items: &[scan::Item], hall: Option<&str>) {
+fn required_hall_aliases(report: &mut SuggestReport, scan: &scan::Scan, hall: Option<&str>) {
     let generated = hall.and_then(|text| match root_file::root_file(text) {
         root_file::RootFile::Generated(text) => Some(text),
         _ => None,
     });
-    for item in items.iter().filter(|item| {
+    // What `HALL.md` imports is no alias: `hall_instructions` answers for it.
+    for item in scan.items.iter().filter(|item| {
         item.source.class == SourceClass::Instruction
             && item.source.scope == Scope::Hall
             && item.source.origin != "HALL.md"
+            && !scan.hall_imports.contains_key(&item.source.id)
     }) {
         let text = item.parts.first().map(|(_, text)| text.as_str());
         if text == hall || text == generated.as_deref() {
@@ -379,7 +381,7 @@ fn hall_instructions(
     report: &mut SuggestReport,
     layout: &Layout,
     manifest: &Manifest,
-    items: &[scan::Item],
+    scan: &scan::Scan,
     entries: &[(String, String, String)],
     hall: Option<&str>,
 ) {
@@ -405,22 +407,58 @@ fn hall_instructions(
         .collect::<Vec<_>>();
     let applied =
         hall.map(|text| crate::domain::context::deferral::apply("HALL.md", text, &decisions));
-    for item in items.iter().filter(|item| {
+    let stubs = applied.as_ref().map_or(&[][..], |applied| &applied.stubs);
+    let origin = format!("context profile {}", profile.unwrap_or("all"));
+    for item in scan.items.iter().filter(|item| {
         item.source.class == SourceClass::Instruction
             && item.source.scope == Scope::Hall
             && item.source.origin == "HALL.md"
     }) {
         let mut candidate =
             inventory_candidate(item, false, "Hall instructions are available to this task");
-        if let Some(stub) = applied
-            .as_ref()
-            .and_then(|applied| applied.stubs.iter().find(|stub| stub.id == candidate.id))
-        {
+        if let Some(stub) = stubs.iter().find(|stub| stub.id == candidate.id) {
             candidate.status = "deferred";
-            candidate
-                .origins
-                .insert(format!("context profile {}", profile.unwrap_or("all")));
+            candidate.origins.insert(origin.clone());
             candidate.reasons.insert(stub.reason.clone());
+        }
+        report.add(candidate);
+    }
+    // An imported file follows the `@` lines that reach it. One in a policy
+    // region is in the hall root file, so it loads for every task; otherwise
+    // it is loaded unless every such line is behind a stub.
+    let regions = hall.map(classify_hall).unwrap_or_default();
+    let in_policy = |line: usize| {
+        regions.iter().any(|region| {
+            region.class == SourceClass::Policy
+                && region.lines.start <= line
+                && line <= region.lines.end
+        })
+    };
+    let stub_at = |line: usize| {
+        stubs
+            .iter()
+            .find(|stub| stub.lines.start <= line && line <= stub.lines.end)
+    };
+    for item in &scan.items {
+        let Some(lines) = scan.hall_imports.get(&item.source.id) else {
+            continue;
+        };
+        let required = lines.iter().any(|line| in_policy(*line));
+        let reason = if required {
+            "Hall policy imports this file"
+        } else {
+            "Hall instructions import this file"
+        };
+        let mut candidate = inventory_candidate(item, required, reason);
+        if lines.iter().all(|line| stub_at(*line).is_some()) {
+            candidate.status = "deferred";
+            candidate.origins.insert(origin.clone());
+            candidate.reasons.extend(
+                lines
+                    .iter()
+                    .filter_map(|line| stub_at(*line))
+                    .map(|stub| stub.reason.clone()),
+            );
         }
         report.add(candidate);
     }

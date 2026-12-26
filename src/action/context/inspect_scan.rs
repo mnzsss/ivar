@@ -21,6 +21,15 @@ pub(crate) fn scan_for_doctor(
             path.to_string()
         }
     };
+    let lines = gathered
+        .scan
+        .items
+        .iter()
+        .map(|item| {
+            let text: Vec<&str> = item.parts.iter().map(|(_, text)| text.as_str()).collect();
+            (item.source.id.clone(), lines_of(&text.join("\n")))
+        })
+        .collect();
     let mut imperative = std::collections::BTreeMap::new();
     for item in &gathered.scan.items {
         let lines: u64 = item
@@ -78,6 +87,7 @@ pub(crate) fn scan_for_doctor(
             .collect(),
         hook_injected: gathered.scan.hook_injected.clone(),
         imperative,
+        lines,
         outside_roots: why(scan::Why::OutsideRoots),
         broken_imports: gathered
             .scan
@@ -354,14 +364,7 @@ pub(super) fn inspect_with(
         .filter_map(|catalog| catalog.finding)
         .collect();
 
-    let mut exclusions: Vec<ExclusionRow> = scan
-        .exclusions
-        .iter()
-        .map(|e| ExclusionRow {
-            path: e.path.clone(),
-            why: e.why.as_str(),
-        })
-        .collect();
+    let mut exclusions = exclusion_rows(&scan);
     export(
         &mut target,
         &mut sources,
@@ -388,6 +391,7 @@ pub(super) fn inspect_with(
             .collect(),
         totals,
         by_class: by_class_rows,
+        by_repo: repo_rows(&entries, class_filter, &sample),
         sources,
         selection,
         not_covered: NOT_COVERED.to_vec(),
@@ -399,6 +403,16 @@ pub(super) fn inspect_with(
         detail: input.detail || class_filter.is_some(),
     };
     Ok(Report::with_warnings(report, warnings))
+}
+
+fn exclusion_rows(scan: &Scan) -> Vec<ExclusionRow> {
+    scan.exclusions
+        .iter()
+        .map(|e| ExclusionRow {
+            path: e.path.clone(),
+            why: e.why.as_str(),
+        })
+        .collect()
 }
 
 fn selection_rows(
@@ -482,13 +496,15 @@ impl WriteHuman for InspectReport {
             ]);
         }
         crate::infra::table::write(w, &table)?;
+        self.write_repos(w)?;
         if self.detail && !self.sources.is_empty() {
             writeln!(w)?;
             let mut table =
                 crate::infra::table::new(&["SOURCE", "PART", "BYTES", "TOKENS", "NOTE"]);
             for s in &self.sources {
-                let note = match (&s.derived_from, s.counted) {
-                    (Some(from), false) => format!("copy of {from}"),
+                let note = match (&s.same_file_as, &s.derived_from, s.counted) {
+                    (Some(file), _, _) => format!("same file as {file}"),
+                    (None, Some(from), false) => format!("copy of {from}"),
                     _ => s.observability.clone(),
                 };
                 table.add_row(vec![

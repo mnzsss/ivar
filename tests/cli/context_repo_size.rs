@@ -3,12 +3,14 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+use camino::Utf8Path;
 use serde_json::{Value, json};
 
 use crate::common::{hall_root, ivar};
 
-#[test]
-fn an_oversized_repo_agents_md_still_exceeds_the_codex_limit() {
+/// The `context.size` subjects of a Codex hall whose repo `repo-a` has an
+/// oversized `AGENTS.md`, after `share` has added to it.
+fn oversized(share: impl FnOnce(&Utf8Path, &Utf8Path)) -> Vec<String> {
     let (_guard, root) = hall_root();
     let home = root.parent().unwrap().join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -31,6 +33,7 @@ fn an_oversized_repo_agents_md_still_exceeds_the_codex_limit() {
     let worktree = root.join(".ivar/repos/repo-a/main");
     std::fs::create_dir_all(&worktree).unwrap();
     std::fs::write(worktree.join("AGENTS.md"), "rule\n".repeat(8_200)).unwrap();
+    share(&root, &worktree.join("AGENTS.md"));
 
     let output = run(&["--json", "doctor"]);
 
@@ -41,7 +44,23 @@ fn an_oversized_repo_agents_md_still_exceeds_the_codex_limit() {
         .iter()
         .filter(|f| f["code"] == "context.size")
         .collect();
-    assert_eq!(size.len(), 1, "{doctor}");
-    assert_eq!(size[0]["subject"], "repo-a/AGENTS.md");
     assert_eq!(output.status.code(), Some(1));
+    size.iter()
+        .map(|f| f["subject"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn an_oversized_repo_agents_md_still_exceeds_the_codex_limit() {
+    assert_eq!(oversized(|_, _| {}), ["repo-a/AGENTS.md"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_from_above_the_hall_does_not_hide_the_repo_file_size() {
+    let subjects = oversized(|root, agents| {
+        std::os::unix::fs::symlink(agents, root.parent().unwrap().join("AGENTS.md")).unwrap();
+    });
+
+    assert_eq!(subjects, ["repo-a/AGENTS.md"]);
 }

@@ -13,8 +13,10 @@ use crate::action::context::inspect::{DoctorScan, doctor_home, scan_for_doctor};
 use crate::action::context::tool_usage::UsageIndex;
 use crate::domain::context::diagnosis::{self, Budget, Suppression};
 use crate::domain::context::semantic;
+use crate::domain::context::similarity;
 use crate::domain::context::{
     ContextSource, Delivery, Entry, ObservabilityState, Part, SourceClass, Trust, counted_entries,
+    scoped_entries,
 };
 use crate::domain::finding::{Evidence, EvidenceMethod, Finding, Severity};
 use crate::domain::mcp::McpServerDef;
@@ -76,3 +78,4 @@ pub(super) fn evaluate(
 
 include!("context_checks.rs");
 include!("context_inventory.rs");
+include!("context_near_duplicate.rs");

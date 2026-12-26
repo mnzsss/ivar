@@ -20,6 +20,7 @@ pub const DEFAULT_INITIAL_PERCENT: u64 = 15;
 pub const SUPPRESSIBLE_CODES: &[&str] = &[
     "context.size",
     "context.duplicate",
+    "context.near_duplicate",
     "context.scope_overlap",
     "context.data_imperative",
     "context.budget",
@@ -276,8 +277,9 @@ pub fn imperative_lines(text: &str) -> u64 {
 /// Groups of sources that carry the same content: the same hash, or copies of
 /// one canonical source. A copy ivar generates itself (`Owner::Ivar`) is never
 /// reported: `context.generated_drift` covers it. Import-only instruction files
-/// are also excluded. Each returned member shares its content with another
-/// source loaded by the same available provider.
+/// are also excluded. A group needs two different files that the same available
+/// provider loads: sources that are one file on disk have one text to edit, so
+/// they never make a group by themselves and are one member of it.
 #[must_use]
 pub fn duplicates(sources: &[&ContextSource], providers: &[Provider]) -> Vec<Vec<SourceId>> {
     let mut groups: BTreeMap<String, BTreeSet<SourceId>> = BTreeMap::new();
@@ -312,23 +314,48 @@ pub fn duplicates(sources: &[&ContextSource], providers: &[Provider]) -> Vec<Vec
         .filter_map(|ids| {
             let mut participants = BTreeSet::new();
             for provider in providers {
-                let mut loaded = ids.iter().filter(|id| {
-                    by_id
-                        .get(*id)
-                        .is_some_and(|source| loads(source, *provider))
-                });
-                if let Some(first) = loaded.next()
-                    && let Some(second) = loaded.next()
-                {
-                    participants.extend([first, second].into_iter().chain(loaded).cloned());
+                let loaded: Vec<&SourceId> = ids
+                    .iter()
+                    .filter(|id| {
+                        by_id
+                            .get(*id)
+                            .is_some_and(|source| loads(source, *provider))
+                    })
+                    .collect();
+                let files: BTreeSet<&SourceId> =
+                    loaded.iter().map(|id| file_of(id, &by_id)).collect();
+                if files.len() > 1 {
+                    participants.extend(loaded);
                 }
             }
-            (!participants.is_empty()).then(|| participants.into_iter().collect())
+            // One member per file: the source the others are the same file as,
+            // when it takes part.
+            let mut members: BTreeMap<&SourceId, &SourceId> = BTreeMap::new();
+            for id in participants {
+                let file = file_of(id, &by_id);
+                let member = members.entry(file).or_insert(id);
+                if id == file {
+                    *member = id;
+                }
+            }
+            let members: BTreeSet<SourceId> = members.into_values().cloned().collect();
+            (!members.is_empty()).then(|| members.into_iter().collect())
         })
         .collect()
 }
 
-fn loads(source: &ContextSource, provider: Provider) -> bool {
+/// The id that stands for the file `id` is. A skill and an instruction file can
+/// name each other's source, so the link is followed once more.
+pub(super) fn file_of<'a>(
+    id: &'a SourceId,
+    by_id: &BTreeMap<&'a SourceId, &'a ContextSource>,
+) -> &'a SourceId {
+    let next = |id: &'a SourceId| by_id.get(id).and_then(|s| s.same_file_as.as_ref());
+    let first = next(id).unwrap_or(id);
+    next(first).unwrap_or(first)
+}
+
+pub(super) fn loads(source: &ContextSource, provider: Provider) -> bool {
     use Provider::{ClaudeCode, Codex, Omp, OpenCode, T3};
 
     let claude_skill_loader = matches!(provider, ClaudeCode | T3 | OpenCode | Omp);

@@ -10,10 +10,11 @@ use std::io;
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
+use crate::domain::context::similarity::{Lines, lines_of};
 use crate::domain::context::tool_filter;
 use crate::domain::context::{
     ClassTotal, Entry, Observability, ObservabilityState, Record, SourceClass, SourceId,
-    TokenRange, by_class, content_hash, counted_entries,
+    TokenRange, by_class, by_repo, content_hash, counted_entries,
 };
 use crate::domain::finding::Finding;
 use crate::domain::session::{epoch_secs_from_rfc3339, rfc3339_now};
@@ -71,6 +72,9 @@ pub struct InspectReport {
     pub capabilities: Vec<ContextCapabilities>,
     pub totals: Totals,
     pub by_class: Vec<ClassRow>,
+    /// What each repo's sources weigh. Absent when no repo has one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub by_repo: Vec<RepoRow>,
     pub sources: Vec<SourceRow>,
     /// How each inventoried skill may appear in each provider's selector.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -158,6 +162,9 @@ pub struct SourceRow {
     pub mcp: Option<catalog::Evidence>,
     pub observability: String,
     pub derived_from: Option<String>,
+    /// The source of another scope that is this same file, for the human view.
+    #[serde(skip)]
+    pub same_file_as: Option<String>,
     /// False for a copy whose canonical source is also listed.
     pub counted: bool,
     /// 12 hex characters; all 64 with `--full`.
@@ -413,6 +420,7 @@ fn source_rows(
             mcp: None,
             observability: observability_text(&e.source.observability),
             derived_from: e.source.derived_from.as_ref().map(ToString::to_string),
+            same_file_as: e.source.same_file_as.as_ref().map(ToString::to_string),
             counted: counted_ids.contains(&e.source.id),
             version: e.source.version.clone(),
             path: None,
@@ -440,6 +448,7 @@ fn catalog_row(catalog: &catalog::Catalog) -> SourceRow {
         mcp: Some(catalog.evidence.clone()),
         observability: observability_text(&source.observability),
         derived_from: None,
+        same_file_as: None,
         counted: catalog.tokens.is_some(),
         version: source.version.clone(),
         path: None,
@@ -527,6 +536,8 @@ pub(crate) struct DoctorScan {
     pub hook_injected: HashSet<SourceId>,
     /// Lines that read as commands, per source, for sources of any class.
     pub imperative: std::collections::BTreeMap<SourceId, u64>,
+    /// The hashed lines of each source, to find files that almost match.
+    pub lines: std::collections::BTreeMap<SourceId, Lines>,
     /// Links that resolve outside every allowed root, as shown in an export.
     pub outside_roots: Vec<String>,
     /// Imports of files that do not exist: `(importing file, import)`.
@@ -546,3 +557,4 @@ pub(crate) struct SkillLocation {
 // Walk and measure the hall as `inspect` does, for `ivar doctor`.
 
 include!("inspect_scan.rs");
+include!("inspect_repos.rs");

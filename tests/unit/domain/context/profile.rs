@@ -476,3 +476,20 @@ fn a_deferral_the_inventory_lacks_or_holds_as_policy_is_refused() {
         ["profile.defers_policy"]
     );
 }
+
+#[test]
+fn a_file_hall_md_imports_is_neither_deferred_nor_selected_on_its_own() {
+    const ID: &str = "instruction:HALL.md@rules/x.md";
+    let world = World {
+        sources: BTreeMap::from([(ID.to_owned(), SourceClass::Instruction)]),
+        regions: BTreeMap::from([(ID.to_owned(), SourceClass::Instruction)]),
+        ..World::default()
+    };
+    for def in [deferring(vec![deferral(ID)]), sources(allow(&[ID]))] {
+        let hall = layer(&[("lean", def)], None);
+        let resolved = resolve(&layers(hall, Layer::default()), Some("lean")).unwrap();
+        let problems = check_known(&resolved, &world);
+        assert_eq!(codes(&problems), ["profile.unknown_source"]);
+        assert!(problems[0].message.contains("imported by `HALL.md`"));
+    }
+}

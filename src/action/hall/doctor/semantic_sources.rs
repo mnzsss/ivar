@@ -5,14 +5,15 @@
 //! instruction files, hall memory pages of kind `decision`, `gotcha` or
 //! `procedure`, and skills. Policy regions go in as read-only input a finding
 //! may cite. Derived artifacts, imports and anything outside the hall and its
-//! repos are left out, and so is the user's home.
+//! repos are left out, and so is the user's home. A file of the hall or a repo
+//! that such a source also is stays in, and each file is sent once.
 //!
 //! A run takes as many sources as one prompt holds. A candidate longer than
 //! [`PIECE`] is read piece by piece, one piece a run, so others share the
 //! prompt with it. Its pieces are cut from its text alone: unchanged, it is
 //! cut the same way again, and what a piece raised can be checked against it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
 use camino::Utf8Path;
@@ -99,6 +100,8 @@ pub(super) fn gather(
     let repos = repo_worktrees(layout, &ctx.cwd).unwrap_or_default();
     let root = layout.root();
     let mut found: BTreeMap<String, Sent> = BTreeMap::new();
+    // The files sent, by real path and region: several sources can be one file.
+    let mut files = HashSet::new();
     for entry in &scan.entries {
         let source = &entry.source;
         let policy = match source.class {
@@ -108,7 +111,8 @@ pub(super) fn gather(
         };
         let id = source.id.to_string();
         if found.contains_key(&id)
-            || source.derived_from.is_some()
+            // A copy, not the same file as the source that counts.
+            || source.is_copy()
             || source.import_only
             || source.origin.contains(['@', ' '])
             || source.origin.starts_with("../")
@@ -118,9 +122,15 @@ pub(super) fn gather(
         let Some(path) = resolve(root, &repos, &source.origin) else {
             continue;
         };
-        let Ok(Some(text)) = fs::read_text(&root.join(path)) else {
+        let path = root.join(path);
+        let Ok(Some(text)) = fs::read_text(&path) else {
             continue;
         };
+        let real = fs::canonicalize(&path).unwrap_or(path);
+        let region = source.region.map(|range| (range.start, range.end));
+        if !files.insert((real, region)) {
+            continue;
+        }
         let text = source
             .region
             .map_or(text.clone(), |range| lines(&text, range));
