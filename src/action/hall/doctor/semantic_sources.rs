@@ -112,7 +112,7 @@ pub(super) fn gather(
         let id = source.id.to_string();
         if found.contains_key(&id)
             // A copy, not the same file as the source that counts.
-            || (source.derived_from.is_some() && source.derived_from != source.same_file_as)
+            || source.is_copy()
             || source.import_only
             || source.origin.contains(['@', ' '])
             || source.origin.starts_with("../")

@@ -136,6 +136,10 @@ impl<'a> UsageIndex<'a> {
             index.candidates.insert(id.clone(), vec![id]);
         }
         let units = units(sources, scan);
+        let unit_of = |id| units.get(id).map_or(id, |unit| *unit);
+        // A hook injects the skill, so its whole unit is used by construction,
+        // whichever of its paths the hook names.
+        let injected: BTreeSet<&SourceId> = scan.hook_injected.iter().map(unit_of).collect();
         for source in sources {
             let Some(location) = scan.skill_locations.get(&source.id) else {
                 continue;
@@ -143,12 +147,9 @@ impl<'a> UsageIndex<'a> {
             let Some(name) = location.path.parent().and_then(camino::Utf8Path::file_name) else {
                 continue;
             };
-            let id = units
-                .get(&source.id)
-                .map_or(&source.id, |unit| *unit)
-                .as_str();
-            // A hook injects the skill: it is used by construction.
-            if !scan.hook_injected.contains(&source.id) {
+            let unit = unit_of(&source.id);
+            let id = unit.as_str();
+            if !injected.contains(unit) {
                 index
                     .candidates
                     .entry(id.to_owned())

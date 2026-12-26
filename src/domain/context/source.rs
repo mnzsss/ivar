@@ -271,6 +271,13 @@ impl ContextSource {
         self
     }
 
+    /// Whether this is a second copy of a canonical source, rather than that
+    /// source's own file reached from another scope.
+    #[must_use]
+    pub fn is_copy(&self) -> bool {
+        self.derived_from.is_some() && self.derived_from != self.same_file_as
+    }
+
     #[must_use]
     pub const fn trust(&self) -> Trust {
         Trust::derive(self.class, self.owner)

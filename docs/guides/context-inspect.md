@@ -60,10 +60,12 @@ reads `same file as <id>`; a separate file with the same content reads
 An instruction file counts once, because a harness loads it once. The source
 that counts is the first one loaded at session start, or else the first one in
 inventory order; the others name it in `derived_from` and are not in the totals.
+`context.size` and `context.scope_overlap` still check it in every scope that
+loads it.
 
 A skill counts in each repo, because a session gets one catalog entry per repo
 for it, as it does for a copied one. Using it through one path counts as use of
-all of them.
+all of them, and so does a `SessionStart` hook that names one path.
 
 A shared file is not a `context.duplicate`: there is one text to edit.
 

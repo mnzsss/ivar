@@ -131,3 +131,64 @@ fn a_linked_skill_and_its_copy_are_one_unit_in_either_dir() {
         assert_eq!(unused(&doctor), 0, "{linked}: {doctor}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_hook_naming_one_path_of_a_shared_skill_injects_it_in_all() {
+    for named in ["api", "web"] {
+        let fixture = two_repos();
+        fixture.write(&fixture.root.join("shared/review/SKILL.md"), SKILL);
+        for repo in ["api", "web"] {
+            let skills = worktree(&fixture, repo).join(".claude/skills");
+            std::fs::create_dir_all(&skills).unwrap();
+            std::os::unix::fs::symlink(fixture.root.join("shared/review"), skills.join("review"))
+                .unwrap();
+        }
+        let command = format!(
+            "cat $CLAUDE_PROJECT_DIR/.ivar/repos/{named}/main/.claude/skills/review/SKILL.md"
+        );
+        fixture.write(
+            &fixture.root.join(".claude/settings.json"),
+            &json!({"hooks": {"SessionStart": [{"hooks": [{
+                "type": "command", "command": command
+            }]}]}})
+            .to_string(),
+        );
+        observe(&fixture, 0, 10, r#"{"tool":"Read"}"#);
+
+        let (_, doctor) = fixture.doctor(&[]);
+
+        assert!(
+            !findings(&doctor, "context.unused")
+                .iter()
+                .any(|f| f["subject"].as_str().unwrap().contains("/review/")),
+            "{named}: {doctor}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shared_instruction_file_overlaps_in_every_repo_that_loads_it() {
+    let fixture = two_repos();
+    fixture.write(&fixture.root.join("shared/AGENTS.md"), "Run tests.\n");
+    for repo in ["api", "web"] {
+        std::fs::create_dir_all(worktree(&fixture, repo)).unwrap();
+        std::os::unix::fs::symlink(
+            fixture.root.join("shared/AGENTS.md"),
+            worktree(&fixture, repo).join("AGENTS.md"),
+        )
+        .unwrap();
+    }
+    fixture.write(&worktree(&fixture, "web").join("CLAUDE.md"), "Use tabs.\n");
+
+    let (_, doctor) = fixture.doctor(&[]);
+
+    let overlaps = findings(&doctor, "context.scope_overlap");
+    assert!(
+        overlaps
+            .iter()
+            .any(|f| f["subject"] == "repo:web/instruction"),
+        "{doctor}"
+    );
+}
