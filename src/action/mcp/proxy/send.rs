@@ -94,6 +94,10 @@ impl<W: Write + Send> Proxy<'_, W> {
         let second = self.token(Some(rejected))?;
         let sent = self.post(message, body, second)?;
         if sent.response.status == 401 {
+            // The retry carried no token, so none was renewed.
+            if sent.token.is_none() {
+                return Err(self.login_needed().into());
+            }
             // The stored token still reads `authenticated`, so only `--force` logs in.
             return Err(format!(
                 "the MCP server `{0}` rejected a token that was just renewed: run `ivar mcp auth {0} --force`",
@@ -169,10 +173,16 @@ impl<W: Write + Send> Proxy<'_, W> {
     }
 
     fn login_needed(&self) -> String {
-        format!(
+        let login = format!(
             "no usable token for `{0}`: run `ivar mcp auth {0}`",
             self.server
-        )
+        );
+        // With no declared login, nothing says whether it wants one or a key.
+        if self.tokens.login_required() {
+            login
+        } else {
+            format!("{login} or `ivar mcp auth {} --token-stdin`", self.server)
+        }
     }
 
     pub(super) fn http_error(&self, status: u16) -> String {

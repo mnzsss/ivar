@@ -433,6 +433,34 @@ fn doctor_ignores_mcp_servers_not_requiring_auth() {
     assert!(diagnoses.is_empty());
 }
 
+#[test]
+fn doctor_reports_an_expired_key_of_a_server_with_no_declared_login() {
+    let (_guard, root) = hall_root();
+    let ctx = Ctx::new(root.clone());
+    init(&ctx, &fresh_input()).unwrap();
+
+    let layout = Layout::at(root);
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let updated = manifest
+        .with_mcp_servers(vec![
+            McpServerDef::new("keyed", "http").url("https://keyed.example/mcp"),
+        ])
+        .unwrap();
+
+    let diagnoses = diagnose_mcp_auth(&updated, &|_: &McpServerDef, _: Provider, _: &str| {
+        CredentialState::Expired
+    });
+
+    let [finding] = diagnoses.as_slice() else {
+        panic!("expected 1 finding, got {diagnoses:?}");
+    };
+    assert_eq!(finding.code, "mcp.auth_missing");
+    assert_eq!(
+        finding.fix.action,
+        "Run `ivar mcp auth keyed` or `ivar mcp auth keyed --token-stdin`."
+    );
+}
+
 /// The codes a hall has to fix or look at: `info` findings, such as a
 /// provider that declares no instruction size limit, are not problems.
 fn problems(outcome: &DoctorOutcome) -> Vec<&'static str> {

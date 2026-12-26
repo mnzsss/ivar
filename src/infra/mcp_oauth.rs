@@ -263,6 +263,24 @@ fn endpoints_from_challenge(
     Ok(endpoints)
 }
 
+/// The JSON-RPC `initialize` that asks a server whether it lets the caller in.
+pub(crate) fn initialize_request() -> String {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {
+                "name": "ivar",
+                "version": "0.8.0"
+            }
+        },
+        "id": 1
+    })
+    .to_string()
+}
+
 /// Discover OAuth authorization and token endpoints for an MCP server.
 ///
 /// The discovery follows the MCP OAuth flow (RFC 9728):
@@ -291,25 +309,7 @@ pub fn discover_oauth_endpoints(
     // Step 1: POST to the server URL to trigger the 401 challenge.
     // The MCP Server expects a POST request (JSON-RPC initialize) to initiate
     // the stream/connection, and will respond with 401 + WWW-Authenticate.
-    let request_body = serde_json::to_string(&serde_json::json!({
-        "jsonrpc": "2.0",
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": {
-                "name": "ivar",
-                "version": "0.8.0"
-            }
-        },
-        "id": 1
-    }))
-    .map_err(|e| {
-        Failure::failed(
-            "mcp_oauth.discover_server_encode",
-            format!("could not encode initialize request: {e}"),
-        )
-    })?;
+    let request_body = initialize_request();
 
     let target = server_url.to_owned();
     let (status, challenge) = deadline

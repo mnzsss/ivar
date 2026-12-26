@@ -100,7 +100,7 @@ pub enum AccountSource {
     UserLabel,
     /// A login exists or may exist, but no label was given.
     None,
-    /// The server has no login to label.
+    /// The server declares no login and no token is stored for it.
     NotApplicable,
 }
 
@@ -222,18 +222,19 @@ impl<'a> Explainer<'a> {
     }
 
     fn account(&self, server: &McpServerDef) -> Account {
-        if !server.declares_login() {
+        let url = server.url.as_deref().unwrap_or_default();
+        let token = mcp_tokens::read(self.layout, &server.name)
+            .ok()
+            .flatten()
+            .filter(|token| token.server_url == url);
+        // No declared login, but a key may be stored for it.
+        if token.is_none() && !server.declares_login() {
             return Account {
                 label: None,
                 source: AccountSource::NotApplicable,
             };
         }
-        let url = server.url.as_deref().unwrap_or_default();
-        let label = mcp_tokens::read(self.layout, &server.name)
-            .ok()
-            .flatten()
-            .filter(|token| token.server_url == url)
-            .and_then(|token| token.account_label);
+        let label = token.and_then(|token| token.account_label);
         let source = if label.is_some() {
             AccountSource::UserLabel
         } else {
