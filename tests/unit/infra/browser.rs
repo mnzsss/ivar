@@ -19,3 +19,19 @@ fn opener_constructs_platform_command() {
         assert_eq!(cmd.arguments(), &["https://example.com"]);
     }
 }
+
+#[test]
+fn only_a_web_address_is_opened() {
+    for url in [
+        "file:///System/Applications/Calculator.app",
+        "javascript:alert(1)",
+        "vscode://settings",
+        "-a",
+        "",
+    ] {
+        assert!(
+            matches!(browser::open(url), Err(browser::Error::NotAWebPage)),
+            "{url:?}"
+        );
+    }
+}

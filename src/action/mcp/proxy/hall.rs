@@ -8,6 +8,7 @@ use super::{HealthSink, TokenSource, serve_with_health, stdin};
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::error::{Failure, FixAction};
 use crate::infra::clock;
+use crate::infra::mcp_oauth::endpoint;
 use crate::infra::mcp_upstream::HttpUpstream;
 use crate::infra::oauth::{self, Tokens};
 use crate::store::layout::Layout;
@@ -84,6 +85,8 @@ pub(crate) fn refresh(token: &McpToken) -> Result<Tokens, Failure> {
             "the stored token has no refresh token",
         ));
     };
+    // A token stored by an older login may name an address no longer allowed.
+    endpoint::require(&token.server_url, "token endpoint", &token.token_endpoint)?;
     oauth::refresh_tokens(
         &token.token_endpoint,
         refresh_token,

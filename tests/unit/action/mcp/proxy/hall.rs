@@ -135,3 +135,38 @@ fn an_open_http_server_is_relayed_without_an_authorization_header() {
     );
     assert!(String::from_utf8(out).unwrap().contains("\"id\":1"));
 }
+
+#[test]
+fn a_stored_token_address_that_is_not_allowed_receives_nothing() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    let token = McpToken {
+        server_url: URL.to_owned(),
+        token_endpoint: format!("http://{}/token", listener.local_addr().unwrap()),
+        resource: None,
+        client_id: "cid".to_owned(),
+        client_secret: None,
+        auth_mode: AuthMode::None,
+        access_token: "at-1".to_owned(),
+        refresh_token: Some("rt-1".to_owned()),
+        expires_at: Some(0.0),
+        account_label: None,
+        login_id: None,
+    };
+    mcp_tokens::write(&layout, "linear", &token).unwrap();
+    let source = HallTokens {
+        layout: &layout,
+        server: "linear",
+        url: URL,
+        login: true,
+    };
+
+    let failure = source.token(None).unwrap_err();
+
+    assert_eq!(failure.code, "mcp_oauth.endpoint_refused");
+    listener.set_nonblocking(true).unwrap();
+    assert!(listener.accept().is_err(), "nothing was sent");
+    let kept = mcp_tokens::read(&layout, "linear").unwrap().unwrap();
+    assert_eq!(kept.refresh_token.as_deref(), Some("rt-1"));
+}

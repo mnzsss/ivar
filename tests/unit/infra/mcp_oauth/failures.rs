@@ -53,3 +53,16 @@ fn a_refused_registration_quotes_nothing_of_the_response_but_a_standard_code() {
         failure.what
     );
 }
+
+#[test]
+fn a_refused_address_is_not_taken_for_a_server_without_metadata() {
+    let failure = endpoints_from_challenge("https://mcp.example.com/v1", "", &|_| {
+        Ok(Some(
+            r#"{"authorization_servers":["file:///etc"]}"#.to_owned(),
+        ))
+    })
+    .unwrap_err();
+
+    // `ivar mcp auth` reads only `discover_resource_metadata` as "no login".
+    assert_eq!(failure.code, "mcp_oauth.endpoint_refused");
+}

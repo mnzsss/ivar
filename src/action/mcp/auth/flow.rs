@@ -45,7 +45,7 @@ use super::{AuthMethod, Preregistration, ProviderRun};
 use crate::infra::http_callback::{
     AuthorizationCode, CallbackServer, OAUTH_CALLBACK_PORT, OAUTH_REDIRECT_URI,
 };
-use crate::infra::mcp_oauth::{self, DiscoveryOutcome, OAuthEndpoints};
+use crate::infra::mcp_oauth::{self, Deadline, DiscoveryOutcome, OAuthEndpoints};
 use crate::infra::oauth::{self, AuthMode, Tokens};
 use crate::infra::slack;
 
@@ -135,6 +135,8 @@ struct RealFlowOps {
     manifest: Manifest,
     provider: crate::domain::provider::Provider,
     account_label: Option<String>,
+    /// Shared by both discovery steps.
+    deadline: Deadline,
 }
 
 impl RealFlowOps {
@@ -149,6 +151,7 @@ impl RealFlowOps {
             manifest: manifest.clone(),
             provider,
             account_label: account_label.map(str::to_owned),
+            deadline: Deadline::after(mcp_oauth::DISCOVERY_BUDGET),
         }
     }
 }
@@ -181,10 +184,10 @@ impl FlowOps for RealFlowOps {
         super::preregister::register_local(&self.layout, server, Some(endpoints))
     }
     fn discover(&self, url: &str) -> Result<DiscoveryOutcome, Failure> {
-        mcp_oauth::discover_oauth_endpoints(url)
+        mcp_oauth::discover_oauth_endpoints(url, &self.deadline)
     }
     fn discover_unchallenged(&self, url: &str) -> Result<OAuthEndpoints, Failure> {
-        mcp_oauth::discover_unchallenged_endpoints(url)
+        mcp_oauth::discover_unchallenged_endpoints(url, &self.deadline)
     }
     fn bind(&self, state: &str, redirect_uri: &str, port: u16) -> Result<CallbackServer, Failure> {
         bind_callback(state, redirect_uri, port, CALLBACK_TIMEOUT)

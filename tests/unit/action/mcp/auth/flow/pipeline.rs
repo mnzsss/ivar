@@ -15,7 +15,7 @@ use crate::domain::mcp::{McpOauth, McpServerDef};
 use crate::domain::provider::Provider;
 use crate::error::Failure;
 use crate::infra::http_callback::{AuthorizationCode, CallbackServer};
-use crate::infra::mcp_oauth::{self, DiscoveryOutcome, OAuthEndpoints};
+use crate::infra::mcp_oauth::{self, Deadline, DiscoveryOutcome, OAuthEndpoints};
 use crate::infra::oauth::{self, AuthMode, Tokens};
 use crate::store::mcp_tokens::McpToken;
 
