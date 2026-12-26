@@ -15,11 +15,11 @@
 //! and [`remove_mcp`] apply the "the file belongs to the user" rule with a
 //! JSON key standing in for the marker pair:
 //!
-//! - `.mcp.json` is *exclusively* an MCP file, so `ivar` owns it wholesale.
+//! - `ivar` owns only the server entries it wrote, in every one of these files:
+//!   the user's servers stay, and one under a name the hall needs is refused.
 //! - `opencode.json` is OpenCode's **general** config — model, permissions,
-//!   MCP all live there. `ivar` owns exactly the `mcp` key: the materialiser
-//!   merges, replacing that key and leaving every other key the user wrote
-//!   untouched, and never clobbers a file it cannot parse as a JSON object.
+//!   MCP all live there. Every other key the user wrote is left untouched, and a
+//!   file that cannot be parsed as a JSON object is never clobbered.
 //!
 //! The two harnesses spell the same definition differently, and the
 //! translation lives here: Claude Code's `mcpServers` entries keep
@@ -62,7 +62,7 @@ mod tool_filter;
 pub mod instructions;
 
 pub use instructions::{Change, MANAGED_END, MANAGED_START, build_block, materialise, remove};
-pub use mcp::{materialise_mcp, remove_hall_servers, remove_mcp};
+pub use mcp::{materialise_mcp, remove_mcp};
 pub use settings::{materialise_settings, materialise_settings_with, remove_settings};
 pub use tool_filter::materialise_claude_tool_filters;
 
@@ -114,6 +114,19 @@ pub enum Error {
     /// way to merge the `mcp`.
     #[error("`{path}` is not a JSON object; ivar will not overwrite it")]
     McpNotObject { path: camino::Utf8PathBuf },
+    /// The MCP config's servers key holds something other than an object.
+    #[error("`{key}` in `{path}` is not a JSON object; ivar will not overwrite it")]
+    McpKeyNotObject {
+        path: camino::Utf8PathBuf,
+        key: &'static str,
+    },
+    /// The MCP config already holds a server, not written by ivar, under the
+    /// name a hall server materialises as.
+    #[error("`{path}` already has an MCP server `{name}` that ivar did not write")]
+    McpServerConflict {
+        path: camino::Utf8PathBuf,
+        name: String,
+    },
     /// Something failed reading, writing, or removing a managed artifact.
     #[error("could not maintain the managed artifact `{path}`: {source}")]
     Artifact {
@@ -160,6 +173,30 @@ impl From<Error> for Failure {
             .fix(FixAction::safe(
                 "harness.fix_mcp_config",
                 format!("Make `{path}` a JSON object (or remove it), then run `ivar sync` again."),
+            )),
+            Error::McpKeyNotObject { path, key } => Failure::blocked(
+                "harness.mcp_not_an_object",
+                format!("`{key}` in `{path}` is not a JSON object"),
+            )
+            .expected(format!("`{key}` to be a JSON object of MCP servers"))
+            .actual("some other JSON shape")
+            .fix(FixAction::safe(
+                "harness.fix_mcp_config",
+                format!(
+                    "Make `{key}` in `{path}` a JSON object (or remove it), then run `ivar sync` again."
+                ),
+            )),
+            Error::McpServerConflict { path, name } => Failure::blocked(
+                "harness.mcp_server_conflict",
+                format!("`{path}` already has an MCP server `{name}` that ivar did not write"),
+            )
+            .expected(format!("no server named `{name}` but the one ivar writes"))
+            .actual(format!("a server named `{name}` that does not run what the hall declares"))
+            .fix(FixAction::safe(
+                "harness.rename_mcp_server",
+                format!(
+                    "Rename or remove `{name}` in `{path}` (ivar writes the hall's server under that name), then run `ivar sync` again."
+                ),
             )),
             Error::Artifact { path, source } => {
                 let failure: Failure = source.into();

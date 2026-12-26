@@ -185,3 +185,29 @@ fn data_safety_stopping_a_discovery_keeps_its_doc() {
         "discovery doc lost: {list}"
     );
 }
+
+#[test]
+fn data_safety_sync_and_provider_remove_keep_the_mcp_servers_a_person_added() {
+    let (_guard, root) = hall_root();
+    run_ok(&root, &["init"]);
+    run_ok(&root, &["provider", "add", "opencode"]);
+    run_ok(&root, &["sync"]);
+    let files = [(".mcp.json", "mcpServers"), ("opencode.json", "mcp")];
+    let read = |file: &str| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(root.join(file)).unwrap()).unwrap()
+    };
+    let mine = serde_json::json!({ "command": "mine-server" });
+    for (file, key) in files {
+        let mut doc = read(file);
+        doc[key]["mine"] = mine.clone();
+        std::fs::write(root.join(file), doc.to_string()).unwrap();
+    }
+
+    run_ok(&root, &["sync"]);
+    run_ok(&root, &["sync"]);
+    run_ok(&root, &["provider", "remove", "opencode"]);
+
+    for (file, key) in files {
+        assert_eq!(read(file)[key]["mine"], mine, "{file} lost the server");
+    }
+}

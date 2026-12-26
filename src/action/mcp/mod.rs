@@ -18,7 +18,7 @@ use crate::domain::mcp::{
     CredentialState, MCP_PRESETS, McpAuth, McpServerDef, McpValidationError, mcp_preset,
 };
 use crate::domain::provider::Provider;
-use crate::error::{Failure, FixAction};
+use crate::error::{Failure, FixAction, Warning};
 use crate::harness::config;
 use crate::infra::clock;
 use crate::store::layout::Layout;
@@ -94,27 +94,55 @@ pub(crate) fn same_definition(a: &McpServerDef, b: &McpServerDef) -> bool {
         && a.env == b.env
 }
 
-pub(crate) fn materialise_all(
+/// Write the MCP config of every provider the hall lists. See [`materialise`].
+pub(crate) fn materialise_all(layout: &Layout, manifest: &Manifest) -> (Vec<String>, Vec<Warning>) {
+    materialise(layout, manifest, manifest.providers().config_owners())
+}
+
+/// Write the MCP config of each of `providers`. A file that cannot be written
+/// never keeps the others from being written: it is a warning. Returns the
+/// providers whose config now matches `manifest`, and those warnings.
+pub(crate) fn materialise(
     layout: &Layout,
     manifest: &Manifest,
-) -> Result<Vec<String>, Failure> {
-    for provider in manifest.providers().config_owners() {
-        config::materialise_mcp(
+    providers: impl IntoIterator<Item = Provider>,
+) -> (Vec<String>, Vec<Warning>) {
+    let mut written = Vec::new();
+    let mut warnings = Vec::new();
+    for provider in providers {
+        match config::materialise_mcp(
             &layout.mcp_config(&provider),
             provider,
             manifest.mcp_servers(),
             manifest.name(),
-        )?;
+        ) {
+            Ok(_) => written.push(provider.to_string()),
+            Err(error) => warnings.push(not_written(provider, &error.into())),
+        }
     }
-    Ok(owner_ids(manifest))
+    (written, warnings)
 }
 
-pub(crate) fn owner_ids(manifest: &Manifest) -> Vec<String> {
-    manifest
-        .providers()
-        .config_owners()
-        .map(|p| p.to_string())
-        .collect()
+fn not_written(provider: Provider, failure: &Failure) -> Warning {
+    let fix = failure
+        .fix_actions
+        .first()
+        .map(|fix| format!(". {}", fix.what))
+        .unwrap_or_default();
+    Warning::new(
+        "mcp.config_not_written",
+        provider.to_string(),
+        format!("{}{fix}", failure.what),
+    )
+}
+
+/// The providers a human reads after "for:" or "from:".
+pub(crate) fn describe_providers(providers: &[String]) -> String {
+    if providers.is_empty() {
+        "no provider".to_owned()
+    } else {
+        providers.join(", ")
+    }
 }
 
 pub(crate) fn describe_target(url: Option<&str>, command: Option<&str>, args: &[String]) -> String {
@@ -193,7 +221,8 @@ pub(crate) fn drop_confidential_block(
         .collect();
     let updated = manifest.with_mcp_servers(servers)?;
     Manifest::write(layout, &updated)?;
-    materialise_all(layout, &updated)?;
+    // The login or sync that called writes them all again, and reports.
+    materialise_all(layout, &updated);
     Ok(updated)
 }
 
@@ -306,3 +335,7 @@ pub(crate) fn resolve_provider(
 #[cfg(test)]
 #[path = "../../../tests/unit/action/mcp/credential_state.rs"]
 mod credential_state_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/mcp/unwritten.rs"]
+mod unwritten_tests;

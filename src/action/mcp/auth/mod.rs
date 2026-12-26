@@ -66,8 +66,7 @@
 use crate::action::Ctx;
 use crate::domain::mcp::{CredentialState, McpServerDef};
 use crate::domain::provider::Provider;
-use crate::error::{Failure, Outcome};
-use crate::harness::config;
+use crate::error::{Failure, Outcome, Warning};
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::mcp_tokens::validate_account_label;
@@ -120,23 +119,16 @@ pub(super) fn provider_order(available: &[Provider]) -> Vec<Provider> {
 }
 
 /// Write the MCP config of each of `providers` from `ivar.json` as it is on
-/// disk, where a login may have just written an `oauth` block.
+/// disk, where a login may have just written an `oauth` block. Returns a
+/// warning for each file that could not be written.
 fn rematerialise_mcp(
     layout: &Layout,
     providers: impl IntoIterator<Item = Provider>,
-) -> Result<(), Failure> {
+) -> Result<Vec<Warning>, Failure> {
     let Some(manifest) = Manifest::read(layout)? else {
-        return Ok(());
+        return Ok(Vec::new());
     };
-    for provider in providers {
-        config::materialise_mcp(
-            &layout.mcp_config(&provider),
-            provider,
-            manifest.mcp_servers(),
-            manifest.name(),
-        )?;
-    }
-    Ok(())
+    Ok(super::materialise(layout, &manifest, providers).1)
 }
 
 /// Authenticate `input.server`: one login through ivar's own OAuth flow for

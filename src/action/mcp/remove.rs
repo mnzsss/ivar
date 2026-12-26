@@ -40,7 +40,7 @@ impl WriteHuman for McpRemoved {
             w,
             "Removed MCP server `{}` from: {}.",
             self.name,
-            self.providers.join(", ")
+            super::describe_providers(&self.providers)
         )?;
         if let Some(var) = &self.secret_removed {
             writeln!(w, "Deleted its client secret `{var}`.")?;
@@ -79,18 +79,19 @@ pub fn remove(ctx: &Ctx, input: &RemoveInput) -> Outcome<McpRemoved> {
     let client_removed = mcp_clients::remove(&layout, &input.name)?;
     mcp_health::forget_server(&layout, &input.name)?;
     Manifest::write(&layout, &updated)?;
-    let providers = super::materialise_all(&layout, &updated)?;
+    let (providers, warnings) = super::materialise_all(&layout, &updated);
     let secret_removed = match orphan {
         Some(var) => (secrets.remove_and_write(&layout, &var)? == Change::Updated).then_some(var),
         None => None,
     };
-    Ok(Report::new(McpRemoved {
+    let removed = McpRemoved {
         name: input.name.clone(),
         secret_removed,
         token_removed,
         client_removed,
         providers,
-    }))
+    };
+    Ok(Report::with_warnings(removed, warnings))
 }
 
 #[cfg(test)]

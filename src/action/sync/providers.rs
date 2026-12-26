@@ -241,7 +241,7 @@ pub(crate) fn sync_mcp(
     let result = if manifest.providers().available().contains(&provider) {
         config::materialise_mcp(&path, provider, manifest.mcp_servers(), manifest.name())
     } else {
-        config::remove_mcp(&path, provider, manifest.name())
+        config::remove_mcp(&path, provider, manifest.mcp_servers(), manifest.name())
     };
 
     match result {
@@ -252,7 +252,12 @@ pub(crate) fn sync_mcp(
     if let Some(legacy_file) = crate::providers::legacy_mcp_config(provider) {
         let legacy = layout.root().join(legacy_file);
         let label = format!("{legacy_file} MCP config");
-        match config::remove_hall_servers(&legacy, provider, manifest.name()) {
+        match config::remove_mcp(&legacy, provider, manifest.mcp_servers(), manifest.name()) {
+            // `ivar` no longer writes this file: a shape it never wrote is the
+            // user's business, not a failed step.
+            Err(config::Error::McpKeyNotObject { .. }) => {
+                entries.push(Entry::new(provider.id(), label, Change::Unchanged));
+            }
             Ok(change) => entries.push(Entry::new(provider.id(), label, change.into())),
             Err(error) => record_failure(entries, warnings, provider.id(), &label, error.into()),
         }
