@@ -2,7 +2,7 @@ use serde::Serialize;
 use std::io;
 
 use super::explain::{Diagnostic, Explainer, LastResult, ResultStatus};
-use super::{resolve_provider, resolve_server, server_credential_state};
+use super::{auth_commands, resolve_provider, resolve_server, server_credential_state};
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::mcp::{AuthRequirement, CredentialState, McpServerDef};
 use crate::domain::provider::Provider;
@@ -156,17 +156,13 @@ pub(crate) fn status_report(
         let no_login = servers.iter().any(|declared| {
             declared.name == *server && declared.auth_requirement() == AuthRequirement::NotRequired
         });
-        let or_key = if no_login {
-            format!(" or `ivar mcp auth {server} --token-stdin`")
-        } else {
-            String::new()
-        };
+        let commands = auth_commands(server, !no_login);
         let what = if row.state == CredentialState::Unknown {
             format!(
-                "`{server}`'s token in `.ivar/secrets/mcp-tokens/` could not be read; run `ivar mcp auth {server}`{or_key} to replace it"
+                "`{server}`'s token in `.ivar/secrets/mcp-tokens/` could not be read; run {commands} to replace it"
             )
         } else {
-            format!("`{server}` is {state} in the hall; run `ivar mcp auth {server}`{or_key}")
+            format!("`{server}` is {state} in the hall; run {commands}")
         };
         warnings.push(Warning::new(
             "mcp.auth_needs_attention",

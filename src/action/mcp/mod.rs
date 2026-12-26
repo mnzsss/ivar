@@ -59,6 +59,22 @@ pub(crate) fn resolve_server<'a>(
         })
 }
 
+/// The command that stores a fixed key for `server`.
+pub(crate) fn key_command(server: &str) -> String {
+    format!("ivar mcp auth {server} --token-stdin")
+}
+
+/// The commands that give `server` a token, backticked for a message. With no
+/// declared login, nothing says whether it wants one or a key, so both are named.
+pub(crate) fn auth_commands(server: &str, declares_login: bool) -> String {
+    let login = format!("`ivar mcp auth {server}`");
+    if declares_login {
+        login
+    } else {
+        format!("{login} or `{}`", key_command(server))
+    }
+}
+
 pub(crate) fn server_def(
     name: &str,
     url: Option<&str>,

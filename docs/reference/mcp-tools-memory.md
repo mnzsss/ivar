@@ -214,6 +214,7 @@ session guard sees the call. Three kinds of miss are recorded:
 - `followup`: a search of memory files (Grep, Glob, or an `rg`/`grep` command) within 120 s of a
   `memory_query`, which suggests the answer was not enough. Reading a page the query pointed to is
   not a miss, and neither is a search whose targets are all existing memory files: it is a read.
+  A search after a list call (a `memory_query` with no words) is not a miss either.
 - `skipped`: a memory read with no `memory_query` in the last 120 s.
 
 `ivar memory status` prints the 30-day counts and the miss rate for the CLI and for MCP.

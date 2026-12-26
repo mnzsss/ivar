@@ -8,6 +8,7 @@ use std::sync::{MutexGuard, PoisonError};
 use serde_json::Value;
 
 use super::{Proxy, for_each_reply, method, protocol_version};
+use crate::action::mcp::auth_commands;
 use crate::infra::mcp_upstream::UpstreamResponse;
 
 const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
@@ -173,16 +174,11 @@ impl<W: Write + Send> Proxy<'_, W> {
     }
 
     fn login_needed(&self) -> String {
-        let login = format!(
-            "no usable token for `{0}`: run `ivar mcp auth {0}`",
-            self.server
-        );
-        // With no declared login, nothing says whether it wants one or a key.
-        if self.tokens.login_required() {
-            login
-        } else {
-            format!("{login} or `ivar mcp auth {} --token-stdin`", self.server)
-        }
+        format!(
+            "no usable token for `{}`: run {}",
+            self.server,
+            auth_commands(self.server, self.tokens.login_required())
+        )
     }
 
     pub(super) fn http_error(&self, status: u16) -> String {

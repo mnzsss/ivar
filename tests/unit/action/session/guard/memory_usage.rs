@@ -173,6 +173,22 @@ fn a_read_after_a_query_records_nothing_and_a_search_after_one_is_a_single_follo
 }
 
 #[test]
+fn a_search_after_a_list_is_not_a_followup() {
+    for query in [None, Some(""), Some("*")] {
+        let (_guard, root) = hall();
+        record_memory_call_at(&root, None, Some("s1".into()), query);
+        assert!(!record_memory_access_at(
+            &root,
+            None,
+            Some("s1".into()),
+            &search_access("docs/memory"),
+        ));
+
+        assert!(misses(&root).is_empty(), "{query:?}");
+    }
+}
+
+#[test]
 fn memory_access_kind_is_search_for_grep_glob_and_bash_searches_and_read_otherwise() {
     let cwd = Utf8PathBuf::from("/hall");
     let read_page = request(

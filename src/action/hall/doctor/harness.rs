@@ -1,4 +1,5 @@
 use super::*;
+use crate::action::mcp::auth_commands;
 use crate::domain::context::root_file::{self, RootFile};
 
 // Shipped workflow commands: a missing or modified official command is a
@@ -353,16 +354,11 @@ pub fn diagnose_mcp_auth(
         // none at all may be all the server needs.
         let no_login = requirement == AuthRequirement::NotRequired;
         if state == CredentialState::Expired || (state == CredentialState::Missing && !no_login) {
-            let or_key = if no_login {
-                format!(" or `ivar mcp auth {} --token-stdin`", server.name)
-            } else {
-                String::new()
-            };
             findings.push(Finding::new(
                 "mcp.auth_missing",
                 server.name.clone(),
                 format!("`{}` is not authenticated in the hall", server.name),
-                format!("Run `ivar mcp auth {}`{or_key}.", server.name),
+                format!("Run {}.", auth_commands(&server.name, !no_login)),
             ));
         }
     }

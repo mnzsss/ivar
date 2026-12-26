@@ -15,7 +15,7 @@ use crate::infra::oauth::AuthMode;
 use crate::infra::term::{self, Stream};
 use crate::store::mcp_tokens::{self, LoginId, McpToken, validate_account_label};
 
-use super::super::resolve_server;
+use super::super::{key_command, resolve_server};
 use super::single::skipped_run;
 use super::{AuthInput, AuthMethod, AuthOutcome, ProviderRun, provider_order, rematerialise_mcp};
 
@@ -27,7 +27,7 @@ pub(super) fn key_hint(server: &str) -> FixAction {
         "If the server takes a fixed key instead of a login, store it: the command reads \
          the key from stdin.",
     )
-    .command(format!("ivar mcp auth {server} --token-stdin"))
+    .command(key_command(server))
 }
 
 /// Everything on stdin, refused at once when stdin is a terminal: the key
