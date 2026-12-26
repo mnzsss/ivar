@@ -20,6 +20,8 @@ use crate::store::layout::GlobalLayout;
 mod git_edit;
 use git_edit::{checked_branch, commit, unlinked};
 
+const JOURNAL: &str = "profile/journal/current.json";
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Include {
@@ -121,27 +123,68 @@ fn recovery() -> Failure {
     )
 }
 
-fn journal_pending(layout: &GlobalLayout) -> bool {
+fn journal_exists(layout: &GlobalLayout) -> Result<bool, Failure> {
     for (relative, directory) in [
         ("profile", true),
         ("profile/journal", true),
-        ("profile/journal/current.json", false),
+        (JOURNAL, false),
     ] {
         match fs::symlink_metadata(layout.root().join(relative)) {
             Ok(meta) if directory && meta.is_dir() => (),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return false,
-            _ => return true,
+            Ok(meta) if !directory && meta.is_file() => return Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            _ => {
+                return Err(blocked(
+                    "profile.invalid_journal",
+                    "invalid profile recovery path",
+                ));
+            }
         }
     }
-    false
+    Ok(false)
+}
+
+fn home(ctx: &Ctx) -> Result<Utf8PathBuf, Failure> {
+    let home = ctx
+        .home()
+        .ok_or_else(|| blocked("profile.no_home", "cannot resolve the user's home"))?;
+    Ok(crate::infra::fs::canonicalize(home)?)
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Recovery {
+    commit: Option<String>,
+}
+
+impl WriteHuman for Recovery {
+    fn write_human(&self, writer: &mut impl Write) -> io::Result<()> {
+        match &self.commit {
+            Some(commit) => writeln!(writer, "Recovered profile import {commit}"),
+            None => writeln!(writer, "No profile import is pending recovery"),
+        }
+    }
+}
+
+pub(crate) fn recover(ctx: &Ctx) -> Outcome<Recovery> {
+    let layout = GlobalLayout::at(&home(ctx)?);
+    if !layout.root().exists() {
+        return Ok(Report::new(Recovery { commit: None }));
+    }
+    let _lock = crate::infra::fs::lock_exclusive(&layout.lock())?;
+    let commit = if journal_exists(&layout)? {
+        Some(git_edit::recover(
+            &layout.repo(),
+            &layout.root().join(JOURNAL),
+        )?)
+    } else {
+        None
+    };
+    Ok(Report::new(Recovery { commit }))
 }
 
 pub(crate) fn run(ctx: &Ctx, input: &Input) -> Outcome<Preview> {
     let selection = Selection::new(input)?;
-    let home = ctx
-        .home()
-        .ok_or_else(|| blocked("profile.no_home", "cannot resolve the user's home"))?;
-    let home = crate::infra::fs::canonicalize(home)?;
+    let home = home(ctx)?;
     let layout = GlobalLayout::at(&home);
     let repo = layout.repo();
     let _lock = if input.expect.is_some() {
@@ -149,7 +192,7 @@ pub(crate) fn run(ctx: &Ctx, input: &Input) -> Outcome<Preview> {
             return Err(unlinked());
         }
         let lock = crate::infra::fs::lock_exclusive(&layout.lock())?;
-        if journal_pending(&layout) {
+        if journal_exists(&layout)? {
             return Err(recovery());
         }
         Some(lock)
@@ -166,12 +209,17 @@ pub(crate) fn run(ctx: &Ctx, input: &Input) -> Outcome<Preview> {
             ));
         }
         if !edits.is_empty() {
-            preview.commit = Some(commit(&repo, &preview, &edits)?);
+            preview.commit = Some(commit(
+                &repo,
+                &layout.root().join(JOURNAL),
+                &preview,
+                &edits,
+            )?);
         }
     }
 
     let mut report = Report::new(preview);
-    if input.expect.is_none() && journal_pending(&layout) {
+    if input.expect.is_none() && journal_exists(&layout).unwrap_or(true) {
         report.warn(
             Warning::new(
                 "profile.recovery_pending",
@@ -453,6 +501,12 @@ fn prepare(
     bytes.push(b'\n');
     parse_manifest(&bytes).map_err(|error| invalid(MANIFEST_PATH, &error.to_string()))?;
     pinned.assets(&manifest, &sources.blobs)?;
+    // The diff prunes identical blobs. Bind every selected blob before pruning.
+    let selected_hashes: BTreeMap<_, _> = sources
+        .blobs
+        .iter()
+        .map(|(path, bytes)| (path.clone(), hash::bytes(bytes)))
+        .collect();
     let mut edits = Edits::new();
     if !selection.include.is_empty() {
         if old.as_ref() != Some(&manifest) {
@@ -483,8 +537,8 @@ fn prepare(
         fingerprint: String::new(),
         commit: None,
     };
-    let evidence =
-        serde_json::to_vec(&preview).map_err(|_| invalid(MANIFEST_PATH, "preview format"))?;
+    let evidence = serde_json::to_vec(&(&preview, &selected_hashes))
+        .map_err(|_| invalid(MANIFEST_PATH, "preview format"))?;
     preview.fingerprint = hash::bytes(&evidence);
     Ok((preview, edits))
 }

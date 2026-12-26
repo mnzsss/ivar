@@ -2,4 +2,4 @@
 
 mod import;
 
-pub(crate) use import::{Include, Input as ImportInput, run as import};
+pub(crate) use import::{Include, Input as ImportInput, recover, run as import};

@@ -356,6 +356,11 @@ impl Pinned {
             assets.insert(relative.clone(), asset);
         }
         let links = check_links(&assets, &prefix)?;
+        let header = links
+            .get("SKILL.md")
+            .copied()
+            .unwrap_or("SKILL.md")
+            .to_owned();
         for (relative, asset) in &mut assets {
             if let ProfileAsset::File { bytes, .. } = asset {
                 let path = format!("{prefix}/{relative}");
@@ -370,8 +375,7 @@ impl Pinned {
                 }
             }
         }
-        let header = links.get("SKILL.md").map_or("SKILL.md", String::as_str);
-        validate_header(&assets, &prefix, header)?;
+        validate_header(&assets, &prefix, &header)?;
         Ok(assets
             .into_iter()
             .map(|(key, value)| (joined(&prefix, &key), value))
@@ -433,91 +437,126 @@ fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(base, _)| base)
 }
 
-fn resolve(assets: &BTreeMap<String, ProfileAsset>, link: &str, target: &str) -> Option<String> {
-    enum Part<'a> {
-        Segment(&'a str),
-        EndLink(String),
+// Count target components once per link, including cached link lookups.
+const LINK_WORK_LIMIT: usize = 1_048_576;
+
+fn resolve<'a>(
+    assets: &'a BTreeMap<String, ProfileAsset>,
+    link: &'a str,
+    target: &'a str,
+    links: &mut BTreeMap<&'a str, &'a str>,
+    work: &mut usize,
+) -> Option<()> {
+    struct Frame<'a> {
+        link: &'a str,
+        path: &'a str,
+        parts: std::str::Split<'a, char>,
     }
 
-    let mut path = parent(link).to_owned();
-    let mut stack = BTreeSet::from([link.to_owned()]);
-    let mut parts: Vec<_> = target.rsplit('/').map(Part::Segment).collect();
-    while let Some(part) = parts.pop() {
-        let segment = match part {
-            Part::EndLink(link) => {
-                stack.remove(&link);
-                continue;
+    let frame = |link, target: &'a str| Frame {
+        link,
+        path: parent(link),
+        parts: target.split('/'),
+    };
+    let mut stack = vec![frame(link, target)];
+    let mut active = BTreeSet::from([link]);
+    while let Some(current) = stack.last_mut() {
+        let Some(segment) = current.parts.next() else {
+            let finished = stack.pop()?;
+            active.remove(finished.link);
+            if let Some(caller) = stack.last_mut() {
+                caller.path = finished.path;
             }
-            Part::Segment(segment) => segment,
+            links.insert(finished.link, finished.path);
+            continue;
         };
-        if !matches!(assets.get(&path), Some(ProfileAsset::Directory)) {
+        *work += 1;
+        if *work > LINK_WORK_LIMIT {
+            return None;
+        }
+        if !matches!(assets.get(current.path), Some(ProfileAsset::Directory)) {
             return None;
         }
         match segment {
             "" | "." => (),
             ".." => {
-                if path.is_empty() {
+                if current.path.is_empty() {
                     return None;
                 }
-                path.truncate(parent(&path).len());
+                current.path = parent(current.path);
             }
             part => {
-                path = joined(&path, part);
-                if let ProfileAsset::Symlink { target } = assets.get(&path)? {
-                    if !stack.insert(path.clone()) {
-                        return None;
+                let (name, asset) = assets.get_key_value(&joined(current.path, part))?;
+                current.path = name;
+                if let ProfileAsset::Symlink { target } = asset {
+                    if let Some(&dest) = links.get(name.as_str()) {
+                        current.path = dest;
+                    } else {
+                        if !active.insert(name.as_str()) {
+                            return None;
+                        }
+                        stack.push(frame(name, target));
                     }
-                    let containing_dir = parent(&path).to_owned();
-                    parts.push(Part::EndLink(path));
-                    parts.extend(target.rsplit('/').map(Part::Segment));
-                    path = containing_dir;
                 }
             }
         }
     }
-    Some(path)
+    Some(())
 }
 
-fn check_links(
-    assets: &BTreeMap<String, ProfileAsset>,
+fn check_links<'a>(
+    assets: &'a BTreeMap<String, ProfileAsset>,
     prefix: &str,
-) -> Result<BTreeMap<String, String>, Failure> {
+) -> Result<BTreeMap<&'a str, &'a str>, Failure> {
     let mut links = BTreeMap::new();
-    let mut edges: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut work = 0;
+    let mut edges: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
     for (path, asset) in assets {
         match asset {
-            ProfileAsset::Symlink { target } => {
-                let dest = resolve(assets, path, target).ok_or_else(|| {
+            ProfileAsset::Symlink { target } if !links.contains_key(path.as_str()) => {
+                resolve(assets, path, target, &mut links, &mut work).ok_or_else(|| {
                     invalid(
                         &format!("{prefix}/{path}"),
-                        "unconfined, missing or cyclic symlink",
+                        if work > LINK_WORK_LIMIT {
+                            "symlink resolution exceeds its work limit"
+                        } else {
+                            "unconfined, missing or cyclic symlink"
+                        },
                     )
                 })?;
-                links.insert(path.clone(), dest);
             }
             ProfileAsset::Directory if !path.is_empty() => {
-                edges.entry(parent(path)).or_default().push(path);
+                edges.entry(parent(path)).or_default().push((path, path));
             }
             _ => (),
         }
     }
-    for (path, target) in &links {
+    for (&path, &target) in &links {
         if matches!(assets.get(target), Some(ProfileAsset::Directory)) {
-            let origin = parent(path);
-            let mut pending = vec![target.as_str()];
-            let mut visited = BTreeSet::new();
-            while let Some(dir) = pending.pop() {
-                if dir == origin {
-                    return Err(invalid(
-                        &format!("{prefix}/{path}"),
-                        "cyclic directory symlink",
-                    ));
-                }
-                if visited.insert(dir) {
-                    pending.extend(edges.get(dir).into_iter().flatten().copied());
-                }
+            edges.entry(parent(path)).or_default().push((target, path));
+        }
+    }
+
+    // Visit each directory and edge once, detecting back edges on the DFS stack.
+    let mut visited = BTreeSet::new();
+    let mut active = BTreeSet::from([""]);
+    let mut stack = vec![("", edges.get("").into_iter().flatten())];
+    while let Some((dir, children)) = stack.last_mut() {
+        if let Some(&(target, edge)) = children.next() {
+            if active.contains(target) {
+                return Err(invalid(
+                    &format!("{prefix}/{edge}"),
+                    "cyclic directory symlink",
+                ));
             }
-            edges.entry(origin).or_default().push(target);
+            if !visited.contains(target) {
+                active.insert(target);
+                stack.push((target, edges.get(target).into_iter().flatten()));
+            }
+        } else {
+            active.remove(*dir);
+            visited.insert(*dir);
+            stack.pop();
         }
     }
     Ok(links)

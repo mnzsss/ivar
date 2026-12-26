@@ -16,3 +16,8 @@ Preview selected local assets and confirm their export to the linked Git clone
 | `--session-start-script` | `<provider=path>` |  | Explicit local SessionStart script for claude-code or codex |
 | `--expect` | `<fingerprint>` |  | Confirm the same selection and fingerprint shown in a preview |
 
+
+## `ivar profile recover`
+
+Finish an interrupted local profile import
+

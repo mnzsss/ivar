@@ -26,8 +26,9 @@ Skills are stored in the existing `skills/<id>/` trees. A selected tree may use
 regular files, executable files, directories and confined relative symlinks.
 Each symlink must resolve entirely inside its own skill in the pinned Git
 revision. Each tree is limited to 512 MiB, counting at least 4096 bytes per
-entry below the skill root. Existing pinned GitHub skill pointers keep their
-format.
+entry below the skill root. Link resolution examines at most 1,048,576 target
+components per skill and reuses previously resolved targets. Existing pinned
+GitHub skill pointers keep their format.
 
 [Profile import](commands/profile.md#ivar-profile-import) previews the selected
 assets and the changes it proposes to commit. The prompt files are
@@ -36,3 +37,10 @@ fingerprint binds the Git revision and the selected local content. The confirmed
 import writes a local Git revision. Publishing the revision is a separate Git
 operation. Executable approval is local to activation and is outside the
 portable format.
+
+During confirmation, `~/.ivar/global/profile/journal/current.json` records the
+branch, base commit, and reviewed commit before the editable checkout changes.
+If confirmation is interrupted, `ivar profile recover` finishes the local
+import when the branch, index, and affected paths match the recorded
+transaction. Recovery preserves the journal and reports a conflict if it finds
+unexpected changes.

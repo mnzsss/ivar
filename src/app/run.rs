@@ -218,6 +218,12 @@ pub fn run(cli: Cli) -> ExitCode {
             &mut stdout,
             &mut stderr,
         ),
+        Command::Profile(crate::cli::profile::ProfileCommand::Recover) => respond(
+            crate::action::harness_profile::recover(&ctx),
+            json,
+            &mut stdout,
+            &mut stderr,
+        ),
         Command::Context(cmd) => match cmd {
             crate::cli::context::ContextCommand::Suggest { feature, task } => respond(
                 crate::action::context::suggest::suggest(

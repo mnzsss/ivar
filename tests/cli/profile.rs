@@ -171,7 +171,95 @@ fn profile_import_refuses_changed_sources_head_and_pending_recovery() {
     let refused = f.import(&confirmation, 2);
     assert_eq!(refused["code"], "profile.recovery_pending");
     assert!(refused.to_string().contains("ivar profile recover"));
+    let recovery = f
+        .machine
+        .ivar(&["profile", "recover", "--json"])
+        .assert()
+        .code(2);
+    let error: Value = serde_json::from_slice(&recovery.get_output().stdout).unwrap();
+    assert_eq!(error["code"], "profile.invalid_journal");
+
     assert!(!f.path.join("profile").exists());
+}
+
+#[test]
+fn profile_recover_finishes_interrupted_confirmation() {
+    for staged in [false, true] {
+        let f = Fixture::new();
+        f.native(".codex/AGENTS.md", "Reviewed instructions");
+        let old = f.head();
+        let branch = f.repo.head().unwrap().name().unwrap().to_owned();
+        let args = ["--include", "instructions"];
+        let preview = f.import(&args, 0);
+        f.import(
+            &[
+                &args[..],
+                &["--expect", preview["fingerprint"].as_str().unwrap()],
+            ]
+            .concat(),
+            0,
+        );
+        let new = f.head();
+        // Leave the checkout either fully staged or partly written with the old index.
+        let base = f
+            .repo
+            .find_object(git2::Oid::from_str(&old).unwrap(), None)
+            .unwrap();
+        f.repo
+            .reset(
+                &base,
+                if staged {
+                    git2::ResetType::Soft
+                } else {
+                    git2::ResetType::Mixed
+                },
+                None,
+            )
+            .unwrap();
+        if !staged {
+            fs::remove_file(f.path.join("profile/manifest.json")).unwrap();
+        }
+        let journal = ".ivar/global/profile/journal/current.json";
+        f.native(
+            journal,
+            json!({"branch": branch, "old": old, "new": new}).to_string(),
+        );
+
+        f.tracked("profile/codex.md", "Unreviewed local edit");
+        f.machine
+            .ivar(&["profile", "recover", "--json"])
+            .assert()
+            .code(2);
+        assert_eq!(f.head(), old);
+        assert!(f.machine.home.join(journal).is_file());
+        assert_eq!(
+            fs::read(f.path.join("profile/codex.md")).unwrap(),
+            b"Unreviewed local edit"
+        );
+
+        f.tracked("profile/codex.md", "Reviewed instructions");
+        f.tracked("unrelated", "Keep this file");
+        f.machine
+            .ivar(&["profile", "recover", "--json"])
+            .assert()
+            .code(0);
+        assert_eq!(f.head(), new);
+        assert_eq!(f.committed("profile/codex.md"), b"Reviewed instructions");
+        assert!(f.path.join("profile/manifest.json").is_file());
+        assert!(f.path.join("unrelated").is_file());
+        assert!(!f.machine.home.join(journal).exists());
+        f.native(
+            journal,
+            json!({"branch": branch, "old": old, "new": new}).to_string(),
+        );
+
+        f.machine
+            .ivar(&["profile", "recover", "--json"])
+            .assert()
+            .code(0);
+        assert!(!f.machine.home.join(journal).exists());
+        assert_eq!(f.import(&args, 0)["diff"], json!([]));
+    }
 }
 
 #[test]
@@ -420,6 +508,7 @@ fn profile_import_and_revision_share_literal_validation() {
             ("Veja @docs/guia.md", kind == "codex"),
             (r"@Design\ Docs/regras.md", kind == "codex"),
             ("@docs/guia.md", false),
+            ("@[notes].md", kind != "codex"),
         ] {
             f.native(
                 ".claude/CLAUDE.md",

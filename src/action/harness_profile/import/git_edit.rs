@@ -1,11 +1,17 @@
 //! Reviewed, local-only writes to the editable clone.
 
-use std::io::Write;
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
 
 use camino::Utf8Path;
+use serde::{Deserialize, Serialize};
 
 use super::{Edits, Preview, blocked};
+use crate::domain::harness_profile::{
+    BLOB_LIMIT, Instructions, MANIFEST_LIMIT, MANIFEST_PATH, SessionStart,
+};
 use crate::error::Failure;
 use crate::store::harness_profile::{Pinned, git};
 
@@ -24,6 +30,12 @@ pub(super) fn checked_branch(repo: &Utf8Path) -> Result<String, Failure> {
     {
         return Err(unlinked());
     }
+    let branch = current_branch(repo)?;
+    check_clean(repo)?;
+    Ok(branch)
+}
+
+fn current_branch(repo: &Utf8Path) -> Result<String, Failure> {
     let detached = || {
         blocked(
             "profile.detached",
@@ -39,6 +51,10 @@ pub(super) fn checked_branch(repo: &Utf8Path) -> Result<String, Failure> {
     if !branch.starts_with("refs/heads/") {
         return Err(detached());
     }
+    Ok(branch)
+}
+
+fn check_clean(repo: &Utf8Path) -> Result<(), Failure> {
     let staged = run_git(
         git(repo).args([
             "diff",
@@ -64,22 +80,25 @@ pub(super) fn checked_branch(repo: &Utf8Path) -> Result<String, Failure> {
         None,
         "inspect the profile paths",
     )?;
-    let flags = run_git(
-        git(repo).args(["ls-files", "-v", "-z", "--", "profile/"]),
-        None,
-        "inspect Git index flags",
-    )?;
-    let hidden = flags
-        .split('\0')
-        .filter_map(|entry| entry.bytes().next())
-        .any(|flag| flag.is_ascii_lowercase() || flag == b'S');
-    if !staged.is_empty() || !profile.is_empty() || hidden {
+    if !staged.is_empty() || !profile.is_empty() || hidden_index_entries(repo)? {
         return Err(blocked(
             "profile.dirty",
             "profile import requires a clean index and clean profile paths",
         ));
     }
-    Ok(branch)
+    Ok(())
+}
+
+fn hidden_index_entries(repo: &Utf8Path) -> Result<bool, Failure> {
+    let flags = run_git(
+        git(repo).args(["ls-files", "-v", "-z", "--", "profile/"]),
+        None,
+        "inspect Git index flags",
+    )?;
+    Ok(flags
+        .split('\0')
+        .filter_map(|entry| entry.bytes().next())
+        .any(|flag| flag.is_ascii_lowercase() || flag == b'S'))
 }
 
 // Git attributes may select an external filter even during a status check.
@@ -139,11 +158,16 @@ fn run_git(
         return Err(error());
     }
     String::from_utf8(out.stdout)
-        .map(|value| value.trim().to_owned())
+        .map(|value| value.trim_end_matches('\n').to_owned())
         .map_err(|_| error())
 }
 
-pub(super) fn commit(repo: &Utf8Path, preview: &Preview, edits: &Edits) -> Result<String, Failure> {
+pub(super) fn commit(
+    repo: &Utf8Path,
+    journal: &Utf8Path,
+    preview: &Preview,
+    edits: &Edits,
+) -> Result<String, Failure> {
     let shadow = tempfile::tempdir()
         .map_err(|_| blocked("profile.git", "could not create a temporary Git index"))?;
     let index = shadow.path().join("index");
@@ -208,23 +232,242 @@ pub(super) fn commit(repo: &Utf8Path, preview: &Preview, edits: &Edits) -> Resul
             "Git HEAD changed; preview the selection again",
         ));
     }
-    checkout(repo, &preview.head, &oid)?;
-    if let Err(error) = run_git(
-        git(repo).args(["update-ref", &branch, &oid, &preview.head]),
-        None,
-        "advance the profile branch",
-    ) {
-        checkout(repo, &oid, &preview.head)?;
-        return Err(error);
-    }
-    Ok(oid)
-}
-
-fn checkout(repo: &Utf8Path, from: &str, to: &str) -> Result<(), Failure> {
+    let transaction = Transaction {
+        branch,
+        old: head,
+        new: oid,
+    };
+    let bytes = serde_json::to_vec(&transaction).map_err(|_| invalid_journal())?;
+    crate::infra::fs::write_sensitive_atomic(journal, &bytes)?;
     run_git(
-        worktree_git(repo)?.args(["read-tree", "-m", "-u", from, to]),
+        worktree_git(repo)?.args(["read-tree", "-m", "-u", &transaction.old, &transaction.new]),
         None,
         "update the editable profile paths",
+    )
+    .map_err(|_| super::recovery())?;
+    advance(repo, &transaction).map_err(|_| super::recovery())?;
+    clear(journal)?;
+    Ok(transaction.new)
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Transaction {
+    branch: String,
+    old: String,
+    new: String,
+}
+
+fn invalid_journal() -> Failure {
+    blocked(
+        "profile.invalid_journal",
+        "could not read a valid profile recovery journal",
+    )
+}
+
+fn recovery_conflict() -> Failure {
+    blocked(
+        "profile.recovery_conflict",
+        "profile recovery found Git changes outside the interrupted import",
+    )
+}
+
+fn advance(repo: &Utf8Path, transaction: &Transaction) -> Result<(), Failure> {
+    run_git(
+        git(repo).args([
+            "update-ref",
+            &transaction.branch,
+            &transaction.new,
+            &transaction.old,
+        ]),
+        None,
+        "advance the profile branch",
+    )?;
+    Ok(())
+}
+
+fn clear(journal: &Utf8Path) -> Result<(), Failure> {
+    fs::remove_file(journal).map_err(|_| super::recovery())
+}
+
+pub(super) fn recover(repo: &Utf8Path, journal: &Utf8Path) -> Result<String, Failure> {
+    let mut bytes = Vec::new();
+    fs::File::open(journal)
+        .and_then(|file| file.take(4097).read_to_end(&mut bytes))
+        .map_err(|_| invalid_journal())?;
+    let transaction: Transaction = serde_json::from_slice(&bytes).map_err(|_| invalid_journal())?;
+    let Transaction { branch, old, new } = &transaction;
+    if bytes.len() > 4096
+        || ![old, new]
+            .iter()
+            .all(|oid| crate::domain::skill::is_commit(oid))
+    {
+        return Err(invalid_journal());
+    }
+    let parent = run_git(
+        git(repo).args(["rev-list", "--parents", "-n", "1", new]),
+        None,
+        "read the pending profile revision",
+    )?;
+    if parent != format!("{new} {old}") {
+        return Err(invalid_journal());
+    }
+    let changed = run_git(
+        git(repo).args([
+            "diff-tree",
+            "--no-commit-id",
+            "--no-renames",
+            "--name-only",
+            "-r",
+            "-z",
+            old,
+            new,
+        ]),
+        None,
+        "read the pending profile paths",
+    )?;
+    let paths: Vec<_> = changed.split_terminator('\0').collect();
+    if paths.is_empty()
+        || !paths.iter().all(|&path| {
+            path == MANIFEST_PATH
+                || [
+                    Instructions::Common,
+                    Instructions::Claude,
+                    Instructions::Codex,
+                ]
+                .iter()
+                .any(|kind| kind.path() == path)
+                || [SessionStart::Claude, SessionStart::Codex]
+                    .iter()
+                    .any(|kind| kind.path() == path)
+        })
+    {
+        return Err(invalid_journal());
+    }
+
+    let head = Pinned::open(repo, "HEAD")?.oid.to_string();
+    if current_branch(repo)? != *branch || (head != *old && head != *new) {
+        return Err(recovery_conflict());
+    }
+    if head == *old {
+        if hidden_index_entries(repo)? {
+            return Err(recovery_conflict());
+        }
+        check_worktree_type(repo, "profile", true)?;
+        if paths.iter().any(|path| path.starts_with("profile/hooks/")) {
+            check_worktree_type(repo, "profile/hooks", true)?;
+        }
+        let before = Pinned::open(repo, old)?;
+        let after = Pinned::open(repo, new)?;
+        for path in &paths {
+            check_worktree_type(repo, path, false)?;
+            let limit = if *path == MANIFEST_PATH {
+                MANIFEST_LIMIT
+            } else {
+                BLOB_LIMIT
+            };
+            before
+                .previous(path, limit)
+                .map_err(|_| invalid_journal())?;
+            after.previous(path, limit).map_err(|_| invalid_journal())?;
+        }
+        if index_matches(repo, new)? {
+            if !dirty_paths(worktree_git(repo)?, &paths)?.is_empty() {
+                return Err(recovery_conflict());
+            }
+        } else {
+            if !index_matches(repo, old)? {
+                return Err(recovery_conflict());
+            }
+            restore_partial_checkout(repo, new, &paths)?;
+        }
+        advance(repo, &transaction)?;
+    }
+    clear(journal)?;
+    Ok(transaction.new)
+}
+
+fn check_worktree_type(repo: &Utf8Path, path: &str, directory: bool) -> Result<(), Failure> {
+    match fs::symlink_metadata(repo.join(path)) {
+        Ok(meta) if (directory && meta.is_dir()) || (!directory && meta.is_file()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        _ => Err(recovery_conflict()),
+    }
+}
+
+fn index_matches(repo: &Utf8Path, oid: &str) -> Result<bool, Failure> {
+    let staged = run_git(
+        git(repo).args([
+            "diff",
+            "--cached",
+            "--name-only",
+            "--no-ext-diff",
+            "--ita-visible-in-index",
+            "-z",
+            oid,
+        ]),
+        None,
+        "inspect the Git index for profile recovery",
+    )?;
+    Ok(staged.is_empty())
+}
+
+fn dirty_paths(mut command: Command, paths: &[&str]) -> Result<BTreeSet<String>, Failure> {
+    let status = run_git(
+        command
+            .args([
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--no-renames",
+                "--untracked-files=all",
+                "--ignored",
+                "--",
+            ])
+            .args(paths),
+        None,
+        "inspect the editable profile paths for recovery",
+    )?;
+    status
+        .split_terminator('\0')
+        // The first status column compares the index to HEAD.
+        .filter(|entry| entry.as_bytes().get(1) != Some(&b' '))
+        .map(|entry| {
+            // Skip the XY status columns and separator.
+            let path = entry.get(3..).ok_or_else(recovery_conflict)?;
+            if paths.contains(&path) {
+                Ok(path.to_owned())
+            } else {
+                Err(recovery_conflict())
+            }
+        })
+        .collect()
+}
+
+fn restore_partial_checkout(repo: &Utf8Path, new: &str, paths: &[&str]) -> Result<(), Failure> {
+    let shadow = tempfile::tempdir().map_err(|_| recovery_conflict())?;
+    let index = shadow.path().join("index");
+    run_git(
+        git(repo)
+            .env("GIT_INDEX_FILE", &index)
+            .args(["read-tree", new]),
+        None,
+        "prepare the pending profile index",
+    )?;
+    // Compare with each tree independently of the actual staging state.
+    let mut target = worktree_git(repo)?;
+    target.env("GIT_INDEX_FILE", &index);
+    let different_from_old = dirty_paths(worktree_git(repo)?, paths)?;
+    let different_from_new = dirty_paths(target, paths)?;
+    if !different_from_old.is_disjoint(&different_from_new) {
+        return Err(recovery_conflict());
+    }
+    run_git(
+        worktree_git(repo)?
+            .args(["restore", "--source", new, "--staged", "--worktree", "--"])
+            .args(paths),
+        None,
+        "finish checking out the pending profile",
     )?;
     Ok(())
 }

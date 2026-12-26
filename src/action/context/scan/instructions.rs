@@ -6,16 +6,11 @@ use std::collections::HashSet;
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::{BrokenImport, MAX_IMPORT_DEPTH, Placement, Walker, Why, canon};
+use crate::domain::context::instructions::import_path;
 use crate::domain::context::{
     ContextSource, Delivery, ObservabilityState, Owner, Part, Scope, SourceClass,
 };
 use crate::infra::fs;
-
-fn import_path(line: &str) -> Option<&str> {
-    line.trim()
-        .strip_prefix('@')
-        .filter(|path| !path.is_empty() && !path.contains(char::is_whitespace))
-}
 
 fn non_blank_lines(text: &str) -> impl Iterator<Item = &str> {
     text.lines().filter(|line| !line.trim().is_empty())

@@ -9,6 +9,7 @@ use brush_parser::{Parser, ParserOptions, Token, uncached_tokenize_str};
 use std::collections::BTreeSet;
 
 use super::{BLOB_LIMIT, Instructions};
+use crate::domain::context::instructions::import_path;
 use crate::domain::sanitize::find_secrets;
 
 pub(crate) fn instruction(kind: Instructions, bytes: &[u8]) -> Result<(), &'static str> {
@@ -158,11 +159,7 @@ fn path_start(text: &str) -> bool {
 
 fn import_in_text(kind: Instructions, text: &str) -> bool {
     if kind == Instructions::Codex {
-        return text.lines().any(|line| {
-            line.trim()
-                .strip_prefix('@')
-                .is_some_and(|path| path_start(path) && !path.contains(char::is_whitespace))
-        });
+        return text.lines().any(|line| import_path(line).is_some());
     }
     text.match_indices('@').any(|(index, _)| {
         let (prefix, token) = text.split_at(index);

@@ -8,6 +8,8 @@ use crate::action::harness_profile::{ImportInput, Include};
 pub enum ProfileCommand {
     /// Preview selected local assets and confirm their export to the linked Git clone.
     Import(ImportArgs),
+    /// Finish an interrupted local profile import.
+    Recover,
 }
 
 #[derive(Debug, Args)]
