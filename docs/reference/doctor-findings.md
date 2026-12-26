@@ -48,8 +48,9 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
 * `error`: `context.capture_proxy_down`: `.claude/settings.local.json` points Claude Code at the hall
   capture proxy and the proxy is not running, so every Claude Code request in the hall fails.
   `ivar context capture off` removes the value.
-* `info`: `memory.db_not_checked`, `context.scope_overlap`, `context.measurement_gap`,
-  `context.pricing_stale`, `context.gateway_missing`, `context.unused`, `skill.repo_prefixed`.
+* `info`: `memory.db_not_checked`, `context.near_duplicate`, `context.scope_overlap`,
+  `context.measurement_gap`, `context.pricing_stale`, `context.gateway_missing`, `context.unused`,
+  `skill.repo_prefixed`.
 
 `memory.fts_corrupt` and `memory.db_corrupt` are both `error`s. The first means every `quick_check`
 row of `memory.db` names a damaged FTS5 index of the schema, and `ivar memory repair` rebuilds it
@@ -137,6 +138,7 @@ the origin, such as a source id or a file.
 | `context.capture_proxy_down` | the hall `.claude/settings.local.json` points `env.ANTHROPIC_BASE_URL` at the capture proxy recorded in `.ivar/context/capture-proxy.json`, and that process is not running. An `error`: run `ivar context capture off`, or `on` to start it again |
 | `context.measurement_gap` | ivar cannot measure something: a provider that declares no limit, or a file above the hall a harness may or may not load. It never invents a limit |
 | `context.duplicate` | the same content, or copies of one source, in several places, across repos too. Only byte-identical content matches. One file that several repos import or link is left out. Instruction files containing only imports and blank lines are excluded from comparison |
+| `context.near_duplicate` | instruction files or skills that one harness loads and that are at least 80% the same without being identical: the distinct lines both have, over all the distinct lines of the two. Lines are trimmed and blank ones ignored. Files with fewer than 10 distinct lines are left out, like `policy`, plugin files and what ivar generates |
 | `context.scope_overlap` | two instruction files in one scope that load together. A file that only imports another (an import-only `CLAUDE.md`) is left out |
 | `context.reference_broken` | an `@import` of a missing file, or a broken memory link or citation (read from `ivar memory lint`) |
 | `context.symlink_outside` | a link resolving outside the hall, its repos and the home directory. A user file may also link into `/nix/store` (where home-manager links from); a hall or repo file may not. Not suppressible |
@@ -238,7 +240,8 @@ makes it a prefix: it matches any text, `/` included, so `external:<plugin-cache
 file below that directory. `**` at the end means the same as `*`. ivar refuses a `*` anywhere else.
 A plain prefix with no `*` (`external:<plugin-cache>/`) matches only a subject equal to it.
 
-Suppressible codes: `context.size`, `context.duplicate`, `context.scope_overlap`,
+Suppressible codes: `context.size`, `context.duplicate`, `context.near_duplicate`,
+`context.scope_overlap`,
 `context.data_imperative`, `context.budget`, `context.measurement_gap`, `context.pricing_stale`,
 `context.generated_drift`, `context.reference_broken`, `context.unused`, and the semantic
 `context.conflict`,

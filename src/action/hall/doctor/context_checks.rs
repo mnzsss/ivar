@@ -70,6 +70,7 @@ fn evaluate_checks(
     let inventory = Inventory::new(&scan);
     findings.extend(inventory.size(&capabilities));
     findings.extend(inventory.duplicates(manifest.providers().available()));
+    findings.extend(inventory.near_duplicates(manifest.providers().available()));
     findings.extend(inventory.overlaps());
     findings.extend(inventory.references(&scan));
     findings.extend(inventory.outside(&scan));

@@ -21,6 +21,15 @@ pub(crate) fn scan_for_doctor(
             path.to_string()
         }
     };
+    let lines = gathered
+        .scan
+        .items
+        .iter()
+        .map(|item| {
+            let text: Vec<&str> = item.parts.iter().map(|(_, text)| text.as_str()).collect();
+            (item.source.id.clone(), lines_of(&text.join("\n")))
+        })
+        .collect();
     let mut imperative = std::collections::BTreeMap::new();
     for item in &gathered.scan.items {
         let lines: u64 = item
@@ -78,6 +87,7 @@ pub(crate) fn scan_for_doctor(
             .collect(),
         hook_injected: gathered.scan.hook_injected.clone(),
         imperative,
+        lines,
         outside_roots: why(scan::Why::OutsideRoots),
         broken_imports: gathered
             .scan

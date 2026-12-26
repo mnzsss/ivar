@@ -20,6 +20,7 @@ pub mod root_file;
 pub mod selection;
 pub mod semantic;
 pub mod semantic_cache;
+pub mod similarity;
 pub mod snapshot;
 pub mod source;
 pub mod tool_filter;
