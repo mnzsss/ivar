@@ -69,6 +69,24 @@ all of them, and so does a `SessionStart` hook that names one path.
 
 A shared file is not a `context.duplicate`: there is one text to edit.
 
+## Totals per repo
+
+After the table of classes, `ivar context inspect` prints one row per repo, the
+heaviest first:
+
+| Column | What it holds |
+| --- | --- |
+| `REPO` | the repo |
+| `SOURCES` | its sources; a skill copied into several directories counts once |
+| `BYTES`, `TOKENS` | what is loaded up front: the catalog entries of its skills |
+| `ON USE (BYTES)` | its instruction files and skill bodies |
+| `SHARED (BYTES)` | the part of `BYTES` and `ON USE (BYTES)` that is a file another scope also lists |
+
+A file that several repos share is in the row of each repo that uses it, so the
+rows can add up to more than the totals of the hall. `--class` limits both
+tables. A hall whose repos have no sources has no such table. `--json` holds the
+same rows in `by_repo`, and omits the key when there are none.
+
 ## MCP catalog cost
 
 Run `ivar context inspect --live-mcp --class tool_schema --json` to start the

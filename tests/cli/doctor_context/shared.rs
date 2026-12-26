@@ -192,3 +192,71 @@ fn a_shared_instruction_file_overlaps_in_every_repo_that_loads_it() {
         "{doctor}"
     );
 }
+
+#[test]
+fn each_repo_has_a_row_that_includes_the_files_it_shares() {
+    let fixture = two_repos();
+    let inspect = |args: &[&str]| {
+        let out = fixture.run(&[&["context", "inspect"], args].concat());
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let json = || -> Value {
+        let out = fixture.run(&["--json", "context", "inspect"]);
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let text = inspect(&[]);
+    assert!(!text.contains("REPO"), "{text}");
+    let empty = json();
+    assert!(empty.get("by_repo").is_none(), "{empty}");
+
+    let shared = "Run the tests\n";
+    fixture.write(&fixture.root.join("shared/rules.md"), shared);
+    for repo in ["api", "web"] {
+        fixture.write(&worktree(&fixture, repo).join("CLAUDE.md"), IMPORT);
+    }
+    let own = IMPORT.len() as u64;
+    let shared = shared.len() as u64;
+
+    let report = json();
+    let rows: Vec<_> = report["by_repo"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{report}"))
+        .iter()
+        .map(|r| {
+            (
+                r["repo"].as_str().unwrap(),
+                r["sources"].as_u64().unwrap(),
+                r["bytes"].as_u64().unwrap(),
+                r["on_demand"]["bytes"].as_u64().unwrap(),
+                r["shared_bytes"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("api", 2, 0, own + shared, shared),
+            ("web", 2, 0, own + shared, shared)
+        ]
+    );
+    let instruction = report["by_class"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["class"] == "instruction")
+        .unwrap_or_else(|| panic!("{report}"));
+    assert_eq!(instruction["on_demand"]["bytes"], 2 * own + shared);
+
+    let text = inspect(&[]);
+    let header = text
+        .lines()
+        .map(|line| line.trim_matches([' ', '|', '│']))
+        .find(|line| line.starts_with("REPO"))
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(
+        header.ends_with("SHARED (BYTES)") && header.contains("ON USE (BYTES)"),
+        "{header}"
+    );
+    let filtered = inspect(&["--class", "skill"]);
+    assert!(!filtered.contains("REPO"), "{filtered}");
+}

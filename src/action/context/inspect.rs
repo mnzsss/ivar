@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::domain::context::tool_filter;
 use crate::domain::context::{
     ClassTotal, Entry, Observability, ObservabilityState, Record, SourceClass, SourceId,
-    TokenRange, by_class, content_hash, counted_entries,
+    TokenRange, by_class, by_repo, content_hash, counted_entries,
 };
 use crate::domain::finding::Finding;
 use crate::domain::session::{epoch_secs_from_rfc3339, rfc3339_now};
@@ -71,6 +71,9 @@ pub struct InspectReport {
     pub capabilities: Vec<ContextCapabilities>,
     pub totals: Totals,
     pub by_class: Vec<ClassRow>,
+    /// What each repo's sources weigh. Absent when no repo has one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub by_repo: Vec<RepoRow>,
     pub sources: Vec<SourceRow>,
     /// How each inventoried skill may appear in each provider's selector.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -551,3 +554,4 @@ pub(crate) struct SkillLocation {
 // Walk and measure the hall as `inspect` does, for `ivar doctor`.
 
 include!("inspect_scan.rs");
+include!("inspect_repos.rs");
