@@ -120,6 +120,13 @@ pub enum Error {
         path: camino::Utf8PathBuf,
         key: &'static str,
     },
+    /// A Claude Code settings key holds a shape ivar cannot edit.
+    #[error("`{key}` in `{path}` is not {expected}; ivar will not overwrite it")]
+    SettingsShape {
+        path: camino::Utf8PathBuf,
+        key: &'static str,
+        expected: &'static str,
+    },
     /// The MCP config already holds a server, not written by ivar, under the
     /// name a hall server materialises as.
     #[error("`{path}` already has an MCP server `{name}` that ivar did not write")]
@@ -185,6 +192,20 @@ impl From<Error> for Failure {
                 format!(
                     "Make `{key}` in `{path}` a JSON object (or remove it), then run `ivar sync` again."
                 ),
+            )),
+            Error::SettingsShape {
+                path,
+                key,
+                expected,
+            } => Failure::blocked(
+                "harness.settings_shape",
+                format!("`{key}` in `{path}` is not {expected}"),
+            )
+            .expected(format!("`{key}` to be {expected}"))
+            .actual("some other JSON shape")
+            .fix(FixAction::safe(
+                "harness.fix_settings_shape",
+                format!("Make `{key}` in `{path}` {expected} (or remove it), then run `ivar session connect` for this session again."),
             )),
             Error::McpServerConflict { path, name } => Failure::blocked(
                 "harness.mcp_server_conflict",

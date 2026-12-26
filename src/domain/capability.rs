@@ -100,7 +100,7 @@ const CLAUDE_CONTEXT: ContextSupport = ContextSupport {
     ),
     mcp_tool_filters: capability(
         Partial,
-        "per-server `tools.deny` becomes `disallowedTools` in the session's `.claude/settings.local.json`; a server `allow` list is unsupported and refused for a profile; `alwaysLoad` is not emitted while native deferral is unknown; hidden is not blocked, the guard still decides; not runtime-verified",
+        "per-server `tools.deny` becomes `permissions.deny` rules in the session's `.claude/settings.local.json`, so the tool is neither shown nor run; a server `allow` list is unsupported and refused for a profile; `alwaysLoad` is not emitted while native deferral is unknown; the guard is unchanged by the filter; only the effect of `permissions.deny` is measured (2.1.358)",
     ),
     native_agents: capability(
         Partial,
