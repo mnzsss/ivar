@@ -182,6 +182,50 @@ fn modifying_an_oversized_source_file_without_new_tests_is_allowed() {
     assert_eq!(codes_of(packet_text(files, "")), Vec::<&str>::new());
 }
 
+/// A repo where every file is over the hook limit.
+struct AllBig;
+
+impl RepoFiles for AllBig {
+    fn len(&self, _path: &str) -> Result<Option<u64>, Failure> {
+        Ok(Some(HOOK_LIMIT_BYTES))
+    }
+}
+
+#[test]
+fn a_file_is_a_test_by_the_words_of_its_name() {
+    let flagged = |path: &str| {
+        let packets = [source(
+            "01-thing.md",
+            packet_text(&format!("- Modify: `{path}`"), ""),
+        )];
+        let found = lint("", &packets, Some(&AllBig)).unwrap();
+        found.iter().any(|f| f.code == TEST_IN_OVERSIZED_FILE)
+    };
+    for path in [
+        "tests/cli/plan.rs",
+        "web/__tests__/form.tsx",
+        "pkg/store_test.go",
+        "test_store.py",
+        "src/store.test.ts",
+        "src/store.spec.ts",
+        "app/StoreTest.kt",
+        "src/tests.rs",
+    ] {
+        assert!(flagged(path), "{path}");
+    }
+    for path in [
+        "src/inspect.rs",
+        "src/action/context/inspect_scan.rs",
+        "src/latest.rs",
+        "src/domain/agent/spec.rs",
+        "src/special_case.rs",
+        "docs/guides/context-inspect.md",
+        ".config/nextest.toml",
+    ] {
+        assert!(!flagged(path), "{path}");
+    }
+}
+
 #[test]
 fn file_rules_are_skipped_without_a_repo_tree() {
     let files = "- Create: `src/lib.rs`\n- Modify: `src/ghost.rs`";
