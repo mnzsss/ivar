@@ -88,6 +88,24 @@ fn an_accepted_key_is_stored_as_the_token_and_ivar_json_is_untouched() {
 }
 
 #[test]
+fn a_stored_key_writes_the_proxy_entry_of_every_listed_provider() {
+    let (_guard, root) = hall();
+    let layout = Layout::at(root.clone());
+
+    let report = store(&root, &input(), KEY, KeyCheck::Accepted).unwrap();
+
+    assert!(!report.value.runs.is_empty());
+    for run in &report.value.runs {
+        let config = crate::infra::fs::read_text(&layout.mcp_config(&run.provider))
+            .unwrap()
+            .unwrap();
+        assert!(config.contains("proxy"), "{config}");
+        assert!(config.contains("keyed"), "{config}");
+        assert!(!config.contains(KEY));
+    }
+}
+
+#[test]
 fn a_key_replaces_a_login_without_force_and_takes_a_label() {
     let (_guard, root) = hall();
     store_mcp_token(&root, "keyed", Some("refresh"), None);

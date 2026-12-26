@@ -95,14 +95,14 @@ fn health_file(root: &Utf8Path) -> std::path::PathBuf {
     files.remove(0)
 }
 
-fn save_login(root: &Utf8Path, label: Option<&str>) {
+fn save_login(root: &Utf8Path, server: &str, label: Option<&str>) {
     let manifest: Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("ivar.json")).unwrap()).unwrap();
     let url = manifest["mcp"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|server| server["name"] == "figma")
+        .find(|declared| declared["name"] == server)
         .unwrap()["url"]
         .clone();
     let token = serde_json::json!({
@@ -120,7 +120,7 @@ fn save_login(root: &Utf8Path, label: Option<&str>) {
     });
     let dir = root.join(".ivar/secrets/mcp-tokens");
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("figma.json");
+    let path = dir.join(format!("{server}.json"));
     std::fs::write(&path, token.to_string()).unwrap();
     #[cfg(unix)]
     {
@@ -181,7 +181,7 @@ fn stdio_reports_an_unknown_result_with_its_reason() {
 #[test]
 fn a_saved_credential_without_a_call_is_unknown_not_a_success() {
     let (_guard, root) = hall();
-    save_login(&root, Some("work"));
+    save_login(&root, "figma", Some("work"));
     let value = explain(&root, &["figma"]);
     let figma = rows(&value)[0];
     assert_eq!(figma["state"], "authenticated");
@@ -191,6 +191,23 @@ fn a_saved_credential_without_a_call_is_unknown_not_a_success() {
     assert_eq!(d["last_result"]["status"], "unknown");
     assert_eq!(d["last_result"]["reason"], "no_observed_call");
     assert!(d["last_success"]["at"].is_null());
+    assert!(!value.to_string().contains("SECRET-ACCESS"));
+}
+
+#[test]
+fn a_stored_key_shows_its_label_on_a_server_with_no_declared_login() {
+    let (_guard, root) = hall();
+    let before = explain(&root, &["open"]);
+    assert_eq!(
+        rows(&before)[0]["diagnostic"]["account"]["source"],
+        "not_applicable"
+    );
+
+    save_login(&root, "open", Some("work"));
+    let value = explain(&root, &["open"]);
+    let d = &rows(&value)[0]["diagnostic"];
+    assert_eq!(d["account"]["label"], "work");
+    assert_eq!(d["account"]["source"], "user_label");
     assert!(!value.to_string().contains("SECRET-ACCESS"));
 }
 

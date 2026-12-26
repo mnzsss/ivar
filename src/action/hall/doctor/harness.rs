@@ -338,7 +338,8 @@ pub fn diagnose_mcp_auth(
     let hall = manifest.name().as_str();
 
     for server in manifest.mcp_servers() {
-        if server.auth_requirement() != AuthRequirement::Required {
+        let requirement = server.auth_requirement();
+        if requirement == AuthRequirement::NotApplicable {
             continue;
         }
         let materialised = format!("{hall}-{}", server.name);
@@ -348,12 +349,20 @@ pub fn diagnose_mcp_auth(
             continue;
         };
         let state = state_of(server, provider, &materialised);
-        if matches!(state, CredentialState::Missing | CredentialState::Expired) {
+        // With no declared login, only a stored token that went bad counts:
+        // none at all may be all the server needs.
+        let no_login = requirement == AuthRequirement::NotRequired;
+        if state == CredentialState::Expired || (state == CredentialState::Missing && !no_login) {
+            let or_key = if no_login {
+                format!(" or `ivar mcp auth {} --token-stdin`", server.name)
+            } else {
+                String::new()
+            };
             findings.push(Finding::new(
                 "mcp.auth_missing",
                 server.name.clone(),
                 format!("`{}` is not authenticated in the hall", server.name),
-                format!("Run `ivar mcp auth {}`.", server.name),
+                format!("Run `ivar mcp auth {}`{or_key}.", server.name),
             ));
         }
     }

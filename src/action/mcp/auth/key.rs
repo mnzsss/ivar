@@ -3,8 +3,8 @@
 //!
 //! The key is read from stdin, checked with one request and stored as the
 //! hall's token of the server. It replaces whatever login or key was there.
-//! No provider config changes: the proxy entry already serves it. No output,
-//! warning or failure carries the key.
+//! Every listed provider's MCP config is rendered again, so each has the proxy
+//! entry that serves the key. No output, warning or failure carries the key.
 
 use std::io;
 
@@ -16,7 +16,8 @@ use crate::infra::term::{self, Stream};
 use crate::store::mcp_tokens::{self, LoginId, McpToken, validate_account_label};
 
 use super::super::resolve_server;
-use super::{AuthInput, AuthMethod, AuthOutcome, Preregistration, ProviderRun, provider_order};
+use super::single::skipped_run;
+use super::{AuthInput, AuthMethod, AuthOutcome, ProviderRun, provider_order, rematerialise_mcp};
 
 /// The suggestion a failed login carries for a server that may take a key.
 pub(super) fn key_hint(server: &str) -> FixAction {
@@ -119,21 +120,22 @@ pub(super) fn store_key(
     mcp_tokens::write(&layout, name, &token)?;
 
     let owners: Vec<_> = manifest.providers().config_owners().collect();
-    let runs = provider_order(&owners)
-        .into_iter()
-        .map(|provider| ProviderRun {
-            provider,
-            preregistration: Preregistration::NotNeeded,
+    let listed = provider_order(&owners);
+    let runs = listed
+        .iter()
+        .map(|&provider| ProviderRun {
             auth_method: AuthMethod::StaticKey,
-            command: String::new(),
-            authenticated: true,
-            error: None,
+            ..skipped_run(provider)
         })
         .collect();
+    let not_written = rematerialise_mcp(&layout, listed)?;
     let mut report = Report::new(AuthOutcome {
         server: name.to_owned(),
         runs,
     });
+    for warning in not_written {
+        report.warn(warning);
+    }
     if let Some(why) = unchecked {
         report.warn(Warning::new(
             "mcp.key_unchecked",
