@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0](https://github.com/mnzsss/ivar/compare/v0.26.2...v0.27.0) - 2026-12-26
+
+### Added
+
+- defer general handoff summaries ([#601](https://github.com/mnzsss/ivar/pull/601))
+- fix failures ivar hides from the person using it ([#600](https://github.com/mnzsss/ivar/pull/600))
+- show files that repos share in the context inventory ([#596](https://github.com/mnzsss/ivar/pull/596))
+- send agents to the code graph before grep ([#569](https://github.com/mnzsss/ivar/pull/569))
+- manage global skills with `-g` ([#564](https://github.com/mnzsss/ivar/pull/564))
+- guide users to choose the model of each stage ([#540](https://github.com/mnzsss/ivar/pull/540))
+- route agents per stage with model fallback ([#538](https://github.com/mnzsss/ivar/pull/538))
+
+### Fixed
+
+- read whole words to tell a test file in plan lint ([#592](https://github.com/mnzsss/ivar/pull/592))
+- keep env files and renames through conflicts and refusals ([#586](https://github.com/mnzsss/ivar/pull/586))
+- keep private files out of a global sync and answer exactly ([#583](https://github.com/mnzsss/ivar/pull/583))
+- make global skill syncs settle and name their conflicts ([#576](https://github.com/mnzsss/ivar/pull/576))
+- let two commands create the memory database at once ([#577](https://github.com/mnzsss/ivar/pull/577))
+- free a lock as soon as its holder drops it ([#574](https://github.com/mnzsss/ivar/pull/574))
+- read a feature's base worktree when a graph query names it ([#572](https://github.com/mnzsss/ivar/pull/572))
+- bound repo fetches and report lock holders ([#546](https://github.com/mnzsss/ivar/pull/546))
+- check attribution against fresh base ([#545](https://github.com/mnzsss/ivar/pull/545))
+- scan cleanup automations before teardown apply ([#543](https://github.com/mnzsss/ivar/pull/543))
+
 ## [0.26.2](https://github.com/mnzsss/ivar/compare/v0.26.1...v0.26.2) - 2026-12-21
 
 ### Fixed
