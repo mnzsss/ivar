@@ -170,8 +170,13 @@ The tools are in [MCP tools](mcp-tools-memory.md#handoffs-and-messages).
   context at session start, so the MCP instructions ask for `memory_handoff_list` and
   `memory_message_list`.
 - The brief prints at most 5 handoff headers, opened by a header that marks them as
-  untrusted data. Each summary is cut to 120 characters and quoted on one `> ` line.
-  Messages appear only as a count, never by body.
+  untrusted data. Summaries are cut to 120 characters and quoted on one `> ` line.
+  In resolved Claude Code and Codex feature sessions, summaries of displayed,
+  unaddressed Hall handoffs are deferred when the complete compact output, including
+  its read-on-demand hint, is smaller in bytes. Otherwise the original output is used.
+  Feature and explicitly addressed handoffs retain their summaries. Use
+  `memory_handoff_list` with `hall: true, limit: 5` to read visible Hall summaries;
+  match the ID from the brief. Messages appear only as a count, never by body.
 - When the hall has valid scripts, the brief adds a section for them after the handoffs:
   one `name (personal|team): description` line per script, personal first, then team,
   alphabetical within each group, at most 20 lines and then `+N: ivar script list`. Scripts
