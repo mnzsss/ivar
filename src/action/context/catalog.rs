@@ -182,6 +182,10 @@ fn hall_bearer(layout: &Layout, server: &McpServerDef) -> Result<Option<String>,
             "no hall token; run `ivar mcp auth {}`",
             server.name
         )),
+        Err(failure) if failure.code == "mcp_oauth.endpoint_refused" => Err(format!(
+            "hall token unusable; run `ivar mcp auth {} --force`",
+            server.name
+        )),
         Err(_) => Err(format!(
             "hall token unusable; run `ivar mcp auth {}` if it persists",
             server.name

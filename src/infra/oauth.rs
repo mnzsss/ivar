@@ -335,6 +335,8 @@ fn request_tokens(
         .config()
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
+        // A redirect could move the answer to a plaintext address.
+        .max_redirects(0)
         .build();
 
     if let Some(authorization) = authorization {

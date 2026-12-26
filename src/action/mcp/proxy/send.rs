@@ -153,6 +153,13 @@ impl<W: Write + Send> Proxy<'_, W> {
             Ok(Some(token)) => Ok(Some(token)),
             Ok(None) if !self.tokens.login_required() => Ok(None),
             Ok(None) => Err(Reason::unsent(self.login_needed())),
+            // No retry can succeed, and only `--force` replaces the stored address.
+            Err(failure) if failure.code == "mcp_oauth.endpoint_refused" => {
+                Err(Reason::unsent(format!(
+                    "could not renew the token for `{0}` ({1}: {2}): run `ivar mcp auth {0} --force`",
+                    self.server, failure.code, failure.what
+                )))
+            }
             // Not a missing login: the stored token was left as it was.
             Err(failure) => Err(Reason::unsent(format!(
                 "could not obtain or renew the token for `{0}` ({1}: {2}): the next request tries again; if it keeps failing, run `ivar mcp auth {0} --force`",

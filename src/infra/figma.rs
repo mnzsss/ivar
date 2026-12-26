@@ -33,7 +33,9 @@
 //! job, not this module's.
 
 use crate::error::Failure;
-use crate::infra::mcp_oauth::{ClientInfo, parse_registration_response, read_body};
+use crate::infra::mcp_oauth::{
+    ClientInfo, Deadline, REGISTRATION_TIMEOUT, parse_registration_response, read_response,
+};
 use crate::infra::oauth::error_code;
 
 /// The one host that needs a pre-registered client today.
@@ -98,23 +100,27 @@ fn register_client_as(redirect_uri: &str, client_name: &str) -> Result<ClientInf
     // response, which would make the 403-means-allowlist-changed branch
     // below dead code. Disabling it keeps the response — status *and*
     // body — in hand so `registration_failure` can read both.
-    let response = ureq::post(REGISTER_URL)
-        .config()
-        .http_status_as_error(false)
-        .build()
-        .header("Content-Type", "application/json")
-        .send(body)
-        .map_err(|e| {
+    let (status, body) = Deadline::after(REGISTRATION_TIMEOUT)
+        .send(move |left| {
+            let response = ureq::post(REGISTER_URL)
+                .config()
+                .http_status_as_error(false)
+                .timeout_global(Some(left))
+                // A redirect could move the answer to a plaintext address.
+                .max_redirects(0)
+                .build()
+                .header("Content-Type", "application/json")
+                .send(body)?;
+            read_response(response)
+        })
+        .map_err(|why| {
             Failure::failed(
                 "figma.register_client",
-                format!("could not register OAuth client: {e}"),
+                format!("could not register OAuth client: {why}"),
             )
             .expected("Figma's registration endpoint to accept the request")
-            .actual(format!("HTTP error: {e}"))
+            .actual(format!("HTTP error: {why}"))
         })?;
-
-    let status = response.status();
-    let body = read_body(response.into_body().as_reader())?;
 
     if !status.is_success() {
         return Err(registration_failure(status.as_u16(), &body));
