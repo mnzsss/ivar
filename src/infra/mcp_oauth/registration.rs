@@ -92,6 +92,8 @@ fn register_client_within(
                 .config()
                 .http_status_as_error(false)
                 .timeout_global(Some(left))
+                // A redirect could move the answer to a plaintext address.
+                .max_redirects(0)
                 .build()
                 .header("Content-Type", "application/json")
                 .send(body)?;

@@ -338,6 +338,10 @@ pub(super) fn run_internal_flow_pipeline(
         // tools, so its well-known metadata decides.
         DiscoveryOutcome::NoAuthRequired => match ops.discover_unchallenged(server_url) {
             Ok(endpoints) => endpoints,
+            // A login was found and refused: not the same as none to find.
+            Err(cause) if cause.code == "mcp_oauth.endpoint_refused" => {
+                return Err(FlowFailure::refusal(cause));
+            }
             // The proxy demands a stored token for a server with an `oauth`
             // block or `auth: oauth`, so there is a login to complete.
             Err(cause) if server.declares_login() => {

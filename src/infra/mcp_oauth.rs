@@ -318,6 +318,8 @@ pub fn discover_oauth_endpoints(
                 .config()
                 .http_status_as_error(false)
                 .timeout_global(Some(left))
+                // A redirect could move the answer to a plaintext address.
+                .max_redirects(0)
                 .build()
                 .header("Content-Type", "application/json")
                 // MCP Streamable HTTP: a server may answer 406 unless the client

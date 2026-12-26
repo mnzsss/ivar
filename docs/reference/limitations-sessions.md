@@ -231,12 +231,13 @@ tool call (see [Concepts](../concepts.md)). What it can and cannot see:
     token to, an `https` address only. A server whose `url` in `ivar.json` is
     `http` may also name `http` addresses. An address with a space or a control
     character, or with no host, is refused. An issuer, authorization, token or
-    registration address that is not allowed fails with
-    `mcp_oauth.endpoint_refused` before anything is opened or sent to it. A 401
+    registration address that is not allowed fails as `mcp.no_client`, naming
+    `mcp_oauth.endpoint_refused`, before anything is opened or sent to it. A 401
     pointing to metadata at such an address is read as naming none, so the
     server's well-known locations are asked. A metadata request of an `https`
-    server is not redirected to `http`. A token refresh checks the stored token
-    address too: after an older login saved one that is not allowed, run
+    server is not redirected to `http`, and the `initialize`, registration and
+    token requests follow no redirect at all. A token refresh checks the stored
+    token address too: after an older login saved one that is not allowed, run
     `ivar mcp auth <server> --force`.
   - **Time limit:** discovery, all its requests together, gives up after 30
     seconds, and the client registration after another 30, with

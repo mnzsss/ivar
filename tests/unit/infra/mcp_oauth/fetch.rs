@@ -90,3 +90,39 @@ fn an_https_server_asks_no_http_address_for_metadata() {
     listener.set_nonblocking(true).unwrap();
     assert!(listener.accept().is_err(), "nothing was sent");
 }
+
+/// A server that answers one request with a redirect to itself, and no other.
+fn redirecting() -> String {
+    let (listener, url) = silent();
+    std::thread::spawn(move || {
+        let mut stream = listener.accept().unwrap().0;
+        // Read whole first: closing on unread bytes resets the connection.
+        let mut request = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while !request.ends_with(b"}") {
+            let n = std::io::Read::read(&mut stream, &mut chunk).unwrap();
+            assert!(n > 0, "the request ended early");
+            request.extend_from_slice(chunk.get(..n).unwrap());
+        }
+        let head =
+            b"HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        stream.write_all(head).unwrap();
+    });
+    url
+}
+
+#[test]
+fn initialize_follows_no_redirect() {
+    let failure =
+        discover_oauth_endpoints(&redirecting(), &Deadline::after(DISCOVERY_BUDGET)).unwrap_err();
+
+    assert_eq!(failure.code, "mcp_oauth.discover_unexpected_status");
+}
+
+#[test]
+fn a_registration_follows_no_redirect() {
+    let failure =
+        super::super::register_client(&redirecting(), "http://127.0.0.1:1/cb", "ivar").unwrap_err();
+
+    assert_eq!(failure.code, "mcp_oauth.register_client_http");
+}

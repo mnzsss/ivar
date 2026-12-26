@@ -169,4 +169,16 @@ fn a_stored_token_address_that_is_not_allowed_receives_nothing() {
     assert!(listener.accept().is_err(), "nothing was sent");
     let kept = mcp_tokens::read(&layout, "linear").unwrap().unwrap();
     assert_eq!(kept.refresh_token.as_deref(), Some("rt-1"));
+
+    let mut out = Vec::new();
+    serve(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n".as_bytes(),
+        &mut out,
+        &HttpUpstream::new(URL),
+        &source,
+        "linear",
+    )
+    .unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("run `ivar mcp auth linear --force`"), "{out}");
 }
