@@ -112,7 +112,7 @@ fn status_report_generates_warnings_for_attention_states() {
         },
     ];
 
-    let report = status_report(rows);
+    let report = status_report(rows, &[]);
     assert!(!report.is_clean());
     let [warning] = report.warnings.as_slice() else {
         panic!("expected 1 warning, got {:?}", report.warnings);
@@ -332,7 +332,7 @@ fn an_unreadable_hall_token_never_suggests_live() {
         diagnostic: None,
     };
 
-    let report = status_report(vec![row(Provider::ClaudeCode), row(Provider::Codex)]);
+    let report = status_report(vec![row(Provider::ClaudeCode), row(Provider::Codex)], &[]);
 
     let [warning] = report.warnings.as_slice() else {
         panic!("expected 1 warning, got {:?}", report.warnings);
@@ -370,4 +370,45 @@ fn live_runs_no_probe_for_a_proxied_server() {
         states(&report),
         [(CredentialState::Missing, StateSource::Local); 2]
     );
+}
+
+#[rstest::rstest]
+#[case::stored(None, "authenticated")]
+#[case::refused(Some(0.0), "expired")]
+fn a_key_of_a_server_with_no_login_shows_its_state(
+    #[case] expires_at: Option<f64>,
+    #[case] state: &str,
+) {
+    let (_guard, root) = proxied_hall();
+    let layout = Layout::at(root.clone());
+    let manifest = Manifest::read(&layout).unwrap().unwrap();
+    let keyed = McpServerDef::new("keyed", "http").url("https://keyed.example/mcp");
+    Manifest::write(&layout, &manifest.with_mcp_servers(vec![keyed]).unwrap()).unwrap();
+    let report = report_of(&root, Some("keyed"), Some("codex"), false);
+    assert_eq!(report.value.rows[0].state, CredentialState::NotRequired);
+    assert!(report.is_clean());
+    store_mcp_token(&root, "keyed", None, expires_at);
+    let token = crate::store::mcp_tokens::read(&layout, "keyed")
+        .unwrap()
+        .unwrap();
+    let token = crate::store::mcp_tokens::McpToken {
+        server_url: "https://keyed.example/mcp".to_owned(),
+        ..token
+    };
+    crate::store::mcp_tokens::write(&layout, "keyed", &token).unwrap();
+
+    let report = report_of(&root, Some("keyed"), Some("codex"), false);
+
+    assert_eq!(report.value.rows[0].state.as_str(), state);
+    let warnings: Vec<&str> = report.warnings.iter().map(|w| w.what.as_str()).collect();
+    if state == "expired" {
+        assert_eq!(
+            warnings,
+            [
+                "`keyed` is expired in the hall; run `ivar mcp auth keyed` or `ivar mcp auth keyed --token-stdin`"
+            ]
+        );
+    } else {
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
 }

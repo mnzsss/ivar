@@ -88,6 +88,8 @@ pub enum AuthMethod {
     InternalOAuthFlow,
     /// The provider already held a valid token, so no login ran.
     AlreadyAuthenticated,
+    /// A fixed key was read from stdin and stored (`--token-stdin`).
+    StaticKey,
 }
 
 /// What `ivar mcp auth` did: one [`ProviderRun`] per provider attempted.
@@ -205,6 +207,9 @@ impl ProviderRun {
                     "[{provider}] `{server}` is already authenticated — login skipped \
                      (use --force to log in again).",
                 ),
+                AuthMethod::StaticKey => {
+                    writeln!(w, "[{provider}] stored the key for `{server}`.")
+                }
             }
         } else {
             writeln!(

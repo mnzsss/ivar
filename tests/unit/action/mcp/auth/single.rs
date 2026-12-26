@@ -73,6 +73,7 @@ fn input(server: &str, provider: Option<&str>, all_providers: bool, force: bool)
         all_providers,
         force,
         account_label: None,
+        token_stdin: false,
     }
 }
 

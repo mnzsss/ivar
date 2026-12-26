@@ -60,12 +60,15 @@ pub enum McpCommand {
     /// with `mcp.no_client`. A stored token that is still valid or can be
     /// refreshed opens no browser unless `--force` is given; a login that
     /// fails under `--all-providers` is reported as failed for every provider.
+    ///
+    /// A server with no OAuth login that takes `Authorization: Bearer <key>`
+    /// gets its key with `--token-stdin`.
     Auth(McpAuthArgs),
     /// Report credential status across declared MCP servers and available
     /// providers. Every provider reaches every server through `ivar mcp proxy`,
     /// so each provider's row carries the state of the token ivar stores in the
-    /// hall; a server that needs no login reads `not-required`, and a stdio
-    /// server `not-applicable`.
+    /// hall; a server that declares no login reads `not-required` unless a key
+    /// or a token is stored for it, and a stdio server `not-applicable`.
     Status(McpStatusArgs),
     /// Serve one hall MCP server over stdio. This is the entry each provider's
     /// config holds for every server of `ivar.json`. A stdio server's command
@@ -74,7 +77,8 @@ pub enum McpCommand {
     /// `.ivar/secrets/mcp-tokens/`, refreshing it when needed, and never opens a
     /// browser: a server that declares a login and has no usable token gets an
     /// error naming `ivar mcp auth`; one that declares none is sent no
-    /// `Authorization` header. Messages a server sends inside a response stream
+    /// `Authorization` header unless a key or a token is stored for it.
+    /// Messages a server sends inside a response stream
     /// are forwarded; messages it would send outside one, on the standalone event
     /// stream, are not.
     Proxy(McpProxyArgs),
@@ -180,9 +184,16 @@ pub struct McpAuthArgs {
     #[arg(long)]
     pub force: bool,
     /// A display alias for the account used in this login: 1-32 characters of
-    /// `[A-Za-z0-9_-]`. Needs `--force` and an HTTP server.
+    /// `[A-Za-z0-9_-]`. Needs an HTTP server, and `--force` or `--token-stdin`.
     #[arg(long)]
     pub account_label: Option<String>,
+    /// Read a fixed key from stdin (a pipe or a file, never a terminal), check
+    /// it with one request to the server and store it with the hall's tokens,
+    /// replacing any login or key, with no `--force`. A 401 or 403 stores
+    /// nothing; any other answer but a 2xx, or none, stores it with a warning.
+    /// HTTP servers only. Takes `--account-label` without `--force`.
+    #[arg(long, conflicts_with_all = ["provider", "all_providers"])]
+    pub token_stdin: bool,
 }
 
 impl From<McpAuthArgs> for mcp_auth::AuthInput {
@@ -193,6 +204,7 @@ impl From<McpAuthArgs> for mcp_auth::AuthInput {
             all_providers,
             force,
             account_label,
+            token_stdin,
         } = args;
         Self {
             server,
@@ -200,6 +212,7 @@ impl From<McpAuthArgs> for mcp_auth::AuthInput {
             all_providers,
             force,
             account_label,
+            token_stdin,
         }
     }
 }

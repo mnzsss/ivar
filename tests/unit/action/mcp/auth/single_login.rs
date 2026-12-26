@@ -30,6 +30,37 @@ fn a_server_ivar_cannot_log_in_to_is_one_failure_not_a_login_per_provider() {
     );
     assert_eq!(server.browsers.get(), 0);
     assert_eq!(oauth_client(&root), None);
+    assert_key_hint(&failure, "chat");
+}
+
+fn assert_key_hint(failure: &Failure, server: &str) {
+    let [hint] = failure.fix_actions.as_slice() else {
+        panic!("expected one suggestion: {failure:?}");
+    };
+    assert_eq!(hint.code, "mcp.store_key");
+    assert_eq!(
+        hint.command.as_deref(),
+        Some(format!("ivar mcp auth {server} --token-stdin").as_str())
+    );
+}
+
+#[rstest::rstest]
+#[case("mcp_oauth.discover_server", false)]
+#[case("mcp_oauth.discover_metadata", false)]
+#[case("mcp_oauth.read_body", false)]
+#[case("mcp_oauth.register_client", false)]
+#[case("mcp_oauth.discover_resource_metadata", true)]
+fn the_key_is_suggested_only_when_the_server_answered(
+    #[case] cause: &'static str,
+    #[case] suggested: bool,
+) {
+    let failure = no_client("chat", &Failure::failed(cause, "why"));
+
+    if suggested {
+        assert_key_hint(&failure, "chat");
+    } else {
+        assert!(failure.fix_actions.is_empty(), "{failure:?}");
+    }
 }
 
 #[test]

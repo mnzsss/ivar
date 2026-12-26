@@ -109,6 +109,7 @@ fn auth_refuses_an_unknown_server_before_any_dispatch() {
             all_providers: false,
             force: false,
             account_label: None,
+            token_stdin: false,
         },
     )
     .unwrap_err();
@@ -133,6 +134,7 @@ fn auth_refuses_an_unknown_provider_before_any_dispatch() {
             all_providers: false,
             force: false,
             account_label: None,
+            token_stdin: false,
         },
     )
     .unwrap_err();
@@ -156,6 +158,7 @@ fn auth_refuses_an_unknown_server_for_all_providers_too() {
             all_providers: true,
             force: false,
             account_label: None,
+            token_stdin: false,
         },
     )
     .unwrap_err();
@@ -223,6 +226,7 @@ fn input(all_providers: bool, force: bool) -> AuthInput {
         all_providers,
         force,
         account_label: None,
+        token_stdin: false,
     }
 }
 
