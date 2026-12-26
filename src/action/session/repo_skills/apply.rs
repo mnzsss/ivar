@@ -2,7 +2,7 @@
 //! renamed copies for prefixed ones, and a record of what ivar owns so only
 //! those entries are ever removed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -84,6 +84,50 @@ fn still_ours(dest: &Utf8Path, owned: &Owned) -> Result<bool, Failure> {
                 && hash::tree(dest)? == *recorded
         }
     })
+}
+
+/// Read projection identities that still match their materialisation record.
+pub(crate) fn verified_projections(
+    skills_dir: &Utf8Path,
+    view: &Utf8Path,
+) -> BTreeMap<Utf8PathBuf, Vec<(String, Utf8PathBuf)>> {
+    let Some(record) = json::read::<Record>(&skills_dir.join(RECORD_FILE))
+        .ok()
+        .flatten()
+    else {
+        return BTreeMap::new();
+    };
+    let mut projections = BTreeMap::<_, Vec<_>>::new();
+    for owned in record.entries {
+        let name = owned_name(&owned);
+        if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+            continue;
+        }
+        let dest = skills_dir.join(name);
+        let file = dest.join("SKILL.md");
+        let original = match &owned {
+            Owned::Link { .. } => file.clone(),
+            Owned::Copy { source, .. } => {
+                let relative = Utf8Path::new(source);
+                if !relative
+                    .components()
+                    .all(|c| matches!(c, camino::Utf8Component::Normal(_)))
+                {
+                    continue;
+                }
+                view.join(relative).join("SKILL.md")
+            }
+        };
+        if let Ok(real) = fs::canonicalize(&original)
+            && still_ours(&dest, &owned).unwrap_or(false)
+        {
+            projections
+                .entry(real)
+                .or_default()
+                .push((name.to_owned(), file));
+        }
+    }
+    projections
 }
 
 pub(crate) fn apply(

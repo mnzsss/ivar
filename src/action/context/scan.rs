@@ -224,6 +224,73 @@ fn walk_with_store(
     w.scan
 }
 
+/// Catalog walk for suggestions, including personal Hall skills and native
+/// user skills even when no Hall can be discovered.
+pub(super) fn walk_for_skill_ranking(
+    layout: Option<&Layout>,
+    repos: &[(String, Utf8PathBuf)],
+    home: Option<&Utf8Path>,
+) -> Scan {
+    let mut roots: Vec<_> = layout
+        .into_iter()
+        .map(|layout| canon(layout.root()))
+        .collect();
+    roots.extend(repos.iter().map(|(_, path)| canon(path)));
+    roots.extend(home.map(canon));
+    roots.push(canon(Utf8Path::new(NIX_STORE)));
+    let mut w = Walker {
+        roots,
+        scan: Scan::default(),
+        visited: HashSet::new(),
+        missing: HashSet::new(),
+        importing: Vec::new(),
+        hall_edges: Vec::new(),
+        home: home.map(Utf8Path::to_owned),
+    };
+    if let Some(layout) = layout {
+        for dir in [layout.hall_skills_local(), layout.hall_skills()] {
+            w.skills(
+                &dir,
+                layout.root(),
+                "",
+                &Scope::Hall,
+                SourceClass::Skill,
+                Owner::Project,
+            );
+        }
+        for (name, worktree) in repos {
+            w.repo_skills(name, worktree);
+        }
+    }
+    if let Some(home) = home {
+        let hall = layout.map_or(home, Layout::root);
+        w.user_skills(hall, home);
+        let first = w.scan.items.len();
+        for provider in Provider::ALL {
+            w.skills(
+                &home.join(provider.user_skills_dir()),
+                home,
+                "",
+                &Scope::User,
+                SourceClass::External,
+                Owner::User,
+            );
+        }
+        w.mark_copies(first);
+        let dir = crate::store::layout::GlobalLayout::at(home).skills();
+        w.skills(
+            &dir,
+            home,
+            "",
+            &Scope::User,
+            SourceClass::External,
+            Owner::User,
+        );
+    }
+    w.link_shared();
+    w.scan
+}
+
 fn canon(path: &Utf8Path) -> Utf8PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
@@ -405,6 +472,10 @@ impl Walker {
                 self.instruction(&shown, &placement, &path, text, 0);
             }
         }
+        self.repo_skills(name, worktree);
+    }
+
+    fn repo_skills(&mut self, name: &str, worktree: &Utf8Path) {
         let first = self.scan.items.len();
         for dir in SOURCE_DIRS {
             self.skills(
@@ -446,6 +517,11 @@ impl Walker {
                 self.instruction(rel, &placement, &path, text, 0);
             }
         }
+        self.user_skills(hall, home);
+        self.settings_hooks(hall, home);
+    }
+
+    fn user_skills(&mut self, hall: &Utf8Path, home: &Utf8Path) {
         let first = self.scan.items.len();
         for rel in [".claude/skills", ".agents/skills", ".codex/skills"] {
             self.skills(
@@ -461,7 +537,6 @@ impl Walker {
         for (plugin, name) in self.plugin_roots(hall, home) {
             self.plugin_skills(&plugin, home, &name);
         }
-        self.settings_hooks(hall, home);
     }
 
     fn skills(

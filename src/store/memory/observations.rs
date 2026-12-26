@@ -228,6 +228,29 @@ pub fn visit_retained_tools(
     Ok(())
 }
 
+/// Visit the repo and body of each retained tool observation without writing
+/// to the store. The repo can be empty when the capture could not resolve it.
+pub(crate) fn visit_retained_tool_repos(
+    conn: &Connection,
+    cutoff: &str,
+    mut visit: impl FnMut(&str, u8, &str),
+) -> rusqlite::Result<()> {
+    let retained = retained_sql("?1");
+    let mut stmt = conn.prepare(&format!(
+        "SELECT o.repo, o.importance, o.body FROM observations o
+          WHERE o.source_event = 'session.tool' AND {retained}"
+    ))?;
+    let mut rows = stmt.query([cutoff])?;
+    while let Some(row) = rows.next()? {
+        visit(
+            &row.get::<_, String>(0)?,
+            row.get(1)?,
+            &row.get::<_, String>(2)?,
+        );
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeatureObservation {
     pub id: i64,
