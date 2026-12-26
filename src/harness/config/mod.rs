@@ -62,7 +62,7 @@ mod tool_filter;
 pub mod instructions;
 
 pub use instructions::{Change, MANAGED_END, MANAGED_START, build_block, materialise, remove};
-pub use mcp::{materialise_mcp, remove_hall_servers, remove_mcp};
+pub use mcp::{materialise_mcp, remove_mcp};
 pub use settings::{materialise_settings, materialise_settings_with, remove_settings};
 pub use tool_filter::materialise_claude_tool_filters;
 

@@ -72,10 +72,13 @@ pub(super) fn log_in(
         })
         .collect();
 
-    rematerialise_mcp(layout, listed)?;
+    let not_written = rematerialise_mcp(layout, listed)?;
 
     // One warning per failed run, none when the login worked.
     let mut report = all_providers_report(&server.name, runs);
+    for warning in not_written {
+        report.warn(warning);
+    }
     let unrenewable = flowed.as_ref().is_some_and(|run| run.authenticated)
         && mcp_tokens::read(layout, &server.name)?
             .is_some_and(|token| token.refresh_token.is_none());

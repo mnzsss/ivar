@@ -125,6 +125,95 @@ fn entries_from_before_the_proxy_are_replaced_without_a_conflict() {
     }
 }
 
+/// The user's own arguments, environment or token would be lost with the entry.
+#[test]
+fn an_entry_that_only_shares_the_program_or_the_url_is_the_users() {
+    let servers = [
+        docs().args(vec!["-y".to_owned(), "docs".to_owned()]),
+        McpServerDef::new("linear", "http").url("https://mcp.linear.app/mcp"),
+    ];
+    let url = "https://mcp.linear.app/mcp";
+    for (provider, file, key) in FORMATS {
+        for (name, theirs) in [
+            ("acme-docs", json!({ "command": "npx" })),
+            ("acme-docs", json!({ "command": ["npx", "-y", "other"] })),
+            (
+                "acme-docs",
+                json!({ "command": "npx", "args": ["-y", "docs"], "env": { "TOKEN": "t" } }),
+            ),
+            (
+                "acme-docs",
+                json!({ "command": ["npx", "-y", "docs"], "environment": { "TOKEN": "t" } }),
+            ),
+            (
+                "acme-linear",
+                json!({ "url": url, "headers": { "Authorization": "Bearer t" } }),
+            ),
+        ] {
+            let (_guard, dir) = utf8_temp_dir();
+            let path = dir.join(file);
+            put(&path, &json!({ key: { name: theirs } }));
+            let text = fs::read_text(&path).unwrap();
+
+            let failure: Failure = materialise_mcp(&path, provider, &servers, &hall())
+                .unwrap_err()
+                .into();
+
+            assert_eq!(failure.code, "harness.mcp_server_conflict", "{theirs}");
+            assert_eq!(
+                remove_mcp(&path, provider, &servers, &hall()).unwrap(),
+                Change::Unchanged,
+                "{theirs}"
+            );
+            assert_eq!(fs::read_text(&path).unwrap(), text, "{theirs}");
+        }
+    }
+}
+
+#[test]
+fn an_old_entry_with_the_declared_arguments_and_environment_is_ivars() {
+    let mut server = docs().args(vec!["-y".to_owned(), "docs".to_owned()]);
+    server.env = Some([("TOKEN".to_owned(), "${DOCS}".to_owned())].into());
+    let old = [
+        json!({ "command": "npx", "args": ["-y", "docs"], "env": { "TOKEN": "${DOCS}" } }),
+        json!({ "command": ["npx", "-y", "docs"], "environment": { "TOKEN": "${DOCS}" } }),
+    ];
+    for (provider, file, key) in FORMATS {
+        for entry in &old {
+            let (_guard, dir) = utf8_temp_dir();
+            let path = dir.join(file);
+            put(&path, &json!({ key: { "acme-docs": entry } }));
+
+            materialise_mcp(&path, provider, std::slice::from_ref(&server), &hall()).unwrap();
+
+            let written = read(&path)[key]["acme-docs"].to_string();
+            assert!(written.contains("proxy"), "{file}: {written}");
+        }
+    }
+}
+
+/// A provider the hall does not list is stripped on every sync: a file with
+/// nothing of `ivar`'s must not lose its empty key, nor be reformatted.
+#[test]
+fn removing_from_a_users_file_with_an_empty_servers_key_is_unchanged() {
+    for (provider, file, key) in FORMATS {
+        for doc in [json!({ key: {}, "model": "x" }), json!({ key: {} })] {
+            let (_guard, dir) = utf8_temp_dir();
+            let path = dir.join(file);
+            let text = doc.to_string();
+            fs::ensure_dir(path.parent().unwrap()).unwrap();
+            fs::write_text(&path, &text).unwrap();
+
+            assert_eq!(
+                remove_mcp(&path, provider, &[], &hall()).unwrap(),
+                Change::Unchanged,
+                "{file}: {text}"
+            );
+            assert_eq!(fs::read_text(&path).unwrap().unwrap(), text, "{file}");
+        }
+    }
+}
+
 #[test]
 fn a_users_server_under_a_declared_name_is_refused_byte_for_byte() {
     for (provider, file, key) in FORMATS {

@@ -162,3 +162,30 @@ fn a_token_the_server_refused_logs_in_again_without_force() {
         AuthMethod::InternalOAuthFlow
     );
 }
+
+#[test]
+fn a_config_that_cannot_be_written_is_a_warning_and_the_login_stays() {
+    let (_guard, root) = hall(&THREE, &linear());
+    let taken = r#"{"mcpServers":{"acme-linear":{"command":"mine-server"}}}"#;
+    crate::infra::fs::write_text(&root.join(".mcp.json"), taken).unwrap();
+    let server = fake(true, Some("rt"));
+
+    let report = auth_in(
+        &root,
+        &input("linear", None, false, false),
+        &server,
+        prior_states,
+    )
+    .unwrap();
+
+    assert_eq!(codes(&report), ["mcp.config_not_written"]);
+    let layout = Layout::at(root.clone());
+    assert!(mcp_tokens::read(&layout, "linear").unwrap().is_some());
+    let read = |file: &str| {
+        crate::infra::fs::read_text(&root.join(file))
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(read(".mcp.json"), taken);
+    assert!(read("opencode.json").contains("acme-linear"));
+}

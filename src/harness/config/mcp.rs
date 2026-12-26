@@ -100,15 +100,16 @@ pub fn materialise_mcp(
 
 /// Take `ivar`'s entries out of the config at `path` — the JSON half of the
 /// instruction-file strip. Codex's `.codex/config.toml` carries the user's
-/// whole project config, so only this hall's `mcp_servers` tables go, as
-/// [`remove_hall_servers`] does.
+/// whole project config, so only this hall's `mcp_servers` tables go.
 ///
-/// Every server the user wrote stays. An emptied MCP key is dropped, and the
-/// file is deleted when nothing else is left. Absent file, a file with no MCP
-/// key, or one holding only the user's servers is [`Change::Unchanged`]. A file
-/// that is not a JSON object is left alone — stripping a key out of something
-/// that is not an object has no defined meaning, and deleting it would be the
-/// silent-overwrite bug again.
+/// Every server the user wrote stays. An MCP key this empties is dropped, and
+/// the file is deleted when nothing else is left. Absent file, a file with no
+/// MCP key, or one with none of `ivar`'s entries is [`Change::Unchanged`]: an
+/// empty MCP key the user wrote stays, unless the whole file is byte for byte
+/// what `ivar` writes for a hall with no servers. A file that is not a JSON
+/// object is left alone — stripping a key out of something that is not an
+/// object has no defined meaning, and deleting it would be the silent-overwrite
+/// bug again.
 ///
 /// # Errors
 ///
@@ -123,7 +124,7 @@ pub fn remove_mcp(
     if provider == Provider::Codex {
         return super::codex::remove_hall_servers(path, hall);
     }
-    let (existing, _) = doc::read_doc(path)?;
+    let (existing, raw) = doc::read_doc(path)?;
     let Some(mut doc) = existing else {
         return Ok(Change::Unchanged);
     };
@@ -143,65 +144,31 @@ pub fn remove_mcp(
 
     let before = entries.len();
     entries.retain(|name, entry| !is_ours(name, entry, servers, hall));
+    if entries.len() == before && raw != Some(empty_doc(path, provider)?) {
+        return Ok(Change::Unchanged);
+    }
     if entries.is_empty() {
         object.remove(root_key);
-    } else if entries.len() == before {
-        return Ok(Change::Unchanged);
     }
     let is_empty = object.is_empty();
 
     doc::finish_removal(path, is_empty, &doc)
 }
 
-/// Take this hall's servers — the `mcpServers` entries named `<hall>-…` —
-/// out of the config at `path`, leaving every server the user wrote.
-///
-/// An emptied `mcpServers` key is dropped, and the file is deleted when
-/// nothing else is left. Absent file, non-object file, or no matching
-/// server is [`Change::Unchanged`], as in [`remove_mcp`].
-///
-/// # Errors
-///
-/// Returns [`Error`] if the existing config cannot be parsed as JSON or the
-/// remaining document cannot be written.
-pub fn remove_hall_servers(
-    path: &Utf8Path,
-    provider: Provider,
-    hall: &HallName,
-) -> Result<Change, Error> {
-    if provider == Provider::Codex {
-        return super::codex::remove_hall_servers(path, hall);
-    }
-    let (existing, _) = doc::read_doc(path)?;
-    let Some(mut doc) = existing else {
-        return Ok(Change::Unchanged);
-    };
-    let Some(object) = doc.as_object_mut() else {
-        return Ok(Change::Unchanged);
-    };
-    let root_key = providers::mcp_root_key(provider);
-    let Some(servers) = object.get_mut(root_key).and_then(|v| v.as_object_mut()) else {
-        return Ok(Change::Unchanged);
-    };
-
-    let prefix = format!("{hall}-");
-    let before = servers.len();
-    servers.retain(|name, _| !name.starts_with(&prefix));
-    if servers.len() == before {
-        return Ok(Change::Unchanged);
-    }
-    if servers.is_empty() {
-        object.remove(root_key);
-    }
-    let is_empty = object.is_empty();
-
-    doc::finish_removal(path, is_empty, &doc)
+/// The bytes `ivar` writes for a hall with no servers.
+fn empty_doc(path: &Utf8Path, provider: Provider) -> Result<String, Error> {
+    let doc = mcp_doc(provider, serde_json::Map::new());
+    json::to_canonical_string(&doc).map_err(|source| Error::Mcp {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 /// Whether `ivar` wrote the entry `name`. JSON has no comment to mark it with,
 /// so the name must start with `<hall>-` and either the entry runs `ivar`, or
-/// it still spells the URL or command of the declared server of that name —
-/// what versions from before the proxy wrote.
+/// it is what a version from before the proxy wrote for the declared server of
+/// that name: the same URL or command, arguments and environment. No version
+/// ever wrote `headers`, so an entry that has them is the user's.
 fn is_ours(
     name: &str,
     entry: &serde_json::Value,
@@ -211,23 +178,41 @@ fn is_ours(
     if !name.starts_with(&format!("{hall}-")) {
         return false;
     }
-    // OpenCode spells `command` as one array, the program first.
-    let program = match entry.get("command") {
-        Some(serde_json::Value::Array(parts)) => parts.first(),
-        command => command,
-    }
-    .and_then(serde_json::Value::as_str);
+    let command = command_line(entry);
+    let program = command.first().and_then(|program| program.as_str());
     if program.and_then(|p| Utf8Path::new(p).file_stem()) == Some("ivar") {
         return true;
     }
-    let url = entry.get("url").and_then(serde_json::Value::as_str);
     declared
         .iter()
-        .filter(|server| server.materialised_name(hall) == name)
-        .any(|server| {
-            url.is_some() && url == server.url.as_deref()
-                || program.is_some() && program == server.command.as_deref()
-        })
+        .any(|server| server.materialised_name(hall) == name && spells(entry, server))
+}
+
+/// Whether `entry` is what a version from before the proxy wrote for `server`.
+fn spells(entry: &serde_json::Value, server: &McpServerDef) -> bool {
+    let command: Vec<_> = server
+        .command
+        .iter()
+        .chain(server.args.iter().flatten())
+        .collect();
+    let env = entry.get("env").or_else(|| entry.get("environment"));
+    entry.get("headers").is_none()
+        && serde_json::json!(entry.get("url")) == serde_json::json!(server.url)
+        && serde_json::json!(command_line(entry)) == serde_json::json!(command)
+        && serde_json::json!(env) == serde_json::json!(server.env)
+}
+
+/// The program `entry` runs, then its arguments. OpenCode spells them as one
+/// `command` array.
+fn command_line(entry: &serde_json::Value) -> Vec<&serde_json::Value> {
+    let mut parts: Vec<_> = match entry.get("command") {
+        Some(serde_json::Value::Array(parts)) => parts.iter().collect(),
+        program => program.into_iter().collect(),
+    };
+    if let Some(serde_json::Value::Array(args)) = entry.get("args") {
+        parts.extend(args);
+    }
+    parts
 }
 
 /// The full document `ivar` wants for `provider`: its `mcp` key holding

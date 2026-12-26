@@ -251,9 +251,14 @@ fn sync_removes_the_omp_mcp_document_when_omp_leaves_the_hall() {
     );
 }
 
+fn old_server() -> McpServerDef {
+    McpServerDef::new("old", "http").url("https://old.example/mcp")
+}
+
 #[test]
 fn sync_moves_omp_servers_out_of_the_legacy_root_mcp_json() {
     let (_guard, root) = hall_with_all_providers();
+    declare(&Layout::at(root.clone()), vec![old_server()]);
     fs::write_text(
         &root.join("mcp.json"),
         r#"{"mcpServers":{"acme-old":{"type":"http","url":"https://old.example/mcp"}}}"#,
@@ -273,6 +278,7 @@ fn sync_moves_omp_servers_out_of_the_legacy_root_mcp_json() {
 #[test]
 fn sync_keeps_user_servers_in_the_legacy_root_mcp_json() {
     let (_guard, root) = hall_with_all_providers();
+    declare(&Layout::at(root.clone()), vec![old_server()]);
     fs::write_text(
         &root.join("mcp.json"),
         r#"{"mcpServers":{"acme-old":{"type":"http","url":"https://old.example/mcp"},"mine":{"type":"http","url":"https://mine.example/mcp"}}}"#,
@@ -296,9 +302,10 @@ fn sync_keeps_user_servers_in_the_legacy_root_mcp_json() {
 #[test]
 fn sync_keeps_unrelated_keys_in_the_legacy_root_mcp_json() {
     let (_guard, root) = hall_with_all_providers();
+    declare(&Layout::at(root.clone()), vec![old_server()]);
     fs::write_text(
         &root.join("mcp.json"),
-        r#"{"mcpServers":{"acme-old":{"type":"http"}},"custom":true}"#,
+        r#"{"mcpServers":{"acme-old":{"type":"http","url":"https://old.example/mcp"}},"custom":true}"#,
     )
     .unwrap();
     let ctx = Ctx::new(root.clone());
@@ -308,6 +315,25 @@ fn sync_keeps_unrelated_keys_in_the_legacy_root_mcp_json() {
     let parsed: serde_json::Value =
         serde_json::from_str(&fs::read_text(&root.join("mcp.json")).unwrap().unwrap()).unwrap();
     assert_eq!(parsed, serde_json::json!({ "custom": true }));
+}
+
+/// The user's file: a server the hall does not declare, or a shape `ivar`
+/// never wrote there.
+#[test]
+fn sync_leaves_a_root_mcp_json_with_nothing_of_ivars_alone() {
+    for text in [
+        r#"{"mcpServers":{"acme-mine":{"command":"mine-server"}}}"#,
+        r#"{"mcpServers":["mine"]}"#,
+    ] {
+        let (_guard, root) = hall_with_all_providers();
+        fs::write_text(&root.join("mcp.json"), text).unwrap();
+
+        let report = sync(&Ctx::new(root.clone()), &SyncInput::default()).unwrap();
+
+        assert!(report.is_clean(), "{:?}", report.warnings);
+        let kept = fs::read_text(&root.join("mcp.json")).unwrap().unwrap();
+        assert_eq!(kept, text);
+    }
 }
 
 /// Neither sync nor the provider leaving touches the user's server, and a sync

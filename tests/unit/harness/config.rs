@@ -239,7 +239,7 @@ fn removing_the_mcp_key_keeps_a_file_with_other_keys() {
         &json::to_canonical_string(&serde_json::json!({
             "$schema": "https://opencode.ai/config.json",
             "model": "anthropic/claude-sonnet-4-5",
-            "mcp": {},
+            "mcp": { "acme-docs": { "type": "local", "command": ["ivar"] } },
         }))
         .unwrap(),
     )
