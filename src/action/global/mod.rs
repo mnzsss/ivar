@@ -94,7 +94,8 @@ pub(in crate::action) fn command(verb: &str, id: &str) -> String {
     )
 }
 
-fn word(text: &str) -> String {
+/// `text` as one shell word, quoted only when it has to be.
+pub(crate) fn word(text: &str) -> String {
     if !text.is_empty()
         && text
             .bytes()

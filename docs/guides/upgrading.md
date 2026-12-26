@@ -31,7 +31,15 @@ that put it there:
 
 It prints the command before running it, does nothing when you are already on
 the latest release, never uses `sudo`, and exits non-zero if the command fails
-or the latest release cannot be determined.
+or the latest release cannot be determined. A failed download fails the
+installer command: `ivar` runs it so that `curl`'s exit status is not lost in
+the pipe.
+
+A command that exits zero is not yet an upgrade. `ivar` then runs
+`<the binary that was running> --version` and reports success only if it answers
+with the announced release or a newer one. An older version, or no answer within
+10 seconds, fails with `upgrade.not_installed`, naming the binary, what it
+answered and the announced release.
 
 ### The update notice
 
