@@ -69,6 +69,31 @@ fn sample_lists_distinct_non_hook_queries_with_empty_expected() {
 }
 
 #[test]
+fn sample_skips_list_requests_without_spending_the_limit_on_them() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    usage(&layout, "cli", "teardown");
+    for text in ["", " \t\n", "*", "**", "\"\"", "\"*\""] {
+        usage(&layout, "mcp", text);
+    }
+    usage(&layout, "cli", "* locks");
+    // List requests are the newest rows, so they would fill the limit first.
+    MemoryDb::open(layout.memory_db().as_std_path())
+        .unwrap()
+        .conn()
+        .execute(
+            "UPDATE memory_usage SET ts = ts - 60 WHERE query IN ('teardown', '* locks')",
+            [],
+        )
+        .unwrap();
+
+    let outcome = sample(&Ctx::new(root), 30, 2, None).unwrap().value;
+
+    let queries: Vec<&str> = outcome.queries.iter().map(|l| l.query.as_str()).collect();
+    assert_eq!(queries, ["* locks", "teardown"]);
+}
+
+#[test]
 fn run_scores_hits_and_misses_without_recording_usage() {
     let (_guard, root) = seeded_hall();
     let layout = Layout::at(root.clone());

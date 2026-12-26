@@ -26,6 +26,10 @@ use crate::store::memory::split::finish_legacy_move;
 
 const STATE_FILE: &str = "_reindex.json";
 
+/// The rules that turn a page into its links. Raise it when they change: a page
+/// whose file is intact is otherwise never read again.
+const LINK_RULES: u32 = 1;
+
 #[derive(Debug, Default, Serialize)]
 pub struct ReindexReport {
     pub indexed: usize,
@@ -36,6 +40,9 @@ pub struct ReindexReport {
     /// Graph stamp the anchors were resolved against; recorded in `_reindex.json`.
     #[serde(skip)]
     resolved_graph: Option<String>,
+    /// Whether every indexed link follows [`LINK_RULES`].
+    #[serde(skip)]
+    links_current: bool,
 }
 
 impl WriteHuman for ReindexReport {
@@ -60,6 +67,8 @@ pub struct ReindexState {
     pub pages: usize,
     /// Modification time of `graph.db` when anchors were last re-resolved.
     pub graph_stamp: Option<String>,
+    /// [`LINK_RULES`] the indexed links follow; 0 when absent.
+    pub link_rules: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -131,6 +140,14 @@ fn unchanged(
             || source().is_some_and(|text| hash::text(&text) == row.content_hash))
 }
 
+/// An equal hash leaves the row, but pages are listed by the date of the file.
+fn record_date(tx: &Transaction<'_>, row: &IndexedFile, mtime_ns: i64) -> rusqlite::Result<()> {
+    if row.mtime_ns == mtime_ns {
+        return Ok(());
+    }
+    pages::set_mtime(tx, &row.path, mtime_ns)
+}
+
 fn mtime_ns(metadata: &std::fs::Metadata) -> i64 {
     metadata
         .modified()
@@ -193,6 +210,10 @@ fn index_attached(
     reanchor: bool,
 ) -> Result<ReindexReport, String> {
     let sql = |error: rusqlite::Error| error.to_string();
+    let state = read_state(layout);
+    let outdated_links = state.link_rules != LINK_RULES;
+    // A pass that keeps the anchors leaves outdated links to the next one.
+    let full = full || (reanchor && outdated_links);
     let tx = db.conn_mut().transaction().map_err(sql)?;
     let previous: BTreeMap<String, IndexedFile> = pages::indexed_files(&tx)
         .map_err(sql)?
@@ -211,13 +232,16 @@ fn index_attached(
     // Only when the graph changed since the last resolution: re-resolving against the same graph
     // cannot repair an anchor.
     let graph_stamp = graph_stamp(layout);
-    let graph_changed = graph_stamp != read_state(layout).graph_stamp;
+    let graph_changed = graph_stamp != state.graph_stamp;
     let stale = if attached && reanchor && !full && graph_changed {
         anchors::pages_with_broken_anchors(&tx).map_err(sql)?
     } else {
         BTreeSet::new()
     };
-    let mut report = ReindexReport::default();
+    let mut report = ReindexReport {
+        links_current: full || !outdated_links,
+        ..ReindexReport::default()
+    };
     if attached && reanchor {
         report.resolved_graph = graph_stamp;
     }
@@ -235,6 +259,7 @@ fn index_attached(
             && !stale.contains(&file.rel)
             && unchanged(row, size, mtime, read)
         {
+            record_date(&tx, row, mtime).map_err(sql)?;
             kept.insert(file.rel);
             report.unchanged += 1;
             continue;
@@ -308,6 +333,7 @@ fn record(layout: &Layout, outcome: &Result<ReindexReport, String>) {
         && state.last_error.is_none()
         && state.last_reindex_at.is_some()
         && state.pages == pages
+        && (!report.links_current || state.link_rules == LINK_RULES)
         && report
             .resolved_graph
             .as_ref()
@@ -318,6 +344,9 @@ fn record(layout: &Layout, outcome: &Result<ReindexReport, String>) {
     state.last_reindex_at = Some(rfc3339_now());
     state.last_error = None;
     state.pages = pages;
+    if report.links_current {
+        state.link_rules = LINK_RULES;
+    }
     if report.resolved_graph.is_some() {
         state.graph_stamp.clone_from(&report.resolved_graph);
     }
@@ -421,3 +450,7 @@ pub fn reindex(ctx: &Ctx) -> Outcome<ReindexReport> {
 #[cfg(test)]
 #[path = "../../../tests/unit/action/memory/reindex.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/memory/reindex_links.rs"]
+mod links_tests;

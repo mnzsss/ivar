@@ -52,7 +52,7 @@ impl WriteHuman for McpAdded {
                 "Added MCP server `{}` ({}) for: {}.",
                 self.name,
                 self.target(),
-                self.providers.join(", ")
+                super::describe_providers(&self.providers)
             )?;
         } else {
             writeln!(
@@ -82,14 +82,16 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<McpAdded> {
         Some(existing) => return Err(server_conflict(existing, &new_def)),
         None => true,
     };
-    let providers = if changed {
+    // An unchanged definition still writes the configs: a provider the first
+    // `add` could not write gets the server once its file is fixed.
+    let (providers, warnings) = if changed {
         let mut servers = manifest.mcp_servers().to_vec();
         servers.push(new_def.clone());
         let updated = manifest.with_mcp_servers(servers)?;
         Manifest::write(&layout, &updated)?;
-        super::materialise_all(&layout, &updated)?
+        super::materialise_all(&layout, &updated)
     } else {
-        super::owner_ids(&manifest)
+        super::materialise_all(&layout, &manifest)
     };
 
     let next = match new_def.transport() {
@@ -97,7 +99,7 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<McpAdded> {
         _ => format!("ivar mcp auth {}", input.name),
     };
 
-    Ok(Report::new(McpAdded {
+    let added = McpAdded {
         name: input.name.clone(),
         url: new_def.url,
         command: new_def.command,
@@ -105,7 +107,8 @@ pub fn add(ctx: &Ctx, input: &AddInput) -> Outcome<McpAdded> {
         changed,
         providers,
         next,
-    }))
+    };
+    Ok(Report::with_warnings(added, warnings))
 }
 
 fn server_conflict(existing: &McpServerDef, new: &McpServerDef) -> Failure {

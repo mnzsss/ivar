@@ -4,6 +4,7 @@ use crate::action::session::env::SessionEnv;
 use crate::domain::graph::truncate_for_storage;
 use crate::domain::graph::{MissEvent, MissKind, UsageEvent, UsageSource};
 use crate::domain::guard::ToolRequest;
+use crate::domain::memory_rank::asks_for_everything;
 use crate::store::layout::Layout;
 use crate::store::memory::usage::{self, MemoryMiss, MemoryMissKind, QueryRecord};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -274,7 +275,9 @@ pub(super) fn record_memory_access_at(
             if crate::store::graph::db::types::now_timestamp() - last.ts
                 <= FOLLOWUP_WINDOW_SECS =>
         {
+            // A list asked for no words, so searching after it follows no failed query.
             if access.kind == MemoryAccessKind::Search
+                && !last.query.as_deref().is_some_and(asks_for_everything)
                 && matches!(usage::has_followup_for(&conn, last.usage_id), Ok(false))
             {
                 let _ = usage::record_miss(

@@ -16,6 +16,11 @@
 //! client registration or any client is the failure `mcp.no_client`. A stdio
 //! server needs no login: the proxy only starts its command.
 //!
+//! # A fixed key
+//!
+//! A server with no OAuth login takes a key instead: `--token-stdin` stores it
+//! as the hall's token, with no discovery and no browser ([`key`]).
+//!
 //! # A registration is not an authentication (`R-HONEST`)
 //!
 //! [`ProviderRun`] reports pre-registration and login as two separate facts, and
@@ -66,8 +71,9 @@
 use crate::action::Ctx;
 use crate::domain::mcp::{CredentialState, McpServerDef};
 use crate::domain::provider::Provider;
-use crate::error::{Failure, Outcome};
-use crate::harness::config;
+use crate::error::{Failure, Outcome, Warning};
+use crate::infra::mcp_key;
+use crate::infra::mcp_oauth::Deadline;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 use crate::store::mcp_tokens::validate_account_label;
@@ -80,6 +86,7 @@ use super::{resolve_provider, resolve_server, server_credential_state};
 use flow::FlowFailure;
 
 mod flow;
+mod key;
 mod outcome;
 mod preregister;
 mod single;
@@ -102,8 +109,10 @@ pub struct AuthInput {
     /// Run every login even for a provider that already holds a valid token.
     pub force: bool,
     /// A display alias for the account of this login. Needs `force` and a
-    /// server with a `url`.
+    /// server with a `url`; with `token_stdin`, no `force`.
     pub account_label: Option<String>,
+    /// Read a fixed key from stdin and store it instead of logging in.
+    pub token_stdin: bool,
 }
 
 pub(super) fn provider_order(available: &[Provider]) -> Vec<Provider> {
@@ -120,23 +129,16 @@ pub(super) fn provider_order(available: &[Provider]) -> Vec<Provider> {
 }
 
 /// Write the MCP config of each of `providers` from `ivar.json` as it is on
-/// disk, where a login may have just written an `oauth` block.
+/// disk, where a login may have just written an `oauth` block. Returns a
+/// warning for each file that could not be written.
 fn rematerialise_mcp(
     layout: &Layout,
     providers: impl IntoIterator<Item = Provider>,
-) -> Result<(), Failure> {
+) -> Result<Vec<Warning>, Failure> {
     let Some(manifest) = Manifest::read(layout)? else {
-        return Ok(());
+        return Ok(Vec::new());
     };
-    for provider in providers {
-        config::materialise_mcp(
-            &layout.mcp_config(&provider),
-            provider,
-            manifest.mcp_servers(),
-            manifest.name(),
-        )?;
-    }
-    Ok(())
+    Ok(super::materialise(layout, &manifest, providers).1)
 }
 
 /// Authenticate `input.server`: one login through ivar's own OAuth flow for
@@ -144,6 +146,11 @@ fn rematerialise_mcp(
 ///
 /// See the module doc comment for both paths and what each failure means.
 pub fn auth(ctx: &Ctx, input: &AuthInput) -> Outcome<AuthOutcome> {
+    if input.token_stdin {
+        return key::store_key(ctx, input, key::read_stdin, |url, key| {
+            mcp_key::check(url, key, &Deadline::after(mcp_key::KEY_CHECK_BUDGET))
+        });
+    }
     let label = input.account_label.as_deref();
     auth_with(
         ctx,

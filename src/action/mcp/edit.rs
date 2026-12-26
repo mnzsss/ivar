@@ -81,7 +81,7 @@ impl WriteHuman for McpEdited {
                 w,
                 "Updated MCP server `{}` ({target}) for: {}.",
                 self.name,
-                self.providers.join(", ")
+                super::describe_providers(&self.providers)
             )?;
         } else {
             writeln!(
@@ -116,14 +116,12 @@ pub fn edit(ctx: &Ctx, input: &EditInput) -> Outcome<McpEdited> {
     )?;
     new_def.env.clone_from(&existing.env);
     if super::same_definition(existing, &new_def) {
-        return Ok(Report::new(McpEdited::from_def(
-            existing,
-            false,
-            false,
-            None,
-            false,
-            super::owner_ids(&manifest),
-        )));
+        // As in `add`: a config an earlier run could not write is tried again.
+        let (providers, warnings) = super::materialise_all(&layout, &manifest);
+        return Ok(Report::with_warnings(
+            McpEdited::from_def(existing, false, false, None, false, providers),
+            warnings,
+        ));
     }
     let same_origin = existing.type_ == new_def.type_ && existing.url == new_def.url;
     let oauth_dropped = existing.declares_login() && !same_origin;
@@ -159,19 +157,20 @@ pub fn edit(ctx: &Ctx, input: &EditInput) -> Outcome<McpEdited> {
         mcp_clients::remove(&layout, &input.name)?
     };
     Manifest::write(&layout, &updated)?;
-    let providers = super::materialise_all(&layout, &updated)?;
+    let (providers, warnings) = super::materialise_all(&layout, &updated);
     let secret_removed = match orphan {
         Some(var) => (secrets.remove_and_write(&layout, &var)? == Change::Updated).then_some(var),
         None => None,
     };
-    Ok(Report::new(McpEdited::from_def(
+    let edited = McpEdited::from_def(
         &new_def,
         true,
         oauth_dropped,
         secret_removed,
         client_removed,
         providers,
-    )))
+    );
+    Ok(Report::with_warnings(edited, warnings))
 }
 
 #[cfg(test)]

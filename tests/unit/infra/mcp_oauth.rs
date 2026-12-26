@@ -1,11 +1,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::thread;
 
 use super::*;
 use crate::infra::oauth::AuthMode;
+
+fn deadline() -> Deadline {
+    Deadline::after(DISCOVERY_BUDGET)
+}
 
 #[test]
 fn discovery_failures_are_coded_to_the_generic_module_not_the_vendor() {
@@ -98,7 +102,7 @@ fn discover_oauth_endpoints_repro_405() {
         }
     });
 
-    let failure = discover_oauth_endpoints(&url)
+    let failure = discover_oauth_endpoints(&url, &deadline())
         .expect_err("an empty authorization_servers array must stop discovery at step 2");
     assert_eq!(
         failure.code, "mcp_oauth.resource_metadata_no_authorization_server",
@@ -210,7 +214,7 @@ fn a_server_that_answers_200_needs_no_auth() {
     });
 
     let url = format!("http://127.0.0.1:{port}/mcp");
-    let outcome = discover_oauth_endpoints(&url).expect("200 is not an error");
+    let outcome = discover_oauth_endpoints(&url, &deadline()).expect("200 is not an error");
     assert!(
         matches!(outcome, DiscoveryOutcome::NoAuthRequired),
         "a server that serves initialize without a challenge requires no auth"
@@ -239,7 +243,8 @@ fn an_unexpected_status_is_still_a_failure() {
     });
 
     let url = format!("http://127.0.0.1:{port}/mcp");
-    let failure = discover_oauth_endpoints(&url).expect_err("500 is not a clean outcome");
+    let failure =
+        discover_oauth_endpoints(&url, &deadline()).expect_err("500 is not a clean outcome");
     assert_eq!(failure.code, "mcp_oauth.discover_unexpected_status");
 }
 
@@ -276,7 +281,7 @@ fn discovery_accepts_both_streamable_http_content_types() {
     });
 
     let url = format!("http://127.0.0.1:{port}/mcp");
-    let _ = discover_oauth_endpoints(&url);
+    let _ = discover_oauth_endpoints(&url, &deadline());
 
     let headers = seen.lock().unwrap().to_lowercase();
     let accept = headers

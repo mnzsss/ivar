@@ -193,6 +193,19 @@ tool call (see [Concepts](../concepts.md)). What it can and cannot see:
   in `ivar.json`, run `ivar mcp auth <server>` again. This machine's client
   records the URL it was registered for too, and is not reused for another
   one: `ivar mcp auth` registers a new client.
+- **MCP fixed key:** a server with no OAuth login that takes
+  `Authorization: Bearer <key>` gets its key with
+  `ivar mcp auth <server> --token-stdin`, which reads it from a pipe or a file.
+  No other header is supported.
+  - The command sends one `initialize` with the key to the server's `url`, with
+    30 seconds to answer and no redirect followed. A 401 or 403 stores nothing
+    (`mcp.key_refused`); any other answer but a 2xx, or none, stores the key
+    and warns (`mcp.key_unchecked`).
+  - The key is kept in `.ivar/secrets/mcp-tokens/`, never in `ivar.json`. It
+    replaces any login or key stored for the server.
+  - `ivar.json` does not say that a server takes a key, so each machine stores
+    its own. Without one, `ivar mcp status` reads `not-required`.
+  - Once the server answers 401, the key reads `expired`; store a new one.
 - **MCP proxy:** for every server in `ivar.json`, HTTP or stdio, every provider
   runs `ivar mcp proxy <server>`, with `ivar` found on `PATH`. A stdio server's
   command runs from the hall root. On Linux the proxy becomes that command, so
@@ -202,7 +215,8 @@ tool call (see [Concepts](../concepts.md)). What it can and cannot see:
   - Messages a server sends inside a response stream are forwarded.
   - Messages it would send outside one, on the standalone event stream, are not forwarded.
   - The proxy never opens a browser. With no usable token it answers each
-    request with an error naming `ivar mcp auth <server>`.
+    request with an error naming `ivar mcp auth <server>`, and also
+    `ivar mcp auth <server> --token-stdin` for a server that declares no login.
   - It refreshes the access token before it expires, and once more when the
     server answers 401. After a reboot the stored login is used again for as
     long as the server's refresh token is valid. A server that issued no refresh
@@ -227,6 +241,21 @@ tool call (see [Concepts](../concepts.md)). What it can and cannot see:
   `mcp.no_client`, and `ivar mcp auth` says why. No provider's own login command
   runs: every provider reaches the server through the proxy. A failure after the
   browser opened is a failure.
+  - **Addresses:** `ivar mcp auth` opens in the browser, and sends the code or a
+    token to, an `https` address only. A server whose `url` in `ivar.json` is
+    `http` may also name `http` addresses. An address with a space or a control
+    character, or with no host, is refused. An issuer, authorization, token or
+    registration address that is not allowed fails as `mcp.no_client`, naming
+    `mcp_oauth.endpoint_refused`, before anything is opened or sent to it. A 401
+    pointing to metadata at such an address is read as naming none, so the
+    server's well-known locations are asked. A metadata request of an `https`
+    server is not redirected to `http`, and the `initialize`, registration and
+    token requests follow no redirect at all. A token refresh checks the stored
+    token address too: after an older login saved one that is not allowed, run
+    `ivar mcp auth <server> --force`.
+  - **Time limit:** discovery, all its requests together, gives up after 30
+    seconds, and the client registration after another 30, with
+    `no answer within 30s`. Neither limit can be configured.
   - **Credential replacement:** `ivar mcp auth` skips the login while the hall's
     token is valid, unless `--force` is given.
   - **`--live`:** `ivar mcp status --live` is accepted and changes nothing: no

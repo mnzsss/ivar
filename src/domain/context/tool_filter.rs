@@ -6,9 +6,9 @@
 //! says. This is only the arithmetic and the native spelling; where each
 //! harness reads the result is `harness::config`'s business.
 //!
-//! A filter is **visibility, not permission**. A tool a session does not see
-//! can still be run by a harness that is told to, and the guard is what
-//! decides whether it may run.
+//! A filter is **not a permission grant or the guard**. Claude Code neither
+//! shows nor runs a tool it denies, but a harness told otherwise still can,
+//! and the guard is what decides whether a session's call may run.
 
 use std::collections::BTreeSet;
 
@@ -95,16 +95,15 @@ pub fn claude_rule(server: &str, tool: &str) -> String {
 
 /// The prefix of every Claude Code rule ivar writes for `hall`.
 ///
-/// Ownership is by prefix, and `claude_name` is lossy: a hall whose name has
-/// characters outside `[A-Za-z0-9_-]` (`a.b`) shares a prefix with its
-/// sanitised twin (`a_b`), so a user's own `mcp__a_b-…` rule would be claimed.
-/// Hall names with only those characters are unambiguous.
+/// It names this hall's entries in the `disallowedTools` key earlier versions
+/// wrote, where claiming by prefix is safe: that key never had an effect. The
+/// `permissions.deny` rules ivar owns are listed, not matched by prefix.
 #[must_use]
 pub fn claude_owned_prefix(hall: &HallName) -> String {
     format!("mcp__{}-", claude_name(hall.as_str()))
 }
 
-/// What Claude Code can do with `filters`: the `disallowedTools` entries for
+/// What Claude Code can do with `filters`: the `permissions.deny` rules for
 /// the deny lists, and the servers whose allow list it cannot express.
 ///
 /// Claude Code has no allow-only mechanism that excludes tools added later,

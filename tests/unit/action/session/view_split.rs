@@ -128,7 +128,7 @@ fn claude_gets_the_server_filter_narrowed_by_the_profile_and_keeps_user_settings
     );
     let view_dir = layout.ivar_dir().join("sessions/filters");
     crate::infra::fs::ensure_dir(&view_dir.join(".claude")).unwrap();
-    let user = r#"{"disallowedTools":["Bash(rm:*)"],"model":"opus"}"#;
+    let user = r#"{"permissions":{"deny":["Bash(rm:*)"]},"model":"opus"}"#;
     std::fs::write(view_dir.join(".claude/settings.local.json"), user).unwrap();
 
     let report = filters(&layout, &manifest, Provider::ClaudeCode, &view_dir, Ok(()));
@@ -141,7 +141,7 @@ fn claude_gets_the_server_filter_narrowed_by_the_profile_and_keeps_user_settings
     let hall = manifest.name();
     assert_eq!(doc["model"], "opus");
     assert_eq!(
-        doc["disallowedTools"],
+        doc["permissions"]["deny"],
         serde_json::json!([
             "Bash(rm:*)",
             format!("mcp__{hall}-docs__delete"),

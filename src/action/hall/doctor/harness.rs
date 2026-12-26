@@ -1,4 +1,5 @@
 use super::*;
+use crate::action::mcp::auth_commands;
 use crate::domain::context::root_file::{self, RootFile};
 
 // Shipped workflow commands: a missing or modified official command is a
@@ -338,7 +339,8 @@ pub fn diagnose_mcp_auth(
     let hall = manifest.name().as_str();
 
     for server in manifest.mcp_servers() {
-        if server.auth_requirement() != AuthRequirement::Required {
+        let requirement = server.auth_requirement();
+        if requirement == AuthRequirement::NotApplicable {
             continue;
         }
         let materialised = format!("{hall}-{}", server.name);
@@ -348,12 +350,15 @@ pub fn diagnose_mcp_auth(
             continue;
         };
         let state = state_of(server, provider, &materialised);
-        if matches!(state, CredentialState::Missing | CredentialState::Expired) {
+        // With no declared login, only a stored token that went bad counts:
+        // none at all may be all the server needs.
+        let no_login = requirement == AuthRequirement::NotRequired;
+        if state == CredentialState::Expired || (state == CredentialState::Missing && !no_login) {
             findings.push(Finding::new(
                 "mcp.auth_missing",
                 server.name.clone(),
                 format!("`{}` is not authenticated in the hall", server.name),
-                format!("Run `ivar mcp auth {}`.", server.name),
+                format!("Run {}.", auth_commands(&server.name, !no_login)),
             ));
         }
     }

@@ -93,7 +93,10 @@ impl FlowOps for MockOps {
     fn discover(&self, url: &str) -> Result<DiscoveryOutcome, Failure> {
         self.events.borrow_mut().push(PipelineEvent::Discover);
         if self.real_discovery {
-            return mcp_oauth::discover_oauth_endpoints(url);
+            return mcp_oauth::discover_oauth_endpoints(
+                url,
+                &Deadline::after(mcp_oauth::DISCOVERY_BUDGET),
+            );
         }
         if self.fail_at == Some(PipelineEvent::Discover) {
             return Err(Failure::failed("fail", "fail"));
@@ -113,7 +116,10 @@ impl FlowOps for MockOps {
         }))
     }
     fn discover_unchallenged(&self, url: &str) -> Result<OAuthEndpoints, Failure> {
-        mcp_oauth::discover_unchallenged_endpoints(url)
+        mcp_oauth::discover_unchallenged_endpoints(
+            url,
+            &Deadline::after(mcp_oauth::DISCOVERY_BUDGET),
+        )
     }
     fn bind(&self, _: &str, _: &str, _: u16) -> Result<CallbackServer, Failure> {
         self.events.borrow_mut().push(PipelineEvent::Bind);

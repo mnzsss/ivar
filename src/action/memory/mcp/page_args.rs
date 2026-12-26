@@ -3,6 +3,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::action::memory::page_file::render_meta;
+use crate::domain::memory_page::links::relation_target;
 use crate::domain::memory_page::{PageMeta, Relation};
 use crate::infra::frontmatter;
 
@@ -15,7 +16,9 @@ pub(super) fn body_arg(args: &Value) -> String {
     }
 }
 
-pub(super) fn apply_metadata(meta: &mut PageMeta, args: &Value) {
+/// Sets the fields of `meta` that `args` carries. An error is a relation that
+/// cannot be read; `meta` is then partly updated and must be dropped.
+pub(super) fn apply_metadata(meta: &mut PageMeta, args: &Value) -> Result<(), String> {
     if let Some(tags) = args.get("tags").and_then(Value::as_array) {
         meta.tags = tags
             .iter()
@@ -26,28 +29,51 @@ pub(super) fn apply_metadata(meta: &mut PageMeta, args: &Value) {
     if let Some(pinned) = args.get("pinned").and_then(Value::as_bool) {
         meta.pinned = pinned;
     }
-    if let Some(relations) = args.get("relations").and_then(Value::as_array) {
-        meta.relations = relations
-            .iter()
-            .filter_map(|relation| {
-                Some(Relation {
-                    kind: relation.get("type")?.as_str()?.to_owned(),
-                    target: relation.get("target")?.as_str()?.to_owned(),
-                })
-            })
-            .collect();
+    match args.get("relations") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(relations)) => {
+            meta.relations = relations
+                .iter()
+                .map(relation_arg)
+                .collect::<Result<_, _>>()?;
+        }
+        Some(_) => return Err("`relations` must be a list of `{type, target}`".to_owned()),
     }
     match args.get("expires_at") {
         Some(Value::String(expires_at)) => meta.expires_at = Some(expires_at.clone()),
         Some(Value::Null) => meta.expires_at = None,
         _ => {}
     }
+    Ok(())
 }
 
-pub(super) fn render(title: &str, args: &Value, body: &str) -> String {
+/// One entry of `relations`, its `target` kept as it came.
+fn relation_arg(relation: &Value) -> Result<Relation, String> {
+    let text = |key: &str| {
+        relation
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+    };
+    let (Some(kind), Some(target)) = (text("type"), text("target")) else {
+        return Err(format!("a relation needs `type` and `target`: {relation}"));
+    };
+    if relation_target(target).is_none() {
+        return Err(format!(
+            "relation target `{target}` names no page: write `<kind>/<slug>` or the page's path, \
+             `docs/memory/<kind>/<slug>.md`"
+        ));
+    }
+    Ok(Relation {
+        kind: kind.to_owned(),
+        target: target.to_owned(),
+    })
+}
+
+pub(super) fn render(title: &str, args: &Value, body: &str) -> Result<String, String> {
     let mut meta = PageMeta::default();
-    apply_metadata(&mut meta, args);
-    render_meta(Some(title), &meta, body)
+    apply_metadata(&mut meta, args)?;
+    Ok(render_meta(Some(title), &meta, body))
 }
 
 pub(super) fn patched_fields(source: &str, meta: &PageMeta) -> Result<Map<String, Value>, String> {

@@ -127,7 +127,7 @@ fn claude_code_leaves_a_host_that_only_starts_like_slack_alone() {
 }
 
 /// `opencode.json` is OpenCode's *general* config. The user's other keys
-/// must survive a sync that replaces the `mcp` key.
+/// must survive a sync that rewrites the `mcp` key.
 #[test]
 fn an_existing_opencode_config_keeps_its_other_keys() {
     let (_guard, dir) = utf8_temp_dir();
@@ -137,7 +137,7 @@ fn an_existing_opencode_config_keeps_its_other_keys() {
         &json::to_canonical_string(&serde_json::json!({
             "$schema": "https://opencode.ai/config.json",
             "model": "anthropic/claude-sonnet-4-5",
-            "mcp": { "stale": { "type": "local", "command": ["old"] } },
+            "mcp": { "acme-stale": { "type": "local", "command": ["ivar"] } },
         }))
         .unwrap(),
     )
@@ -155,8 +155,8 @@ fn an_existing_opencode_config_keeps_its_other_keys() {
         "the user's model must survive: {on_disk}"
     );
     assert!(
-        !on_disk.contains("\"stale\""),
-        "the mcp key must be replaced: {on_disk}"
+        !on_disk.contains("\"acme-stale\""),
+        "ivar's stale entry must go: {on_disk}"
     );
     assert!(
         on_disk.contains("\"acme-docs\""),
@@ -224,7 +224,7 @@ fn removing_an_exclusively_mcp_file_deletes_it() {
     materialise_mcp(&path, Provider::ClaudeCode, &[], &hall()).unwrap();
 
     assert_eq!(
-        remove_mcp(&path, Provider::ClaudeCode, &hall()).unwrap(),
+        remove_mcp(&path, Provider::ClaudeCode, &[], &hall()).unwrap(),
         Change::Removed
     );
     assert!(!fs::exists(&path).unwrap());
@@ -239,14 +239,14 @@ fn removing_the_mcp_key_keeps_a_file_with_other_keys() {
         &json::to_canonical_string(&serde_json::json!({
             "$schema": "https://opencode.ai/config.json",
             "model": "anthropic/claude-sonnet-4-5",
-            "mcp": {},
+            "mcp": { "acme-docs": { "type": "local", "command": ["ivar"] } },
         }))
         .unwrap(),
     )
     .unwrap();
 
     assert_eq!(
-        remove_mcp(&path, Provider::OpenCode, &hall()).unwrap(),
+        remove_mcp(&path, Provider::OpenCode, &[], &hall()).unwrap(),
         Change::Removed
     );
 
@@ -267,14 +267,14 @@ fn removing_mcp_when_there_is_nothing_to_remove_is_unchanged() {
 
     let absent = dir.join(".mcp.json");
     assert_eq!(
-        remove_mcp(&absent, Provider::ClaudeCode, &hall()).unwrap(),
+        remove_mcp(&absent, Provider::ClaudeCode, &[], &hall()).unwrap(),
         Change::Unchanged
     );
 
     let without_mcp = dir.join("opencode.json");
     fs::write_text(&without_mcp, "{\"model\": \"x\"}").unwrap();
     assert_eq!(
-        remove_mcp(&without_mcp, Provider::OpenCode, &hall()).unwrap(),
+        remove_mcp(&without_mcp, Provider::OpenCode, &[], &hall()).unwrap(),
         Change::Unchanged
     );
     assert_eq!(
@@ -333,6 +333,9 @@ fn omp_writes_local_and_http_servers_to_the_omp_mcp_document() {
 }
 
 // -- proxied servers --------------------------------------------------------
+
+#[path = "config/mcp_ownership.rs"]
+mod mcp_ownership;
 
 #[path = "config/proxy.rs"]
 mod proxy;

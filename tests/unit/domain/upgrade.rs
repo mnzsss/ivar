@@ -81,6 +81,23 @@ fn reads_the_version_from_a_release_redirect() {
     );
 }
 
+#[test]
+fn reads_the_version_the_binary_prints() {
+    assert_eq!(version_from_output("ivar 0.26.2"), Some(v("0.26.2")));
+    assert_eq!(version_from_output("ivar 0.26.2\n"), Some(v("0.26.2")));
+    for bad in [
+        "",
+        "0.26.2",
+        "ivar",
+        "ivar latest",
+        "other 0.26.2",
+        "ivar 0.26.2 extra",
+        "warning\nivar 0.26.2",
+    ] {
+        assert_eq!(version_from_output(bad), None, "{bad:?} is not an answer");
+    }
+}
+
 // -- staleness ---------------------------------------------------------------
 
 #[test]
@@ -246,7 +263,8 @@ fn the_installer_channel_reruns_the_installer_into_the_same_dir() {
             program: "sh".to_owned(),
             args: vec![
                 "-c".to_owned(),
-                "curl -fsSL https://ivar.run/install | sh".to_owned()
+                r#"script=$(curl -fsSL https://ivar.run/install) && printf "%s\n" "$script" | sh"#
+                    .to_owned()
             ],
             env: vec![(
                 "IVAR_INSTALL_DIR".to_owned(),
@@ -283,7 +301,12 @@ fn system_and_unknown_only_print() {
     let UpgradePlan::Print { commands } = upgrade_plan(&Channel::Unknown) else {
         panic!("an unknown install must never run anything");
     };
-    assert!(commands.iter().any(|c| c.contains("ivar.run/install")));
+    assert!(
+        commands
+            .iter()
+            .any(|c| c == "curl -fsSL https://ivar.run/install | sh"),
+        "the command shown to copy stays the pipe: {commands:?}"
+    );
     assert!(
         commands
             .iter()

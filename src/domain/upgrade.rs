@@ -65,6 +65,12 @@ pub fn tag_from_location(location: &str) -> Option<Version> {
     Version::parse(tag)
 }
 
+/// Reads the version from what `ivar --version` printed: `ivar <version>`.
+#[must_use]
+pub fn version_from_output(output: &str) -> Option<Version> {
+    Version::parse(output.trim_end().strip_prefix("ivar ")?)
+}
+
 /// Determines whether the version cache is stale and should be checked again.
 #[must_use]
 pub fn is_stale(last_checked_at: Option<u64>, now: u64) -> bool {
@@ -177,6 +183,13 @@ pub fn notice_line(current: Version, latest: Version) -> Option<String> {
 }
 
 const INSTALLER_COMMAND: &str = concat!("curl -fsSL ", "https://ivar.run/install", " | sh");
+/// What `ivar` runs for [`INSTALLER_COMMAND`]: a pipe exits with the status of
+/// `sh`, which is 0 when the download fails and hands it nothing.
+const INSTALLER_SCRIPT: &str = concat!(
+    "script=$(curl -fsSL ",
+    "https://ivar.run/install",
+    ") && printf \"%s\\n\" \"$script\" | sh"
+);
 const CARGO_COMMAND: &str = "cargo install ivar --locked";
 const AUR_COMMANDS: [&str; 2] = ["paru -S ivar-bin", "yay -S ivar-bin"];
 
@@ -205,7 +218,7 @@ pub fn upgrade_plan(channel: &Channel) -> UpgradePlan {
     match channel {
         Channel::Installer { dir } => UpgradePlan::Run {
             program: "sh".to_owned(),
-            args: vec!["-c".to_owned(), INSTALLER_COMMAND.to_owned()],
+            args: vec!["-c".to_owned(), INSTALLER_SCRIPT.to_owned()],
             env: vec![("IVAR_INSTALL_DIR".to_owned(), dir.to_string())],
         },
         Channel::Cargo => UpgradePlan::Run {

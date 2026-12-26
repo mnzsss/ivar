@@ -186,3 +186,64 @@ fn patch_of_the_update_its_own_feature_wrote_is_refused() {
         "`update` pages belong to the delivery record and cannot be patched"
     );
 }
+
+const BAD_RELATION: &str = "---\nrelations:\n  - type: see\n    target: nowhere\n---\nBody.\n";
+const BAD_PAGE: &str = "docs/memory/decision/bad.md";
+
+#[test]
+fn patch_refuses_a_bad_relation_and_changes_nothing() {
+    let (_guard, layout) = seeded();
+    let before = source(&layout, DECISION);
+
+    for (relations, expected) in [
+        (json!([{"target": "gotcha/x"}]), "a relation needs"),
+        (json!([{"type": "see"}]), "a relation needs"),
+        (json!([{"type": "see", "target": "x"}]), "names no page"),
+        (json!({}), "must be a list"),
+    ] {
+        let error = call(
+            &layout,
+            "memory_patch_page",
+            &json!({"path": DECISION, "old": "because A", "new": "because B", "relations": relations}),
+        )
+        .unwrap_err();
+
+        assert!(error.contains(expected), "{error}");
+        assert_eq!(source(&layout, DECISION), before);
+    }
+}
+
+#[test]
+fn patch_without_relations_works_on_a_page_with_a_bad_one() {
+    let (_guard, layout) = seeded();
+    page(&layout, BAD_PAGE, BAD_RELATION);
+
+    call_json(
+        &layout,
+        "memory_patch_page",
+        json!({"path": BAD_PAGE, "old": "Body", "new": "Text"}),
+    );
+    call_json(
+        &layout,
+        "memory_patch_page",
+        json!({"path": BAD_PAGE, "pinned": true}),
+    );
+
+    let after = source(&layout, BAD_PAGE);
+    assert!(after.contains("target: nowhere"), "{after}");
+    assert!(after.ends_with("Text.\n"), "{after}");
+}
+
+#[test]
+fn patch_with_null_relations_leaves_the_frontmatter_alone() {
+    let (_guard, layout) = seeded();
+    page(&layout, BAD_PAGE, BAD_RELATION);
+
+    call_json(
+        &layout,
+        "memory_patch_page",
+        json!({"path": BAD_PAGE, "relations": null}),
+    );
+
+    assert_eq!(source(&layout, BAD_PAGE), BAD_RELATION);
+}

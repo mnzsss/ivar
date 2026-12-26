@@ -2,7 +2,7 @@ use serde::Serialize;
 use std::io;
 
 use super::explain::{Diagnostic, Explainer, LastResult, ResultStatus};
-use super::{resolve_provider, resolve_server, server_credential_state};
+use super::{auth_commands, resolve_provider, resolve_server, server_credential_state};
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::mcp::{AuthRequirement, CredentialState, McpServerDef};
 use crate::domain::provider::Provider;
@@ -117,7 +117,11 @@ pub(crate) fn local_rows(
         for &provider in providers {
             let state = match req {
                 AuthRequirement::NotApplicable => CredentialState::NotApplicable,
-                AuthRequirement::NotRequired => CredentialState::NotRequired,
+                // No declared login, but a key may be stored for it.
+                AuthRequirement::NotRequired => match state_of(server, provider, &materialised) {
+                    CredentialState::Missing => CredentialState::NotRequired,
+                    stored => stored,
+                },
                 AuthRequirement::Required => state_of(server, provider, &materialised),
             };
             rows.push(StatusRow {
@@ -134,8 +138,12 @@ pub(crate) fn local_rows(
 }
 
 /// One warning per server whose hall token needs attention: one token serves
-/// every provider.
-pub(crate) fn status_report(rows: Vec<StatusRow>) -> Report<StatusOutcome> {
+/// every provider. A server of `servers` that declares no login may hold a key
+/// or a login, so its warning names both commands.
+pub(crate) fn status_report(
+    rows: Vec<StatusRow>,
+    servers: &[&McpServerDef],
+) -> Report<StatusOutcome> {
     let mut warnings: Vec<Warning> = Vec::new();
     for row in &rows {
         if !row.state.needs_attention() {
@@ -145,12 +153,16 @@ pub(crate) fn status_report(rows: Vec<StatusRow>) -> Report<StatusOutcome> {
         if warnings.iter().any(|warning| warning.subject == *server) {
             continue;
         }
+        let no_login = servers.iter().any(|declared| {
+            declared.name == *server && declared.auth_requirement() == AuthRequirement::NotRequired
+        });
+        let commands = auth_commands(server, !no_login);
         let what = if row.state == CredentialState::Unknown {
             format!(
-                "`{server}`'s token in `.ivar/secrets/mcp-tokens/` could not be read; run `ivar mcp auth {server}` to replace it"
+                "`{server}`'s token in `.ivar/secrets/mcp-tokens/` could not be read; run {commands} to replace it"
             )
         } else {
-            format!("`{server}` is {state} in the hall; run `ivar mcp auth {server}`")
+            format!("`{server}` is {state} in the hall; run {commands}")
         };
         warnings.push(Warning::new(
             "mcp.auth_needs_attention",
@@ -194,7 +206,7 @@ pub fn status(ctx: &Ctx, input: &StatusInput) -> Outcome<StatusOutcome> {
         }
     }
 
-    Ok(status_report(rows))
+    Ok(status_report(rows, &servers))
 }
 
 #[cfg(test)]

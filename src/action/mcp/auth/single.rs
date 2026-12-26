@@ -17,6 +17,7 @@ use crate::store::manifest::Manifest;
 use crate::store::mcp_tokens;
 
 use super::flow::FlowFailure;
+use super::key::key_hint;
 use super::outcome::all_providers_report;
 use super::{
     AuthInput, AuthMethod, AuthOutcome, Preregistration, ProviderRun, can_skip, provider_order,
@@ -72,10 +73,13 @@ pub(super) fn log_in(
         })
         .collect();
 
-    rematerialise_mcp(layout, listed)?;
+    let not_written = rematerialise_mcp(layout, listed)?;
 
     // One warning per failed run, none when the login worked.
     let mut report = all_providers_report(&server.name, runs);
+    for warning in not_written {
+        report.warn(warning);
+    }
     let unrenewable = flowed.as_ref().is_some_and(|run| run.authenticated)
         && mcp_tokens::read(layout, &server.name)?
             .is_some_and(|token| token.refresh_token.is_none());
@@ -122,9 +126,17 @@ fn failed_run(provider: Provider, error: String) -> ProviderRun {
     }
 }
 
+/// The refusals of a server that did not answer: nothing says what it takes.
+const UNANSWERED: [&str; 4] = [
+    "mcp_oauth.discover_server",
+    "mcp_oauth.discover_metadata",
+    "mcp_oauth.read_body",
+    "mcp_oauth.register_client",
+];
+
 /// ivar could not start a login for `server`: `cause` is the flow's refusal.
 fn no_client(server: &str, cause: &Failure) -> Failure {
-    Failure::failed(
+    let failure = Failure::failed(
         "mcp.no_client",
         format!(
             "ivar could not log in to `{server}`: {}: {}",
@@ -132,7 +144,12 @@ fn no_client(server: &str, cause: &Failure) -> Failure {
         ),
     )
     .expected("OAuth discovery and a client (local, CIMD or a registration)")
-    .actual(cause.code.to_owned())
+    .actual(cause.code.to_owned());
+    if UNANSWERED.contains(&cause.code) {
+        failure
+    } else {
+        failure.fix(key_hint(server))
+    }
 }
 
 /// The report for a stdio server: no login, every listed provider served.

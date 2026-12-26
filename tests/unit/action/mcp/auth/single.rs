@@ -73,6 +73,7 @@ fn input(server: &str, provider: Option<&str>, all_providers: bool, force: bool)
         all_providers,
         force,
         account_label: None,
+        token_stdin: false,
     }
 }
 
@@ -96,17 +97,6 @@ fn auth_in(
             flow::run_internal_flow_pipeline(&ops, server)
         },
     )
-}
-
-fn all_authenticated(
-    _: &Layout,
-    providers: &[Provider],
-    _: &McpServerDef,
-) -> BTreeMap<Provider, CredentialState> {
-    providers
-        .iter()
-        .map(|&p| (p, CredentialState::Authenticated))
-        .collect()
 }
 
 fn none_probed(
@@ -449,16 +439,16 @@ fn a_local_failure_before_the_browser_is_a_failure_not_a_fallback() {
     // `ivar.json` cannot be replaced, so saving the client fails.
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).unwrap();
 
-    // Were it a fallback, the skip probe would make the run succeed.
+    // Were it a fallback, the failure would be `mcp.no_client`.
     let result = auth_in(
         &root,
         &input("linear", None, false, false),
         &server,
-        all_authenticated,
+        prior_states,
     );
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-    assert!(result.is_err());
+    assert_ne!(result.unwrap_err().code, "mcp.no_client");
     assert_eq!(server.browsers.get(), 0);
     assert_eq!(oauth_client(&root), None);
 }

@@ -196,3 +196,14 @@ fn a_refused_token_request_quotes_nothing_of_the_response_but_a_standard_code() 
         );
     }
 }
+
+#[test]
+fn a_token_request_follows_no_redirect() {
+    let endpoint = answering("302 Found\r\nLocation: /elsewhere", "");
+
+    let failure =
+        refresh_tokens(&endpoint, "r1", "client", None, AuthMode::None, None).unwrap_err();
+
+    assert_eq!(failure.code, "oauth.refresh_tokens_http");
+    assert!(failure.what.contains("302"), "{}", failure.what);
+}

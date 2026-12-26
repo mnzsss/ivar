@@ -186,6 +186,12 @@ client for this machine, `ivar mcp auth` registers one; a server that refuses
 the client gets a new registration and one retry. A server `ivar` finds no
 client for fails with `mcp.no_client`. A stdio server needs no login.
 Slack is logged in with its partner client for Claude Code.
+
+Some HTTP servers have no login and take a fixed key in
+`Authorization: Bearer <key>`. Pipe or redirect the key into
+`ivar mcp auth <server> --token-stdin`: `ivar` checks it with the server and
+keeps it with the tokens, outside git.
+
 Tokens, clients and client secrets stay under `.ivar/secrets/`, outside git.
 `ivar mcp edit` replaces a server's URL or command, and `ivar mcp remove`
 takes it out of `ivar.json` and every provider config. `ivar mcp remove` also

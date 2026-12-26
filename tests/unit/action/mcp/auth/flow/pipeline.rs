@@ -15,7 +15,7 @@ use crate::domain::mcp::{McpOauth, McpServerDef};
 use crate::domain::provider::Provider;
 use crate::error::Failure;
 use crate::infra::http_callback::{AuthorizationCode, CallbackServer};
-use crate::infra::mcp_oauth::{self, DiscoveryOutcome, OAuthEndpoints};
+use crate::infra::mcp_oauth::{self, Deadline, DiscoveryOutcome, OAuthEndpoints};
 use crate::infra::oauth::{self, AuthMode, Tokens};
 use crate::store::mcp_tokens::McpToken;
 
@@ -332,6 +332,40 @@ fn open_server_publishing(resource: bool, issuer: bool) -> String {
     format!("{base}/mcp")
 }
 
+/// A server with no challenge whose metadata names an issuer that is refused.
+fn open_server_naming_a_refused_issuer() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut reader = BufReader::new(stream.unwrap());
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).unwrap();
+            let mut length = 0;
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap() > 2 {
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            reader.read_exact(&mut vec![0; length]).unwrap();
+            let body = if request_line.starts_with("POST ") {
+                "{}"
+            } else {
+                r#"{"authorization_servers":["ftp://issuer.invalid"]}"#
+            };
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    format!("{base}/mcp")
+}
+
 fn proxied(url: &str) -> McpServerDef {
     McpServerDef::new("linear", "http")
         .url(url)
@@ -364,6 +398,17 @@ fn a_proxied_server_that_asks_for_no_login_is_logged_in_from_its_metadata() {
         token.token_endpoint
     );
     assert_eq!(token.server_url, url);
+}
+
+#[test]
+fn a_refused_address_is_not_reported_as_no_login_found() {
+    let url = open_server_naming_a_refused_issuer();
+    let ops = asking_the_server();
+
+    let failed = flow::run_internal_flow_pipeline(&ops, &proxied(&url)).unwrap_err();
+
+    assert!(failed.falls_back);
+    assert_eq!(failed.failure.code, "mcp_oauth.endpoint_refused");
 }
 
 #[test]

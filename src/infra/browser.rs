@@ -19,14 +19,31 @@ pub fn opener(url: &str) -> proc::Command {
     command
 }
 
+/// Why [`open`] opened nothing.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// The opener would hand any other scheme to whatever handles it.
+    #[error("not an http or https address")]
+    NotAWebPage,
+    #[error(transparent)]
+    Spawn(#[from] proc::Error),
+}
+
 /// Open `url` in the system default browser via background process detachment.
 ///
 /// # Errors
 ///
-/// Returns [`proc::Error`] if the platform opener command cannot be spawned.
-pub fn open(url: &str) -> Result<(), proc::Error> {
+/// Returns [`Error`] if `url` is not an `http` or `https` address, or the
+/// platform opener command cannot be spawned.
+pub fn open(url: &str) -> Result<(), Error> {
+    let web = url.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    });
+    if !web {
+        return Err(Error::NotAWebPage);
+    }
     let command = opener(url);
-    proc::detach(&command)
+    Ok(proc::detach(&command)?)
 }
 
 #[cfg(test)]

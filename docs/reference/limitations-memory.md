@@ -24,6 +24,11 @@ script approvals. What session capture does not record is in
   `ivar memory reindex`.
 - A pass that indexes and removes nothing leaves `_reindex.json` as it is, so
   `last_reindex_at` is the last pass that changed the index, not the last tick.
+- A query with no words (no text, blank, or only `*` and quotes) is not a search: it
+  [lists the pages](mcp-tools-memory.md#listing-pages) that pass the filters, pinned first,
+  then by file modification date, then by path, at most 20. The date is that of the file
+  on this machine, the only one the index has. In a new clone every file can carry the
+  same date, so the order falls back to the path.
 - Wikilinks resolve by slug. Two pages with the same slug in different kinds make a
   bare `[[slug]]` ambiguous; write `[[kind/slug]]`.
 - Ranking constants (the fusion constant, the tier tie-break weights, the pinned bonus,
@@ -40,8 +45,8 @@ script approvals. What session capture does not record is in
   heading.
 - `docs/memory/` is indexed twice until the retrieval slice: `ivar graph index` still
   reads `docs/` as text, so the same page can also answer `graph_explore`.
-- Observations answer only when no page matches and no filter is set, and only the ones
-  the retention sweep has not deleted.
+- Observations answer only when no page matches a search and no filter is set, and only the
+  ones the retention sweep has not deleted. A list never carries them.
 
 ## Anchors and usage
 

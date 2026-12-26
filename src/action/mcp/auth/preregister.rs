@@ -233,7 +233,8 @@ fn persist_oauth(
     // ends must not leave the others on the HTTP entry. `provider` is chained
     // for a caller whose provider the hall does not list.
     let listed = updated_manifest.providers().config_owners();
-    rematerialise_mcp(layout, listed.chain([provider]))
+    // A file that could not be written is reported when the login ends.
+    rematerialise_mcp(layout, listed.chain([provider])).map(drop)
 }
 
 /// The `McpOauth` a fresh registration writes to `ivar.json`.

@@ -31,7 +31,15 @@ that put it there:
 
 It prints the command before running it, does nothing when you are already on
 the latest release, never uses `sudo`, and exits non-zero if the command fails
-or the latest release cannot be determined.
+or the latest release cannot be determined. A failed download fails the
+installer command: `ivar` runs it so that `curl`'s exit status is not lost in
+the pipe.
+
+A command that exits zero is not yet an upgrade. `ivar` then runs
+`<the binary that was running> --version` and reports success only if it answers
+with the announced release or a newer one. An older version, or no answer within
+10 seconds, fails with `upgrade.not_installed`, naming the binary, what it
+answered and the announced release.
 
 ### The update notice
 
@@ -128,9 +136,11 @@ below); the other profile settings are materialised as their own sections descri
 A server's own `tools` in `ivar.json`, narrowed by the session's profile (a layer only narrows),
 is written into the session's view dir, in the harness's own config, before it launches:
 
-- **Claude Code**: `tools.deny` becomes `disallowedTools` entries (`mcp__<hall>-<server>__<tool>`) in
-  the view's `.claude/settings.local.json`. Only the entries naming this hall's servers are ivar's;
-  every other entry and key stays byte for byte. Claude Code has no allow-only mechanism that also
+- **Claude Code**: `tools.deny` becomes `permissions.deny` rules (`mcp__<hall>-<server>__<tool>`) in
+  the view's `.claude/settings.local.json`; Claude Code neither shows nor runs those tools. ivar
+  lists the rules it added in `.claude/ivar/tool-filters.json` and removes only those, so your own
+  rules and keys stay. The `disallowedTools` entries earlier versions wrote, which Claude Code
+  ignored, are removed. Claude Code has no allow-only mechanism that also
   excludes tools a server adds later, so a **profile** `allow` list for a server stops `session
   start` and `session reconnect` with an error naming the server, and a server's own `allow` list
   is reported `context.tool_filter_unsupported` and not applied. Native deferral (`alwaysLoad`) is
@@ -144,9 +154,9 @@ is written into the session's view dir, in the harness's own config, before it l
   their bytes, as a suggestion. Nothing is hidden by default: you accept by adding the tools to
   `tools.deny` in `ivar.json`.
 
-Hiding a tool is not blocking it. A hidden tool is one the model is not shown; the guard still
-decides what a session may run. These settings are not runtime-verified against the harnesses
-(`ivar doctor` reports them `partial`).
+A filter grants nothing: the guard still decides what a session may run. Only the effect of Claude
+Code's `permissions.deny` is measured (2.1.358); the rest is not runtime-verified against the
+harnesses (`ivar doctor` reports them `partial`).
 
 ### Profiles become native agents
 

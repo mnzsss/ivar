@@ -20,10 +20,18 @@ pub struct Link {
     pub relation_type: String,
 }
 
+/// The page a relation's `target` names, written as `<kind>/<slug>` or as the
+/// page's path. A `#section` and surrounding space are ignored. The path form is
+/// read first: as `<kind>/<slug>`, `decision/foo.md` would name the slug
+/// `foo.md`, a page that cannot exist.
 #[must_use]
 pub fn relation_target(target: &str) -> Option<LinkTarget> {
+    if let Some(found) = parse_markdown_target(target) {
+        return Some(found);
+    }
+    let target = target.split('#').next().unwrap_or("").trim();
     let (kind_str, slug) = target.split_once('/')?;
-    if slug.is_empty() || slug.contains('/') {
+    if slug.is_empty() || slug.contains('/') || slug.ends_with(".md") {
         return None;
     }
     let kind = PageKind::parse(kind_str)?;

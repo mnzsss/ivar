@@ -152,7 +152,7 @@ fn a_profile_that_hides_a_tool_does_not_change_what_the_guard_decides() {
             )
             .unwrap();
             assert!(
-                settings["disallowedTools"]
+                settings["permissions"]["deny"]
                     .as_array()
                     .unwrap()
                     .iter()
@@ -175,6 +175,14 @@ fn a_profile_that_hides_a_tool_does_not_change_what_the_guard_decides() {
                 &view_dir,
                 "Write",
                 serde_json::json!({
+                    "file_path": view_dir.join(".claude/ivar/tool-filters.json"),
+                    "content": "[]"
+                }),
+            ),
+            claude_payload(
+                &view_dir,
+                "Write",
+                serde_json::json!({
                     "file_path": view_dir.join(".claude/agents/ivar-lean.md"),
                     "content": "{}"
                 }),
@@ -191,7 +199,7 @@ fn a_profile_that_hides_a_tool_does_not_change_what_the_guard_decides() {
             .collect();
         assert_eq!(
             decisions,
-            [false, true, true, true],
+            [false, true, true, true, true],
             "{profile:?}: the hidden tool's call is allowed, every write to a protected path denied"
         );
         seen.push(decisions);
@@ -284,7 +292,7 @@ fn a_filter_or_profile_never_widens_a_permission() {
         &std::fs::read_to_string(view_dir.join(".claude/settings.local.json")).unwrap(),
     )
     .unwrap();
-    let denied: Vec<&str> = settings["disallowedTools"]
+    let denied: Vec<&str> = settings["permissions"]["deny"]
         .as_array()
         .unwrap()
         .iter()

@@ -22,6 +22,7 @@ pub mod hash;
 pub mod http_callback;
 pub mod json;
 pub(crate) mod mcp_catalog;
+pub mod mcp_key;
 pub mod mcp_oauth;
 pub mod mcp_upstream;
 pub mod oauth;

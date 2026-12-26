@@ -4,57 +4,25 @@
 //! This is the vendor-neutral half of what `infra::figma` used to hold. A
 //! server's 401 names its resource metadata; that names an authorization
 //! server; that publishes the concrete endpoints. Nothing here knows which
-//! server it is talking to.
+//! server it is talking to. Every address it publishes passes [`endpoint`]
+//! before anything is opened or sent there.
 //!
 //! # Module boundaries
 //!
 //! `infra` may import [`crate::error`] and nothing else from this crate.
 //! This module reaches into `ureq` — the network boundary.
 
-use std::io::Read;
-
 use crate::error::Failure;
-use crate::infra::oauth::{AuthMode, error_code};
 
-/// A registered OAuth client, as dynamic client registration returns it.
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct ClientInfo {
-    pub client_id: String,
-    pub client_secret: Option<String>,
-    pub client_secret_expires_at: Option<i64>,
-    #[serde(default)]
-    pub token_endpoint_auth_method: Option<String>,
-}
+pub mod endpoint;
+mod fetch;
+mod registration;
 
-impl ClientInfo {
-    /// The token-endpoint auth mode to use for this registration.
-    ///
-    /// Figma echoes back the `token_endpoint_auth_method: "none"` it was sent
-    /// while still issuing a `client_secret`, and its token endpoint then
-    /// rejects an exchange that omits it with `Client secret is required`
-    /// (measured 2026-08-26). A registration carrying a secret is a
-    /// confidential client, so `none` plus a secret means `client_secret_post`.
-    pub fn auth_mode(&self) -> AuthMode {
-        match self.token_endpoint_auth_method.as_deref() {
-            Some("client_secret_post") => AuthMode::ClientSecretPost,
-            Some("client_secret_basic") => AuthMode::ClientSecretBasic,
-            _ if self.client_secret.is_some() => AuthMode::ClientSecretPost,
-            _ => AuthMode::None,
-        }
-    }
-}
-
-/// Read a response body into a String using the ureq 3.x Response API.
-pub(crate) fn read_body<T: Read>(mut reader: T) -> Result<String, Failure> {
-    let mut buf = String::new();
-    reader.read_to_string(&mut buf).map_err(|e| {
-        Failure::failed(
-            "mcp_oauth.read_body",
-            format!("could not read response body: {e}"),
-        )
-    })?;
-    Ok(buf)
-}
+pub(crate) use fetch::read_response;
+pub use fetch::{DISCOVERY_BUDGET, Deadline};
+use fetch::{first_metadata, get_ok};
+pub use registration::{ClientInfo, register_client};
+pub(crate) use registration::{REGISTRATION_TIMEOUT, parse_registration_response};
 
 // ---------------------------------------------------------------------------
 // OAuth metadata discovery (RFC 9728 / RFC 8414)
@@ -242,58 +210,6 @@ pub(crate) fn parse_authorization_metadata(json_str: &str) -> Result<OAuthEndpoi
     })
 }
 
-/// GET `url`: the body of a 200, `None` for a URL that holds no document. A
-/// 429 or a 5xx does not say whether one is there, so it fails.
-fn get_ok(url: &str) -> Result<Option<String>, Failure> {
-    let response = ureq::get(url)
-        .config()
-        .http_status_as_error(false)
-        .build()
-        .call()
-        .map_err(|e| {
-            Failure::failed(
-                "mcp_oauth.discover_metadata",
-                format!("could not fetch OAuth metadata: {e}"),
-            )
-            .expected("the metadata endpoint to respond")
-        })?;
-    let status = response.status();
-    if status.as_u16() == 429 || status.is_server_error() {
-        return Err(Failure::failed(
-            "mcp_oauth.discover_metadata",
-            format!("could not read OAuth metadata: HTTP {status}"),
-        )
-        .expected("the metadata, or a 404")
-        .actual(format!("HTTP {status} from {url}")));
-    }
-    if status.as_u16() != 200 {
-        return Ok(None);
-    }
-    read_body(response.into_body().as_reader()).map(Some)
-}
-
-/// The first of `urls` that answers 200 with a body `parse` accepts. When
-/// none does, a URL that could not be read says why, else the first rejected
-/// body; `None` if no URL holds a document.
-fn first_metadata<T>(
-    urls: &[String],
-    fetch: &dyn Fn(&str) -> Result<Option<String>, Failure>,
-    parse: impl Fn(&str) -> Result<T, Failure>,
-) -> Result<Option<T>, Failure> {
-    let (mut unread, mut rejected) = (None, None);
-    for url in urls {
-        match fetch(url) {
-            Ok(Some(body)) => match parse(&body) {
-                Ok(metadata) => return Ok(Some(metadata)),
-                Err(failure) => rejected = rejected.or(Some(failure)),
-            },
-            Ok(None) => {}
-            Err(failure) => unread = unread.or(Some(failure)),
-        }
-    }
-    unread.or(rejected).map_or(Ok(None), Err)
-}
-
 /// Everything discovery does after the 401, with the GETs passed in: find the
 /// resource metadata the `challenge` points at, then its issuer's metadata.
 fn endpoints_from_challenge(
@@ -301,7 +217,9 @@ fn endpoints_from_challenge(
     challenge: &str,
     fetch: &dyn Fn(&str) -> Result<Option<String>, Failure>,
 ) -> Result<OAuthEndpoints, Failure> {
+    // A challenge naming an address that is not allowed names none.
     let resource_urls = parse_www_authenticate_resource_metadata(challenge)
+        .filter(|url| endpoint::is_allowed(server_url, url))
         .map_or_else(|| resource_metadata_urls(server_url), |url| vec![url]);
     let (issuer, resource, resource_scopes) =
         first_metadata(&resource_urls, fetch, parse_resource_metadata)?.ok_or_else(|| {
@@ -313,6 +231,7 @@ fn endpoints_from_challenge(
             .actual(format!("no 200 from {}", resource_urls.join(", ")))
         })?;
 
+    endpoint::require(server_url, "issuer", &issuer)?;
     let issuer_urls = authorization_metadata_urls(&issuer);
     let mut endpoints = first_metadata(&issuer_urls, fetch, parse_authorization_metadata)?
         .ok_or_else(|| {
@@ -323,10 +242,43 @@ fn endpoints_from_challenge(
             .expected("authorization server metadata")
             .actual(format!("no 200 from {}", issuer_urls.join(", ")))
         })?;
+    for (role, url) in [
+        (
+            "authorization endpoint",
+            Some(&endpoints.authorization_endpoint),
+        ),
+        ("token endpoint", Some(&endpoints.token_endpoint)),
+        (
+            "registration endpoint",
+            endpoints.registration_endpoint.as_ref(),
+        ),
+    ] {
+        if let Some(url) = url {
+            endpoint::require(server_url, role, url)?;
+        }
+    }
     endpoints.resource = resource;
     endpoints.resource_scopes = resource_scopes;
     endpoints.challenge_scope = challenge_param(challenge, "scope");
     Ok(endpoints)
+}
+
+/// The JSON-RPC `initialize` that asks a server whether it lets the caller in.
+pub(crate) fn initialize_request() -> String {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {
+                "name": "ivar",
+                "version": "0.8.0"
+            }
+        },
+        "id": 1
+    })
+    .to_string()
 }
 
 /// Discover OAuth authorization and token endpoints for an MCP server.
@@ -341,55 +293,56 @@ fn endpoints_from_challenge(
 ///    [`authorization_metadata_urls`]; extract the endpoints.
 ///
 /// No secrets, tokens, or codes appear in errors or their `actual` fields.
+/// Every request ends by `deadline`, and every address published must pass
+/// [`endpoint::require`].
 ///
 /// # Errors
 ///
-/// Returns [`Failure`] if any step's request fails, the server
+/// Returns [`Failure`] if any step's request fails or gets no answer in time,
+/// an address is refused, the server
 /// returns an unexpected status, or a required header/field is
 /// missing from a response.
-pub fn discover_oauth_endpoints(server_url: &str) -> Result<DiscoveryOutcome, Failure> {
+pub fn discover_oauth_endpoints(
+    server_url: &str,
+    deadline: &Deadline,
+) -> Result<DiscoveryOutcome, Failure> {
     // Step 1: POST to the server URL to trigger the 401 challenge.
     // The MCP Server expects a POST request (JSON-RPC initialize) to initiate
     // the stream/connection, and will respond with 401 + WWW-Authenticate.
-    let request_body = serde_json::to_string(&serde_json::json!({
-        "jsonrpc": "2.0",
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": {
-                "name": "ivar",
-                "version": "0.8.0"
-            }
-        },
-        "id": 1
-    }))
-    .map_err(|e| {
-        Failure::failed(
-            "mcp_oauth.discover_server_encode",
-            format!("could not encode initialize request: {e}"),
-        )
-    })?;
+    let request_body = initialize_request();
 
-    let response = ureq::post(server_url)
-        .config()
-        .http_status_as_error(false)
-        .build()
-        .header("Content-Type", "application/json")
-        // MCP Streamable HTTP: a server may answer 406 unless the client
-        // accepts both content types. Cloudflare's servers do.
-        .header("Accept", "application/json, text/event-stream")
-        .send(request_body)
-        .map_err(|e| {
+    let target = server_url.to_owned();
+    let (status, challenge) = deadline
+        .send(move |left| {
+            let response = ureq::post(&target)
+                .config()
+                .http_status_as_error(false)
+                .timeout_global(Some(left))
+                // A redirect could move the answer to a plaintext address.
+                .max_redirects(0)
+                .build()
+                .header("Content-Type", "application/json")
+                // MCP Streamable HTTP: a server may answer 406 unless the client
+                // accepts both content types. Cloudflare's servers do.
+                .header("Accept", "application/json, text/event-stream")
+                .send(request_body)?;
+            let challenge = response
+                .headers()
+                .get("www-authenticate")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            Ok((response.status(), challenge))
+        })
+        .map_err(|why| {
             Failure::failed(
                 "mcp_oauth.discover_server",
-                format!("could not reach MCP server: {e}"),
+                format!("could not reach MCP server: {why}"),
             )
             .expected("the MCP server to respond")
-            .actual(format!("HTTP transport error: {e}"))
+            .actual(format!("HTTP transport error: {why}"))
         })?;
 
-    let status = response.status();
     if status.is_success() {
         return Ok(DiscoveryOutcome::NoAuthRequired);
     }
@@ -404,12 +357,8 @@ pub fn discover_oauth_endpoints(server_url: &str) -> Result<DiscoveryOutcome, Fa
 
     // A 401 without the header, or without `resource_metadata` in it, is
     // answered by the resource's well-known locations.
-    let challenge = response
-        .headers()
-        .get("www-authenticate")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    endpoints_from_challenge(server_url, challenge, &get_ok).map(DiscoveryOutcome::Endpoints)
+    let fetch = |url: &str| get_ok(server_url, url, deadline);
+    endpoints_from_challenge(server_url, &challenge, &fetch).map(DiscoveryOutcome::Endpoints)
 }
 
 /// Discovery for a server that served `initialize` with no challenge and is
@@ -420,84 +369,12 @@ pub fn discover_oauth_endpoints(server_url: &str) -> Result<DiscoveryOutcome, Fa
 ///
 /// Returns [`Failure`] if the resource or its issuer publishes no usable
 /// metadata.
-pub fn discover_unchallenged_endpoints(server_url: &str) -> Result<OAuthEndpoints, Failure> {
-    endpoints_from_challenge(server_url, "", &get_ok)
-}
-
-/// Register an OAuth client at `registration_endpoint` (RFC 7591).
-///
-/// The endpoint is what the authorization server advertised in its RFC 8414
-/// metadata — never a constant, and never a caller-supplied URL. A
-/// registration is not an authentication: it only obtains a `client_id`.
-///
-/// # Errors
-///
-/// Returns [`Failure`] if the request cannot be encoded or fails, or
-/// the response cannot be read.
-pub fn register_client(
-    registration_endpoint: &str,
-    redirect_uri: &str,
-    client_name: &str,
-) -> Result<ClientInfo, Failure> {
-    let body = serde_json::json!({
-        "client_name": client_name,
-        "redirect_uris": [redirect_uri],
-        "grant_types": ["authorization_code", "refresh_token"],
-        "response_types": ["code"],
-        "token_endpoint_auth_method": "none",
-    });
-    let body = serde_json::to_string(&body).map_err(|e| {
-        Failure::failed(
-            "mcp_oauth.register_client_encode",
-            format!("could not encode registration request: {e}"),
-        )
-    })?;
-
-    let response = ureq::post(registration_endpoint)
-        .config()
-        .http_status_as_error(false)
-        .build()
-        .header("Content-Type", "application/json")
-        .send(body)
-        .map_err(|e| {
-            Failure::failed(
-                "mcp_oauth.register_client",
-                format!("could not register OAuth client: {e}"),
-            )
-            .expected("the registration endpoint to accept the request")
-            .actual(format!("HTTP error: {e}"))
-        })?;
-
-    let status = response.status();
-    let body = read_body(response.into_body().as_reader())?;
-    if !status.is_success() {
-        return Err(Failure::failed(
-            "mcp_oauth.register_client_http",
-            format!(
-                "the registration endpoint returned {status}: {}",
-                error_code(&body)
-            ),
-        )
-        .expected("HTTP 2xx"));
-    }
-    parse_registration_response(&body)
-}
-
-/// Parse an RFC 7591 registration response. Pure: no network, so the
-/// public/confidential decision is unit-testable offline.
-pub(crate) fn parse_registration_response(body: &str) -> Result<ClientInfo, Failure> {
-    // The body and the serde message can both quote a client secret.
-    serde_json::from_str(body).map_err(|e| {
-        Failure::failed(
-            "mcp_oauth.register_client_parse",
-            format!(
-                "could not parse registration response at line {} column {}",
-                e.line(),
-                e.column()
-            ),
-        )
-        .expected("a JSON object with client_id")
-    })
+pub fn discover_unchallenged_endpoints(
+    server_url: &str,
+    deadline: &Deadline,
+) -> Result<OAuthEndpoints, Failure> {
+    let fetch = |url: &str| get_ok(server_url, url, deadline);
+    endpoints_from_challenge(server_url, "", &fetch)
 }
 
 #[cfg(test)]

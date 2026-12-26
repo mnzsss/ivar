@@ -236,3 +236,38 @@ fn a_request_that_gets_no_response_is_one_error() {
         )]
     );
 }
+
+/// A hall token source of a server that declares no login: the stored key is
+/// gone once the server rejects it.
+struct Keyed(Option<&'static str>);
+
+impl TokenSource for Keyed {
+    fn token(&self, rejected: Option<&str>) -> Result<Option<String>, Failure> {
+        Ok(self.0.filter(|_| rejected.is_none()).map(str::to_owned))
+    }
+
+    fn login_required(&self) -> bool {
+        false
+    }
+}
+
+#[rstest::rstest]
+#[case::rejected_key(Keyed(Some("key")), 2)]
+#[case::no_key(Keyed(None), 1)]
+fn a_401_of_a_server_with_no_login_names_the_login_and_the_key(
+    #[case] tokens: Keyed,
+    #[case] requests: usize,
+) {
+    let upstream = Upstream::new(|_| Ok(reply(401, "application/json", "")));
+
+    let out = run(LIST, &upstream, &tokens);
+
+    assert_eq!(
+        parsed(&out),
+        [error_for(
+            7,
+            &format!("{LOGIN} or `ivar mcp auth linear --token-stdin`")
+        )]
+    );
+    assert_eq!(upstream.seen().len(), requests);
+}
