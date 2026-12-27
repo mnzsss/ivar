@@ -30,6 +30,48 @@ fn chmod(path: &Utf8Path, mode: u32) {
 }
 
 #[test]
+fn profile_download_preserves_a_native_link_to_another_path_at_the_same_commit() {
+    let machine = Machine::new();
+    add(&machine.ctx, &from("owner/twins", Some("skills/one/lint"))).unwrap();
+    let native = machine.installed("lint");
+    let layout = machine.layout();
+    let hash_file = layout.download_hash("lint", OLD);
+    let legacy_hash = fs::read_text(&hash_file).unwrap();
+    assert_eq!(
+        fs::read_text(&native.join("which.md")).unwrap().as_deref(),
+        Some("one")
+    );
+
+    let source = ExternalRef {
+        repo: "owner/twins".into(),
+        path: "skills/two/lint".into(),
+        ..external()
+    };
+    let global = Global::read(&machine.ctx).unwrap();
+    let prepared = global
+        .profile_download(&machine.ctx, "lint", &source, true)
+        .unwrap();
+
+    assert_eq!(
+        fs::read_text(&prepared.join("which.md"))
+            .unwrap()
+            .as_deref(),
+        Some("two")
+    );
+    assert_eq!(
+        fs::read_text(&native.join("which.md")).unwrap().as_deref(),
+        Some("one")
+    );
+    assert_eq!(fs::read_text(&hash_file).unwrap(), legacy_hash);
+    assert_eq!(
+        global
+            .profile_download(&machine.ctx, "lint", &source, false)
+            .unwrap(),
+        prepared
+    );
+}
+
+#[test]
 fn a_downloaded_skill_change_is_detected() {
     let machine = Machine::new();
     crate::action::global::add(&machine.ctx, &from("owner/toolkit", Some("skills/lint"))).unwrap();

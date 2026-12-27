@@ -60,8 +60,8 @@ pub struct PlannedTarget {
 /// One value the profile owns, possibly sharing its file with others.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedElement {
-    pub provider: String,
-    pub kind: String,
+    pub provider: Provider,
+    pub kind: Kind,
     pub skill_id: Option<String>,
     pub path: Utf8PathBuf,
     pub before: TargetValue,
@@ -360,8 +360,8 @@ impl Request<'_> {
                 }
             };
             projection.elements.push(ManagedElement {
-                provider: key.0.as_str().to_owned(),
-                kind: key.1.as_str().to_owned(),
+                provider: key.0,
+                kind: key.1,
                 skill_id: key.2.clone(),
                 path,
                 before: current,

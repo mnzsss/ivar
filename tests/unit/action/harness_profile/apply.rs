@@ -67,8 +67,8 @@ fn prepared_activation_recovery_uses_native_values_and_commit_pointer() -> Test 
     let layout = GlobalLayout::at(&home);
     let ctx = Ctx::new(home.clone()).with_home(Some(home.clone()));
     let targets = [
-        ("claude", ".claude/settings.json"),
-        ("codex", ".codex/config.toml"),
+        (receipt::Provider::Claude, ".claude/settings.json"),
+        (receipt::Provider::Codex, ".codex/config.toml"),
     ];
     let mut plan = ProfilePlan {
         operation: ProfileOperation::Apply,
@@ -83,7 +83,7 @@ fn prepared_activation_recovery_uses_native_values_and_commit_pointer() -> Test 
     };
     for (provider, path) in targets {
         let path = home.join(path);
-        let after = TargetValue::File(provider.as_bytes().to_vec());
+        let after = TargetValue::File(provider.as_str().as_bytes().to_vec());
         let before = TargetValue::Missing;
         plan.changes.push(PlannedTarget {
             path: path.clone(),
@@ -92,8 +92,8 @@ fn prepared_activation_recovery_uses_native_values_and_commit_pointer() -> Test 
             executable: false,
         });
         plan.managed_elements.push(super::super::ManagedElement {
-            provider: provider.to_owned(),
-            kind: "model".to_owned(),
+            provider,
+            kind: receipt::Kind::Model,
             skill_id: None,
             path,
             before,
@@ -152,10 +152,53 @@ fn prepared_activation_recovery_uses_native_values_and_commit_pointer() -> Test 
         ActivationRecovery::Committed
     ));
     assert!(!state::journal_pending(&layout));
-    assert_eq!(receipt::read_active(&layout)?, Some(pointer));
+    assert_eq!(receipt::read_active(&layout)?.as_ref(), Some(&pointer));
     for change in &plan.changes {
         assert_eq!(read_value(&change.path)?, change.after);
     }
+    recover_partial_rollback(&ctx, &layout, &plan, pointer, receipt_id)
+}
+
+fn recover_partial_rollback(
+    ctx: &Ctx,
+    layout: &GlobalLayout,
+    plan: &ProfilePlan,
+    pointer: receipt::Pointer,
+    receipt_id: String,
+) -> Test {
+    // One destination is already restored when rollback is planned.
+    let [restored, pending] = plan.changes.as_slice() else {
+        return Err("fixture requires two targets".into());
+    };
+    replace(&restored.path, &restored.after, &restored.before, false)?;
+    let mut rollback = plan.clone();
+    rollback.operation = ProfileOperation::Rollback;
+    rollback.changes = vec![PlannedTarget {
+        path: pending.path.clone(),
+        before: pending.after.clone(),
+        after: pending.before.clone(),
+        executable: false,
+    }];
+    let rollback_id = new_id();
+    let journal = prepare_journal(
+        layout,
+        &rollback,
+        rollback_id.clone(),
+        Some(pointer.clone()),
+        receipt_id,
+    )?;
+    persist_json(layout, "profile/journal/current.json", &journal)?;
+    let bytes = fs::read(state::journal_path(layout))?;
+    write_native(layout, &rollback_id, &rollback)?;
+    assert!(matches!(
+        recover_activation(ctx, layout, &bytes)?,
+        ActivationRecovery::Reverted
+    ));
+    assert!(!state::journal_pending(layout));
+    assert_eq!(receipt::read_active(layout)?, Some(pointer));
+    assert_eq!(read_value(&restored.path)?, restored.before);
+    assert_eq!(read_value(&pending.path)?, pending.after);
+
     Ok(())
 }
 

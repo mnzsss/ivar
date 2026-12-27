@@ -364,10 +364,8 @@ fn save_receipt(layout: &GlobalLayout, plan: &ProfilePlan, id: &str) -> Result<(
             (&unchanged, &unchanged)
         };
         targets.push(receipt::RawTarget {
-            provider: serde_json::from_value(serde_json::Value::String(item.provider.clone()))
-                .map_err(|_| receipt::conflict("unknown provider"))?,
-            kind: serde_json::from_value(serde_json::Value::String(item.kind.clone()))
-                .map_err(|_| receipt::conflict("unknown element"))?,
+            provider: item.provider,
+            kind: item.kind,
             skill_id: item.skill_id.clone(),
             path: item.path.clone(),
             before: save("before", &item.before)?,
@@ -522,7 +520,10 @@ pub fn apply(ctx: &Ctx, fingerprint: &str, operation: ProfileOperation) -> Outco
     let reuses_native_reference = plan.managed_elements.iter().any(|item| {
         item.before == item.after
             && item.after != TargetValue::Missing
-            && matches!(item.kind.as_str(), "session_start" | "skill")
+            && matches!(
+                item.kind,
+                receipt::Kind::SessionStart | receipt::Kind::Skill
+            )
     });
     let must_exist = operation == state::Operation::Rollback || reuses_native_reference;
     let unchanged = operation == state::Operation::Apply
@@ -896,9 +897,9 @@ fn approval_evidence(
         .iter()
         .filter(|item| executable.contains(&item.path) && item.before != item.after)
     {
-        match item.kind.as_str() {
-            "session_start" if matches!(item.after, TargetValue::File(_)) => {
-                let name = format!("profile/hooks/{}-session-start.sh", item.provider);
+        match item.kind {
+            receipt::Kind::SessionStart if matches!(item.after, TargetValue::File(_)) => {
+                let name = format!("profile/hooks/{}-session-start.sh", item.provider.as_str());
                 let Some(ProfileAsset::File { bytes, .. }) = snapshots.assets.get(&name) else {
                     return Err(receipt::conflict("missing reviewed SessionStart script"));
                 };
@@ -907,7 +908,7 @@ fn approval_evidence(
                 let _ = writeln!(
                     evidence,
                     "{} destination {:?}, script {:?}, SHA-256 {}",
-                    item.provider,
+                    item.provider.as_str(),
                     item.path.as_str(),
                     root.join(name).as_str(),
                     hash::bytes(bytes)
@@ -920,14 +921,14 @@ fn approval_evidence(
                     );
                 }
             }
-            "skill" => {
+            receipt::Kind::Skill => {
                 let TargetValue::Link(target) = &item.after else {
                     continue;
                 };
                 let _ = writeln!(
                     evidence,
                     "{} destination {:?}, skill {:?}",
-                    item.provider,
+                    item.provider.as_str(),
                     item.path.as_str(),
                     target.as_str()
                 );
@@ -1051,21 +1052,19 @@ fn recovery_images(
         }
         images.push((target.path, before, after));
     }
-    let changed_paths: BTreeSet<_> = recorded
-        .targets
-        .iter()
-        .filter(|target| {
-            if rolling_back {
-                target.before != target.after
-            } else {
-                target.file_before != target.file_after
-            }
-        })
-        .map(|target| &target.path)
-        .collect();
-    let journal_paths = images.iter().map(|(path, _, _)| path).collect();
-    if changed_paths != journal_paths {
-        return Err(invalid_journal());
+    // For rollback, the journal itself records the physical changes. A destination
+    // already at its rollback value at planning time has no journal entry.
+    if !rolling_back {
+        let changed_paths: BTreeSet<_> = recorded
+            .targets
+            .iter()
+            .filter(|target| target.file_before != target.file_after)
+            .map(|target| &target.path)
+            .collect();
+        let journal_paths = images.iter().map(|(path, _, _)| path).collect();
+        if changed_paths != journal_paths {
+            return Err(invalid_journal());
+        }
     }
     Ok(images)
 }
@@ -1146,6 +1145,7 @@ pub(super) fn recover_activation(
         if pointer.as_ref().and_then(|p| p.active.as_ref()) != intended.as_ref() {
             return Err(recovery_conflict(&[]));
         }
+        sync_parent(&layout.root().join("profile/active.json")).map_err(io_failure)?;
         cleanup(layout, &journal.transaction_id)?;
         return Ok(ActivationRecovery::Committed);
     }

@@ -38,8 +38,8 @@ struct Target {
 
 #[derive(Debug, Serialize)]
 struct Element {
-    provider: String,
-    kind: String,
+    provider: &'static str,
+    kind: &'static str,
     skill_id: Option<String>,
     path: Utf8PathBuf,
     action: &'static str,
@@ -144,8 +144,8 @@ fn show(home: &Utf8Path, report: Report<ProfilePlan>) -> Outcome<Shown> {
                 },
                 before: describe(&element.before, &sanitize),
                 after: describe(&element.after, &sanitize),
-                provider: element.provider,
-                kind: element.kind,
+                provider: element.provider.as_str(),
+                kind: element.kind.as_str(),
                 skill_id: element.skill_id,
                 path: element.path,
             })
