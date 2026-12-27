@@ -8,12 +8,22 @@ use crate::action::harness_profile::{ImportInput, Include};
 pub enum ProfileCommand {
     /// Preview selected local assets and confirm their export to the linked Git clone.
     Import(ImportArgs),
-    /// Finish an interrupted local profile import.
+    /// Recover an interrupted profile operation.
     Recover,
     /// Show what restoring a pinned revision would change, without changing it.
     Preview(PreviewArgs),
-    /// Show what reverting the last activation would change, without changing it.
-    Rollback,
+    /// Restore the profile shown in a preview.
+    Apply {
+        /// Fingerprint shown by profile preview.
+        #[arg(value_name = "fingerprint")]
+        fingerprint: String,
+    },
+    /// Preview or confirm reversal of the last activation.
+    Rollback {
+        /// Fingerprint shown by profile rollback.
+        #[arg(value_name = "fingerprint")]
+        fingerprint: Option<String>,
+    },
 }
 
 #[derive(Debug, Args)]

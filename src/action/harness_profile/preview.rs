@@ -18,7 +18,7 @@ use crate::store::layout::GlobalLayout;
 
 use super::{configured_root, home};
 
-mod report;
+pub(super) mod report;
 mod skills;
 
 pub(crate) use report::{show_preview, show_rollback};
@@ -30,11 +30,22 @@ pub enum ProfileOperation {
 }
 
 /// A value at a destination. It can hold local secrets: it is never serialized.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub enum TargetValue {
     Missing,
     File(Vec<u8>),
     Link(Utf8PathBuf),
+}
+
+impl PartialEq for TargetValue {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Missing, Self::Missing) => true,
+            (Self::File(left), Self::File(right)) => left == right,
+            (Self::Link(left), Self::Link(right)) => left.as_str() == right.as_str(),
+            _ => false,
+        }
+    }
 }
 
 /// One physical change.
@@ -307,6 +318,7 @@ impl FirstInstall {
 struct Request<'a> {
     destinations: Destinations,
     installed: Option<&'a Installed>,
+    pointer: Option<&'a receipt::Pointer>,
     /// The revision being installed; absent for a rollback.
     revision: Option<&'a ProfileRevision>,
     wanted: BTreeMap<Key, TargetValue>,
@@ -651,7 +663,7 @@ fn wanted_by(
 }
 
 /// The identity of the linked repository, without its address or credentials.
-fn repo_identity(repo: &Utf8Path) -> Result<String, Failure> {
+pub(super) fn repo_identity(repo: &Utf8Path) -> Result<String, Failure> {
     let unavailable = || {
         Failure::blocked(
             "profile.origin_unavailable",
@@ -679,8 +691,15 @@ fn repo_identity(repo: &Utf8Path) -> Result<String, Failure> {
 
 /// The active installation, refused unless it belongs to this repository and
 /// these destinations.
-fn installed(destinations: &Destinations, identity: &str) -> Result<Option<Installed>, Failure> {
-    let Some(installed) = receipt::read_active(&destinations.layout)? else {
+fn installed(
+    destinations: &Destinations,
+    identity: &str,
+    pointer: Option<&receipt::Pointer>,
+) -> Result<Option<Installed>, Failure> {
+    let Some(pointer) = pointer else {
+        return Ok(None);
+    };
+    let Some(installed) = receipt::installed(&destinations.layout, pointer)? else {
         return Ok(None);
     };
     if installed.receipt.repo_identity != identity {
@@ -691,7 +710,10 @@ fn installed(destinations: &Destinations, identity: &str) -> Result<Option<Insta
     }
     for target in &installed.receipt.targets {
         let key = (target.provider, target.kind, target.skill_id.clone());
-        if destinations.path(&key).ok().as_ref() != Some(&target.path) {
+        if !destinations
+            .path(&key)
+            .is_ok_and(|path| path.as_str() == target.path.as_str())
+        {
             return Err(Failure::blocked(
                 "profile.state_conflict",
                 "the active profile was installed in other harness folders",
@@ -707,7 +729,7 @@ fn fingerprint(
     plan: &ProfilePlan,
     destinations: &Destinations,
     documents: &BTreeMap<Utf8PathBuf, Document>,
-    transaction: Option<&str>,
+    pointer: Option<&receipt::Pointer>,
     scripts: &[String],
 ) -> Result<String, Failure> {
     let encode = |value: &TargetValue| match value {
@@ -754,7 +776,7 @@ fn fingerprint(
         1_u32,
         plan.operation == ProfileOperation::Apply,
         (&plan.repo_identity, &plan.revision),
-        (&plan.active_receipt_id, transaction),
+        pointer,
         roots,
         elements,
         documents,
@@ -844,7 +866,7 @@ fn finish(
             &plan,
             &request.destinations,
             &projection.documents,
-            request.installed.map(|i| i.transaction_id.as_str()),
+            request.pointer,
             &scripts,
         )?;
     }
@@ -863,12 +885,14 @@ pub fn preview_revision(ctx: &Ctx, rev: &str) -> Outcome<ProfilePlan> {
     let repo = destinations.layout.repo();
     let identity = repo_identity(&repo)?;
     let revision = read_revision(&repo, rev)?;
-    let installed = installed(&destinations, &identity)?;
+    let pointer = receipt::read_active(&destinations.layout)?;
+    let installed = installed(&destinations, &identity, pointer.as_ref())?;
     let mut refused = BTreeMap::new();
     let wanted = wanted_by(&revision, &destinations, installed.as_ref(), &mut refused);
     let request = Request {
         destinations,
         installed: installed.as_ref(),
+        pointer: pointer.as_ref(),
         revision: Some(&revision),
         wanted,
     };
@@ -892,13 +916,17 @@ pub fn preview_revision(ctx: &Ctx, rev: &str) -> Outcome<ProfilePlan> {
 pub(crate) fn preview_rollback(ctx: &Ctx) -> Outcome<ProfilePlan> {
     let home = home(ctx)?;
     let destinations = Destinations::new(ctx, &home);
-    let identity = repo_identity(&destinations.layout.repo())?;
-    let Some(installed) = installed(&destinations, &identity)? else {
-        return Err(Failure::blocked(
+    let no_active = || {
+        Failure::blocked(
             "profile.no_active_receipt",
             "no activated profile to roll back",
-        ));
+        )
     };
+    let pointer = receipt::read_active(&destinations.layout)?
+        .filter(|pointer| pointer.active.is_some())
+        .ok_or_else(no_active)?;
+    let identity = repo_identity(&destinations.layout.repo())?;
+    let installed = installed(&destinations, &identity, Some(&pointer))?.ok_or_else(no_active)?;
     if let Some(prior) = &installed.receipt.prior_receipt_id
         && receipt::read_receipt(&destinations.layout, prior)?.repo_identity != identity
     {
@@ -921,6 +949,7 @@ pub(crate) fn preview_rollback(ctx: &Ctx) -> Outcome<ProfilePlan> {
     let request = Request {
         destinations,
         installed: Some(&installed),
+        pointer: Some(&pointer),
         revision: None,
         wanted,
     };
@@ -937,3 +966,19 @@ pub(crate) fn preview_rollback(ctx: &Ctx) -> Outcome<ProfilePlan> {
 #[cfg(test)]
 #[path = "../../../tests/unit/action/harness_profile/preview.rs"]
 mod tests;
+
+pub(super) fn validate_receipt(ctx: &Ctx, receipt: &receipt::Receipt) -> Result<(), Failure> {
+    let destinations = Destinations::new(ctx, &home(ctx)?);
+    for target in &receipt.targets {
+        let key = (target.provider, target.kind, target.skill_id.clone());
+        if !destinations
+            .path(&key)
+            .is_ok_and(|path| path.as_str() == target.path.as_str())
+        {
+            return Err(receipt::conflict(
+                "the receipt names other harness destinations",
+            ));
+        }
+    }
+    Ok(())
+}

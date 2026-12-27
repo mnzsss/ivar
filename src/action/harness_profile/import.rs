@@ -114,11 +114,11 @@ fn blocked(code: &'static str, what: &str) -> Failure {
     Failure::blocked(code, what)
 }
 
-fn recovery() -> Failure {
+pub(in crate::action) fn recovery() -> Failure {
     blocked("profile.recovery_pending", "profile recovery is pending").fix(
         FixAction::safe(
             "profile.recover",
-            "Recover the local profile before confirming import.",
+            "Recover the local profile before modifying it.",
         )
         .command("ivar profile recover"),
     )
@@ -127,10 +127,21 @@ fn recovery() -> Failure {
 #[derive(Debug, Serialize)]
 pub(crate) struct Recovery {
     commit: Option<String>,
+    activation: Option<super::apply::ActivationRecovery>,
 }
 
 impl WriteHuman for Recovery {
     fn write_human(&self, writer: &mut impl Write) -> io::Result<()> {
+        if let Some(activation) = &self.activation {
+            return match activation {
+                super::apply::ActivationRecovery::Committed => {
+                    writeln!(writer, "Cleaned up a committed profile transaction")
+                }
+                super::apply::ActivationRecovery::Reverted => {
+                    writeln!(writer, "Reverted an interrupted profile transaction")
+                }
+            };
+        }
         match &self.commit {
             Some(commit) => writeln!(writer, "Recovered profile import {commit}"),
             None => writeln!(writer, "No profile import is pending recovery"),
@@ -140,16 +151,55 @@ impl WriteHuman for Recovery {
 
 pub(crate) fn recover(ctx: &Ctx) -> Outcome<Recovery> {
     let layout = GlobalLayout::at(&home(ctx)?);
+    let empty = Recovery {
+        commit: None,
+        activation: None,
+    };
     if !layout.root().exists() {
-        return Ok(Report::new(Recovery { commit: None }));
+        return Ok(Report::new(empty));
     }
     let _lock = crate::infra::fs::lock_exclusive(&layout.lock())?;
-    let commit = if journal_exists(&layout)? {
-        Some(git_edit::recover(&layout.repo(), &journal_path(&layout))?)
-    } else {
-        None
+    if !journal_exists(&layout)? {
+        return Ok(Report::new(empty));
+    }
+    let path = journal_path(&layout);
+    let invalid = || {
+        blocked(
+            "profile.invalid_journal",
+            "invalid profile recovery journal",
+        )
     };
-    Ok(Report::new(Recovery { commit }))
+    #[derive(serde::Deserialize)]
+    struct JournalHeader {
+        #[serde(default, deserialize_with = "present_schema")]
+        schema: Option<u32>,
+    }
+
+    fn present_schema<'de, D: serde::Deserializer<'de>>(
+        decoder: D,
+    ) -> Result<Option<u32>, D::Error> {
+        serde::Deserialize::deserialize(decoder).map(Some)
+    }
+
+    let handle = File::open(&path).map_err(|_| invalid())?;
+    let header: JournalHeader =
+        serde_json::from_reader(io::BufReader::new(handle)).map_err(|_| invalid())?;
+    let recovered = match header.schema {
+        None => Recovery {
+            commit: Some(git_edit::recover(&layout.repo(), &path)?),
+            ..empty
+        },
+        Some(1) => Recovery {
+            activation: Some(super::apply::recover_activation(
+                ctx,
+                &layout,
+                &fs::read(&path).map_err(|_| invalid())?,
+            )?),
+            ..empty
+        },
+        Some(_) => return Err(invalid()),
+    };
+    Ok(Report::new(recovered))
 }
 
 pub(crate) fn run(ctx: &Ctx, input: &Input) -> Outcome<Preview> {

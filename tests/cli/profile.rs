@@ -1206,3 +1206,137 @@ fn profile_preview_of_a_fetched_commit_installs_nothing() {
     assert!(!f.path.join("skills/one").exists());
     assert!(!f.machine.home.join(".claude/skills/one").exists());
 }
+
+fn profile_model_fixture() -> Fixture {
+    let f = Fixture::new();
+    f.tracked(
+        "profile/manifest.json",
+        r#"{"version":1,"settings":{"claude":{"model":"opus"}}}"#,
+    );
+    f.save(&["profile/manifest.json"]);
+    f
+}
+
+fn fingerprint(plan: &Value) -> &str {
+    plan["fingerprint"].as_str().unwrap()
+}
+
+#[test]
+fn profile_apply_round_trip_and_null_pointer_invalidates_old_preview() {
+    let f = profile_model_fixture();
+    f.native(".claude/settings.json", r#"{"unrelated":true}"#);
+    let old = f.profile(&["preview", "HEAD"], 0);
+    let first = f.profile(&["apply", fingerprint(&old)], 0);
+    assert_eq!(first["revision"], f.head());
+    assert_eq!(first["targets"].as_array().unwrap().len(), 1);
+    let repeat = f.profile(&["preview", "HEAD"], 0);
+    let repeated = f.profile(&["apply", fingerprint(&repeat)], 0);
+    assert_eq!(repeated["receipt_id"], first["receipt_id"]);
+    assert_eq!(repeated["targets"], json!([]));
+
+    f.tracked(
+        "profile/manifest.json",
+        r#"{"version":1,"settings":{"claude":{"model":"sonnet"}}}"#,
+    );
+    f.save(&["profile/manifest.json"]);
+    let next = f.profile(&["preview", "HEAD"], 0);
+    let second = f.profile(&["apply", fingerprint(&next)], 0);
+    assert_ne!(second["receipt_id"], first["receipt_id"]);
+
+    let rollback = f.profile(&["rollback"], 0);
+    let reverted = f.profile(&["rollback", fingerprint(&rollback)], 0);
+    assert_eq!(reverted["receipt_id"], first["receipt_id"]);
+    let rollback = f.profile(&["rollback"], 0);
+    let reverted = f.profile(&["rollback", fingerprint(&rollback)], 0);
+    assert_eq!(reverted["receipt_id"], Value::Null);
+    assert_eq!(reverted["revision"], Value::Null);
+    assert_eq!(
+        fs::read_to_string(f.machine.home.join(".claude/settings.json")).unwrap(),
+        r#"{"unrelated":true}"#
+    );
+    let before = f.home_contents();
+    assert_eq!(
+        f.profile(&["apply", fingerprint(&old)], 2)["code"],
+        "profile.stale_preview"
+    );
+    assert_eq!(f.home_contents(), before);
+}
+
+#[test]
+fn profile_apply_stale_native_hook_config_and_noninteractive_approval() {
+    let f = portable();
+    let native = ".claude/settings.json";
+    f.native(native, r#"{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"echo independent"}]}]}}"#);
+    let preview = f.profile(&["preview", "HEAD"], 0);
+    let path = f.machine.home.join(native);
+    f.native(native, r#"{"hooks":{"SessionStart":[{"matcher":"resume","hooks":[{"type":"command","command":"echo changed"}]}]}}"#);
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(
+        f.profile(&["apply", fingerprint(&preview)], 2)["code"],
+        "profile.stale_preview"
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    let current = f.profile(&["preview", "HEAD"], 0);
+    let before = f.home_contents();
+    assert_eq!(
+        f.profile(&["apply", fingerprint(&current)], 2)["code"],
+        "profile.approval_required"
+    );
+    // Acquiring the lock can create its file on first use.
+    let mut after = f.home_contents();
+    after.retain(|path, _| before.contains_key(path) || !path.ends_with(".ivar/global/lock"));
+    assert_eq!(after, before);
+}
+
+#[test]
+fn profile_rollback_preserves_later_unmanaged_edits_and_guards_global_mutators() {
+    let f = profile_model_fixture();
+    let native = ".claude/settings.json";
+    f.native(native, r#"{"unrelated":"before"}"#);
+    let plan = f.profile(&["preview", "HEAD"], 0);
+    f.profile(&["apply", fingerprint(&plan)], 0);
+    f.machine
+        .ivar(&[
+            "skill",
+            "create",
+            "-g",
+            "guarded",
+            "--description",
+            "Fixture skill",
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("ivar profile rollback"));
+    f.repo.remote_set_url("origin", "foreign.git").unwrap();
+    assert_eq!(
+        f.profile(&["preview", "HEAD"], 2)["code"],
+        "profile.repo_mismatch"
+    );
+    f.repo.remote_set_url("origin", "private.git").unwrap();
+
+    f.native(native, r#"{"unrelated":"after","model":"opus"}"#);
+    let plan = f.profile(&["rollback"], 0);
+    f.profile(&["rollback", fingerprint(&plan)], 0);
+    let after: Value =
+        serde_json::from_slice(&fs::read(f.machine.home.join(native)).unwrap()).unwrap();
+    assert_eq!(after, json!({"unrelated": "after"}));
+    f.machine.create("guarded").assert().success();
+}
+
+#[test]
+fn profile_apply_first_adoption_without_a_physical_write() {
+    let f = profile_model_fixture();
+    let native = r#"{"model":"opus","local":true}"#;
+    f.native(".claude/settings.json", native);
+    let plan = f.profile(&["preview", "HEAD"], 0);
+    let applied = f.profile(&["apply", fingerprint(&plan)], 0);
+    assert!(applied["receipt_id"].is_string());
+    assert_eq!(applied["targets"], json!([]));
+    let plan = f.profile(&["rollback"], 0);
+    let rolled_back = f.profile(&["rollback", fingerprint(&plan)], 0);
+    assert_eq!(rolled_back["receipt_id"], Value::Null);
+    assert_eq!(
+        fs::read_to_string(f.machine.home.join(".claude/settings.json")).unwrap(),
+        native
+    );
+}

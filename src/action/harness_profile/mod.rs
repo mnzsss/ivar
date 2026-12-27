@@ -6,7 +6,11 @@ use camino::{Utf8Path, Utf8PathBuf};
 use crate::action::Ctx;
 use crate::error::Failure;
 
+mod apply;
 mod import;
+
+pub use apply::{ProfileReceipt, apply};
+pub(in crate::action) use import::recovery;
 mod preview;
 
 pub(crate) use import::{Include, Input as ImportInput, recover, run as import};

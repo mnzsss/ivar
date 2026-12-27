@@ -386,6 +386,48 @@ impl Pinned {
     }
 }
 
+pub(crate) fn skill_header(
+    assets: &BTreeMap<String, ProfileAsset>,
+    prefix: &str,
+) -> Option<crate::domain::skill::SkillFrontmatter> {
+    let path = format!("{prefix}/SKILL.md");
+    let asset = match assets.get(&path)? {
+        ProfileAsset::Symlink { .. } => {
+            let tree = assets
+                .iter()
+                .filter_map(|(path, asset)| {
+                    let relative = path.strip_prefix(prefix)?;
+                    let relative = if relative.is_empty() {
+                        ""
+                    } else {
+                        relative.strip_prefix('/')?
+                    };
+                    let asset = match asset {
+                        ProfileAsset::Directory => ProfileAsset::Directory,
+                        ProfileAsset::Symlink { target } => ProfileAsset::Symlink {
+                            target: target.clone(),
+                        },
+                        ProfileAsset::File { executable, .. } => ProfileAsset::File {
+                            bytes: Vec::new(),
+                            executable: *executable,
+                        },
+                    };
+                    Some((relative.to_owned(), asset))
+                })
+                .collect();
+            let resolved = check_links(&tree, prefix).ok()?;
+            assets.get(&format!("{prefix}/{}", resolved.get("SKILL.md")?))?
+        }
+        asset => asset,
+    };
+    let ProfileAsset::File { bytes, .. } = asset else {
+        return None;
+    };
+    super::skill::parse_frontmatter(std::str::from_utf8(bytes).ok()?)
+        .ok()
+        .flatten()
+}
+
 fn validate_header(
     assets: &BTreeMap<String, ProfileAsset>,
     prefix: &str,

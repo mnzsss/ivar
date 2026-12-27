@@ -230,8 +230,32 @@ pub fn run(cli: Cli) -> ExitCode {
             &mut stdout,
             &mut stderr,
         ),
-        Command::Profile(crate::cli::profile::ProfileCommand::Rollback) => respond(
-            crate::action::harness_profile::show_rollback(&ctx),
+        Command::Profile(crate::cli::profile::ProfileCommand::Rollback { fingerprint: None }) => {
+            respond(
+                crate::action::harness_profile::show_rollback(&ctx),
+                json,
+                &mut stdout,
+                &mut stderr,
+            )
+        }
+        Command::Profile(crate::cli::profile::ProfileCommand::Apply { fingerprint }) => respond(
+            crate::action::harness_profile::apply(
+                &ctx,
+                &fingerprint,
+                crate::action::harness_profile::ProfileOperation::Apply,
+            ),
+            json,
+            &mut stdout,
+            &mut stderr,
+        ),
+        Command::Profile(crate::cli::profile::ProfileCommand::Rollback {
+            fingerprint: Some(fingerprint),
+        }) => respond(
+            crate::action::harness_profile::apply(
+                &ctx,
+                &fingerprint,
+                crate::action::harness_profile::ProfileOperation::Rollback,
+            ),
             json,
             &mut stdout,
             &mut stderr,

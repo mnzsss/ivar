@@ -19,7 +19,7 @@ Preview selected local assets and confirm their export to the linked Git clone
 
 ## `ivar profile recover`
 
-Finish an interrupted local profile import
+Recover an interrupted profile operation
 
 
 ## `ivar profile preview`
@@ -31,7 +31,20 @@ Show what restoring a pinned revision would change, without changing it
 | `revision` | yes | Local commit, branch or fetched ref of the linked global repository |
 
 
+## `ivar profile apply`
+
+Restore the profile shown in a preview
+
+| argument | required | description |
+| --- | --- | --- |
+| `fingerprint` | yes | Fingerprint shown by profile preview |
+
+
 ## `ivar profile rollback`
 
-Show what reverting the last activation would change, without changing it
+Preview or confirm reversal of the last activation
+
+| argument | required | description |
+| --- | --- | --- |
+| `fingerprint` | no | Fingerprint shown by profile rollback |
 

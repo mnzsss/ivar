@@ -32,6 +32,7 @@ pub(super) struct HallRoot {
     root: Utf8PathBuf,
     ivar_dir: Utf8PathBuf,
     protected: Vec<Utf8PathBuf>,
+    profile: Vec<Utf8PathBuf>,
 }
 
 impl std::fmt::Display for HallRoot {
@@ -47,6 +48,7 @@ impl std::fmt::Display for HallRoot {
 impl HallRoot {
     pub(super) fn new(layout: &Layout) -> Self {
         Self {
+            profile: Vec::new(),
             root: canonicalize_lenient(layout.root()),
             ivar_dir: canonicalize_lenient(&layout.ivar_dir()),
             protected: layout
@@ -217,6 +219,7 @@ pub(super) fn hall_sources(layout: &Layout) -> Vec<Utf8PathBuf> {
 
 impl WritableSet {
     pub(super) fn with_global_skills(&mut self, skills: &super::global_skills::GlobalSkills) {
+        self.hall.profile.extend_from_slice(skills.profile_paths());
         if let Some(path) = skills.write_root()
             && !self.hall_sources.iter().any(|known| known == path)
         {
@@ -315,6 +318,14 @@ impl WritableSet {
     /// `/tmp` or `/var` are symlinks.
     pub(crate) fn allows(&self, path: &Utf8Path) -> bool {
         let canonical = canonicalize_lenient(path);
+        if self
+            .hall
+            .profile
+            .iter()
+            .any(|path| within(&canonical, path))
+        {
+            return false;
+        }
         if (is_layered_provider_config(&canonical)
             || is_view_provider_config(&canonical, &self.view_dir))
             && !self.in_worktree(&canonical)
@@ -436,6 +447,7 @@ impl WritableSet {
                 root: view_dir.clone(),
                 ivar_dir: view_dir.clone(),
                 protected: Vec::new(),
+                profile: Vec::new(),
             },
             view_dir,
         }

@@ -135,7 +135,7 @@ the handler's group holding only that handler, as compact JSON with sorted keys.
 `file_before` and `file_after` are the whole destination. A skill uses `link`,
 with a `target`, or `missing`. The bytes of a `file` are in
 `receipts/<receipt_id>/images/<index>/<field>`, where `<index>` is the position
-in `targets`. An image must be a regular file closed to group and others.
+in `targets`. An image must be a regular file with mode `0600`.
 Targets are ordered by path, provider, kind and skill, and targets sharing a
 path have the same file images.
 
@@ -145,3 +145,26 @@ receipts must be kept.
 
 A present pointer, receipt or image that cannot be verified is a conflict, never
 a first adoption. While `journal/current.json` exists, no plan is applicable.
+
+## Activation and recovery
+
+An activation journal uses schema 1 with `transaction_id`, `old_active`,
+`receipt_id` and `targets`. The transaction ID is a canonical lowercase UUID
+v4. The old pointer is recorded in full, or as `null` if absent. The receipt
+ID names the new receipt during apply or the reverted receipt during
+rollback. Targets are ordered by canonical destination path. Each target
+has `path`, `preimage` and `postimage` using the receipt descriptor types.
+File bytes are stored with mode `0600` at
+`journal/<transaction_id>/<index>/preimage` or `postimage`.
+
+The atomic replacement of `active.json` commits the transaction. Reverting
+the first activation writes a pointer with the rollback transaction ID and
+`active: null`. Its transaction ID still participates in future fingerprints.
+Previously approved snapshots and historical receipts are retained.
+
+The existing import journal has no schema field. Recovery dispatches by that
+field. In JSON output, `commit` identifies a recovered import and
+`activation` reports `committed`, `reverted` or `null`.
+
+Follow the [restore and recovery guide](../guides/global-harness-profile.md)
+to apply or roll back a reviewed fingerprint.

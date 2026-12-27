@@ -62,7 +62,10 @@ enum Value {
     },
 }
 
-fn action(before: &TargetValue, after: &TargetValue) -> &'static str {
+pub(in crate::action::harness_profile) fn action(
+    before: &TargetValue,
+    after: &TargetValue,
+) -> &'static str {
     match (before, after) {
         _ if before == after => "unchanged",
         (TargetValue::Missing, _) => "create",
@@ -95,7 +98,7 @@ fn show(home: &Utf8Path, report: Report<ProfilePlan>) -> Outcome<Shown> {
     } = report;
     let layout = GlobalLayout::at(home);
     let sanitize = SanitizeContext::new(home.to_owned(), Vec::new());
-    let active = receipt::read_active(&layout)?;
+    let active = receipt::read_installed(&layout)?;
     let operation = match plan.operation {
         ProfileOperation::Apply => state::Operation::Apply,
         ProfileOperation::Rollback => state::Operation::Rollback,
@@ -208,7 +211,7 @@ impl WriteHuman for Shown {
 
 /// A line with what could drive or disguise the terminal spelled out, and
 /// everything else as written.
-fn visible(line: &str) -> String {
+pub(in crate::action::harness_profile) fn visible(line: &str) -> String {
     let mut shown = String::with_capacity(line.len());
     for c in line.chars() {
         // The bidirectional controls reorder the text around them.

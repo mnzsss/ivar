@@ -399,6 +399,51 @@ impl Global {
         Ok(())
     }
 
+    pub(crate) fn profile_download(
+        &self,
+        ctx: &super::Ctx,
+        id: &str,
+        source: &ExternalRef,
+        download: bool,
+    ) -> Result<Utf8PathBuf, Failure> {
+        let commit = source
+            .sha
+            .as_deref()
+            .filter(|sha| is_commit(sha))
+            .ok_or_else(|| {
+                Failure::blocked("profile.state_conflict", "skill pointer is not pinned")
+            })?;
+        let target = self.layout.download(id, commit);
+        let hash = self.layout.download_hash(id, commit);
+        let conflict = || {
+            Failure::blocked(
+                "profile.state_conflict",
+                format!("skill `{id}` has no intact pinned download"),
+            )
+        };
+        for path in [&target, &hash, &self.layout.staging()] {
+            let relative = path
+                .strip_prefix(self.layout.root())
+                .map_err(|_| conflict())?;
+            crate::store::harness_profile::state::confined(self.layout.root(), relative.as_str())
+                .map_err(|_| conflict())?;
+        }
+        if download {
+            self.download(ctx, &mut Downloads::default(), id, source, commit)?;
+        }
+        if target.canonicalize_utf8().ok().as_ref() != Some(&target)
+            || hash.canonicalize_utf8().ok().as_ref() != Some(&hash)
+            || !fs::is_real_dir(&target).unwrap_or(false)
+        {
+            return Err(conflict());
+        }
+        let (path, changed) = inspect(&target, &hash);
+        if changed || path.as_deref() != Some(source.path.as_str()) {
+            return Err(conflict());
+        }
+        Ok(target)
+    }
+
     pub(super) fn write_pointer(&self, id: &str, source: &ExternalRef) -> Result<(), Failure> {
         let stage = fs::TempDir::new_in(&self.layout.staging())?;
         let skill = stage.path().join(id);

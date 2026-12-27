@@ -21,7 +21,7 @@ pub fn snapshots(layout: &GlobalLayout) -> Utf8PathBuf {
 ///
 /// `Ok(None)` when it is absent. Anything that is a link, or reached through
 /// one, is an error.
-pub(super) fn confined(root: &Utf8Path, relative: &str) -> io::Result<Option<std::fs::Metadata>> {
+pub(crate) fn confined(root: &Utf8Path, relative: &str) -> io::Result<Option<std::fs::Metadata>> {
     let mut path = root.to_owned();
     let mut parts = relative.split('/').peekable();
     while let Some(part) = parts.next() {
@@ -134,9 +134,18 @@ pub fn read_preview(layout: &GlobalLayout, fingerprint: &str) -> Result<PreviewR
     if !matches!(confined(layout.root(), &relative), Ok(Some(meta)) if meta.is_file()) {
         return Err(unsafe_state());
     }
-    let bytes = fs::read_bytes(&layout.root().join(relative))?.ok_or_else(unsafe_state)?;
+    let bytes = fs::read_bytes(&layout.root().join(relative))
+        .map_err(|_| unsafe_state())?
+        .ok_or_else(unsafe_state)?;
     let record: PreviewRecord = serde_json::from_slice(&bytes).map_err(|_| unsafe_state())?;
-    let revision_fits = record.request.revision.is_some() == (record.operation == Operation::Apply);
+    let revision_fits = match record.operation {
+        Operation::Apply => record
+            .request
+            .revision
+            .as_deref()
+            .is_some_and(super::receipt::is_oid),
+        Operation::Rollback => record.request.revision.is_none(),
+    };
     if record.schema != 1 || record.fingerprint != fingerprint || !revision_fits {
         return Err(unsafe_state());
     }
@@ -146,3 +155,14 @@ pub fn read_preview(layout: &GlobalLayout, fingerprint: &str) -> Result<PreviewR
 #[cfg(test)]
 #[path = "../../../tests/unit/store/harness_profile/state.rs"]
 mod tests;
+
+pub(crate) fn restricted(layout: &GlobalLayout) -> bool {
+    journal_pending(layout) || enrolled(layout)
+}
+
+pub(crate) fn enrolled(layout: &GlobalLayout) -> bool {
+    match super::receipt::read_active(layout) {
+        Ok(pointer) => pointer.is_some_and(|pointer| pointer.active.is_some()),
+        Err(_) => true,
+    }
+}
