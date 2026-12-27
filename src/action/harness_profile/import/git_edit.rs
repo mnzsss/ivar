@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Read, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::process::{Command, Stdio};
 
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{Edits, Preview, blocked};
@@ -135,13 +136,24 @@ fn run_git(
     input: Option<&[u8]>,
     operation: &str,
 ) -> Result<String, Failure> {
-    let error = || Failure::blocked("profile.git", format!("could not {operation}"));
-    let mut child = command
-        .stdin(if input.is_some() {
+    git_output(
+        command.stdin(if input.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
-        })
+        }),
+        input,
+        operation,
+    )
+}
+
+fn git_output(
+    command: &mut Command,
+    input: Option<&[u8]>,
+    operation: &str,
+) -> Result<String, Failure> {
+    let error = || Failure::blocked("profile.git", format!("could not {operation}"));
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -239,15 +251,98 @@ pub(super) fn commit(
     };
     let bytes = serde_json::to_vec(&transaction).map_err(|_| invalid_journal())?;
     crate::infra::fs::write_sensitive_atomic(journal, &bytes)?;
-    run_git(
-        worktree_git(repo)?.args(["read-tree", "-m", "-u", &transaction.old, &transaction.new]),
-        None,
-        "update the editable profile paths",
-    )
-    .map_err(|_| super::recovery())?;
-    advance(repo, &transaction).map_err(|_| super::recovery())?;
+    {
+        let index = IndexReservation::acquire(repo)?;
+        if checked_branch(repo)? != transaction.branch
+            || Pinned::open(repo, "HEAD")?.oid.to_string() != transaction.old
+        {
+            return Err(recovery_conflict());
+        }
+        index.write(
+            worktree_git(repo)?.args(["read-tree", "-m", "-u", &transaction.old, &transaction.new]),
+            "update the editable profile paths",
+        )?;
+        advance(repo, &transaction).map_err(|_| super::recovery())?;
+    }
     clear(journal)?;
     Ok(transaction.new)
+}
+
+/// Reserve Git's index while checkout commands write through a private index.
+struct IndexReservation {
+    owner: fs::File,
+    lock: Utf8PathBuf,
+}
+
+impl IndexReservation {
+    fn acquire(repo: &Utf8Path) -> Result<Self, Failure> {
+        let git_dir = repo.join(".git");
+        let marker = git_dir.join("ivar-profile-index");
+        let lock = git_dir.join("index.lock");
+        let owner = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
+            .open(&marker)
+            .map_err(|_| recovery_conflict())?;
+        owner.try_lock().map_err(|_| recovery_conflict())?;
+        if !owner.metadata().is_ok_and(|meta| meta.is_file()) {
+            return Err(recovery_conflict());
+        }
+        // A surviving hard link identifies our reservation even if checkout
+        // stopped before it could write anything to the private index.
+        match fs::hard_link(marker, &lock) {
+            Ok(()) => {}
+            Err(error)
+                if error.kind() == io::ErrorKind::AlreadyExists && same_file(&owner, &lock) => {}
+            Err(_) => return Err(recovery_conflict()),
+        }
+        Ok(Self { owner, lock })
+    }
+
+    fn write(&self, command: &mut Command, operation: &str) -> Result<(), Failure> {
+        let git_dir = self.lock.parent().ok_or_else(super::recovery)?;
+        let workspace = tempfile::tempdir_in(git_dir).map_err(|_| super::recovery())?;
+        let private = workspace.path().join("index");
+        let index = git_dir.join("index");
+        match fs::copy(&index, &private) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(super::recovery()),
+        }
+        // These commands do not read stdin. Inheriting the locked descriptor
+        // keeps the reservation live if Git outlasts the confirming process.
+        let lease = self.owner.try_clone().map_err(|_| super::recovery())?;
+        git_output(
+            command.env("GIT_INDEX_FILE", &private).stdin(lease),
+            None,
+            operation,
+        )
+        .map_err(|_| super::recovery())?;
+        if !same_file(&self.owner, &self.lock) {
+            return Err(recovery_conflict());
+        }
+        fs::rename(private, index).map_err(|_| super::recovery())
+    }
+}
+
+impl Drop for IndexReservation {
+    fn drop(&mut self) {
+        if same_file(&self.owner, &self.lock) {
+            let _ = fs::remove_file(&self.lock);
+        }
+    }
+}
+
+fn same_file(file: &fs::File, path: &Utf8Path) -> bool {
+    file.metadata()
+        .and_then(|owner| {
+            fs::symlink_metadata(path)
+                .map(|entry| entry.dev() == owner.dev() && entry.ino() == owner.ino())
+        })
+        .unwrap_or(false)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -345,6 +440,7 @@ pub(super) fn recover(repo: &Utf8Path, journal: &Utf8Path) -> Result<String, Fai
         return Err(invalid_journal());
     }
 
+    let index = IndexReservation::acquire(repo)?;
     let head = Pinned::open(repo, "HEAD")?.oid.to_string();
     if current_branch(repo)? != *branch || (head != *old && head != *new) {
         return Err(recovery_conflict());
@@ -379,10 +475,11 @@ pub(super) fn recover(repo: &Utf8Path, journal: &Utf8Path) -> Result<String, Fai
             if !index_matches(repo, old)? {
                 return Err(recovery_conflict());
             }
-            restore_partial_checkout(repo, new, &paths)?;
+            restore_partial_checkout(repo, &index, new, &paths)?;
         }
         advance(repo, &transaction)?;
     }
+    drop(index);
     clear(journal)?;
     Ok(transaction.new)
 }
@@ -444,7 +541,12 @@ fn dirty_paths(mut command: Command, paths: &[&str]) -> Result<BTreeSet<String>,
         .collect()
 }
 
-fn restore_partial_checkout(repo: &Utf8Path, new: &str, paths: &[&str]) -> Result<(), Failure> {
+fn restore_partial_checkout(
+    repo: &Utf8Path,
+    reservation: &IndexReservation,
+    new: &str,
+    paths: &[&str],
+) -> Result<(), Failure> {
     let shadow = tempfile::tempdir().map_err(|_| recovery_conflict())?;
     let index = shadow.path().join("index");
     run_git(
@@ -462,11 +564,10 @@ fn restore_partial_checkout(repo: &Utf8Path, new: &str, paths: &[&str]) -> Resul
     if !different_from_old.is_disjoint(&different_from_new) {
         return Err(recovery_conflict());
     }
-    run_git(
+    reservation.write(
         worktree_git(repo)?
             .args(["restore", "--source", new, "--staged", "--worktree", "--"])
             .args(paths),
-        None,
         "finish checking out the pending profile",
     )?;
     Ok(())

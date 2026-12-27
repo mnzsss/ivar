@@ -9,7 +9,7 @@ use brush_parser::{Parser, ParserOptions, Token, uncached_tokenize_str};
 use std::collections::BTreeSet;
 
 use super::{BLOB_LIMIT, Instructions};
-use crate::domain::context::instructions::import_path;
+use crate::domain::context::instructions::import_lines;
 use crate::domain::sanitize::find_secrets;
 
 pub(crate) fn instruction(kind: Instructions, bytes: &[u8]) -> Result<(), &'static str> {
@@ -38,6 +38,9 @@ fn portable_text(bytes: &[u8]) -> Result<&str, &'static str> {
 }
 
 fn has_import(kind: Instructions, text: &str) -> bool {
+    if kind == Instructions::Codex {
+        return import_lines(text).next().is_some();
+    }
     let mut fence = None;
     let mut prose = String::new();
     for line in text.lines() {
@@ -59,7 +62,7 @@ fn has_import(kind: Instructions, text: &str) -> bool {
             && run >= 3
             && (mark == '~' || !trimmed.get(run..).is_some_and(|tail| tail.contains('`')))
         {
-            if prose_has_import(kind, &prose) {
+            if prose_has_import(&prose) {
                 return true;
             }
             prose.clear();
@@ -69,7 +72,7 @@ fn has_import(kind: Instructions, text: &str) -> bool {
         prose.push_str(line);
         prose.push('\n');
     }
-    prose_has_import(kind, &prose)
+    prose_has_import(&prose)
 }
 
 fn fence_line(mut line: &str) -> &str {
@@ -94,7 +97,7 @@ fn fence_line(mut line: &str) -> &str {
     }
 }
 
-fn prose_has_import(kind: Instructions, prose: &str) -> bool {
+fn prose_has_import(prose: &str) -> bool {
     let mut outside = String::with_capacity(prose.len());
     let mut tail = prose;
     while let Some(index) = tail.find('`') {
@@ -127,7 +130,7 @@ fn prose_has_import(kind: Instructions, prose: &str) -> bool {
         }
     }
     outside.push_str(tail);
-    import_in_text(kind, &outside)
+    import_in_text(&outside)
 }
 
 fn closing_span(text: &str, run: usize) -> Option<usize> {
@@ -157,10 +160,7 @@ fn path_start(text: &str) -> bool {
     })
 }
 
-fn import_in_text(kind: Instructions, text: &str) -> bool {
-    if kind == Instructions::Codex {
-        return text.lines().any(|line| import_path(line).is_some());
-    }
+fn import_in_text(text: &str) -> bool {
     text.match_indices('@').any(|(index, _)| {
         let (prefix, token) = text.split_at(index);
         let boundary = prefix

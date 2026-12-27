@@ -183,6 +183,70 @@ fn profile_import_refuses_changed_sources_head_and_pending_recovery() {
 }
 
 #[test]
+fn profile_recover_reclaims_the_lock_after_confirmation_is_killed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    f.native(".codex/AGENTS.md", "Reviewed instructions");
+    let old = f.head();
+    let preview = f.import(&["--include", "instructions"], 0);
+    f.native(
+        "bin/git",
+        r#"#!/bin/sh
+case " $* " in
+    *" read-tree -m -u "*)
+        # Simulate checkout writing the first file before the index is committed.
+        mkdir -p "$PROFILE_TEST_REPO/profile" || exit 1
+        printf '%s' 'Reviewed instructions' > "$PROFILE_TEST_REPO/profile/codex.md" || exit 1
+        exec 0<&-
+        kill -KILL "$PPID"
+        exit 0
+        ;;
+esac
+PATH=${PATH#*:}
+exec git "$@"
+"#,
+    );
+    fs::set_permissions(
+        f.machine.home.join("bin/git"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    f.machine
+        .ivar(&[
+            "profile",
+            "import",
+            "--include",
+            "instructions",
+            "--expect",
+            preview["fingerprint"].as_str().unwrap(),
+        ])
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .env("PROFILE_TEST_REPO", &f.path)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                f.machine.home.join("bin").display(),
+                std::env::var("PATH").unwrap()
+            ),
+        )
+        .assert()
+        .interrupted();
+    let lock = f.repo.path().join("index.lock");
+    assert!(lock.exists());
+    assert_eq!(f.head(), old);
+    assert!(!f.path.join("profile/manifest.json").exists());
+
+    f.machine.ivar(&["profile", "recover"]).assert().success();
+    assert!(!lock.exists());
+    assert_ne!(f.head(), old);
+    assert_eq!(f.committed("profile/codex.md"), b"Reviewed instructions");
+    assert!(f.path.join("profile/manifest.json").is_file());
+}
+
+#[test]
 fn profile_recover_finishes_interrupted_confirmation() {
     for staged in [false, true] {
         let f = Fixture::new();
@@ -239,11 +303,35 @@ fn profile_recover_finishes_interrupted_confirmation() {
 
         f.tracked("profile/codex.md", "Reviewed instructions");
         f.tracked("unrelated", "Keep this file");
+        let lock = f.repo.path().join("index.lock");
+        if !staged {
+            fs::write(&lock, "another Git writer").unwrap();
+            f.machine
+                .ivar(&["profile", "recover", "--json"])
+                .assert()
+                .code(2);
+            assert_eq!(fs::read(&lock).unwrap(), b"another Git writer");
+            assert_eq!(f.head(), old);
+            fs::remove_file(&lock).unwrap();
+
+            let marker = f.repo.path().join("ivar-profile-index");
+            let owner = fs::File::open(&marker).unwrap();
+            owner.lock().unwrap();
+            fs::hard_link(marker, &lock).unwrap();
+            f.machine
+                .ivar(&["profile", "recover", "--json"])
+                .assert()
+                .code(2);
+            assert!(lock.exists());
+            assert_eq!(f.head(), old);
+            drop(owner);
+        }
         f.machine
             .ivar(&["profile", "recover", "--json"])
             .assert()
             .code(0);
         assert_eq!(f.head(), new);
+        assert!(!lock.exists());
         assert_eq!(f.committed("profile/codex.md"), b"Reviewed instructions");
         assert!(f.path.join("profile/manifest.json").is_file());
         assert!(f.path.join("unrelated").is_file());
@@ -509,6 +597,7 @@ fn profile_import_and_revision_share_literal_validation() {
             (r"@Design\ Docs/regras.md", kind == "codex"),
             ("@docs/guia.md", false),
             ("@[notes].md", kind != "codex"),
+            ("> ~~~\n@notes.md", kind != "codex"),
         ] {
             f.native(
                 ".claude/CLAUDE.md",
