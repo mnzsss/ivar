@@ -13,6 +13,15 @@ pub enum ContextCommand {
     /// A skill in the task's scope is `available`, costed by its catalog
     /// entry, until the packet's `**Context:** include` names it.
     Suggest { feature: String, task: String },
+    /// Rank local skills for a query using catalog metadata and retained direct use.
+    ///
+    /// Searches the current Hall and repo inventory plus global user skills.
+    /// Outside a Hall, searches global user skills. Categories and the optional
+    /// phase affect ordering. The report keeps candidates with unknown exposure
+    /// and shows unknown history when direct use could not be established.
+    /// Returns up to eight suggestions and leaves native activation intact.
+    /// `--json` prints the `ivar.context.skills/1` schema.
+    Skills(SkillCategoryArgs),
     /// Show the context profile a session here would use, and where each
     /// setting comes from.
     ///
@@ -381,6 +390,43 @@ impl From<UsageArgs> for crate::action::context::usage_view::UsageInput {
         Self {
             since_days: args.since,
             detail: args.detail,
+        }
+    }
+}
+
+/// Options for `ivar context skills`.
+#[derive(Debug, Args)]
+pub struct SkillCategoryArgs {
+    /// Search terms for ranking.
+    #[arg(long, value_parser = parse_query)]
+    pub query: String,
+
+    /// Registered repo to use for ranking.
+    #[arg(long)]
+    pub repo: Option<String>,
+
+    /// Explicit phase to align with skill metadata.
+    #[arg(long, value_enum)]
+    pub phase: Option<crate::action::context::skill_categories::SkillPhase>,
+
+    /// Compare ranked results with a metadata-only control on the same eligible pool.
+    #[arg(long)]
+    pub compare_flat: bool,
+}
+
+fn parse_query(query: &str) -> Result<String, String> {
+    if query.trim().is_empty() {
+        return Err("the skill query must be non-empty".into());
+    }
+    Ok(query.to_owned())
+}
+
+impl From<SkillCategoryArgs> for crate::action::context::skill_categories::SkillCategoryInput {
+    fn from(args: SkillCategoryArgs) -> Self {
+        Self {
+            query: args.query,
+            repo: args.repo,
+            phase: args.phase,
         }
     }
 }

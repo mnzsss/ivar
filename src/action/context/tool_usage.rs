@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::action::context::inspect::DoctorScan;
+use crate::action::context::inspect::{DoctorScan, SkillLocation};
 use crate::action::memory::classify::{bash_skill_paths, tool_file_path};
 use crate::domain::context::tool_filter::claude_name;
 use crate::domain::context::{ContextSource, SourceClass, SourceId};
@@ -32,7 +32,7 @@ fn index_alias<'a>(aliases: &mut UsageAliases<'a>, alias: String, id: &'a str) {
 /// skill that is neither, else its first skill.
 fn units<'a>(
     sources: &[&'a ContextSource],
-    scan: &DoctorScan,
+    locations: &std::collections::HashMap<SourceId, SkillLocation>,
 ) -> BTreeMap<&'a SourceId, &'a SourceId> {
     let mut group: BTreeMap<&SourceId, &SourceId> =
         sources.iter().map(|s| (&s.id, &s.id)).collect();
@@ -53,7 +53,7 @@ fn units<'a>(
     let mut skills: Vec<&ContextSource> = sources
         .iter()
         .copied()
-        .filter(|s| scan.skill_locations.contains_key(&s.id))
+        .filter(|s| locations.contains_key(&s.id))
         .collect();
     skills.sort_by_key(|s| s.derived_from.is_some() || s.same_file_as.is_some());
     let mut first = BTreeMap::new();
@@ -109,6 +109,7 @@ pub(crate) fn declared_tools(catalog: &str) -> Vec<String> {
 pub(crate) struct UsageIndex<'a> {
     /// `(pattern, id)` for each tool a skill declares it uses.
     declared: Vec<(String, String)>,
+    units: BTreeMap<&'a SourceId, &'a SourceId>,
     /// Source ids that count as one loaded unit, by the id that uses attribute to.
     pub candidates: BTreeMap<String, Vec<String>>,
     servers: BTreeMap<String, String>,
@@ -135,7 +136,8 @@ impl<'a> UsageIndex<'a> {
             index.server_names.insert(id.clone(), server.name.clone());
             index.candidates.insert(id.clone(), vec![id]);
         }
-        let units = units(sources, scan);
+        index.units = units(sources, &scan.skill_locations);
+        let units = &index.units;
         let unit_of = |id| units.get(id).map_or(id, |unit| *unit);
         // A hook injects the skill, so its whole unit is used by construction,
         // whichever of its paths the hook names.
@@ -162,17 +164,86 @@ impl<'a> UsageIndex<'a> {
             let skill = location.qualified_name.as_deref().unwrap_or(name);
             index_alias(&mut index.skills, skill.to_owned(), id);
             index_alias(&mut index.paths, source.origin.clone(), id);
-            index_alias(&mut index.paths, location.path.to_string(), id);
-            let real = crate::infra::fs::canonicalize(&location.path)
-                .unwrap_or_else(|_| location.path.clone());
-            index_alias(&mut index.paths, real.to_string(), id);
-            index_alias(
+            index_path(
+                &mut index.paths,
                 &mut index.fingerprints,
-                crate::domain::context::content_hash(real.as_str().as_bytes()),
+                &location.path,
                 id,
             );
         }
         index
+    }
+
+    pub(super) fn direct(
+        sources: &[&'a ContextSource],
+        locations: &std::collections::HashMap<SourceId, SkillLocation>,
+    ) -> Self {
+        let mut index = Self {
+            units: units(sources, locations),
+            ..Self::default()
+        };
+        for source in sources {
+            let Some(location) = locations.get(&source.id) else {
+                continue;
+            };
+            let id = index.skill_unit(&source.id).as_str();
+            let name = location.qualified_name.as_ref().or(location.name.as_ref());
+            if let Some(name) = name {
+                index_alias(&mut index.skills, name.clone(), id);
+            }
+            if location.qualified_name.is_none()
+                && let Some(folder) = location.path.parent().and_then(camino::Utf8Path::file_name)
+            {
+                index_alias(&mut index.skills, folder.to_owned(), id);
+            }
+            index_alias(&mut index.paths, source.origin.clone(), id);
+            index_path(
+                &mut index.paths,
+                &mut index.fingerprints,
+                &location.path,
+                id,
+            );
+        }
+        index
+    }
+
+    pub(super) fn skill_unit(&self, id: &'a SourceId) -> &'a SourceId {
+        self.units.get(id).copied().unwrap_or(id)
+    }
+
+    pub(super) fn add_skill_alias(
+        &mut self,
+        name: &str,
+        path: &camino::Utf8Path,
+        source: &'a SourceId,
+    ) {
+        let id = self.skill_unit(source).as_str();
+        index_alias(&mut self.skills, name.to_owned(), id);
+        index_path(&mut self.paths, &mut self.fingerprints, path, id);
+    }
+
+    pub(super) fn direct_skill(&self, importance: u8, body: &str) -> Option<String> {
+        use crate::domain::observation::{Importance, ToolEffect};
+
+        let call = RecordedTool::from_body(body);
+        let tool = call.tool.as_deref()?;
+        if importance == Importance::session_tool(ToolEffect::Failed).get()
+            || (tool != "Skill" && importance != Importance::session_tool(ToolEffect::Reads).get())
+        {
+            return None;
+        }
+        let mut ids = BTreeSet::new();
+        if tool == "Skill" {
+            let skill = call.input.get("skill")?.as_str()?;
+            Self::attribute_alias(&self.skills, skill, &mut ids);
+        } else if matches!(tool, "Read" | "read" | "Bash" | "bash") {
+            self.attribute_skill_call(&call, tool, &mut ids);
+        }
+        if ids.len() == 1 {
+            ids.pop_first()
+        } else {
+            None
+        }
     }
 
     /// What one recorded call used: its tool, the MCP server it reached and the
@@ -219,16 +290,21 @@ impl<'a> UsageIndex<'a> {
                 attribution.ids.insert(id.clone());
             }
         }
+        self.attribute_skill_call(&call, &tool, &mut attribution.ids);
+        attribution
+    }
+
+    fn attribute_skill_call(&self, call: &RecordedTool, tool: &str, ids: &mut BTreeSet<String>) {
         if tool == "Skill"
             && let Some(skill) = call.input.get("skill").and_then(serde_json::Value::as_str)
         {
-            Self::attribute_alias(&self.skills, skill, &mut attribution.ids);
+            Self::attribute_alias(&self.skills, skill, ids);
         }
         if !call.skill_paths.is_empty() {
             for fingerprint in &call.skill_paths {
-                Self::attribute_alias(&self.fingerprints, fingerprint, &mut attribution.ids);
+                Self::attribute_alias(&self.fingerprints, fingerprint, ids);
             }
-            return attribution;
+            return;
         }
         for path in call
             .path
@@ -236,19 +312,18 @@ impl<'a> UsageIndex<'a> {
             .into_iter()
             .chain(tool_file_path(&call.input))
         {
-            self.attribute_path(path, &mut attribution.ids);
+            self.attribute_path(path, ids);
         }
-        if matches!(tool.as_str(), "Bash" | "bash")
+        if matches!(tool, "Bash" | "bash")
             && let Some(command) = call
                 .input
                 .get("command")
                 .and_then(serde_json::Value::as_str)
         {
             for path in bash_skill_paths(command) {
-                self.attribute_path(&path, &mut attribution.ids);
+                self.attribute_path(&path, ids);
             }
         }
-        attribution
     }
 
     fn attribute_path(&self, path: &str, ids: &mut BTreeSet<String>) {
@@ -260,6 +335,22 @@ impl<'a> UsageIndex<'a> {
             ids.insert((*id).to_owned());
         }
     }
+}
+
+fn index_path<'a>(
+    paths: &mut UsageAliases<'a>,
+    fingerprints: &mut UsageAliases<'a>,
+    path: &camino::Utf8Path,
+    id: &'a str,
+) {
+    index_alias(paths, path.to_string(), id);
+    let real = crate::infra::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    index_alias(paths, real.to_string(), id);
+    index_alias(
+        fingerprints,
+        crate::domain::context::content_hash(real.as_str().as_bytes()),
+        id,
+    );
 }
 
 /// What a recorded tool call used.

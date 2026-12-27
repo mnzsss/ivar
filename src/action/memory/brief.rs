@@ -9,7 +9,7 @@ use crate::action::hall::{SyncHealth, system_sync_health};
 use crate::action::memory::mcp::{CHAT_INSTRUCTION, same_hall};
 use crate::action::script::hall_relative;
 use crate::action::session::env::SessionEnv;
-use crate::domain::coordination::{Handoff, Viewer};
+use crate::domain::coordination::{Handoff, Queue, Viewer};
 use crate::domain::feature::Feature;
 use crate::domain::memory_page::{Page, PageKind};
 use crate::domain::script::Script;
@@ -165,7 +165,7 @@ fn memory_section(layout: &Layout, viewer: &Viewer, now: i64) -> Result<String, 
         .iter()
         .filter(|m| viewer.sees(&m.queue, m.address.as_ref()))
         .count();
-    Ok(format_brief(&handoffs, messages, now))
+    Ok(format_brief(&handoffs, messages, now, viewer))
 }
 
 /// The session the cwd resolves to, when it is a session of `layout`'s hall;
@@ -197,7 +197,25 @@ pub fn viewer_for(
     }
 }
 
-fn format_brief(handoffs: &[Handoff], messages: usize, now: i64) -> String {
+fn format_brief(handoffs: &[Handoff], messages: usize, now: i64, viewer: &Viewer) -> String {
+    let baseline = render_handoff_brief(handoffs, messages, now, false);
+    if viewer.feature.is_none() || !matches!(viewer.provider.as_str(), "claude-code" | "codex") {
+        return baseline;
+    }
+    let compact = render_handoff_brief(handoffs, messages, now, true);
+    if compact.len() < baseline.len() {
+        compact
+    } else {
+        baseline
+    }
+}
+
+fn render_handoff_brief(
+    handoffs: &[Handoff],
+    messages: usize,
+    now: i64,
+    defer_hall: bool,
+) -> String {
     if handoffs.is_empty() && messages == 0 {
         return String::new();
     }
@@ -206,16 +224,24 @@ fn format_brief(handoffs: &[Handoff], messages: usize, now: i64) -> String {
         counted(handoffs.len(), "open handoff"),
         counted(messages, "pending message"),
     );
+    let mut deferred = false;
     for handoff in handoffs.iter().take(BRIEF_MAX_HEADERS) {
         let _ = writeln!(
             out,
-            "- {} · {} ({}) · {}\n{}",
+            "- {} · {} ({}) · {}",
             handoff.id,
             handoff.owner.key,
             handoff.owner.provider,
             age(now - handoff.created_at),
-            quoted_summary(&handoff.summary),
         );
+        if defer_hall && handoff.queue == Queue::Hall && handoff.address.is_none() {
+            deferred = true;
+        } else {
+            let _ = writeln!(out, "{}", quoted_summary(&handoff.summary));
+        }
+    }
+    if deferred {
+        out.push_str("Read deferred summaries with memory_handoff_list.\n");
     }
     if messages > 0 {
         out.push_str(

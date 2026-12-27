@@ -19,6 +19,7 @@ use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
+pub(crate) use apply::verified_projections;
 pub(crate) use naming::plan;
 pub(crate) use scan::{SOURCE_DIRS, reserved_dirs, reserved_names, scan_repo};
 

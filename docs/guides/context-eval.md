@@ -80,6 +80,67 @@ To return to the baseline, restore each file from
 `.ivar/context/proposals/backup/<id>/` as the apply report describes, or check
 out the baseline revision.
 
+## Scenario: deferred Hall handoff summaries
+
+Run the paired procedure above in an authorized Hall for both Claude Code and Codex.
+For each harness, freeze the same prompts, task state, configuration, model and skill
+inventory for baseline and intervention; record harness versions and the inventory by
+scope, name and description. Include open unaddressed Hall handoffs, addressed Hall
+handoffs, feature handoffs and expired records. Include prompts that do not name a skill,
+tasks requiring no skill, a change of objective and a forced return to an earlier task.
+Freeze the expected first skill opened, evidence of actual application, and scoring for
+each control before running. Verify native availability and indexing as well as automatic
+opening and application; score the no-skill, objective-change and resumption controls.
+
+For a deferred summary, call `memory_handoff_list` with `hall: true, limit: 5` and
+identify the same ID shown in the brief. Compare initial input and peak input across the
+session, including cache in both, using the same accounting for each variant. Record new
+input, cache and output tokens separately. Acceptance requires a reduction in initial
+input or peak input without increasing the other, and no regression in skill indexing or
+automatic opening and application for prompts that do not name the skill. Record missing
+evidence as unknown with its reason; do not treat unknown as a pass. Repeat only failed
+criteria and stop after acceptance. Keep private history and credentials in the Hall.
+
+The offline implementation and tests do not establish product acceptance: the paired
+session evidence is unknown until this scenario is run in an authorized Hall.
+
+## Scenario: local skill ranking
+
+Reserve real requests in an authorized Hall for Claude Code and Codex. Freeze the
+requests, expected canonical skill IDs, expected first opening and evidence of
+application before replay. Include requests without an explicit skill name, a
+request that needs no skill, a repo change, and requests with no history or
+ambiguous history. Freeze the Hall and worktree revisions, catalog, history
+cutoff, provider settings, profiles, phase inputs, harness versions and models
+for both variants. Keep requests, labels and traces inside the Hall.
+
+1. From the Hall or session view being evaluated, run the paired evaluator once
+   per frozen request. Supply the frozen `--repo` and `--phase` when the task
+   specifies them.
+
+   ```sh
+   ivar --json context skills --query "$request" --compare-flat > "$local_report"
+   jq '{ranked: [.candidates[].id], flat: [.flat_candidates[].id]}' "$local_report"
+   ```
+
+   Both lists come from one inventory and eligibility pass. The metadata-only
+   control uses name and description matches. Both variants use the same
+   tokenization, top-eight limit and canonical ID tie-break. Score each ordered
+   list against the frozen labels and record hit@8 and recall@8 in a local
+   evaluation report.
+2. For each harness, pair fresh sessions as described above. Use the flat control
+   and ranked suggestions under the same on-demand conditions. Give the harness
+   neither an explicit skill name in the request nor any added initial context.
+   Verify the eligible native catalog and configured policy in both variants.
+   Record whether the harness opened the expected skill automatically and whether
+   the resulting work applied it, using local traces and the frozen rubric.
+3. Track retrieval, opening and application separately. Record observed initial,
+   total input, cache and output tokens from local harness telemetry with the same
+   accounting in both variants. Record unknown measurements and their causes.
+   Share only aggregates. The offline gate establishes implementation behavior.
+   Product acceptance stays pending while either harness lacks the paired
+   retrieval, use or token evidence.
+
 ## Baseline report template
 
 Copy this template into a local report for your hall.

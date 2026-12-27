@@ -261,6 +261,15 @@ pub fn run(cli: Cli) -> ExitCode {
             &mut stderr,
         ),
         Command::Context(cmd) => match cmd {
+            crate::cli::context::ContextCommand::Skills(args) => {
+                use crate::action::context::skill_categories;
+                let report = if args.compare_flat {
+                    skill_categories::evaluate(&ctx, args.into())
+                } else {
+                    skill_categories::suggest(&ctx, args.into())
+                };
+                respond(report, json, &mut stdout, &mut stderr)
+            }
             crate::cli::context::ContextCommand::Suggest { feature, task } => respond(
                 crate::action::context::suggest::suggest(
                     &ctx,
