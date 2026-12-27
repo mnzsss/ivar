@@ -21,6 +21,23 @@ place. If a managed value has changed since activation, resolve the conflict
 before applying the rollback. A rollback that restores a GitHub skill also
 needs its verified local download to check the retained snapshot.
 
+A rollback puts back the skill links that were there before the profile. When
+such a skill has since left the clone, its link leads nowhere until the skill
+is back or `ivar skill sync -g` removes the link.
+
+Installed skills are links to a snapshot of the revision. Files that Finder or
+Python leave there (`.DS_Store`, `__pycache__`) do not count. Any other change
+in a snapshot blocks returning to its revision, and the refusal names the
+path. Move a file the skill wrote out of the snapshot and try again.
+
+## Change an active profile
+
+`ivar profile import --include instructions` refuses an instruction file that
+holds the block of an active profile, because the block would be versioned
+inside itself. Run `ivar profile rollback`, which keeps the text outside the
+block, then import, preview and apply again. You can also edit
+`profile/*.md` in the global clone, commit, and apply that revision.
+
 ## Interrupted operations
 
 Run `ivar profile recover` and request a fresh preview afterward. When

@@ -305,3 +305,181 @@ fn approved_projection_preserves_an_independent_handler_and_typed_skill_assets()
     assert_eq!(restored, native);
     Ok(())
 }
+
+/// A linked clone whose only commit selects the plain skill `demo`.
+struct Enrolled {
+    _temp: tempfile::TempDir,
+    home: Utf8PathBuf,
+    layout: GlobalLayout,
+    ctx: Ctx,
+    repo: git2::Repository,
+}
+
+impl Enrolled {
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let home = Utf8PathBuf::try_from(temp.path().canonicalize()?)?;
+        let layout = GlobalLayout::at(&home);
+        let ctx = Ctx::new(home.clone())
+            .with_home(Some(home.clone()))
+            .with_confirm(std::sync::Arc::new(
+                crate::action::confirm::FixedInteractive { answer: true },
+            ));
+        let repo = git2::Repository::init(layout.repo())?;
+        repo.remote("origin", "personal.git")?;
+        let enrolled = Self {
+            _temp: temp,
+            home,
+            layout,
+            ctx,
+            repo,
+        };
+        for (path, bytes) in [
+            (
+                "profile/manifest.json",
+                r#"{"version":1,"skills":["demo"]}"#,
+            ),
+            (
+                "skills/demo/SKILL.md",
+                "---\nname: demo\ndescription: Test skill\n---\n",
+            ),
+        ] {
+            let path = enrolled.layout.repo().join(path);
+            fs::create_dir_all(path.parent().ok_or("parent")?)?;
+            fs::write(path, bytes)?;
+        }
+        enrolled.commit()?;
+        Ok(enrolled)
+    }
+
+    /// Commit the clone as it is.
+    fn commit(&self) -> Test {
+        let mut index = self.repo.index()?;
+        index.add_all(["*"], git2::IndexAddOption::DEFAULT, None)?;
+        index.update_all(["*"], None)?;
+        index.write()?;
+        let tree = self.repo.find_tree(index.write_tree()?)?;
+        let sign = git2::Signature::now("Ivar fixture", "fixture@example.org")?;
+        let parent = self
+            .repo
+            .head()
+            .ok()
+            .map(|head| head.peel_to_commit())
+            .transpose()?;
+        let parents: Vec<_> = parent.iter().collect();
+        self.repo
+            .commit(Some("HEAD"), &sign, &sign, "fixture", &tree, &parents)?;
+        Ok(())
+    }
+
+    fn run(&self, operation: ProfileOperation) -> Test {
+        let (plan, recorded) = match operation {
+            ProfileOperation::Apply => (
+                preview::preview_revision(&self.ctx, "HEAD")?.value,
+                state::Operation::Apply,
+            ),
+            ProfileOperation::Rollback => (
+                preview::preview_rollback(&self.ctx)?.value,
+                state::Operation::Rollback,
+            ),
+        };
+        state::write_preview(
+            &self.layout,
+            &state::PreviewRecord {
+                schema: 1,
+                fingerprint: plan.fingerprint.clone(),
+                operation: recorded,
+                request: state::PreviewRequest {
+                    revision: (operation == ProfileOperation::Apply).then(|| plan.revision.clone()),
+                },
+            },
+        )?;
+        apply(&self.ctx, &plan.fingerprint, operation)?;
+        Ok(())
+    }
+
+    /// Link the skill as `ivar skill sync -g` does.
+    fn link_skill(&self) -> Result<Utf8PathBuf, Box<dyn std::error::Error>> {
+        let entry = self.home.join(".claude/skills/demo");
+        fs::create_dir_all(entry.parent().ok_or("parent")?)?;
+        symlink(&self.layout.skill("demo"), &entry)?;
+        Ok(entry)
+    }
+}
+
+#[test]
+fn rollback_restores_the_link_of_a_skill_that_left_the_clone() -> Test {
+    let enrolled = Enrolled::new()?;
+    let entry = enrolled.link_skill()?;
+    let before = read_value(&entry)?;
+    enrolled.run(ProfileOperation::Apply)?;
+    assert_ne!(read_value(&entry)?, before);
+    fs::remove_dir_all(enrolled.layout.repo().join("skills"))?;
+    enrolled.commit()?;
+
+    enrolled.run(ProfileOperation::Rollback)?;
+    assert_eq!(read_value(&entry)?, before);
+    assert!(
+        receipt::read_active(&enrolled.layout)?.is_some_and(|pointer| pointer.active.is_none())
+    );
+    Ok(())
+}
+
+#[test]
+fn rollback_restores_a_skill_of_a_clone_kept_behind_a_link() -> Test {
+    let enrolled = Enrolled::new()?;
+    let clone = enrolled.home.join("dotfiles");
+    fs::rename(enrolled.layout.repo(), &clone)?;
+    symlink(&clone, &enrolled.layout.repo())?;
+    let entry = enrolled.link_skill()?;
+    let before = read_value(&entry)?;
+    enrolled.run(ProfileOperation::Apply)?;
+    enrolled.run(ProfileOperation::Rollback)?;
+    assert_eq!(read_value(&entry)?, before);
+    Ok(())
+}
+
+#[test]
+fn rollback_names_a_skill_it_cannot_review() -> Test {
+    let enrolled = Enrolled::new()?;
+    let entry = enrolled.link_skill()?;
+    enrolled.run(ProfileOperation::Apply)?;
+    let installed = read_value(&entry)?;
+    symlink(&enrolled.home, &enrolled.layout.skill("demo").join("out"))?;
+    let refused = enrolled
+        .run(ProfileOperation::Rollback)
+        .err()
+        .ok_or("a skill that leads outside its folder was accepted")?;
+    assert!(refused.to_string().contains("`demo`"), "{refused}");
+    assert_eq!(read_value(&entry)?, installed);
+    Ok(())
+}
+
+#[test]
+fn activation_ignores_what_programs_left_in_a_downloaded_skill() -> Test {
+    let enrolled = Enrolled::new()?;
+    let sha = "a".repeat(40);
+    fs::write(
+        enrolled.layout.skill("demo").join("SKILL.md"),
+        format!(
+            "---\nname: demo\ndescription: Test skill\nsource:\n  repo: acme/skills\n  path: skills/demo\n  ref: HEAD\n  sha: \"{sha}\"\n---\n"
+        ),
+    )?;
+    enrolled.commit()?;
+    let download = enrolled.layout.download("demo", &sha);
+    fs::create_dir_all(&download)?;
+    fs::write(download.join("SKILL.md"), "---\nname: demo\n---\n")?;
+    let recorded = enrolled.layout.download_hash("demo", &sha);
+    fs::write(
+        recorded,
+        format!("{}\nskills/demo\n", hash::contents(&download)?),
+    )?;
+
+    enrolled.run(ProfileOperation::Apply)?;
+    enrolled.run(ProfileOperation::Rollback)?;
+    fs::write(download.join(".DS_Store"), "Finder")?;
+    enrolled.run(ProfileOperation::Apply)?;
+    let skill = enrolled.home.join(".claude/skills/demo");
+    assert!(skill.join("SKILL.md").is_file());
+    Ok(())
+}

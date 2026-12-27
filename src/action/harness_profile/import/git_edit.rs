@@ -314,6 +314,18 @@ impl IndexReservation {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(_) => return Err(super::recovery()),
         }
+        // Git merges only files it knows are unchanged, and the index of an
+        // earlier import or a restored backup does not say so.
+        run_git(
+            worktree_git(repo)?.env("GIT_INDEX_FILE", &private).args([
+                "update-index",
+                "-q",
+                "--refresh",
+            ]),
+            None,
+            "refresh the private index",
+        )
+        .map_err(|_| super::recovery())?;
         // These commands do not read stdin. Inheriting the locked descriptor
         // keeps the reservation live if Git outlasts the confirming process.
         let lease = self.owner.try_clone().map_err(|_| super::recovery())?;

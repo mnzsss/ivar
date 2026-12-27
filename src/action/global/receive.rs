@@ -218,7 +218,9 @@ fn keep_ignored(repo: &Utf8Path, worktree: &Utf8Path, commit: &str) -> Result<()
         .filter(|path| !brought.contains(path));
     let reincluded = ours
         .clone()
-        .filter(|path| rules.reincluded.contains(*path) && !left_by_programs(Utf8Path::new(path)))
+        .filter(|path| {
+            rules.reincluded.contains(*path) && !hash::left_by_programs(Utf8Path::new(path))
+        })
         .map(Utf8Path::new)
         .collect::<Vec<_>>();
     if !reincluded.is_empty() {
@@ -277,11 +279,6 @@ fn has_room(root: &Utf8Path, path: &Utf8Path) -> bool {
             .all(|parent| absent(parent) || fs::is_real_dir(&root.join(parent)).unwrap_or(false))
 }
 
-fn left_by_programs(path: &Utf8Path) -> bool {
-    path.components()
-        .any(|part| hash::LEFT_BY_PROGRAMS.contains(&part.as_str()))
-}
-
 /// The files of a commit that would replace something git ignores in `repo`.
 fn in_the_way<'a>(
     repo: &Utf8Path,
@@ -314,7 +311,7 @@ fn in_the_way<'a>(
                     .any(|(end, _)| ignored.contains(name.split_at(end).0))
                 || meets_accented(repo, file, &accented);
             meets
-                && !left_by_programs(file)
+                && !hash::left_by_programs(file)
                 && would_replace(&worktree.join(file), &repo.join(file))
         })
         .map(Utf8PathBuf::as_path)
