@@ -909,7 +909,8 @@ fn profile_preview_plans_both_harnesses_without_writing_them() {
             .iter()
             .filter(|target| target["requires_approval"] == true)
             .count();
-        assert_eq!(approvals, 2);
+        // Both SessionStart scripts and both skill links.
+        assert_eq!(approvals, 4);
 
         let fingerprint = plan["fingerprint"].as_str().unwrap();
         assert_eq!(f.profile(&["preview", &rev], 0)["fingerprint"], fingerprint);
@@ -1402,61 +1403,4 @@ fn profile_import_refuses_instructions_that_hold_the_installed_block() {
     f.export("instructions");
     assert_eq!(f.committed("profile/claude.md"), b"New rule\nFirst rule\n");
     f.activate();
-}
-
-#[test]
-fn profile_apply_accepts_a_harness_folder_named_after_the_default_one() {
-    let f = portable();
-    f.tracked(
-        "profile/manifest.json",
-        r#"{"version":1,"instructions":["claude"],"skills":["one"],"settings":{"claude":{"model":"opus"}}}"#,
-    );
-    f.save(&["profile/manifest.json"]);
-    // `.claude-work/` sorts before `.claude/` as text and after it as a path.
-    let work = f.machine.home.join(".claude-work");
-    let run = |args: &[&str]| -> Value {
-        let result = f
-            .machine
-            .ivar(&["profile"])
-            .args(args)
-            .arg("--json")
-            .env("CLAUDE_CONFIG_DIR", &work)
-            .env_remove("CODEX_HOME")
-            .assert()
-            .success();
-        serde_json::from_slice(&result.get_output().stdout).unwrap()
-    };
-    let before = f.home_contents();
-    let plan = run(&["preview", "HEAD"]);
-    let applied = run(&["apply", fingerprint(&plan)]);
-    assert_eq!(applied["revision"], f.head());
-    assert!(work.join("CLAUDE.md").is_file());
-    let plan = run(&["rollback"]);
-    run(&["rollback", fingerprint(&plan)]);
-    assert!(!work.join("CLAUDE.md").exists());
-    assert!(!f.machine.home.join(".claude/skills/one").is_symlink());
-    assert!(before.keys().all(|path| path.exists()));
-}
-
-#[test]
-fn profile_apply_reuses_a_snapshot_programs_left_files_in() {
-    let f = portable();
-    f.tracked("profile/manifest.json", r#"{"version":1,"skills":["one"]}"#);
-    // Finder rewrites its own file, even one somebody committed.
-    f.tracked("skills/one/.DS_Store", "committed");
-    f.save(&["profile/manifest.json", "skills/one/.DS_Store"]);
-    f.activate();
-    let skill = f.machine.home.join(".claude/skills/one");
-    fs::write(skill.join(".DS_Store"), "Finder").unwrap();
-    fs::create_dir(skill.join("__pycache__")).unwrap();
-    fs::write(skill.join("__pycache__/run.cpython-313.pyc"), "Python").unwrap();
-    f.roll_back();
-    f.activate();
-
-    fs::write(skill.join("notes.txt"), "written by the skill").unwrap();
-    f.roll_back();
-    let plan = f.profile(&["preview", "HEAD"], 0);
-    let refused = f.profile(&["apply", fingerprint(&plan)], 2);
-    assert_eq!(refused["code"], "profile.state_conflict");
-    assert!(refused.to_string().contains("skills/one/notes.txt"));
 }

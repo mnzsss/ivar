@@ -38,21 +38,6 @@ fn of_skill<'a>(
         .filter_map(move |(path, asset)| Some((path.strip_prefix(&prefix)?.to_owned(), asset)))
 }
 
-/// Whether installing the skill can bring executable content.
-pub(super) fn may_execute(revision: &ProfileRevision, id: &str) -> bool {
-    // What a pointer downloads is not known before activation.
-    pointer(revision, id).is_some()
-        || of_skill(revision, id).any(|(_, asset)| {
-            matches!(
-                asset,
-                ProfileAsset::File {
-                    executable: true,
-                    ..
-                }
-            )
-        })
-}
-
 /// Whether `target` is a link the global skills made to the same content the
 /// revision holds.
 pub(super) fn installed_by_ivar(

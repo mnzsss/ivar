@@ -9,9 +9,12 @@ Run `ivar profile preview <ref>` and review the proposed changes for Claude
 Code and Codex. Pass its fingerprint to `ivar profile apply <fingerprint>`.
 Ivar checks the current files again under the global lock. If the preview is
 stale, review a fresh preview. Changes that enable executable content require
-interactive confirmation. Review the displayed revision, paths, hashes and
-SessionStart script before answering. JSON output and CI cannot confirm
-executable changes.
+interactive confirmation: a SessionStart script, and every skill that is
+installed or put back. A skill can run commands from its `SKILL.md` or from a
+script with no executable bit, so Ivar asks for all of them, once per
+operation. Review the displayed revision, paths, hashes of every skill file
+and SessionStart script before answering. JSON output and CI cannot confirm
+these changes.
 
 Run `ivar profile rollback` to preview reversal of the last activation. Pass
 that operation's fingerprint to `ivar profile rollback <fingerprint>`. A

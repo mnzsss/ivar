@@ -566,10 +566,9 @@ impl Request<'_> {
             return Err("the skill entry was not installed by the profile or was changed");
         }
         if current != *wanted {
-            let executable = matches!(wanted, TargetValue::Link(_))
-                && self
-                    .revision
-                    .is_none_or(|revision| skills::may_execute(revision, id));
+            // A skill needs no executable file to run commands: `SKILL.md` can
+            // hold hooks and commands, and any script can be given to a shell.
+            let executable = matches!(wanted, TargetValue::Link(_));
             projection.links.insert(
                 path.to_owned(),
                 PlannedTarget {
