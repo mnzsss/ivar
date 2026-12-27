@@ -224,6 +224,18 @@ pub fn run(cli: Cli) -> ExitCode {
             &mut stdout,
             &mut stderr,
         ),
+        Command::Profile(crate::cli::profile::ProfileCommand::Preview(args)) => respond(
+            crate::action::harness_profile::show_preview(&ctx, &args.revision),
+            json,
+            &mut stdout,
+            &mut stderr,
+        ),
+        Command::Profile(crate::cli::profile::ProfileCommand::Rollback) => respond(
+            crate::action::harness_profile::show_rollback(&ctx),
+            json,
+            &mut stdout,
+            &mut stderr,
+        ),
         Command::Context(cmd) => match cmd {
             crate::cli::context::ContextCommand::Suggest { feature, task } => respond(
                 crate::action::context::suggest::suggest(

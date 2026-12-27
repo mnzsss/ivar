@@ -17,6 +17,8 @@ use crate::infra::hash;
 use crate::store::harness_profile::{Pinned, invalid};
 use crate::store::layout::GlobalLayout;
 
+use super::{configured_root, home};
+
 mod git_edit;
 use git_edit::{checked_branch, commit, unlinked};
 
@@ -142,13 +144,6 @@ fn journal_exists(layout: &GlobalLayout) -> Result<bool, Failure> {
         }
     }
     Ok(false)
-}
-
-fn home(ctx: &Ctx) -> Result<Utf8PathBuf, Failure> {
-    let home = ctx
-        .home()
-        .ok_or_else(|| blocked("profile.no_home", "cannot resolve the user's home"))?;
-    Ok(crate::infra::fs::canonicalize(home)?)
 }
 
 #[derive(Debug, Serialize)]
@@ -335,13 +330,6 @@ fn open_regular(root: &Utf8Path, relative: &Utf8Path) -> io::Result<File> {
 #[cfg(not(unix))]
 fn open_regular(root: &Utf8Path, relative: &Utf8Path) -> io::Result<File> {
     File::open(root.join(relative))
-}
-
-fn configured_root(ctx: &Ctx, home: &Utf8Path, env: &str, default: &str) -> Utf8PathBuf {
-    match std::env::var(env) {
-        Ok(root) if !root.is_empty() => ctx.cwd.join(root),
-        _ => home.join(default),
-    }
 }
 
 fn instructions(

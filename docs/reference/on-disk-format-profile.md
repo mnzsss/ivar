@@ -44,3 +44,97 @@ If confirmation is interrupted, `ivar profile recover` finishes the local
 import when the branch, index, and affected paths match the recorded
 transaction. Recovery preserves the journal and reports a conflict if it finds
 unexpected changes.
+
+## Restoration preview
+
+[`ivar profile preview <ref>`](commands/profile.md#ivar-profile-preview) plans
+the restoration of a local commit for Claude Code and Codex.
+[`ivar profile rollback`](commands/profile.md#ivar-profile-rollback) plans the
+reversal of the last activation. Neither writes a native file, checks out,
+fetches or runs anything. A commit fetched into the linked clone is enough, for
+example `ivar profile preview FETCH_HEAD`. On a new machine, link the clone
+with `ivar init -g --origin <url>` and use `git fetch` in it. `ivar skill sync
+-g` installs remote skills, so do not run it before reviewing the profile.
+
+| Value | Claude Code | Codex |
+| --- | --- | --- |
+| Instructions | `CLAUDE.md` | `AGENTS.md` |
+| Model | `model` in `settings.json` | `model` in `config.toml` |
+| SessionStart | `settings.json` | `hooks.json` |
+| Skills | `~/.claude/skills/<id>` | `~/.agents/skills/<id>` |
+
+The first three rows are under `CLAUDE_CONFIG_DIR` or `~/.claude`, and under
+`CODEX_HOME` or `~/.codex`. Skills and the SessionStart script are to be served
+from `~/.ivar/global/profile/snapshots/<commit>/`.
+
+The instructions are one block between `<!-- ivar:profile:start -->` and
+`<!-- ivar:profile:end -->`, common first. A plan has a conflict, and no
+fingerprint, when the markers are not a single pair on their own lines outside
+code, or when the change would alter which imports are active. Other conflicts
+include a value the profile did not install, a managed value edited since, a
+linked destination, a second handler running the profile script and a Codex
+`AGENTS.override.md`. A matching value, or none, can be adopted. A skill link
+made by the global skills is adopted when its content matches the revision.
+
+The repository is identified as `origin-sha256:<digest>`, the SHA-256 of its
+only local `remote.origin.url` without credentials.
+
+## Local state
+
+Everything below is under `~/.ivar/global/profile/`, is never versioned and may
+hold local secrets.
+
+A preview with an applicable plan writes `previews/<fingerprint>.json`, readable
+by its owner only:
+
+```json
+{"schema": 1, "fingerprint": "<64 hex>", "operation": "apply", "request": {"revision": "<commit>"}}
+```
+
+A rollback has `"operation": "rollback"` and a `null` revision.
+
+`active.json` names the active installation. `active` is `null` when there is
+none.
+
+```json
+{"schema": 1, "transaction_id": "<id>", "active": {"repo_identity": "origin-sha256:<hex>", "oid": "<commit>", "receipt_id": "<uuid v4>"}}
+```
+
+`receipts/<receipt_id>/receipt.json` records one activation:
+
+```json
+{
+  "schema": 1,
+  "receipt_id": "<uuid v4>",
+  "repo_identity": "origin-sha256:<hex>",
+  "oid": "<commit>",
+  "prior_receipt_id": null,
+  "operation": "apply",
+  "targets": [
+    {
+      "provider": "claude",
+      "kind": "model",
+      "skill_id": null,
+      "path": "/home/me/.claude/settings.json",
+      "before": {"kind": "missing"},
+      "after": {"kind": "file", "sha256": "<hex>"},
+      "file_before": {"kind": "missing"},
+      "file_after": {"kind": "file", "sha256": "<hex>"}
+    }
+  ]
+}
+```
+
+`provider` is `claude` or `codex`. `kind` is `instructions`, `model`,
+`session_start` or `skill`, and only a skill has a `skill_id`. `before` and
+`after` are the managed value: the whole instruction block, the model string, or
+the handler's group holding only that handler, as compact JSON with sorted keys.
+`file_before` and `file_after` are the whole destination. A skill uses `link`,
+with a `target`, or `missing`. The bytes of a `file` are in
+`receipts/<receipt_id>/images/<index>/<field>`, where `<index>` is the position
+in `targets`. An image must be a regular file closed to group and others.
+Targets are ordered by path, provider, kind and skill, and targets sharing a
+path have the same file images.
+
+A present pointer, receipt or image that cannot be verified is a conflict, never
+a first adoption. While `journal/current.json` exists, no plan is applicable.

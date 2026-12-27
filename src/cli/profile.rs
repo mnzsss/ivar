@@ -10,6 +10,17 @@ pub enum ProfileCommand {
     Import(ImportArgs),
     /// Finish an interrupted local profile import.
     Recover,
+    /// Show what restoring a pinned revision would change, without changing it.
+    Preview(PreviewArgs),
+    /// Show what reverting the last activation would change, without changing it.
+    Rollback,
+}
+
+#[derive(Debug, Args)]
+pub struct PreviewArgs {
+    /// Local commit, branch or fetched ref of the linked global repository.
+    #[arg(value_name = "ref")]
+    pub revision: String,
 }
 
 #[derive(Debug, Args)]

@@ -776,3 +776,410 @@ impl Fixture {
             .unwrap();
     }
 }
+
+const HOOK: &str = "#!/bin/sh\nprintf 'hello\\n'\n";
+
+/// A revision selecting every kind of asset.
+fn portable() -> Fixture {
+    let f = Fixture::new();
+    f.tracked(
+        "profile/manifest.json",
+        r#"{"version":1,"instructions":["common","claude","codex"],"skills":["one"],"settings":{"claude":{"model":"opus"},"codex":{"model":"gpt"}},"session_start":["claude","codex"]}"#,
+    );
+    f.tracked("profile/common.md", "Common rules\n");
+    f.tracked("profile/claude.md", "Claude rules\n");
+    f.tracked("profile/codex.md", "Codex rules\n");
+    f.tracked("profile/hooks/claude-session-start.sh", HOOK);
+    f.tracked("profile/hooks/codex-session-start.sh", HOOK);
+    f.tracked(
+        "skills/one/SKILL.md",
+        "---\nname: one\ndescription: A skill\n---\n",
+    );
+    f.save(&[
+        "profile/manifest.json",
+        "profile/common.md",
+        "profile/claude.md",
+        "profile/codex.md",
+        "profile/hooks/claude-session-start.sh",
+        "profile/hooks/codex-session-start.sh",
+        "skills/one/SKILL.md",
+    ]);
+    f
+}
+
+impl Fixture {
+    fn profile(&self, args: &[&str], code: i32) -> Value {
+        let result = self
+            .machine
+            .ivar(&["profile"])
+            .args(args)
+            .arg("--json")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .assert()
+            .code(code);
+        serde_json::from_slice(&result.get_output().stdout).unwrap()
+    }
+
+    /// Every file and link of the home, apart from the preview records.
+    fn home_contents(&self) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        fn walk(dir: &Path, found: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.ends_with(".ivar/global/profile/previews") {
+                    continue;
+                }
+                let meta = fs::symlink_metadata(&path).unwrap();
+                if meta.is_dir() {
+                    walk(&path, found);
+                    found.insert(path, Vec::new());
+                } else if meta.is_symlink() {
+                    let target = fs::read_link(&path).unwrap();
+                    found.insert(path, target.into_os_string().into_encoded_bytes());
+                } else {
+                    let bytes = fs::read(&path).unwrap();
+                    found.insert(path, bytes);
+                }
+            }
+        }
+        let mut found = Default::default();
+        walk(&self.machine.home, &mut found);
+        // The `.ivar/global/profile` folder itself appears with the records.
+        found.retain(|path, _| !path.ends_with(".ivar/global/profile"));
+        found
+    }
+
+    fn record(&self, fingerprint: &str) -> PathBuf {
+        self.machine
+            .home
+            .join(format!(".ivar/global/profile/previews/{fingerprint}.json"))
+    }
+}
+
+fn elements<'a>(plan: &'a Value, action: &str) -> Vec<(&'a str, &'a str)> {
+    plan["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|element| element["action"] == action)
+        .map(|element| {
+            (
+                element["provider"].as_str().unwrap(),
+                element["kind"].as_str().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn profile_preview_plans_both_harnesses_without_writing_them() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let first = portable();
+    let second = Fixture::new();
+    fs::remove_dir_all(&second.path).unwrap();
+    assert!(
+        std::process::Command::new("cp")
+            .arg("-R")
+            .arg(&first.path)
+            .arg(&second.path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    first.native(".claude/settings.json", r#"{"api_key":"never-shown"}"#);
+    let rev = first.head();
+    for f in [&first, &second] {
+        let before = f.home_contents();
+        let plan = f.profile(&["preview", &rev], 0);
+        assert_eq!(f.home_contents(), before);
+        assert_eq!(plan["revision"], rev);
+        assert_eq!(plan["active_revision"], Value::Null);
+        assert_eq!(plan["conflicts"], json!([]));
+        assert_eq!(elements(&plan, "create").len(), 8);
+        assert!(!plan.to_string().contains("never-shown"));
+        assert!(!plan.to_string().contains("private.git"));
+        let targets = plan["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 7);
+        for target in targets {
+            let path = Path::new(target["path"].as_str().unwrap());
+            assert!(path.starts_with(&f.machine.home));
+        }
+        let approvals = targets
+            .iter()
+            .filter(|target| target["requires_approval"] == true)
+            .count();
+        assert_eq!(approvals, 2);
+
+        let fingerprint = plan["fingerprint"].as_str().unwrap();
+        assert_eq!(f.profile(&["preview", &rev], 0)["fingerprint"], fingerprint);
+        let record = f.record(fingerprint);
+        assert_eq!(
+            fs::metadata(&record).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let record: Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+        assert_eq!(
+            record,
+            json!({"schema":1,"fingerprint":fingerprint,"operation":"apply","request":{"revision":rev}})
+        );
+    }
+}
+
+#[test]
+fn profile_preview_keeps_unadopted_values_and_refuses_unsafe_destinations() {
+    let f = portable();
+    let local = r#"{"model":"opus","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo local"}]}]}}"#;
+    f.native(".claude/settings.json", local);
+    let adopted = f.profile(&["preview", "HEAD"], 0);
+    assert_eq!(elements(&adopted, "unchanged"), [("claude", "model")]);
+    let fingerprint = adopted["fingerprint"].clone();
+
+    f.native(".claude/CLAUDE.md", "Local notes\n@local.md\n");
+    let changed = f.profile(&["preview", "HEAD"], 0);
+    assert_ne!(changed["fingerprint"], fingerprint);
+
+    f.native(".claude/CLAUDE.md", "```\nstill open\n");
+    f.native(".codex/config.toml", "model = 'mine'\n");
+    f.native(".agents/skills/one/SKILL.md", "mine");
+    let script = f.machine.home.join(format!(
+        ".ivar/global/profile/snapshots/{}/profile/hooks/codex-session-start.sh",
+        f.head()
+    ));
+    f.native(
+        ".codex/hooks.json",
+        json!({"hooks":{"SessionStart":[{"hooks":[{"type":"command","command": script}]}]}})
+            .to_string(),
+    );
+    let before = f.home_contents();
+    fs::remove_dir_all(f.machine.home.join(".ivar/global/profile/previews")).unwrap();
+    let plan = f.profile(&["preview", "HEAD"], 1);
+    assert_eq!(f.home_contents(), before);
+    assert_eq!(plan["fingerprint"], Value::Null);
+    assert_eq!(plan["conflicts"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        elements(&plan, "conflict"),
+        [
+            ("codex", "skill"),
+            ("claude", "instructions"),
+            ("codex", "model"),
+            ("codex", "session_start"),
+        ]
+    );
+    assert!(
+        !f.machine
+            .home
+            .join(".ivar/global/profile/previews")
+            .exists()
+    );
+}
+
+#[test]
+fn profile_preview_does_not_follow_links_out_of_a_harness_folder() {
+    let f = portable();
+    f.native("elsewhere/CLAUDE.md", "Elsewhere\n");
+    fs::create_dir_all(f.machine.home.join(".claude")).unwrap();
+    std::os::unix::fs::symlink(
+        f.machine.home.join("elsewhere/CLAUDE.md"),
+        f.machine.home.join(".claude/CLAUDE.md"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(
+        f.machine.home.join("elsewhere"),
+        f.machine.home.join(".claude/skills"),
+    )
+    .unwrap();
+    let plan = f.profile(&["preview", "HEAD"], 1);
+    assert_eq!(plan["conflicts"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["unsupported"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["fingerprint"], Value::Null);
+}
+
+#[test]
+fn profile_preview_adopts_only_matching_global_skill_links() {
+    let f = portable();
+    let entry = f.machine.home.join(".claude/skills/one");
+    fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(f.path.join("skills/one"), &entry).unwrap();
+    let plan = f.profile(&["preview", "HEAD"], 0);
+    assert!(elements(&plan, "update").contains(&("claude", "skill")));
+
+    f.tracked("skills/one/extra", "unreviewed");
+    let plan = f.profile(&["preview", "HEAD"], 1);
+    assert_eq!(elements(&plan, "conflict"), [("claude", "skill")]);
+}
+
+#[test]
+fn profile_preview_blocks_on_a_journal_and_an_unusable_origin() {
+    let f = portable();
+    f.native(".ivar/global/profile/journal/current.json", "opaque");
+    let plan = f.profile(&["preview", "HEAD"], 1);
+    assert_eq!(plan["fingerprint"], Value::Null);
+    assert_eq!(plan["warnings"][0]["code"], "profile.recovery_pending");
+    fs::remove_dir_all(f.machine.home.join(".ivar/global/profile")).unwrap();
+
+    let identity = |url: &str| {
+        f.repo.remote_set_url("origin", url).unwrap();
+        f.profile(&["preview", "HEAD"], 0)["repo_identity"].clone()
+    };
+    let plain = identity("https://example.org/me/profile.git");
+    assert_eq!(
+        identity("https://user:secret@example.org/me/profile.git"),
+        plain
+    );
+    assert_ne!(identity("https://example.org/me/profile"), plain);
+
+    let mut config = f.repo.config().unwrap();
+    config
+        .set_multivar("remote.origin.url", "^$", "second.git")
+        .unwrap();
+    assert_eq!(
+        f.profile(&["preview", "HEAD"], 2)["code"],
+        "profile.origin_unavailable"
+    );
+    f.repo.remote_delete("origin").unwrap();
+    assert_eq!(
+        f.profile(&["preview", "HEAD"], 2)["code"],
+        "profile.origin_unavailable"
+    );
+}
+
+/// Write the version 1 state an activation of `portable` leaves for the model
+/// and one instruction block of Claude Code.
+fn activate_claude(f: &Fixture, identity: &Value) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let id = "0b0f6a3e-2f0a-4c1d-9a55-4f6f1f0a7c11";
+    let block =
+        "<!-- ivar:profile:start -->\nCommon rules\n\nClaude rules\n<!-- ivar:profile:end -->";
+    let document = format!("Local\n\n{block}\n");
+    let settings = "{\n  \"model\": \"opus\"\n}\n";
+    f.native(".claude/CLAUDE.md", &document);
+    f.native(".claude/settings.json", settings);
+    let receipt = format!(".ivar/global/profile/receipts/{id}");
+    let mut targets = Vec::new();
+    for (index, (kind, file, images)) in [
+        (
+            "instructions",
+            ".claude/CLAUDE.md",
+            [None, Some(block), Some("Local\n"), Some(document.as_str())],
+        ),
+        (
+            "model",
+            ".claude/settings.json",
+            [None, Some("opus"), None, Some(settings)],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut target = json!({
+            "provider": "claude",
+            "kind": kind,
+            "skill_id": null,
+            "path": f.machine.home.join(file),
+        });
+        for (field, image) in ["before", "after", "file_before", "file_after"]
+            .into_iter()
+            .zip(images)
+        {
+            target[field] = match image {
+                None => json!({"kind":"missing"}),
+                Some(text) => {
+                    let path = format!("{receipt}/images/{index}/{field}");
+                    f.native(&path, text);
+                    fs::set_permissions(
+                        f.machine.home.join(&path),
+                        fs::Permissions::from_mode(0o600),
+                    )
+                    .unwrap();
+                    json!({"kind":"file","sha256": ivar::infra::hash::text(text)})
+                }
+            };
+        }
+        targets.push(target);
+    }
+    f.native(
+        &format!("{receipt}/receipt.json"),
+        json!({"schema":1,"receipt_id":id,"repo_identity":identity,"oid":f.head(),
+            "prior_receipt_id":null,"operation":"apply","targets":targets})
+        .to_string(),
+    );
+    f.native(
+        ".ivar/global/profile/active.json",
+        json!({"schema":1,"transaction_id":"t1",
+            "active":{"repo_identity":identity,"oid":f.head(),"receipt_id":id}})
+        .to_string(),
+    );
+}
+
+#[test]
+fn profile_preview_and_rollback_read_the_active_receipt() {
+    let f = portable();
+    assert_eq!(
+        f.profile(&["rollback"], 2)["code"],
+        "profile.no_active_receipt"
+    );
+    assert!(!f.machine.home.join(".ivar/global/profile").exists());
+
+    let identity = f.profile(&["preview", "HEAD"], 0)["repo_identity"].clone();
+    activate_claude(&f, &identity);
+    let before = f.home_contents();
+
+    let plan = f.profile(&["preview", "HEAD"], 0);
+    assert_eq!(plan["active_revision"], f.head());
+    assert_eq!(
+        elements(&plan, "unchanged"),
+        [("claude", "instructions"), ("claude", "model")]
+    );
+
+    let plan = f.profile(&["rollback"], 0);
+    assert_eq!(plan["operation"], "rollback");
+    assert_eq!(
+        elements(&plan, "remove"),
+        [("claude", "instructions"), ("claude", "model")]
+    );
+    assert!(f.record(plan["fingerprint"].as_str().unwrap()).is_file());
+    assert_eq!(f.home_contents(), before);
+
+    // A newer selection without the values removes them.
+    f.tracked("profile/manifest.json", r#"{"version":1}"#);
+    f.save(&["profile/manifest.json"]);
+    let plan = f.profile(&["preview", "HEAD"], 0);
+    assert_eq!(elements(&plan, "remove").len(), 2);
+
+    f.native(".claude/settings.json", r#"{"model":"mine"}"#);
+    let plan = f.profile(&["rollback"], 1);
+    assert_eq!(elements(&plan, "conflict"), [("claude", "model")]);
+    assert_eq!(plan["fingerprint"], Value::Null);
+
+    f.repo.remote_set_url("origin", "other.git").unwrap();
+    assert_eq!(f.profile(&["rollback"], 2)["code"], "profile.repo_mismatch");
+}
+
+#[test]
+fn profile_preview_of_a_fetched_commit_installs_nothing() {
+    let source = portable();
+    let f = Fixture::new();
+    fs::remove_dir_all(f.machine.home.join(".ivar")).unwrap();
+    let origin = source.path.to_str().unwrap();
+    f.machine
+        .ivar(&["init", "-g", "--origin", origin])
+        .assert()
+        .success();
+    let branch = source.repo.head().unwrap().shorthand().unwrap().to_owned();
+    assert!(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&f.path)
+            .args(["fetch", "--quiet", "origin", &branch])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let plan = f.profile(&["preview", "FETCH_HEAD"], 0);
+    assert_eq!(plan["revision"], source.head());
+    assert_eq!(elements(&plan, "create").len(), 8);
+    assert!(!f.path.join("skills/one").exists());
+    assert!(!f.machine.home.join(".claude/skills/one").exists());
+}

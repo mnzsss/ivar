@@ -14,6 +14,9 @@ use crate::domain::sanitize::find_secrets;
 use crate::domain::skill::is_commit;
 use crate::error::Failure;
 
+pub mod receipt;
+pub mod state;
+
 const DIRECTORY: i32 = 0o040000;
 const REGULAR: i32 = 0o100644;
 const EXECUTABLE: i32 = 0o100755;

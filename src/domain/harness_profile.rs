@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+pub(crate) mod block;
+pub(crate) mod settings;
 pub(crate) mod validation;
 
 use serde::{Deserialize, Deserializer, Serialize};
