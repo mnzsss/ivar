@@ -207,7 +207,7 @@ fn read_skill(dir: &Utf8Path) -> Result<GlobalSkill, String> {
 
 /// Why no skill can come from `source`, if so. Whoever can push to the
 /// repository writes it, and it becomes part of an address on GitHub.
-fn address_problem(source: &ExternalRef) -> Option<String> {
+pub(super) fn address_problem(source: &ExternalRef) -> Option<String> {
     let ExternalRef {
         repo,
         path,

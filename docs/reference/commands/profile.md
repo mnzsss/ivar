@@ -1,0 +1,23 @@
+<!-- Generated from clap by tests/static_checks/docs_reference.rs. Do not edit by hand: run
+     `IVAR_UPDATE_DOCS=1 cargo test --test static_checks`. -->
+
+# `ivar profile`
+
+Manage the portable personal harness profile
+
+
+## `ivar profile import`
+
+Preview selected local assets and confirm their export to the linked Git clone
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--include` | `<kind>` |  | Asset category to export. Repeat to include more than one |
+| `--session-start-script` | `<provider=path>` |  | Explicit local SessionStart script for claude-code or codex |
+| `--expect` | `<fingerprint>` |  | Confirm the same selection and fingerprint shown in a preview |
+
+
+## `ivar profile recover`
+
+Finish an interrupted local profile import
+
