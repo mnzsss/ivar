@@ -258,9 +258,11 @@ pub(super) fn commit(
         {
             return Err(recovery_conflict());
         }
+        let paths: Vec<_> = edits.keys().map(String::as_str).collect();
         index.write(
-            worktree_git(repo)?.args(["read-tree", "-m", "-u", &transaction.old, &transaction.new]),
-            "update the editable profile paths",
+            repo,
+            worktree_git(repo)?.args(["read-tree", "-m", &transaction.old, &transaction.new]),
+            &paths,
         )?;
         advance(repo, &transaction).map_err(|_| super::recovery())?;
     }
@@ -302,7 +304,7 @@ impl IndexReservation {
         Ok(Self { owner, lock })
     }
 
-    fn write(&self, command: &mut Command, operation: &str) -> Result<(), Failure> {
+    fn write(&self, repo: &Utf8Path, command: &mut Command, paths: &[&str]) -> Result<(), Failure> {
         let git_dir = self.lock.parent().ok_or_else(super::recovery)?;
         let workspace = tempfile::tempdir_in(git_dir).map_err(|_| super::recovery())?;
         let private = workspace.path().join("index");
@@ -318,11 +320,54 @@ impl IndexReservation {
         git_output(
             command.env("GIT_INDEX_FILE", &private).stdin(lease),
             None,
-            operation,
+            "prepare the updated profile index",
         )
         .map_err(|_| super::recovery())?;
+        let staged = run_git(
+            git(repo)
+                .env("GIT_INDEX_FILE", &private)
+                .args(["ls-files", "-z", "--"])
+                .args(paths),
+            None,
+            "find the files to check out",
+        )
+        .map_err(|_| super::recovery())?;
+        let files: BTreeSet<_> = staged.split_terminator('\0').collect();
+        let checkout = workspace.path().join("checkout");
+        if !files.is_empty() {
+            let lease = self.owner.try_clone().map_err(|_| super::recovery())?;
+            git_output(
+                worktree_git(repo)?
+                    .env("GIT_INDEX_FILE", &private)
+                    .stdin(lease)
+                    .args(["checkout-index", "--ignore-skip-worktree-bits"])
+                    .arg(format!("--prefix={}/", checkout.display()))
+                    .arg("--")
+                    .args(&files),
+                None,
+                "stage the editable profile files",
+            )
+            .map_err(|_| super::recovery())?;
+        }
         if !same_file(&self.owner, &self.lock) {
             return Err(recovery_conflict());
+        }
+        // Every public path stays at either the old or new version so the
+        // journal can recover after an interruption between any two renames.
+        check_worktree_types(repo, paths)?;
+        for path in paths {
+            let destination = repo.join(path);
+            if files.contains(path) {
+                let parent = destination.parent().ok_or_else(super::recovery)?;
+                fs::create_dir_all(parent).map_err(|_| super::recovery())?;
+                fs::rename(checkout.join(path), destination).map_err(|_| super::recovery())?;
+            } else {
+                match fs::remove_file(destination) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(_) => return Err(super::recovery()),
+                }
+            }
         }
         fs::rename(private, index).map_err(|_| super::recovery())
     }
@@ -449,14 +494,10 @@ pub(super) fn recover(repo: &Utf8Path, journal: &Utf8Path) -> Result<String, Fai
         if hidden_index_entries(repo)? {
             return Err(recovery_conflict());
         }
-        check_worktree_type(repo, "profile", true)?;
-        if paths.iter().any(|path| path.starts_with("profile/hooks/")) {
-            check_worktree_type(repo, "profile/hooks", true)?;
-        }
+        check_worktree_types(repo, &paths)?;
         let before = Pinned::open(repo, old)?;
         let after = Pinned::open(repo, new)?;
         for path in &paths {
-            check_worktree_type(repo, path, false)?;
             let limit = if *path == MANIFEST_PATH {
                 MANIFEST_LIMIT
             } else {
@@ -482,6 +523,17 @@ pub(super) fn recover(repo: &Utf8Path, journal: &Utf8Path) -> Result<String, Fai
     drop(index);
     clear(journal)?;
     Ok(transaction.new)
+}
+
+fn check_worktree_types(repo: &Utf8Path, paths: &[&str]) -> Result<(), Failure> {
+    check_worktree_type(repo, "profile", true)?;
+    if paths.iter().any(|path| path.starts_with("profile/hooks/")) {
+        check_worktree_type(repo, "profile/hooks", true)?;
+    }
+    for path in paths {
+        check_worktree_type(repo, path, false)?;
+    }
+    Ok(())
 }
 
 fn check_worktree_type(repo: &Utf8Path, path: &str, directory: bool) -> Result<(), Failure> {
@@ -565,10 +617,11 @@ fn restore_partial_checkout(
         return Err(recovery_conflict());
     }
     reservation.write(
+        repo,
         worktree_git(repo)?
-            .args(["restore", "--source", new, "--staged", "--worktree", "--"])
+            .args(["restore", "--source", new, "--staged", "--"])
             .args(paths),
-        "finish checking out the pending profile",
+        paths,
     )?;
     Ok(())
 }
