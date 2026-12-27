@@ -28,7 +28,7 @@ pub(crate) fn import_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
 
 /// The mark and length of the code fence `line` opens, which may be on the
 /// line of a list item.
-fn opened_fence(line: &str) -> Option<(char, usize)> {
+pub(crate) fn opened_fence(line: &str) -> Option<(char, usize)> {
     let mut line = line.trim();
     while let Some((marker, rest)) = line.split_once(' ')
         && (matches!(marker, "-" | "*" | "+") || is_ordinal(marker))

@@ -7,9 +7,10 @@ use brush_parser::ast::{
 use brush_parser::word::{self, Parameter, ParameterExpr, WordPiece, WordPieceWithSource};
 use brush_parser::{Parser, ParserOptions, Token, uncached_tokenize_str};
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use super::{BLOB_LIMIT, Instructions};
-use crate::domain::context::instructions::import_lines;
+use crate::domain::context::instructions::{import_lines, opened_fence};
 use crate::domain::sanitize::find_secrets;
 
 pub(crate) fn instruction(kind: Instructions, bytes: &[u8]) -> Result<(), &'static str> {
@@ -38,41 +39,82 @@ fn portable_text(bytes: &[u8]) -> Result<&str, &'static str> {
 }
 
 fn has_import(kind: Instructions, text: &str) -> bool {
-    if kind == Instructions::Codex {
-        return import_lines(text).next().is_some();
-    }
+    !analyze(kind, text).imports.is_empty()
+}
+
+/// Where a provider reads Markdown as something other than prose.
+#[derive(Debug, Default)]
+pub(crate) struct Markdown {
+    /// Byte ranges of the imports that are active.
+    pub imports: Vec<Range<usize>>,
+    /// Byte ranges of fenced code blocks, delimiters included.
+    pub fences: Vec<Range<usize>>,
+    /// Whether the text ends inside a fenced block.
+    pub open_fence: bool,
+}
+
+pub(crate) fn analyze(kind: Instructions, text: &str) -> Markdown {
+    let mut found = Markdown::default();
     let mut fence = None;
-    let mut prose = String::new();
-    for line in text.lines() {
-        let trimmed = fence_line(line);
-        let mark = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'));
-        let run = mark.map_or(0, |mark| trimmed.chars().take_while(|&c| c == mark).count());
+    let mut fence_start = 0;
+    let mut prose_start = 0;
+    let mut offset = 0;
+    for piece in text.split_inclusive('\n') {
+        let start = offset;
+        offset += piece.len();
+        let line = piece.strip_suffix('\n').unwrap_or(piece);
+        let line = line.strip_suffix('\r').unwrap_or(line);
         if let Some((open_mark, open_run)) = fence {
-            if mark == Some(open_mark)
-                && run >= open_run
-                && trimmed
-                    .get(run..)
-                    .is_some_and(|tail| tail.trim().is_empty())
-            {
+            if closes_fence(kind, line, open_mark, open_run) {
                 fence = None;
+                found.fences.push(fence_start..offset);
+                prose_start = offset;
             }
             continue;
         }
-        if let Some(mark) = mark
-            && run >= 3
-            && (mark == '~' || !trimmed.get(run..).is_some_and(|tail| tail.contains('`')))
-        {
-            if prose_has_import(&prose) {
-                return true;
+        let opened = if kind == Instructions::Codex {
+            opened_fence(line)
+        } else {
+            claude_fence(line)
+        };
+        if let Some(opened) = opened {
+            if kind != Instructions::Codex {
+                prose_imports(text, prose_start..start, &mut found.imports);
             }
-            prose.clear();
-            fence = Some((mark, run));
-            continue;
+            fence = Some(opened);
+            fence_start = start;
+        } else if kind == Instructions::Codex && import_lines(line).next().is_some() {
+            found.imports.push(start..start + line.len());
         }
-        prose.push_str(line);
-        prose.push('\n');
     }
-    prose_has_import(&prose)
+    if fence.is_some() {
+        found.open_fence = true;
+        found.fences.push(fence_start..text.len());
+    } else if kind != Instructions::Codex {
+        prose_imports(text, prose_start..text.len(), &mut found.imports);
+    }
+    found
+}
+
+fn claude_fence(line: &str) -> Option<(char, usize)> {
+    let trimmed = fence_line(line);
+    let mark = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let run = trimmed.chars().take_while(|&c| c == mark).count();
+    (run >= 3 && (mark == '~' || !trimmed.get(run..).is_some_and(|tail| tail.contains('`'))))
+        .then_some((mark, run))
+}
+
+fn closes_fence(kind: Instructions, line: &str, open_mark: char, open_run: usize) -> bool {
+    if kind == Instructions::Codex {
+        let line = line.trim();
+        return line.len() >= open_run && line.chars().all(|c| c == open_mark);
+    }
+    let trimmed = fence_line(line);
+    let run = trimmed.chars().take_while(|&c| c == open_mark).count();
+    run >= open_run
+        && trimmed
+            .get(run..)
+            .is_some_and(|tail| tail.trim().is_empty())
 }
 
 fn fence_line(mut line: &str) -> &str {
@@ -97,7 +139,11 @@ fn fence_line(mut line: &str) -> &str {
     }
 }
 
-fn prose_has_import(prose: &str) -> bool {
+/// Find the active imports of one stretch of prose. Code spans are masked in
+/// place, so that positions keep referring to `text`.
+fn prose_imports(text: &str, range: Range<usize>, imports: &mut Vec<Range<usize>>) {
+    let base = range.start;
+    let prose = text.get(range).unwrap_or_default();
     let mut outside = String::with_capacity(prose.len());
     let mut tail = prose;
     while let Some(index) = tail.find('`') {
@@ -115,22 +161,15 @@ fn prose_has_import(prose: &str) -> bool {
         if let Some(close) = (!escaped).then(|| closing_span(tail, run)).flatten() {
             // Keep the text on each line from looking like a stand-alone import
             // merely because a code span on that line was skipped.
-            outside.push('x');
-            for _ in tail
-                .get(..close)
-                .unwrap_or_default()
-                .bytes()
-                .filter(|&byte| byte == b'\n')
-            {
-                outside.push_str("\nx");
-            }
+            let span = rest.get(..run + close + run).unwrap_or_default();
+            outside.extend(span.bytes().map(|b| if b == b'\n' { '\n' } else { 'x' }));
             tail = tail.get(close + run..).unwrap_or_default();
         } else {
             outside.push_str(rest.get(..run).unwrap_or_default());
         }
     }
     outside.push_str(tail);
-    import_in_text(&outside)
+    imports.extend(imports_in_text(&outside).map(|found| base + found.start..base + found.end));
 }
 
 fn closing_span(text: &str, run: usize) -> Option<usize> {
@@ -160,15 +199,42 @@ fn path_start(text: &str) -> bool {
     })
 }
 
-fn import_in_text(text: &str) -> bool {
-    text.match_indices('@').any(|(index, _)| {
+fn imports_in_text(text: &str) -> impl Iterator<Item = Range<usize>> {
+    text.match_indices('@').filter_map(|(index, _)| {
         let (prefix, token) = text.split_at(index);
         let boundary = prefix
             .chars()
             .next_back()
             .is_none_or(|c| c.is_whitespace() || "()[]{}:;,!?<>=\"'".contains(c));
-        boundary && token.strip_prefix('@').is_some_and(path_start)
+        (boundary && token.strip_prefix('@').is_some_and(path_start)).then(|| {
+            let length = token.find(char::is_whitespace).unwrap_or(token.len());
+            index..index + length
+        })
     })
+}
+
+/// The words of a command that need no expansion to be read. Nothing is run.
+pub(crate) fn literal_words(command: &str) -> Vec<String> {
+    let options = ParserOptions {
+        posix_mode: true,
+        sh_mode: true,
+        ..ParserOptions::default()
+    };
+    let Ok(tokens) = uncached_tokenize_str(command, &options.tokenizer_options()) else {
+        return Vec::new();
+    };
+    tokens
+        .iter()
+        .filter_map(|token| {
+            let Token::Word(word, _) = token else {
+                return None;
+            };
+            let pieces = word::parse(word, &options).ok()?;
+            let mut output = String::new();
+            literal(&pieces, false, &mut output).ok()?;
+            Some(output)
+        })
+        .collect()
 }
 
 pub(crate) fn session_start(bytes: &[u8]) -> Result<(), &'static str> {

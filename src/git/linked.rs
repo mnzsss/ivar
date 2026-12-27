@@ -55,6 +55,34 @@ pub fn origin(dir: &Utf8Path) -> Result<Option<String>, Error> {
     }
 }
 
+/// Every value of `remote.origin.url` in this folder's own config.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read this repository's config.
+pub fn origin_urls(dir: &Utf8Path) -> Result<Vec<String>, Error> {
+    let command = git_in(dir).args([
+        "config",
+        "--local",
+        "--null",
+        "--get-all",
+        "remote.origin.url",
+    ]);
+    let output = proc::capture(&command)?;
+    match output.code {
+        Some(0) => Ok(output
+            .stdout
+            .split_terminator('\0')
+            .map(|url| url.trim().to_owned())
+            .collect()),
+        Some(1) => Ok(Vec::new()),
+        _ => Err(Error::Refused {
+            command: command.display(),
+            detail: output.diagnostic(),
+        }),
+    }
+}
+
 /// Make this exact folder a repository and set up its local exclusions/helper.
 ///
 /// # Errors

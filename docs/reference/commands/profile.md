@@ -21,3 +21,17 @@ Preview selected local assets and confirm their export to the linked Git clone
 
 Finish an interrupted local profile import
 
+
+## `ivar profile preview`
+
+Show what restoring a pinned revision would change, without changing it
+
+| argument | required | description |
+| --- | --- | --- |
+| `revision` | yes | Local commit, branch or fetched ref of the linked global repository |
+
+
+## `ivar profile rollback`
+
+Show what reverting the last activation would change, without changing it
+

@@ -61,7 +61,7 @@ console = "0.16"
 
 # --- serialization ---------------------------------------------------------
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 schemars = "1"
 # serde_yaml is deprecated (0.9.34+deprecated, 2024-03). YAML is used only for
 # Markdown frontmatter and is quarantined in infra::frontmatter, so this is a
