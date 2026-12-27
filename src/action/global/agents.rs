@@ -24,6 +24,10 @@ pub struct AgentFolder {
 /// Prepare the global skills and chosen agent folders before a session's
 /// Landlock rules are created.
 pub fn folders_to_write(ctx: &crate::action::Ctx) -> Result<Vec<Utf8PathBuf>, Failure> {
+    let layout = crate::store::layout::GlobalLayout::at(&super::real_home(ctx)?);
+    if layout.root().is_dir() && crate::store::harness_profile::state::restricted(&layout) {
+        return Ok(vec![layout.repo()]);
+    }
     let global = Global::read(ctx)?;
     let root = global.layout.root();
     fs::ensure_dir(root).map_err(Failure::from)?;

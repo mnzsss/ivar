@@ -395,11 +395,23 @@ pub(super) fn skills_at(repo: &Utf8Path, commit: Option<&str>) -> Result<Skills,
     let Some(commit) = commit else {
         return Ok(Skills::new());
     };
-    Ok(linked::folders(repo, commit, "skills")?
-        .into_iter()
-        .filter(|(id, _)| !id.starts_with('.'))
-        .collect())
+    Ok(visible_skills(linked::folders(repo, commit, "skills")?))
 }
+
+pub(in crate::action) fn pinned_skill_folders(
+    repo: &Utf8Path,
+    commit: &str,
+) -> Result<Skills, Failure> {
+    Ok(visible_skills(linked::offline_folders(
+        repo, commit, "skills",
+    )?))
+}
+
+fn visible_skills(mut skills: Skills) -> Skills {
+    skills.retain(|id, _| !id.starts_with('.'));
+    skills
+}
+
 pub(super) fn moved(before: &Skills, after: &Skills) -> Moved {
     let mut result = Moved::new();
     for (id, value) in after {

@@ -11,6 +11,7 @@ pub(super) struct GlobalSkills {
     roots: Vec<Utf8PathBuf>,
     skills: Option<Utf8PathBuf>,
     downloads: Utf8PathBuf,
+    guarded_profile: Vec<Utf8PathBuf>,
 }
 
 impl GlobalSkills {
@@ -22,6 +23,22 @@ impl GlobalSkills {
         let real_skills = canonicalize_lenient(&raw_skills);
         let skills = (!raw_skills.is_symlink()).then(|| canonicalize_lenient(&raw_skills));
         let downloads = canonicalize_lenient(&layout.all_downloads());
+        let mut guarded_profile = vec![canonicalize_lenient(&layout.root().join("profile"))];
+        if crate::store::harness_profile::state::restricted(&layout)
+            && let Ok(Some(active)) =
+                crate::store::harness_profile::receipt::read_installed(&layout)
+        {
+            guarded_profile.extend(
+                active
+                    .receipt
+                    .targets
+                    .iter()
+                    .filter(|target| {
+                        target.kind != crate::store::harness_profile::receipt::Kind::Skill
+                    })
+                    .map(|target| canonicalize_lenient(&target.path)),
+            );
+        }
         let roots = [root, repo, real_skills, downloads.clone()]
             .into_iter()
             .filter(|path| !path.as_str().is_empty())
@@ -30,18 +47,29 @@ impl GlobalSkills {
             roots,
             skills,
             downloads,
+            guarded_profile,
         }
     }
 
     pub(super) fn contains(&self, path: &Utf8Path) -> bool {
-        self.roots.iter().any(|root| within(path, root))
+        self.roots.iter().any(|root| within(path, root)) || self.profile_protected(path)
     }
 
     pub(super) fn can_write(&self, path: &Utf8Path) -> bool {
         let Some(skills) = &self.skills else {
             return false;
         };
-        within(path, skills) && !super::set::is_layered_provider_config(path)
+        within(path, skills)
+            && !self.profile_protected(path)
+            && !super::set::is_layered_provider_config(path)
+    }
+
+    pub(super) fn profile_protected(&self, path: &Utf8Path) -> bool {
+        self.guarded_profile.iter().any(|root| within(path, root))
+    }
+
+    pub(super) fn profile_paths(&self) -> &[Utf8PathBuf] {
+        &self.guarded_profile
     }
 
     pub(super) fn write_root(&self) -> Option<&Utf8Path> {

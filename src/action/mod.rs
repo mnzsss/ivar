@@ -28,6 +28,7 @@ pub mod feedback;
 pub mod global;
 pub mod graph;
 pub mod hall;
+pub mod harness_profile;
 pub mod mcp;
 pub mod memory;
 pub mod plan;

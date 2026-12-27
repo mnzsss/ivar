@@ -199,3 +199,6 @@ mod workflow_writers;
 
 #[path = "cli/workspace_open.rs"]
 mod workspace_open;
+
+#[path = "cli/profile.rs"]
+mod profile;

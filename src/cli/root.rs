@@ -169,6 +169,9 @@ pub enum Command {
     /// Inspect the context agents receive: what it is and what it costs.
     #[command(subcommand)]
     Context(super::context::ContextCommand),
+    /// Manage the portable personal harness profile.
+    #[command(subcommand)]
+    Profile(super::profile::ProfileCommand),
     /// Guard: evaluate a tool request against the session's writable set.
     Guard(GuardArgs),
     /// Upgrade ivar through the channel that installed it.

@@ -9,6 +9,7 @@ pub(crate) mod capture;
 pub mod deferral;
 pub mod diagnosis;
 pub mod gateway;
+pub(crate) mod instructions;
 pub mod inventory;
 pub mod measurement;
 pub mod policy;

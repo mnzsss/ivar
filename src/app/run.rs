@@ -212,6 +212,54 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Feedback(cmd) => {
             super::skill_dispatch::dispatch_feedback(cmd, &ctx, json, &mut stdout, &mut stderr)
         }
+        Command::Profile(crate::cli::profile::ProfileCommand::Import(args)) => respond(
+            crate::action::harness_profile::import(&ctx, &args.into()),
+            json,
+            &mut stdout,
+            &mut stderr,
+        ),
+        Command::Profile(crate::cli::profile::ProfileCommand::Recover) => respond(
+            crate::action::harness_profile::recover(&ctx),
+            json,
+            &mut stdout,
+            &mut stderr,
+        ),
+        Command::Profile(crate::cli::profile::ProfileCommand::Preview(args)) => respond(
+            crate::action::harness_profile::show_preview(&ctx, &args.revision),
+            json,
+            &mut stdout,
+            &mut stderr,
+        ),
+        Command::Profile(crate::cli::profile::ProfileCommand::Rollback { fingerprint: None }) => {
+            respond(
+                crate::action::harness_profile::show_rollback(&ctx),
+                json,
+                &mut stdout,
+                &mut stderr,
+            )
+        }
+        Command::Profile(crate::cli::profile::ProfileCommand::Apply { fingerprint }) => respond(
+            crate::action::harness_profile::apply(
+                &ctx,
+                &fingerprint,
+                crate::action::harness_profile::ProfileOperation::Apply,
+            ),
+            json,
+            &mut stdout,
+            &mut stderr,
+        ),
+        Command::Profile(crate::cli::profile::ProfileCommand::Rollback {
+            fingerprint: Some(fingerprint),
+        }) => respond(
+            crate::action::harness_profile::apply(
+                &ctx,
+                &fingerprint,
+                crate::action::harness_profile::ProfileOperation::Rollback,
+            ),
+            json,
+            &mut stdout,
+            &mut stderr,
+        ),
         Command::Context(cmd) => match cmd {
             crate::cli::context::ContextCommand::Skills(args) => {
                 use crate::action::context::skill_categories;
