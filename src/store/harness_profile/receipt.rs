@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::state::confined;
@@ -306,14 +306,11 @@ pub fn read_receipt(layout: &GlobalLayout, id: &str) -> Result<Receipt, Failure>
             path: target.path,
         };
         if let Some(previous) = targets.last() {
-            let order = |t: &ReceiptTarget| {
-                (
-                    t.path.as_str().to_owned(),
-                    t.provider,
-                    t.kind,
-                    t.skill_id.clone(),
-                )
-            };
+            // By path component, as the plan sorts: as text, `.claude-work/`
+            // comes before `.claude/`.
+            fn order(t: &ReceiptTarget) -> (&Utf8Path, Provider, Kind, Option<&str>) {
+                (&t.path, t.provider, t.kind, t.skill_id.as_deref())
+            }
             if order(previous) >= order(&target) {
                 return Err(conflict("receipt elements are out of order"));
             }

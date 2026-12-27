@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::action::Ctx;
 use crate::domain::harness_profile::{
-    BLOB_LIMIT, Instructions, MANIFEST_PATH, ProfileManifest, SessionStart, parse_manifest,
+    BLOB_LIMIT, Instructions, MANIFEST_PATH, ProfileManifest, SessionStart, block, parse_manifest,
 };
 use crate::domain::sanitize::{SanitizeContext, redact_text};
 use crate::error::{Failure, FixAction, Outcome, Report, Warning, WriteHuman};
@@ -352,24 +352,50 @@ fn open_regular(root: &Utf8Path, relative: &Utf8Path) -> io::Result<File> {
     File::open(root.join(relative))
 }
 
+/// Exporting the installed block would version it inside itself.
+fn installed_block(file: &Utf8Path) -> Failure {
+    blocked(
+        "profile.instructions_installed",
+        &format!("{file:?} holds the instructions an activated profile installed"),
+    )
+    .fix(
+        FixAction::safe(
+            "profile.rollback",
+            "Roll back the active profile, which keeps your own text, then import and apply again.",
+        )
+        .command("ivar profile rollback"),
+    )
+    .fix(FixAction::safe(
+        "profile.remove_block",
+        "With no active profile, delete the block between the `ivar:profile` markers.",
+    ))
+}
+
 fn instructions(
     claude: &Utf8Path,
     codex: &Utf8Path,
     manifest: &mut ProfileManifest,
     sources: &mut Sources,
 ) -> Result<(), Failure> {
+    let claude_file = claude.join("CLAUDE.md");
+    let codex_file = codex.join("AGENTS.md");
     let c = sources.read(
         claude,
-        &claude.join("CLAUDE.md"),
+        &claude_file,
         Instructions::Claude.path(),
         Some(BLOB_LIMIT),
     )?;
     let x = sources.read(
         codex,
-        &codex.join("AGENTS.md"),
+        &codex_file,
         Instructions::Codex.path(),
         Some(BLOB_LIMIT),
     )?;
+    for (file, bytes) in [(&claude_file, &c), (&codex_file, &x)] {
+        if bytes.as_deref().is_some_and(block::holds_marker) {
+            return Err(installed_block(file));
+        }
+    }
     manifest.instructions.clear();
     if c.is_some() && c == x {
         manifest.instructions.push(Instructions::Common);

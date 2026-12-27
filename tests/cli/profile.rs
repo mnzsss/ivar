@@ -1340,3 +1340,123 @@ fn profile_apply_first_adoption_without_a_physical_write() {
         native
     );
 }
+
+impl Fixture {
+    /// Preview an import and confirm it.
+    fn export(&self, include: &str) -> String {
+        let args = ["--include", include];
+        let preview = self.import(&args, 0);
+        let result = self.import(
+            &[&args[..], &["--expect", fingerprint(&preview)]].concat(),
+            0,
+        );
+        result["commit"].as_str().unwrap().to_owned()
+    }
+
+    fn activate(&self) {
+        let plan = self.profile(&["preview", "HEAD"], 0);
+        self.profile(&["apply", fingerprint(&plan)], 0);
+    }
+
+    fn roll_back(&self) {
+        let plan = self.profile(&["rollback"], 0);
+        self.profile(&["rollback", fingerprint(&plan)], 0);
+    }
+}
+
+#[test]
+fn profile_import_exports_a_file_again_after_each_edit() {
+    let f = Fixture::new();
+    for text in ["First rule\n", "Second rule\n", "Third rule\n"] {
+        f.native(".claude/CLAUDE.md", text);
+        // Nothing may run `git status` in between: it hides a stale index.
+        assert_eq!(f.export("instructions"), f.head());
+        assert_eq!(f.committed("profile/claude.md"), text.as_bytes());
+        assert_eq!(
+            fs::read_to_string(f.path.join("profile/claude.md")).unwrap(),
+            text
+        );
+    }
+    assert!(f.repo.statuses(None).unwrap().is_empty());
+}
+
+#[test]
+fn profile_import_refuses_instructions_that_hold_the_installed_block() {
+    let f = Fixture::new();
+    f.native(".claude/CLAUDE.md", "First rule\n");
+    let exported = f.export("instructions");
+    f.activate();
+
+    let native = f.machine.home.join(".claude/CLAUDE.md");
+    let installed = fs::read_to_string(&native).unwrap();
+    f.native(".claude/CLAUDE.md", format!("New rule\n{installed}"));
+    let refused = f.import(&["--include", "instructions"], 2);
+    assert_eq!(refused["code"], "profile.instructions_installed");
+    assert!(refused.to_string().contains("ivar profile rollback"));
+    assert_eq!(f.head(), exported);
+    // The other categories do not read the instructions.
+    f.import(&["--include", "models"], 0);
+
+    // The way out the refusal names keeps the edit and leads to a usable revision.
+    f.roll_back();
+    f.export("instructions");
+    assert_eq!(f.committed("profile/claude.md"), b"New rule\nFirst rule\n");
+    f.activate();
+}
+
+#[test]
+fn profile_apply_accepts_a_harness_folder_named_after_the_default_one() {
+    let f = portable();
+    f.tracked(
+        "profile/manifest.json",
+        r#"{"version":1,"instructions":["claude"],"skills":["one"],"settings":{"claude":{"model":"opus"}}}"#,
+    );
+    f.save(&["profile/manifest.json"]);
+    // `.claude-work/` sorts before `.claude/` as text and after it as a path.
+    let work = f.machine.home.join(".claude-work");
+    let run = |args: &[&str]| -> Value {
+        let result = f
+            .machine
+            .ivar(&["profile"])
+            .args(args)
+            .arg("--json")
+            .env("CLAUDE_CONFIG_DIR", &work)
+            .env_remove("CODEX_HOME")
+            .assert()
+            .success();
+        serde_json::from_slice(&result.get_output().stdout).unwrap()
+    };
+    let before = f.home_contents();
+    let plan = run(&["preview", "HEAD"]);
+    let applied = run(&["apply", fingerprint(&plan)]);
+    assert_eq!(applied["revision"], f.head());
+    assert!(work.join("CLAUDE.md").is_file());
+    let plan = run(&["rollback"]);
+    run(&["rollback", fingerprint(&plan)]);
+    assert!(!work.join("CLAUDE.md").exists());
+    assert!(!f.machine.home.join(".claude/skills/one").is_symlink());
+    assert!(before.keys().all(|path| path.exists()));
+}
+
+#[test]
+fn profile_apply_reuses_a_snapshot_programs_left_files_in() {
+    let f = portable();
+    f.tracked("profile/manifest.json", r#"{"version":1,"skills":["one"]}"#);
+    // Finder rewrites its own file, even one somebody committed.
+    f.tracked("skills/one/.DS_Store", "committed");
+    f.save(&["profile/manifest.json", "skills/one/.DS_Store"]);
+    f.activate();
+    let skill = f.machine.home.join(".claude/skills/one");
+    fs::write(skill.join(".DS_Store"), "Finder").unwrap();
+    fs::create_dir(skill.join("__pycache__")).unwrap();
+    fs::write(skill.join("__pycache__/run.cpython-313.pyc"), "Python").unwrap();
+    f.roll_back();
+    f.activate();
+
+    fs::write(skill.join("notes.txt"), "written by the skill").unwrap();
+    f.roll_back();
+    let plan = f.profile(&["preview", "HEAD"], 0);
+    let refused = f.profile(&["apply", fingerprint(&plan)], 2);
+    assert_eq!(refused["code"], "profile.state_conflict");
+    assert!(refused.to_string().contains("skills/one/notes.txt"));
+}

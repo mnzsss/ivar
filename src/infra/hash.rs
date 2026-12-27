@@ -197,6 +197,13 @@ pub fn tree(root: &Utf8Path) -> Result<String, Error> {
 /// What programs leave in a folder that is only read or run. Nobody wrote it.
 pub const LEFT_BY_PROGRAMS: [&str; 2] = [".DS_Store", "__pycache__"];
 
+/// Whether `path` is one of [`LEFT_BY_PROGRAMS`], or inside one.
+#[must_use]
+pub fn left_by_programs(path: &Utf8Path) -> bool {
+    path.components()
+        .any(|part| LEFT_BY_PROGRAMS.contains(&part.as_str()))
+}
+
 /// A digest of everything somebody wrote in `root`: hidden files count and
 /// links are followed. Modes and times do not count, nor does
 /// [`LEFT_BY_PROGRAMS`].

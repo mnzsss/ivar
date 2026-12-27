@@ -640,10 +640,16 @@ impl Snapshots {
         let relative = format!("profile/snapshots/{oid}");
         let root = layout.root().join(&relative);
         match state::confined(layout.root(), &relative) {
-            Ok(Some(meta)) if meta.is_dir() && same_assets(&self.assets, &root) => Ok(true),
+            Ok(Some(meta)) if meta.is_dir() => match difference(&self.assets, &root) {
+                None => Ok(true),
+                Some(path) => Err(receipt::conflict(&format!(
+                    "{:?} differs from the reviewed revision",
+                    root.join(path).as_str()
+                ))),
+            },
             Ok(None) if !must_exist => Ok(false),
             _ => Err(receipt::conflict(
-                "snapshot is missing or differs from the reviewed revision",
+                "the snapshot of the reviewed revision is missing",
             )),
         }
     }
@@ -702,45 +708,48 @@ impl Snapshots {
     }
 }
 
-fn same_assets(expected: &Assets, root: &Utf8Path) -> bool {
-    fn check(
-        expected: &Assets,
-        root: &Utf8Path,
-        prefix: &str,
-        count: &mut usize,
-    ) -> io::Result<()> {
-        for entry in root.read_dir_utf8()? {
-            let entry = entry?;
-            let name = asset_path(prefix, entry.file_name());
-            let path = entry.path();
-            let meta = fs::symlink_metadata(path)?;
-            let same = match expected.get(&name) {
-                Some(ProfileAsset::Directory) if meta.is_dir() => {
-                    check(expected, path, &name, count)?;
-                    true
-                }
-                Some(ProfileAsset::File { bytes, executable }) if meta.is_file() => {
-                    let mode = native_mode(path);
-                    meta.len() == bytes.len() as u64
-                        && (mode & 0o100 != 0) == *executable
-                        && mode & 0o077 == 0
-                        && matches!(read_value(path)?, TargetValue::File(actual) if actual == *bytes)
-                }
-                Some(ProfileAsset::Symlink { target }) if meta.is_symlink() => {
-                    path.read_link_utf8()?.as_str() == target
-                }
-                _ => false,
-            };
-            if !same {
-                return Err(invalid_data());
+/// The first path of an installed snapshot that is not as the revision holds
+/// it, apart from what programs leave behind.
+fn difference(expected: &Assets, root: &Utf8Path) -> Option<String> {
+    fn same(asset: &ProfileAsset, path: &Utf8Path) -> io::Result<bool> {
+        let meta = fs::symlink_metadata(path)?;
+        Ok(match asset {
+            ProfileAsset::Directory => meta.is_dir(),
+            ProfileAsset::File { bytes, executable } => {
+                let mode = native_mode(path);
+                meta.is_file()
+                    && meta.len() == bytes.len() as u64
+                    && (mode & 0o100 != 0) == *executable
+                    && mode & 0o077 == 0
+                    && matches!(read_value(path)?, TargetValue::File(actual) if actual == *bytes)
             }
-            *count += 1;
-        }
-        Ok(())
+            ProfileAsset::Symlink { target } => {
+                meta.is_symlink() && path.read_link_utf8()?.as_str() == target
+            }
+        })
     }
 
-    let mut count = 0;
-    check(expected, root, "", &mut count).is_ok() && expected.len() == count
+    let altered = expected
+        .iter()
+        .find(|(name, asset)| !same(asset, &root.join(name)).unwrap_or(false))
+        .map(|(name, _)| name.clone());
+    altered.or_else(|| {
+        walkdir::WalkDir::new(root)
+            .min_depth(1)
+            .into_iter()
+            .filter_entry(|entry| {
+                !hash::LEFT_BY_PROGRAMS
+                    .iter()
+                    .any(|name| entry.file_name() == *name)
+            })
+            .map(|entry| {
+                let path = Utf8PathBuf::from_path_buf(entry.ok()?.into_path()).ok()?;
+                Some(path.strip_prefix(root).ok()?.to_string())
+            })
+            // An entry that cannot be named is reported as the snapshot itself.
+            .map(Option::unwrap_or_default)
+            .find(|name| !expected.contains_key(name))
+    })
 }
 
 fn asset_path(prefix: &str, name: &str) -> String {
@@ -821,6 +830,8 @@ fn snapshot_assets(
             }
         }
     }
+    // Finder and Python rewrite their own files in the installed copy.
+    assets.retain(|name, _| !hash::left_by_programs(Utf8Path::new(name)));
     Ok(assets)
 }
 
@@ -936,17 +947,15 @@ fn approval_evidence(
                 let (assets, prefix) = if let Ok(relative) = target.strip_prefix(&root) {
                     (&snapshots.assets, format!("{relative}/"))
                 } else {
-                    if !target.is_dir()
-                        || target.canonicalize_utf8().ok().as_ref() != Some(target)
-                        || ifs::links_stay_inside(target).is_err()
-                    {
-                        return Err(receipt::conflict("rollback skill is unavailable"));
-                    }
-                    local = {
-                        let mut assets = Assets::new();
-                        collect_assets(target, "", &mut assets).map_err(io_failure)?;
-                        assets
+                    let id = item.skill_id.as_deref().unwrap_or_default();
+                    let Some(found) = replaced_skill(id, target)? else {
+                        let _ = writeln!(
+                            evidence,
+                            "  this folder is gone, so the link will lead nowhere"
+                        );
+                        continue;
                     };
+                    local = found;
                     (&local, String::new())
                 };
                 for (path, asset) in assets {
@@ -970,6 +979,28 @@ fn approval_evidence(
         }
     }
     Ok(Some(evidence))
+}
+
+/// What the skill a rollback links again holds now, or `None` when it is gone:
+/// the link then leads nowhere, as it would had no profile replaced it.
+fn replaced_skill(id: &str, target: &Utf8Path) -> Result<Option<Assets>, Failure> {
+    let refused = |why: &str| {
+        receipt::conflict(&format!(
+            "the previous skill `{id}` at {:?} {why}",
+            target.as_str()
+        ))
+    };
+    match fs::symlink_metadata(target) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(refused("is not a folder")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(refused("cannot be read")),
+    }
+    ifs::links_stay_inside(target)
+        .map_err(|_| refused("has a link that leads nowhere or outside the skill"))?;
+    let mut assets = Assets::new();
+    collect_assets(target, "", &mut assets).map_err(|_| refused("cannot be read"))?;
+    Ok(Some(assets))
 }
 
 fn load_image(

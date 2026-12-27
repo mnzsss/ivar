@@ -8,6 +8,14 @@ use super::validation::analyze;
 pub(crate) const START: &str = "<!-- ivar:profile:start -->";
 pub(crate) const END: &str = "<!-- ivar:profile:end -->";
 
+/// Whether the text holds, or is part of, an installed block.
+pub(crate) fn holds_marker(text: &[u8]) -> bool {
+    [START, END].iter().any(|marker| {
+        text.windows(marker.len())
+            .any(|part| part == marker.as_bytes())
+    })
+}
+
 /// Build the block from the portable fragments, common first. `kind` names the
 /// provider whose Markdown rules apply.
 pub(crate) fn compose(kind: Instructions, fragments: &[&str]) -> Result<String, &'static str> {

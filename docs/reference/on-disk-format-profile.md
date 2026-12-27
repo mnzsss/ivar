@@ -33,7 +33,9 @@ GitHub skill pointers keep their format.
 [Profile import](commands/profile.md#ivar-profile-import) previews the selected
 assets and the changes it proposes to commit. The prompt files are
 `CLAUDE.md` and `AGENTS.md` under the effective provider roots. A preview
-fingerprint binds the Git revision and the selected local content. The confirmed
+fingerprint binds the Git revision and the selected local content. A prompt file
+that holds an installed profile block is refused with
+`profile.instructions_installed`. The confirmed
 import writes a local Git revision. Publishing the revision is a separate Git
 operation. Executable approval is local to activation and is outside the
 portable format.
@@ -137,7 +139,8 @@ with a `target`, or `missing`. The bytes of a `file` are in
 `receipts/<receipt_id>/images/<index>/<field>`, where `<index>` is the position
 in `targets`. An image must be a regular file with mode `0600`.
 Targets are ordered by path, provider, kind and skill, and targets sharing a
-path have the same file images.
+path have the same file images. Paths compare one component at a time, so
+`.claude/skills/one` comes before `.claude-work/settings.json`.
 
 Removing an instruction block follows `prior_receipt_id` back to the receipt
 that first added it, to take out the blank line or the file it created. Those
@@ -160,7 +163,9 @@ File bytes are stored with mode `0600` at
 The atomic replacement of `active.json` commits the transaction. Reverting
 the first activation writes a pointer with the rollback transaction ID and
 `active: null`. Its transaction ID still participates in future fingerprints.
-Previously approved snapshots and historical receipts are retained.
+Previously approved snapshots and historical receipts are retained. A snapshot
+is reused only while it matches its revision. Entries named `.DS_Store` or
+`__pycache__` are never copied into it and never count as a difference.
 
 The existing import journal has no schema field. Recovery dispatches by that
 field. In JSON output, `commit` identifies a recovered import and
