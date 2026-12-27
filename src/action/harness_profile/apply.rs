@@ -960,10 +960,7 @@ fn approval_evidence(
                 };
                 for (path, asset) in assets {
                     if let Some(relative) = path.strip_prefix(&prefix)
-                        && let ProfileAsset::File {
-                            bytes,
-                            executable: true,
-                        } = asset
+                        && let ProfileAsset::File { bytes, .. } = asset
                     {
                         let _ = writeln!(
                             evidence,

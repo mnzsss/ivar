@@ -202,6 +202,93 @@ fn recover_partial_rollback(
     Ok(())
 }
 
+/// Refuses, and keeps what the person would have read before answering.
+#[derive(Debug, Default)]
+struct Refusing(std::sync::Mutex<String>);
+
+impl crate::action::confirm::Confirm for Refusing {
+    fn confirm(&self, _: &str, caveat: Option<&str>) -> Result<bool, Failure> {
+        if let Ok(mut shown) = self.0.lock() {
+            *shown = caveat.unwrap_or_default().to_owned();
+        }
+        Ok(false)
+    }
+
+    fn select_many(
+        &self,
+        _: &str,
+        _: &[crate::action::confirm::SelectOption],
+    ) -> Result<Vec<usize>, Failure> {
+        Ok(Vec::new())
+    }
+
+    fn select_one(
+        &self,
+        _: &str,
+        _: &[crate::action::confirm::SelectOption],
+    ) -> Result<Option<usize>, Failure> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn a_skill_without_an_executable_file_still_asks_and_shows_every_file() -> Test {
+    let temp = tempfile::tempdir()?;
+    let home = Utf8PathBuf::try_from(temp.path().canonicalize()?)?;
+    let layout = GlobalLayout::at(&home);
+    let refusing = std::sync::Arc::new(Refusing::default());
+    let ctx = Ctx::new(home.clone())
+        .with_home(Some(home.clone()))
+        .with_confirm(refusing.clone());
+    let repo = git2::Repository::init(layout.repo())?;
+    repo.remote("origin", "personal.git")?;
+    let mut index = repo.index()?;
+    let header = b"---\nname: demo\ndescription: Runs `python3 run.py`\n---\n";
+    let script = b"print('hello')\n";
+    for (path, bytes) in [
+        (
+            "profile/manifest.json",
+            br#"{"version":1,"skills":["demo"]}"#.as_slice(),
+        ),
+        ("skills/demo/SKILL.md", header.as_slice()),
+        ("skills/demo/run.py", script.as_slice()),
+    ] {
+        let path = layout.repo().join(path);
+        create_parents(path.parent().ok_or("missing parent")?, false)?;
+        write_file(&path, bytes, 0o600)?;
+        index.add_path(path.strip_prefix(layout.repo())?.as_std_path())?;
+    }
+    let tree = repo.find_tree(index.write_tree()?)?;
+    let signature = git2::Signature::now("Ivar fixture", "fixture@example.org")?;
+    let oid = repo.commit(Some("HEAD"), &signature, &signature, "profile", &tree, &[])?;
+    let plan = preview::preview_revision(&ctx, "HEAD")?.value;
+    state::write_preview(
+        &layout,
+        &state::PreviewRecord {
+            schema: 1,
+            fingerprint: plan.fingerprint.clone(),
+            operation: state::Operation::Apply,
+            request: state::PreviewRequest {
+                revision: Some(oid.to_string()),
+            },
+        },
+    )?;
+
+    let refused = apply(&ctx, &plan.fingerprint, ProfileOperation::Apply);
+
+    assert!(matches!(refused, Err(failure) if failure.code == "profile.approval_required"));
+    assert_eq!(
+        read_value(&home.join(".claude/skills/demo"))?,
+        TargetValue::Missing
+    );
+    let shown = refusing.0.lock().map_err(|_| "poisoned")?;
+    for (name, bytes) in [("SKILL.md", header.as_slice()), ("run.py", script)] {
+        assert!(shown.contains(name), "{shown}");
+        assert!(shown.contains(&hash::bytes(bytes)), "{shown}");
+    }
+    Ok(())
+}
+
 #[test]
 fn approved_projection_preserves_an_independent_handler_and_typed_skill_assets() -> Test {
     use std::sync::Arc;
@@ -481,5 +568,62 @@ fn activation_ignores_what_programs_left_in_a_downloaded_skill() -> Test {
     enrolled.run(ProfileOperation::Apply)?;
     let skill = enrolled.home.join(".claude/skills/demo");
     assert!(skill.join("SKILL.md").is_file());
+    Ok(())
+}
+
+#[test]
+fn activation_reuses_a_snapshot_programs_left_files_in() -> Test {
+    let enrolled = Enrolled::new()?;
+    // Finder rewrites its own file, even one somebody committed.
+    fs::write(enrolled.layout.skill("demo").join(".DS_Store"), "committed")?;
+    enrolled.commit()?;
+    enrolled.run(ProfileOperation::Apply)?;
+    let skill = enrolled.home.join(".claude/skills/demo");
+    fs::write(skill.join(".DS_Store"), "Finder")?;
+    fs::create_dir(skill.join("__pycache__"))?;
+    fs::write(skill.join("__pycache__/run.cpython-313.pyc"), "Python")?;
+    enrolled.run(ProfileOperation::Rollback)?;
+    enrolled.run(ProfileOperation::Apply)?;
+
+    fs::write(skill.join("notes.txt"), "written by the skill")?;
+    enrolled.run(ProfileOperation::Rollback)?;
+    let refused = enrolled
+        .run(ProfileOperation::Apply)
+        .err()
+        .ok_or("a changed snapshot was reused")?;
+    assert!(
+        refused.to_string().contains("skills/demo/notes.txt"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_receipt_reads_back_in_the_order_of_its_plan() -> Test {
+    let enrolled = Enrolled::new()?;
+    let mut plan = preview::preview_revision(&enrolled.ctx, "HEAD")?.value;
+    // A folder `CLAUDE_CONFIG_DIR` can name: `.claude-work/` sorts before
+    // `.claude/` as text and after it as a path.
+    let path = enrolled.home.join(".claude-work/settings.json");
+    plan.managed_elements.push(super::super::ManagedElement {
+        provider: receipt::Provider::Claude,
+        kind: receipt::Kind::Model,
+        skill_id: None,
+        path,
+        before: TargetValue::Missing,
+        after: TargetValue::File(b"opus".to_vec()),
+    });
+    plan.managed_elements.sort_by(|a, b| a.path.cmp(&b.path));
+    let id = new_id();
+    save_receipt(&enrolled.layout, &plan, &id)?;
+
+    let read = receipt::read_receipt(&enrolled.layout, &id)?;
+    let read: Vec<_> = read.targets.into_iter().map(|target| target.path).collect();
+    let planned: Vec<_> = plan
+        .managed_elements
+        .into_iter()
+        .map(|item| item.path)
+        .collect();
+    assert_eq!(read, planned);
     Ok(())
 }
