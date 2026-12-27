@@ -191,6 +191,22 @@ impl Global {
         };
         // Only with the lock: it is what an interrupted command left, and
         // nobody else is putting something together now.
+        if crate::store::harness_profile::state::journal_pending(&layout) {
+            return Err(crate::action::harness_profile::recovery());
+        }
+        if crate::store::harness_profile::state::enrolled(&layout) {
+            return Err(Failure::blocked(
+                "skill.global.profile_active",
+                "a harness profile is active",
+            )
+            .fix(
+                FixAction::safe(
+                    "profile.rollback",
+                    "Review rolling back the active profile.",
+                )
+                .command("ivar profile rollback"),
+            ));
+        }
         recover_staging(&layout)?;
         fs::ensure_dir(&layout.skills())?;
         let config = match store::read_config(&layout)? {

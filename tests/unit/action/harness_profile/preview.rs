@@ -73,6 +73,7 @@ mod rollback {
         Request {
             destinations: destinations(home),
             installed: Some(installed),
+            pointer: None,
             revision: None,
             wanted,
         }
@@ -224,6 +225,7 @@ mod rollback {
             let request = Request {
                 destinations: destinations(&home),
                 installed: Some(&current),
+                pointer: None,
                 revision: None,
                 wanted: BTreeMap::new(),
             };

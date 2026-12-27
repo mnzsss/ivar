@@ -22,15 +22,9 @@ pub(super) fn read(path: &Utf8Path) -> Result<TargetValue, &'static str> {
 
 /// The commit a skill of the revision points at, when it is a pointer.
 fn pointer(revision: &ProfileRevision, id: &str) -> Option<String> {
-    let Some(ProfileAsset::File { bytes, .. }) =
-        revision.assets.get(&format!("skills/{id}/SKILL.md"))
-    else {
-        return None;
-    };
-    let header = crate::store::skill::parse_frontmatter(std::str::from_utf8(bytes).ok()?)
-        .ok()
-        .flatten()?;
-    header.source?.sha
+    crate::store::harness_profile::skill_header(&revision.assets, &format!("skills/{id}"))?
+        .source?
+        .sha
 }
 
 fn of_skill<'a>(

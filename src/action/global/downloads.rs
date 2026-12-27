@@ -356,40 +356,9 @@ impl Global {
         } else if matches!(fs::read_symlink(&hash_file)?, fs::SymlinkTarget::Target(_)) {
             return Err(unsafe_download(id, &hash_file, "is a symbolic link"));
         }
-        let extracted = downloads.get(ctx, &source.repo, commit)?;
-        let repo_root = crate::action::skill::find_repo_root(extracted);
-        let skill_dir = if source.path.is_empty() || source.path == "." {
-            repo_root.clone()
-        } else {
-            repo_root.join(&source.path)
-        };
-        if !fs::is_file(&skill_dir.join("SKILL.md"))? {
-            return Err(Failure::blocked(
-                "skill.global.path_not_found",
-                format!(
-                    "`{}` has no skill at `{}` in commit {commit}",
-                    source.repo, source.path
-                ),
-            )
-            .expected("the folder the skill was added from")
-            .actual("it was moved or deleted in the repository"));
-        }
         let stage = fs::TempDir::new_in(&self.layout.staging())?;
         let staged = stage.path().join("content");
-        fs::copy_dir_within(&skill_dir, &staged, &repo_root)
-            .map_err(|error| copy_failure(id, error))?;
-        let digest = hash::contents(&staged).map_err(|error| {
-            let cause = match Failure::from(error) {
-                failure if failure.code == "hash.walk_failed" => {
-                    format!("{}: {}", failure.what, failure.actual.unwrap_or_default())
-                }
-                failure => failure.what,
-            };
-            Failure::failed(
-                "skill.add.copy_failed",
-                format!("could not copy skill `{id}`: {cause}"),
-            )
-        })?;
+        let digest = stage_download(ctx, downloads, id, source, commit, &staged)?;
         fs::ensure_dir(&self.layout.downloads(id))?;
         if replace {
             fs::rename(&target, &stage.path().join("old-content"))?;
@@ -397,6 +366,86 @@ impl Global {
         fs::write_text(&hash_file, &format!("{digest}\n{}\n", source.path))?;
         fs::swap_into_place(&staged, &target)?;
         Ok(())
+    }
+
+    pub(crate) fn profile_download(
+        &self,
+        ctx: &super::Ctx,
+        id: &str,
+        source: &ExternalRef,
+        download: bool,
+    ) -> Result<Utf8PathBuf, Failure> {
+        let commit = source
+            .sha
+            .as_deref()
+            .filter(|sha| is_commit(sha))
+            .ok_or_else(|| {
+                Failure::blocked("profile.state_conflict", "skill pointer is not pinned")
+            })?;
+        let conflict = || {
+            Failure::blocked(
+                "profile.state_conflict",
+                format!("skill `{id}` has no intact pinned download"),
+            )
+        };
+        let confined = |path: &Utf8Path| {
+            let relative = path
+                .strip_prefix(self.layout.root())
+                .map_err(|_| conflict())?;
+            crate::store::harness_profile::state::confined(self.layout.root(), relative.as_str())
+                .map_err(|_| conflict())
+        };
+        let intact = |target: &Utf8Path, hash: &Utf8Path| {
+            if !confined(target).is_ok_and(|meta| meta.is_some_and(|m| m.is_dir()))
+                || !confined(hash).is_ok_and(|meta| meta.is_some_and(|m| m.is_file()))
+                || target.canonicalize_utf8().as_deref().ok() != Some(target)
+                || hash.canonicalize_utf8().as_deref().ok() != Some(hash)
+            {
+                return false;
+            }
+            let (path, changed) = inspect(target, hash);
+            !changed && path.as_deref() == Some(source.path.as_str())
+        };
+
+        let key = serde_json::to_vec(&(source.repo.as_str(), commit, source.path.as_str()))
+            .map_err(|_| conflict())?;
+        let root = self.layout.root().join("profile/downloads");
+        let bundle = root.join(hash::bytes(&key));
+        let target = bundle.join("content");
+        let hash_file = bundle.join("content.hash");
+        if confined(&bundle)?.is_some() {
+            return intact(&target, &hash_file)
+                .then_some(target)
+                .ok_or_else(conflict);
+        }
+
+        let legacy = self.layout.download(id, commit);
+        if intact(&legacy, &self.layout.download_hash(id, commit)) {
+            return Ok(legacy);
+        }
+        if !download {
+            return Err(conflict());
+        }
+
+        // The legacy cache may be the target of a native skill link. Publish
+        // fetched content and its hash together under a profile-only key.
+        let stage = fs::TempDir::new_in(&root)?;
+        let staged = stage.path().join("download");
+        fs::ensure_dir(&staged)?;
+        let digest = stage_download(
+            ctx,
+            &mut Downloads::default(),
+            id,
+            source,
+            commit,
+            &staged.join("content"),
+        )?;
+        fs::write_text(
+            &staged.join("content.hash"),
+            &format!("{digest}\n{}\n", source.path),
+        )?;
+        fs::rename(&staged, &bundle)?;
+        Ok(target)
     }
 
     pub(super) fn write_pointer(&self, id: &str, source: &ExternalRef) -> Result<(), Failure> {
@@ -408,6 +457,47 @@ impl Global {
         fs::rename(&skill, &self.layout.skill(id))?;
         Ok(())
     }
+}
+
+fn stage_download(
+    ctx: &super::Ctx,
+    downloads: &mut Downloads,
+    id: &str,
+    source: &ExternalRef,
+    commit: &str,
+    staged: &Utf8Path,
+) -> Result<String, Failure> {
+    let extracted = downloads.get(ctx, &source.repo, commit)?;
+    let repo_root = crate::action::skill::find_repo_root(extracted);
+    let skill_dir = if source.path.is_empty() || source.path == "." {
+        repo_root.clone()
+    } else {
+        repo_root.join(&source.path)
+    };
+    if !fs::is_file(&skill_dir.join("SKILL.md"))? {
+        return Err(Failure::blocked(
+            "skill.global.path_not_found",
+            format!(
+                "`{}` has no skill at `{}` in commit {commit}",
+                source.repo, source.path
+            ),
+        )
+        .expected("the folder the skill was added from")
+        .actual("it was moved or deleted in the repository"));
+    }
+    fs::copy_dir_within(&skill_dir, staged, &repo_root).map_err(|error| copy_failure(id, error))?;
+    hash::contents(staged).map_err(|error| {
+        let cause = match Failure::from(error) {
+            failure if failure.code == "hash.walk_failed" => {
+                format!("{}: {}", failure.what, failure.actual.unwrap_or_default())
+            }
+            failure => failure.what,
+        };
+        Failure::failed(
+            "skill.add.copy_failed",
+            format!("could not copy skill `{id}`: {cause}"),
+        )
+    })
 }
 
 /// What `hash_file` records of the version in `dir`: the folder of the

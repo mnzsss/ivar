@@ -42,22 +42,25 @@ fn fixture(layout: &GlobalLayout) -> Test {
 }
 
 fn code(layout: &GlobalLayout) -> Option<&'static str> {
-    read_active(layout).err().map(|failure| failure.code)
+    read_installed(layout).err().map(|failure| failure.code)
 }
 
 #[test]
 fn reads_missing_file_and_link_values() -> Test {
     let temp = tempfile::tempdir()?;
     let layout = GlobalLayout::at(Utf8Path::from_path(temp.path()).ok_or("utf-8")?);
-    assert!(read_active(&layout)?.is_none());
+    assert!(read_installed(&layout)?.is_none());
     write(
         &layout,
         "active.json",
         r#"{"schema":1,"transaction_id":"t","active":null}"#,
     )?;
-    assert!(read_active(&layout)?.is_none());
+    assert!(read_installed(&layout)?.is_none());
+    let pointer = read_active(&layout)?.ok_or("recorded pointer")?;
+    assert_eq!(pointer.transaction_id, "t");
+    assert!(pointer.active.is_none());
     fixture(&layout)?;
-    let installed = read_active(&layout)?.ok_or("active")?;
+    let installed = read_installed(&layout)?.ok_or("active")?;
     let targets = installed.receipt.targets;
     assert_eq!(
         targets.iter().map(|t| &t.after).collect::<Vec<_>>(),

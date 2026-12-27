@@ -139,10 +139,15 @@ impl Sandbox {
             candidate_roots.push(p_root);
         }
 
-        Ok(Self {
-            roots: existing_canonical(candidate_roots),
-            temp_root,
-        })
+        let mut roots = existing_canonical(candidate_roots);
+        if let Some(profile) = restricted_profile_root() {
+            let mut confined = Vec::new();
+            for root in roots {
+                split_around_profile(&root, &profile, &mut confined);
+            }
+            roots = confined;
+        }
+        Ok(Self { roots, temp_root })
     }
 
     /// A sandbox over exactly `roots`, for a launcher that sets its own `TMPDIR`.
@@ -158,7 +163,11 @@ impl Sandbox {
         if let Ok(canonical) = dir.canonicalize_utf8()
             && !self.roots.contains(&canonical)
         {
-            self.roots.push(canonical);
+            if let Some(profile) = restricted_profile_root() {
+                split_around_profile(&canonical, &profile, &mut self.roots);
+            } else {
+                self.roots.push(canonical);
+            }
         }
         self
     }
@@ -291,6 +300,34 @@ impl Sandbox {
         Ok(SandboxStatus::Unavailable {
             reason: format!("Landlock is not supported on {}", std::env::consts::OS),
         })
+    }
+}
+
+fn restricted_profile_root() -> Option<Utf8PathBuf> {
+    let home = crate::providers::user_home().ok()?;
+    let global = crate::store::layout::GlobalLayout::at(&home);
+    crate::store::harness_profile::state::restricted(&global)
+        .then(|| canonicalize_lenient(&global.root().join("profile")))
+}
+
+/// Landlock grants recurse into their children. Expand an overlapping root
+/// along the profile path so another grant cannot accidentally include it.
+fn split_around_profile(root: &Utf8Path, profile: &Utf8Path, out: &mut Vec<Utf8PathBuf>) {
+    if profile.as_str().is_empty() || root.starts_with(profile) {
+        return;
+    }
+    if !profile.starts_with(root) {
+        if !out.iter().any(|known| known == root) {
+            out.push(root.to_owned());
+        }
+        return;
+    }
+    if let Ok(entries) = root.read_dir_utf8() {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| !kind.is_symlink()) {
+                split_around_profile(entry.path(), profile, out);
+            }
+        }
     }
 }
 
