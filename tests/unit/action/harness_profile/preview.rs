@@ -161,4 +161,77 @@ mod rollback {
         }
         Ok(())
     }
+
+    #[test]
+    fn a_later_activation_still_knows_what_the_first_one_added() -> Test {
+        use std::os::unix::fs::PermissionsExt;
+
+        const FIRST: &str = "0b0f6a3e-2f0a-4c1d-9a55-4f6f1f0a7c11";
+        let temp = tempfile::tempdir()?;
+        let home = Utf8Path::from_path(temp.path())
+            .ok_or("utf-8")?
+            .canonicalize_utf8()?;
+        std::fs::create_dir_all(home.join(".claude"))?;
+        let path = home.join(".claude/CLAUDE.md");
+        let old = block::compose(Instructions::Claude, &["Old"])?;
+        let new = block::compose(Instructions::Claude, &["New"])?;
+
+        for before in [None, Some("Local\n")] {
+            let gap = before.map_or("", |_| "\n");
+            let first = format!("{}{gap}{old}\n", before.unwrap_or_default());
+            let second = first.replace(&old, &new);
+
+            let folder = GlobalLayout::at(&home)
+                .root()
+                .join(format!("profile/receipts/{FIRST}"));
+            std::fs::create_dir_all(folder.join("images/0"))?;
+            let descriptor = |field: &str, text: Option<&str>| -> std::io::Result<_> {
+                let Some(text) = text else {
+                    return Ok(serde_json::json!({"kind": "missing"}));
+                };
+                let image = folder.join("images/0").join(field);
+                std::fs::write(&image, text)?;
+                std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o600))?;
+                Ok(serde_json::json!({"kind": "file", "sha256": hash::text(text)}))
+            };
+            let record = serde_json::json!({
+                "schema": 1,
+                "receipt_id": FIRST,
+                "repo_identity": format!("origin-sha256:{}", "a".repeat(64)),
+                "oid": "a".repeat(40),
+                "prior_receipt_id": null,
+                "operation": "apply",
+                "targets": [{
+                    "provider": "claude",
+                    "kind": "instructions",
+                    "skill_id": null,
+                    "path": path,
+                    "before": descriptor("before", None)?,
+                    "after": descriptor("after", Some(&old))?,
+                    "file_before": descriptor("file_before", before)?,
+                    "file_after": descriptor("file_after", Some(&first))?,
+                }],
+            });
+            std::fs::write(folder.join("receipt.json"), record.to_string())?;
+
+            let mut current = installed(
+                path.clone(),
+                Kind::Instructions,
+                [Some(&old), Some(&new), Some(&first), Some(&second)],
+            );
+            current.receipt.repo_identity = format!("origin-sha256:{}", "a".repeat(64));
+            current.receipt.prior_receipt_id = Some(FIRST.to_owned());
+            let request = Request {
+                destinations: destinations(&home),
+                installed: Some(&current),
+                revision: None,
+                wanted: BTreeMap::new(),
+            };
+            // What a revision without instructions asks of the file.
+            let key = (Provider::Claude, Kind::Instructions, None);
+            let removed = request.placed_block(&key, &path, &second, None)?;
+            assert_eq!(removed.as_deref(), before.map(str::as_bytes));
+        }
+        Ok(())
+    }
 }

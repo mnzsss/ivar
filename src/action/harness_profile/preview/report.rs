@@ -206,6 +206,22 @@ impl WriteHuman for Shown {
     }
 }
 
+/// A line with what could drive or disguise the terminal spelled out, and
+/// everything else as written.
+fn visible(line: &str) -> String {
+    let mut shown = String::with_capacity(line.len());
+    for c in line.chars() {
+        // The bidirectional controls reorder the text around them.
+        let bidi = matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        if c.is_control() || bidi {
+            shown.extend(c.escape_default());
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
 impl Value {
     fn write_diff(&self, writer: &mut impl Write, marker: char) -> io::Result<()> {
         match self {
@@ -217,10 +233,14 @@ impl Value {
             } => {
                 writeln!(writer, "{marker} {size} bytes, SHA-256 {sha256}")?;
                 for line in sanitized.iter().flat_map(|text| text.lines()) {
-                    writeln!(writer, "{marker} {}", line.escape_debug())?;
+                    writeln!(writer, "{marker} {}", visible(line))?;
                 }
                 Ok(())
             }
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/harness_profile/preview/report.rs"]
+mod tests;

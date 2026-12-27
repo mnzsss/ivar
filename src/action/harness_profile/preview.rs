@@ -143,10 +143,17 @@ impl Destinations {
             Provider::Codex => crate::domain::provider::Provider::Codex,
         };
         // A skills folder may be shared with the other harness, as the global
-        // skills allow, but may not lead anywhere else.
+        // skills allow, but may not lead anywhere else. So only a folder that
+        // stays inside its own harness folder can be shared.
+        let inside = |folder: &Utf8Path| {
+            let parent = resolve_folder(folder.parent()?).ok()?;
+            resolve_folder(folder)
+                .ok()
+                .filter(|real| real.starts_with(parent))
+        };
         let shared: Vec<_> = Provider::ALL
             .into_iter()
-            .map(|provider| home.join(native(provider).user_skills_dir()))
+            .filter_map(|provider| inside(&home.join(native(provider).user_skills_dir())))
             .collect();
         for provider in Provider::ALL {
             let (env, default) = match provider {
@@ -159,9 +166,7 @@ impl Destinations {
             );
             let folder = home.join(native(provider).user_skills_dir());
             let confined = resolve_folder(&folder).and_then(|real| {
-                let parent = folder.parent().ok_or("invalid skills folder")?;
-                let inside = resolve_folder(parent).is_ok_and(|p| real.starts_with(p));
-                if inside || shared.contains(&real) {
+                if inside(&folder).is_some() || shared.contains(&real) {
                     Ok(real)
                 } else {
                     Err("the skills folder leads outside its harness folder")
@@ -265,6 +270,37 @@ struct Projection {
     elements: Vec<ManagedElement>,
     conflicts: BTreeMap<Utf8PathBuf, &'static str>,
     unsupported: BTreeSet<String>,
+}
+
+/// What the first installation of a block added to its file.
+#[derive(Default)]
+struct FirstInstall {
+    /// What it put ahead of the block.
+    separator: Option<String>,
+    /// Whether it created the file.
+    created: bool,
+}
+
+impl FirstInstall {
+    fn of(provider: Provider, target: &receipt::ReceiptTarget) -> Self {
+        let separator = || {
+            let Stored::File(after) = &target.file_after else {
+                return None;
+            };
+            let before = match &target.file_before {
+                Stored::File(bytes) => bytes.as_slice(),
+                _ => &[],
+            };
+            let after = std::str::from_utf8(after).ok()?;
+            let region = block::find(markdown(provider), after).ok()??;
+            let added = after.get(..region.start)?.as_bytes().strip_prefix(before)?;
+            String::from_utf8(added.to_vec()).ok()
+        };
+        Self {
+            separator: separator(),
+            created: target.file_before == Stored::Missing,
+        }
+    }
 }
 
 /// What the plan is built from.
@@ -422,20 +458,7 @@ impl Request<'_> {
             _ => None,
         };
         let after = match kind {
-            Kind::Instructions => {
-                let block = bytes
-                    .map(std::str::from_utf8)
-                    .transpose()
-                    .map_err(|_| "the profile block is not UTF-8")?;
-                let separator = self.separator(key);
-                let after =
-                    block::place(markdown(*provider), text()?, block, separator.as_deref())?;
-                // A file the profile created goes away with its block.
-                let created = self
-                    .recorded(key)
-                    .is_some_and(|t| t.file_before == Stored::Missing);
-                (!(after.is_empty() && block.is_none() && created)).then(|| after.into_bytes())
-            }
+            Kind::Instructions => self.placed_block(key, path, text()?, bytes)?,
             Kind::Model => {
                 let model = bytes
                     .map(std::str::from_utf8)
@@ -452,23 +475,61 @@ impl Request<'_> {
         Ok(current)
     }
 
-    /// The separator the first installation added ahead of its block.
-    fn separator(&self, key: &Key) -> Option<String> {
-        let target = self.recorded(key)?;
-        if target.before != Stored::Missing {
-            return None;
+    /// The instruction file with the block replaced by `bytes`; `None` when
+    /// the file goes away.
+    fn placed_block(
+        &self,
+        key: &Key,
+        path: &Utf8Path,
+        text: &str,
+        bytes: Option<&[u8]>,
+    ) -> Result<Option<Vec<u8>>, &'static str> {
+        let block = bytes
+            .map(std::str::from_utf8)
+            .transpose()
+            .map_err(|_| "the profile block is not UTF-8")?;
+        let first = match block {
+            Some(_) => FirstInstall::default(),
+            None => self.first_install(key, path)?,
+        };
+        let after = block::place(markdown(key.0), text, block, first.separator.as_deref())?;
+        // A file the profile created goes away with its block.
+        Ok((!(after.is_empty() && block.is_none() && first.created)).then(|| after.into_bytes()))
+    }
+
+    /// What the installation that first added the block did to its file. Later
+    /// activations only replace the block, so their receipts no longer say.
+    fn first_install(&self, key: &Key, path: &Utf8Path) -> Result<FirstInstall, &'static str> {
+        const HISTORY: &str = "the profile history cannot be verified";
+        let Some(installed) = self.installed else {
+            return Ok(FirstInstall::default());
+        };
+        let current = &installed.receipt;
+        let mut seen = BTreeSet::from([current.receipt_id.clone()]);
+        let mut earlier: Option<receipt::Receipt> = None;
+        loop {
+            let receipt = earlier.as_ref().unwrap_or(current);
+            let Some(target) = receipt.targets.iter().find(|t| {
+                t.provider == key.0 && t.kind == key.1 && t.skill_id == key.2 && t.path == path
+            }) else {
+                return Ok(FirstInstall::default());
+            };
+            if target.before == Stored::Missing {
+                return Ok(FirstInstall::of(key.0, target));
+            }
+            let Some(prior) = &receipt.prior_receipt_id else {
+                return Ok(FirstInstall::default());
+            };
+            if !seen.insert(prior.clone()) {
+                return Err(HISTORY);
+            }
+            let prior =
+                receipt::read_receipt(&self.destinations.layout, prior).map_err(|_| HISTORY)?;
+            if prior.repo_identity != current.repo_identity {
+                return Err(HISTORY);
+            }
+            earlier = Some(prior);
         }
-        let Stored::File(after) = &target.file_after else {
-            return None;
-        };
-        let before = match &target.file_before {
-            Stored::File(bytes) => bytes.as_slice(),
-            _ => &[],
-        };
-        let after = std::str::from_utf8(after).ok()?;
-        let region = block::find(markdown(key.0), after).ok()??;
-        let added = after.get(..region.start)?.as_bytes().strip_prefix(before)?;
-        String::from_utf8(added.to_vec()).ok()
     }
 
     fn skill(

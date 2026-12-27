@@ -39,10 +39,32 @@ pub(super) fn confined(root: &Utf8Path, relative: &str) -> io::Result<Option<std
     Ok(None)
 }
 
+/// Where an unfinished profile change is recorded.
+#[must_use]
+pub fn journal_path(layout: &GlobalLayout) -> Utf8PathBuf {
+    layout.root().join(JOURNAL)
+}
+
+/// Whether there is a journal to recover from.
+///
+/// # Errors
+///
+/// Refuses a journal path that is linked, irregular or unreadable.
+pub fn journal_exists(layout: &GlobalLayout) -> Result<bool, Failure> {
+    match confined(layout.root(), JOURNAL) {
+        Ok(None) => Ok(false),
+        Ok(Some(meta)) if meta.is_file() => Ok(true),
+        _ => Err(Failure::blocked(
+            "profile.invalid_journal",
+            "invalid profile recovery path",
+        )),
+    }
+}
+
 /// Whether a journal, readable or not, asks for recovery.
 #[must_use]
 pub fn journal_pending(layout: &GlobalLayout) -> bool {
-    !matches!(confined(layout.root(), JOURNAL), Ok(None))
+    journal_exists(layout).unwrap_or(true)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

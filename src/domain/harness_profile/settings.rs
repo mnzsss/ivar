@@ -6,6 +6,8 @@ use toml_edit::DocumentMut;
 
 use super::validation::literal_words;
 
+mod json_edit;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Format {
     Json,
@@ -29,8 +31,16 @@ fn toml(document: Option<&[u8]>) -> Result<DocumentMut, &'static str> {
         .map_err(|_| UNREADABLE)
 }
 
-fn render(document: &Map<String, Value>) -> Result<Vec<u8>, &'static str> {
-    let mut bytes = serde_json::to_vec_pretty(document).map_err(|_| SHAPE)?;
+/// The bytes of `document` once it holds `wanted`, rewriting only what differs.
+fn render(document: Option<&[u8]>, wanted: Map<String, Value>) -> Result<Vec<u8>, &'static str> {
+    let wanted = Value::Object(wanted);
+    if let Some(bytes) = document {
+        let text = std::str::from_utf8(bytes).map_err(|_| UNREADABLE)?;
+        return json_edit::rewrite(text, &wanted)
+            .map(String::into_bytes)
+            .ok_or(SHAPE);
+    }
+    let mut bytes = serde_json::to_vec_pretty(&wanted).map_err(|_| SHAPE)?;
     bytes.push(b'\n');
     Ok(bytes)
 }
@@ -63,7 +73,7 @@ pub(crate) fn set_model(
                 Some(model) => object.insert("model".to_owned(), Value::from(model)),
                 None => object.remove("model"),
             };
-            render(&object)
+            render(document, object)
         }
         Format::Toml => {
             let mut table = toml(document)?;
@@ -256,7 +266,7 @@ pub(crate) fn set_hook(
     if hooks.is_empty() {
         object.remove("hooks");
     }
-    render(&object)
+    render(document, object)
 }
 
 #[cfg(test)]

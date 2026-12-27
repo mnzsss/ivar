@@ -14,6 +14,7 @@ use crate::domain::harness_profile::{
 use crate::domain::sanitize::{SanitizeContext, redact_text};
 use crate::error::{Failure, FixAction, Outcome, Report, Warning, WriteHuman};
 use crate::infra::hash;
+use crate::store::harness_profile::state::{journal_exists, journal_path, journal_pending};
 use crate::store::harness_profile::{Pinned, invalid};
 use crate::store::layout::GlobalLayout;
 
@@ -21,8 +22,6 @@ use super::{configured_root, home};
 
 mod git_edit;
 use git_edit::{checked_branch, commit, unlinked};
-
-const JOURNAL: &str = "profile/journal/current.json";
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -125,27 +124,6 @@ fn recovery() -> Failure {
     )
 }
 
-fn journal_exists(layout: &GlobalLayout) -> Result<bool, Failure> {
-    for (relative, directory) in [
-        ("profile", true),
-        ("profile/journal", true),
-        (JOURNAL, false),
-    ] {
-        match fs::symlink_metadata(layout.root().join(relative)) {
-            Ok(meta) if directory && meta.is_dir() => (),
-            Ok(meta) if !directory && meta.is_file() => return Ok(true),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            _ => {
-                return Err(blocked(
-                    "profile.invalid_journal",
-                    "invalid profile recovery path",
-                ));
-            }
-        }
-    }
-    Ok(false)
-}
-
 #[derive(Debug, Serialize)]
 pub(crate) struct Recovery {
     commit: Option<String>,
@@ -167,10 +145,7 @@ pub(crate) fn recover(ctx: &Ctx) -> Outcome<Recovery> {
     }
     let _lock = crate::infra::fs::lock_exclusive(&layout.lock())?;
     let commit = if journal_exists(&layout)? {
-        Some(git_edit::recover(
-            &layout.repo(),
-            &layout.root().join(JOURNAL),
-        )?)
+        Some(git_edit::recover(&layout.repo(), &journal_path(&layout))?)
     } else {
         None
     };
@@ -204,17 +179,12 @@ pub(crate) fn run(ctx: &Ctx, input: &Input) -> Outcome<Preview> {
             ));
         }
         if !edits.is_empty() {
-            preview.commit = Some(commit(
-                &repo,
-                &layout.root().join(JOURNAL),
-                &preview,
-                &edits,
-            )?);
+            preview.commit = Some(commit(&repo, &journal_path(&layout), &preview, &edits)?);
         }
     }
 
     let mut report = Report::new(preview);
-    if input.expect.is_none() && journal_exists(&layout).unwrap_or(true) {
+    if input.expect.is_none() && journal_pending(&layout) {
         report.warn(
             Warning::new(
                 "profile.recovery_pending",

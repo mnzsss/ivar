@@ -67,6 +67,9 @@ The first three rows are under `CLAUDE_CONFIG_DIR` or `~/.claude`, and under
 `CODEX_HOME` or `~/.codex`. Skills and the SessionStart script are to be served
 from `~/.ivar/global/profile/snapshots/<commit>/`.
 
+A plan rewrites only what it manages. In a JSON document, as in the TOML and
+Markdown ones, the other values keep their order and formatting.
+
 The instructions are one block between `<!-- ivar:profile:start -->` and
 `<!-- ivar:profile:end -->`, common first. A plan has a conflict, and no
 fingerprint, when the markers are not a single pair on their own lines outside
@@ -135,6 +138,10 @@ with a `target`, or `missing`. The bytes of a `file` are in
 in `targets`. An image must be a regular file closed to group and others.
 Targets are ordered by path, provider, kind and skill, and targets sharing a
 path have the same file images.
+
+Removing an instruction block follows `prior_receipt_id` back to the receipt
+that first added it, to take out the blank line or the file it created. Those
+receipts must be kept.
 
 A present pointer, receipt or image that cannot be verified is a conflict, never
 a first adoption. While `journal/current.json` exists, no plan is applicable.

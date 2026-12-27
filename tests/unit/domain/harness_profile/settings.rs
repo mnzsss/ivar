@@ -69,8 +69,52 @@ fn owns_only_the_model_key() -> Result<(), &'static str> {
     assert_eq!(model(Format::Toml, Some(&edited))?.as_deref(), Some("new"));
     let edited = set_model(Format::Json, Some(br#"{"key":"kept"}"#), Some("new"))?;
     assert_eq!(model(Format::Json, Some(&edited))?.as_deref(), Some("new"));
-    assert!(String::from_utf8_lossy(&edited).contains(r#""key": "kept""#));
+    assert_eq!(
+        String::from_utf8_lossy(&edited),
+        r#"{"key":"kept","model":"new"}"#
+    );
     assert!(model(Format::Json, Some(br#"{"model":1}"#)).is_err());
     assert!(model(Format::Toml, Some(b"model = [")).is_err());
+    Ok(())
+}
+
+#[test]
+fn json_edits_keep_the_order_and_layout_of_everything_else() -> Result<(), &'static str> {
+    let original = "{\n    \"zeta\": [1, 2.50, \"\\u00e9\"],\n    \"model\": \"old\",\n    \"hooks\": {\n        \"Stop\": [],\n        \"SessionStart\": [\n            {\"matcher\": \"x\", \"hooks\": [{\"type\": \"command\", \"command\": \"echo local\"}]}\n        ]\n    },\n    \"alpha\": {\"b\": 1, \"a\": 2}\n}\n";
+    let edited = set_model(Format::Json, Some(original.as_bytes()), Some("new"))?;
+    assert_eq!(
+        String::from_utf8_lossy(&edited),
+        original.replace("\"old\"", "\"new\"")
+    );
+
+    let installed = set_hook(Some(original.as_bytes()), &slot(), Some(&managed()))?;
+    assert_eq!(hook(Some(&installed), &slot())?, Some(managed()));
+    let text = String::from_utf8_lossy(&installed);
+    let (head, tail) = original.split_at(original.find("\n        ]").ok_or("array")?);
+    assert!(text.starts_with(head), "{text}");
+    assert!(text.ends_with(tail), "{text}");
+    let removed = set_hook(Some(&installed), &slot(), None)?;
+    assert_eq!(String::from_utf8_lossy(&removed), original);
+    Ok(())
+}
+
+#[test]
+fn json_members_are_added_and_removed_in_place() -> Result<(), &'static str> {
+    for (original, added) in [
+        ("{}\n", "{\n  \"model\": \"m\"\n}\n"),
+        (r#"{"z":1,"a":2}"#, r#"{"z":1,"a":2,"model":"m"}"#),
+        (
+            "{\r\n\t\"z\": 1\r\n}",
+            "{\r\n\t\"z\": 1,\r\n\t\"model\": \"m\"\r\n}",
+        ),
+    ] {
+        let edited = set_model(Format::Json, Some(original.as_bytes()), Some("m"))?;
+        assert_eq!(String::from_utf8_lossy(&edited), added);
+        let restored = set_model(Format::Json, Some(&edited), None)?;
+        assert_eq!(json(Some(&restored))?, json(Some(original.as_bytes()))?);
+    }
+    let first = br#"{"model":"m","z":1,"a":2}"#;
+    let edited = set_model(Format::Json, Some(first), None)?;
+    assert_eq!(String::from_utf8_lossy(&edited), r#"{"z":1,"a":2}"#);
     Ok(())
 }

@@ -996,6 +996,29 @@ fn profile_preview_does_not_follow_links_out_of_a_harness_folder() {
 }
 
 #[test]
+fn profile_preview_accepts_a_shared_skills_folder_behind_a_linked_harness_folder() {
+    use std::os::unix::fs::symlink;
+
+    let f = portable();
+    let home = &f.machine.home;
+    fs::create_dir_all(home.join("dotfiles/agents/skills")).unwrap();
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    symlink(home.join("dotfiles/agents"), home.join(".agents")).unwrap();
+    symlink(home.join(".agents/skills"), home.join(".claude/skills")).unwrap();
+
+    let plan = f.profile(&["preview", "HEAD"], 0);
+    assert_eq!(plan["unsupported"], json!([]));
+    assert!(plan["fingerprint"].is_string());
+
+    // Sharing does not let both folders lead out of their harness folders.
+    fs::create_dir_all(home.join("elsewhere")).unwrap();
+    fs::remove_dir(home.join("dotfiles/agents/skills")).unwrap();
+    symlink(home.join("elsewhere"), home.join("dotfiles/agents/skills")).unwrap();
+    let plan = f.profile(&["preview", "HEAD"], 1);
+    assert_eq!(plan["unsupported"].as_array().unwrap().len(), 2);
+}
+
+#[test]
 fn profile_preview_adopts_only_matching_global_skill_links() {
     let f = portable();
     let entry = f.machine.home.join(".claude/skills/one");
