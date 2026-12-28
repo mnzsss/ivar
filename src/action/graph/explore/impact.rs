@@ -22,7 +22,7 @@ type SeenRelations = HashSet<(
 
 const TYPE_KINDS: &str = ",struct,enum,class,trait,interface,impl,";
 const CALLABLE_KINDS: &str = ",fn,method,";
-const MODULE_KINDS: &str = ",mod,";
+const NAMESPACE_KINDS: &str = ",mod,const,";
 const ANY_KIND: &str = "";
 
 /// Tells whether a call the index left unlinked may still be to a hall symbol,
@@ -34,8 +34,9 @@ struct HallNames<'a> {
 
 impl HallNames<'_> {
     /// Only the last two parts of the name count: a bare `foo` needs a symbol
-    /// of that name; `q::foo` or `q.foo` needs `q` to be a hall type, or a hall
-    /// module with `foo` a hall function or method.
+    /// of that name; `q::foo` or `q.foo` needs `q` to be a hall type, or `foo`
+    /// a hall function or method with `q` being `Self`, a hall module or
+    /// constant, or the name of a TypeScript or JavaScript file.
     fn may_declare(&mut self, callee: &str) -> Result<bool, ExploreError> {
         if let Some(&answer) = self.asked.get(callee) {
             return Ok(answer);
@@ -47,8 +48,10 @@ impl HallNames<'_> {
             None => self.declares(name, ANY_KIND)?,
             Some(qualifier) => {
                 self.declares(qualifier, TYPE_KINDS)?
-                    || (self.declares(qualifier, MODULE_KINDS)?
-                        && self.declares(name, CALLABLE_KINDS)?)
+                    || (self.declares(name, CALLABLE_KINDS)?
+                        && (qualifier == "Self"
+                            || self.declares(qualifier, NAMESPACE_KINDS)?
+                            || self.names_script_file(qualifier)?))
             }
         };
         self.asked.insert(callee.to_owned(), answer);
@@ -66,6 +69,23 @@ impl HallNames<'_> {
                  WHERE name = ?1 AND (?2 = '' OR instr(?2, ',' || kind || ',')))",
             )
             .and_then(|mut stmt| stmt.query_row([name, kinds], |row| row.get(0)))
+            .map_err(QueryError::from)?;
+        Ok(found)
+    }
+
+    /// Whether a visible TypeScript or JavaScript file is named `stem`, as
+    /// `import * as stem` of it would be. Those files declare no module symbol.
+    fn names_script_file(&self, stem: &str) -> Result<bool, ExploreError> {
+        let found = self
+            .db
+            .conn()
+            .prepare_cached(
+                "WITH script(ext) AS \
+                 (VALUES ('.ts'), ('.tsx'), ('.js'), ('.jsx'), ('.mjs'), ('.cjs')) \
+                 SELECT EXISTS (SELECT 1 FROM visible_files, script \
+                 WHERE substr('/' || path, -length('/' || ?1 || ext)) = '/' || ?1 || ext)",
+            )
+            .and_then(|mut stmt| stmt.query_row([stem], |row| row.get(0)))
             .map_err(QueryError::from)?;
         Ok(found)
     }
@@ -261,7 +281,11 @@ fn collect_callee_relations(
 
     let callees = query::get_callees(db, sym_id)?;
     for callee in callees {
-        if callee.callee_symbol.is_none() && !hall_names.may_declare(&callee.callee_name)? {
+        // Only calls: an unlinked HTTP edge names a route, not a symbol.
+        if callee.edge_kind == EdgeKind::Calls
+            && callee.callee_symbol.is_none()
+            && !hall_names.may_declare(&callee.callee_name)?
+        {
             continue;
         }
         let flow_key = (

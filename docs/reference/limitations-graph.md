@@ -39,10 +39,13 @@ The codebase graph indexes all Git-tracked UTF-8 text files, but applies clear o
   `graph_explore` and `ivar graph explore` only when a hall symbol could be it, judged by name. The name is
   split on `::` and `.`, and the last two parts count. A bare `foo` stays when a symbol of any kind is
   named `foo`. `Type::foo` or `a.foo` stays when the qualifier is a hall type (struct, enum, class, trait,
-  interface or impl), or a hall module and `foo` a hall function or method. So `Vec::new` and `out.push`
-  are left out, and so are calls through a variable or `self` that the index did not link, while a method
-  a hall type no longer has stays. Linked calls and callers are never left out, and `ivar graph callees`
-  lists every call.
+  interface or impl). It also stays when `foo` is a hall function or method and the qualifier is `Self`, a
+  hall module or constant, or the file name of a TypeScript or JavaScript file (`api.foo` with an `api.ts`).
+  So `Vec::new` and `out.push` are left out, and so are calls through a variable, `self` or `this` that the
+  index did not link. A TypeScript or JavaScript import under another name than the file's
+  (`import * as userApi from './api'`, or a folder's `index.ts`) is left out too, unless that name is
+  itself a hall type, module or constant. Unlinked HTTP client calls, linked calls and callers are never
+  left out, and `ivar graph callees` lists every call.
 - Pages under `docs/memory/` are not in the content index: find them with `memory_query`, or read one by exact path.
 
 ## The graph hint on an agent's first repo search

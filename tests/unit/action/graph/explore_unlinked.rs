@@ -6,6 +6,8 @@ use tempfile::{TempDir, tempdir};
 
 use super::*;
 use crate::domain::graph::{Edge, EdgeKind, Provenance, Span, Symbol, SymbolKind};
+use crate::infra::graph::parser::SupportedLanguage;
+use crate::store::graph::extractor::extract_file;
 
 const HALL: &[(&str, &str)] = &[
     ("helper", "fn"),
@@ -112,7 +114,7 @@ fn explore_lists_only_the_unlinked_calls_a_hall_symbol_could_be() {
         "out.push",
         "paths::missing",
         "paths::limit",
-        "limit.helper",
+        "limit.missing",
     ];
     let calls: Vec<&str> = kept.iter().chain(&dropped).copied().collect();
     let (db, temp, start) = hall(HALL, &calls, &[]);
@@ -169,4 +171,97 @@ fn a_linked_call_is_never_left_out() {
     // A linked call is named after its target, not the call site.
     assert_eq!(flows, ["helper"]);
     assert_eq!(relations, ["helper"]);
+}
+
+/// A hall indexed from `files` by the real extractor, so unlinked calls are
+/// stored under the names indexing gives them.
+fn indexed(files: &[(&str, &str)]) -> (GraphDb, TempDir) {
+    let temp = tempdir().expect("create temp dir");
+    let repo_dir = temp.path().join("api");
+    fs::create_dir_all(&repo_dir).expect("create repo dir");
+    let db = GraphDb::open_in_memory().expect("open memory db");
+    db.insert_repo("api", repo_dir.to_str().unwrap(), "main", None)
+        .expect("insert repo");
+    for (path, content) in files {
+        fs::write(repo_dir.join(path), content).expect("write source");
+        let extension = path.rsplit('.').next().unwrap();
+        let language = SupportedLanguage::from_extension(extension).expect("language");
+        let extracted = extract_file("api", path, content, language).expect("extract");
+        db.index_extracted_file(
+            "api",
+            path,
+            "h",
+            1,
+            content.len() as i64,
+            content,
+            false,
+            &extracted,
+        )
+        .expect("index file");
+    }
+    db.relink_dangling_edges("api").expect("relink");
+    (db, temp)
+}
+
+#[test]
+fn explore_keeps_an_unlinked_http_call() {
+    let (db, temp) = indexed(&[(
+        "start.ts",
+        "export function start(id: string) {\n  apiRequest(`/users/${id}`);\n  \
+         fetch('/v1.0/health');\n}\n",
+    )]);
+
+    let (flows, relations) = explored(&db, &temp);
+
+    let requests = ["GET /users/:param", "GET /v1.0/health"];
+    assert_eq!(flows, requests);
+    assert_eq!(relations, requests);
+}
+
+#[test]
+fn explore_keeps_calls_through_a_ts_module_or_object() {
+    let (db, temp) = indexed(&[
+        ("api.ts", "export function fetchUser() {}\n"),
+        (
+            "client.ts",
+            "const client = { send() {} };\nexport default client;\n",
+        ),
+        (
+            "start.ts",
+            "import * as api from './api';\nimport client from './client';\n\
+             export function start(out: string[]) {\n  api.fetchUser();\n  \
+             client.send();\n  api.missing();\n  out.push('a');\n}\n",
+        ),
+    ]);
+
+    let (flows, _) = explored(&db, &temp);
+
+    assert_eq!(flows, ["api.fetchUser", "client.send"]);
+}
+
+#[test]
+fn a_rust_file_name_alone_does_not_keep_a_call() {
+    let (db, temp) = indexed(&[
+        ("path.rs", "pub fn join() {}\n"),
+        ("start.rs", "fn start(path: P) {\n    path.join();\n}\n"),
+    ]);
+
+    assert!(explored(&db, &temp).0.is_empty());
+}
+
+#[test]
+fn explore_keeps_a_self_call_to_a_hall_function() {
+    let (db, temp) = indexed(&[
+        (
+            "store.rs",
+            "struct Store;\nimpl Store {\n    fn open() {}\n}\n",
+        ),
+        (
+            "start.rs",
+            "impl Store {\n    fn start() {\n        Self::open();\n        \
+             Self::default();\n    }\n}\n",
+        ),
+    ]);
+
+    assert_eq!(explored(&db, &temp).0, ["Self.open"]);
 }
