@@ -18,6 +18,7 @@ mod land;
 mod memory_gate;
 mod memory_review;
 mod memory_review_confirm;
+mod memory_review_records;
 mod merged_pr;
 mod metadata;
 mod ordering;
