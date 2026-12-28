@@ -154,6 +154,7 @@ fn outline_lists_symbols_with_their_lines_and_imports() {
             col: 1,
             confidence: 0.95,
         }],
+        headings: vec![],
     };
 
     let out = narrate_outline(&outline);
@@ -192,4 +193,34 @@ fn blast_radius_is_omitted_when_nothing_calls_the_matches() {
     let out = narrate_explore(&res);
 
     assert!(!out.contains("Blast radius"), "got: {out}");
+}
+
+#[test]
+fn outline_lists_the_sections_of_a_markdown_file() {
+    let heading = |level, title: &str, start_line, end_line| Heading {
+        level,
+        title: title.into(),
+        start_line,
+        end_line,
+    };
+    let mut outline = FileOutline {
+        file_path: "docs/guide.md".into(),
+        repo: "web".into(),
+        symbols: vec![],
+        imports: vec![],
+        headings: vec![heading(1, "Guide", 1, 40), heading(2, "Install", 12, 40)],
+    };
+
+    let out = narrate_outline(&outline);
+
+    assert!(out.contains("0 symbols, 0 imports, 2 sections\n"), "{out}");
+    assert!(
+        out.contains("- 1-40 # Guide\n- 12-40 ## Install\n"),
+        "{out}"
+    );
+
+    outline.headings.truncate(1);
+    assert!(narrate_outline(&outline).contains(", 1 section\n"));
+    outline.headings.clear();
+    assert!(!narrate_outline(&outline).contains("section"));
 }

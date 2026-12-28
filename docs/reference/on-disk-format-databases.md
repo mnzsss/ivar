@@ -66,7 +66,19 @@ shared by every session, in WAL mode, with writers serialised on `.ivar/memory.l
 | --- | --- |
 | `PRAGMA application_id` | `0x69766d31` (`ivm1`) |
 | Schema version | the single row of `memory_schema(version)`, mirrored in `PRAGMA user_version` |
-| Current schema | 13 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, `context_snapshots`, `context_snapshot_sources`, `context_session_totals`, `context_requests`, `context_loads`, `findings_runs`, `findings_history`, `context_task_attempts`, search |
+| Current schema | 15 — `memory_schema`, `observations`, `pages`, `page_links`, `page_anchors`, `memory_usage`, `memory_misses`, `handoffs`, `messages`, `request_fingerprints`, `automation_decisions`, `automation_decision_texts`, `script_approvals`, `context_snapshots`, `context_sources`, `context_snapshot_links`, `context_session_totals`, `context_requests`, `context_loads`, `findings_runs`, `findings_history`, `context_task_attempts`, search |
+
+### Schema 15 and compaction
+
+Each distinct [context source](on-disk-format-context.md#compaction) is stored once, and the
+hourly sweep compacts the file.
+
+### Page stemming (schema 14)
+
+Schema version 14 adds the `porter` stemmer to `pages_fts`, so `review` finds `reviewed`.
+The migration copies the old index into the new one, keeping each `rowid`, and reads no page
+file. The other FTS5 tables are not stemmed. An `ivar` that only knows schema 13 refuses the
+database.
 
 ### Observations (schema 2)
 
@@ -121,7 +133,7 @@ can be dropped and rebuilt from disk with `ivar memory reindex`.
 | Table | Meaning |
 | --- | --- |
 | `pages` | one row per indexed page: `path` (unique, relative to the hall), `kind`, `tier`, `title`, `tags` (JSON array), `pinned`, `expires_at`, `size`, `mtime_ns`, `content_hash` (SHA-256) and `indexed_at`. Index `pages_kind (kind)` |
-| `pages_fts` | FTS5 over `title`, `tags` and `body` (`unicode61 remove_diacritics 2`), joined to `pages` by `rowid = pages.id`. It stores the body; no other table does |
+| `pages_fts` | FTS5 over `title`, `tags` and `body` (`porter unicode61 remove_diacritics 2`, since schema 14), joined to `pages` by `rowid = pages.id`. It stores the body; no other table does |
 | `page_links` | one row per link: `from_path`, `to_path` (null when the target does not resolve), `source` (`wikilink`, `markdown` or `relation`), `relation_type` (the declared `type` of a `relations` entry, empty otherwise) and `target_text`. Indexes `page_links_from` and `page_links_to` |
 | `observations_fts` | external-content FTS5 over `observations(source_event, body)` with `content_rowid = 'id'`, so the text is not stored twice |
 
@@ -145,7 +157,7 @@ a pass that indexes and removes nothing does not rewrite it. The `ivar` that bui
 index owns it; `ivar doctor` reports a failed reindex, or a lock it could not take, as
 `memory.index_failed`.
 
-`link_rules` is the version of the rules that read `page_links` from a page, now `1`; absent
+`link_rules` is the version of the rules that derive `page_links` and `page_anchors` from a page, now `2`; absent
 means `0`. When it differs, the next pass that may re-resolve anchors is full and records it.
 The refresh of `memory_lint`, which keeps anchors, leaves that to the next one.
 

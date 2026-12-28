@@ -97,12 +97,7 @@ pub(super) fn dispatch_memory(
             stdout,
             stderr,
         ),
-        MemoryCommand::Eval { command } => match command {
-            EvalCommand::Sample { days, limit, out } => {
-                respond(eval::sample(ctx, days, limit, out), json, stdout, stderr)
-            }
-            EvalCommand::Run { file, k } => respond(eval::run(ctx, &file, k), json, stdout, stderr),
-        },
+        MemoryCommand::Eval { command } => dispatch_eval(command, ctx, json, stdout, stderr),
         MemoryCommand::Reindex => respond(reindex::reindex(ctx), json, stdout, stderr),
         MemoryCommand::Repair => respond(repair::repair(ctx), json, stdout, stderr),
         MemoryCommand::Handoff { command } => match command {
@@ -145,6 +140,23 @@ pub(super) fn dispatch_memory(
                 respond(cli::cancel_from_cli(ctx, &id), json, stdout, stderr)
             }
         },
+    }
+}
+
+fn dispatch_eval(
+    command: EvalCommand,
+    ctx: &Ctx,
+    json: bool,
+    stdout: &mut impl io::Write,
+    stderr: &mut impl io::Write,
+) -> ExitCode {
+    match command {
+        EvalCommand::Sample { days, limit, out } => {
+            respond(eval::sample(ctx, days, limit, out), json, stdout, stderr)
+        }
+        EvalCommand::Run { file, k, read_only } => {
+            respond(eval::run(ctx, &file, k, read_only), json, stdout, stderr)
+        }
     }
 }
 

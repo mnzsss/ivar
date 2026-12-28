@@ -140,8 +140,8 @@ pub fn caller_func() {
     assert!(snippet.code.contains("4\t    setup_logging(&hall);"));
     assert!(snippet.code.contains("6\t}"));
 
-    // Call flows check
-    assert_eq!(result.call_flows.len(), 2);
+    // Call flows check: nothing in the hall declares `setup_logging`, so it is left out
+    assert_eq!(result.call_flows.len(), 1);
     let caller_flow = result
         .call_flows
         .iter()
@@ -150,21 +150,13 @@ pub fn caller_func() {
     assert_eq!(caller_flow.callee, "init_hall");
     assert_eq!(caller_flow.line, 9);
 
-    let callee_flow = result
-        .call_flows
-        .iter()
-        .find(|f| f.callee == "setup_logging")
-        .unwrap();
-    assert_eq!(callee_flow.caller, "init_hall");
-    assert_eq!(callee_flow.line, 4);
-
     // Impact summary check
     assert!(result.impact_summary.is_some());
     let summary = result.impact_summary.unwrap();
     assert!(summary.contains("Modifying 'init_hall' directly impacts 1 caller across 1 file."));
 
     // Direct relations & entry points check
-    assert_eq!(result.direct_relations.len(), 2);
+    assert_eq!(result.direct_relations.len(), 1);
     let in_rel = result
         .direct_relations
         .iter()
@@ -1489,4 +1481,25 @@ fn a_confident_answer_leaves_the_confidence_out() {
     assert!(json.get("confidence").is_none(), "{json}");
     assert!(json["primary_symbols"][0].get("weak").is_none(), "{json}");
     assert!(!result.sources.is_empty());
+}
+
+#[test]
+fn a_markdown_excerpt_keeps_the_sections_of_the_whole_file() {
+    let content = "# Guide\n```sh\n# shell comment\n```\n## Install\ntext\n## Use\ntext\n\n";
+    let (db, temp) = index_single_file(content, "guide.md", &[]);
+
+    // The range starts inside the fence and ends before the file does.
+    let res = explore(&db, temp.path(), "guide.md:3-6", None).expect("explore");
+
+    let source = &res.sources[0];
+    assert_eq!(source.excerpts[0].end_line, 6);
+    let sections: Vec<(&str, usize, usize)> = source
+        .headings
+        .iter()
+        .map(|h| (h.title.as_str(), h.start_line, h.end_line))
+        .collect();
+    assert_eq!(
+        sections,
+        [("Guide", 1, 9), ("Install", 5, 6), ("Use", 7, 9)]
+    );
 }

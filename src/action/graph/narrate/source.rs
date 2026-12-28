@@ -36,11 +36,13 @@ pub(super) fn narrate_source(
             let last_line = source
                 .and_then(|s| s.excerpts.last().map(|e| e.end_line))
                 .unwrap_or(0);
+            let sections = source.map_or(&[][..], |s| s.headings.as_slice());
             out.push_str(&truncate_block(
                 &block,
                 limit.saturating_sub(out.len() + 160),
                 file.path,
                 last_line,
+                sections,
             ));
             emitted = true;
         } else {
@@ -189,7 +191,36 @@ fn is_whole_file(source: &SourceFile) -> bool {
     matches!(source.excerpts.as_slice(), [only] if only.start_line == 1 && only.end_line == source.line_count)
 }
 
-fn truncate_block(block: &str, max_len: usize, path: &str, range_end: usize) -> String {
+fn truncate_block(
+    block: &str,
+    max_len: usize,
+    path: &str,
+    range_end: usize,
+    sections: &[Heading],
+) -> String {
+    let (mut cut, mut last_line) = cut_lines(block, max_len);
+    // The list takes room from the source only when it has a section to name.
+    if last_line.is_some_and(|n| sections.iter().any(|s| s.start_line > n)) {
+        (cut, last_line) = cut_lines(block, max_len.saturating_sub(SECTIONS_RESERVE_CHARS));
+    }
+    if cut.matches("```").count() % 2 == 1 {
+        cut.push_str("```\n");
+    }
+    if let Some(n) = last_line {
+        let next_start = n + 1;
+        let last_target = range_end.max(next_start);
+        let _ = writeln!(
+            cut,
+            "\n…truncated after line {n}. Call `graph_explore` with paths: [\"{path}:{next_start}-{last_target}\"] for the rest; do not Read it."
+        );
+        push_sections_after(&mut cut, sections, n);
+    }
+    cut
+}
+
+/// The whole lines of `block` that fit in `max_len`, and the number of the last
+/// source line among them.
+fn cut_lines(block: &str, max_len: usize) -> (String, Option<usize>) {
     let mut cut = String::new();
     let mut last_line = None;
     for line in block.lines() {
@@ -205,18 +236,31 @@ fn truncate_block(block: &str, max_len: usize, path: &str, range_end: usize) -> 
             last_line = Some(n);
         }
     }
-    if cut.matches("```").count() % 2 == 1 {
-        cut.push_str("```\n");
+    (cut, last_line)
+}
+
+/// Lists the sections that start after `line`, within [`SECTIONS_RESERVE_CHARS`].
+fn push_sections_after(out: &mut String, sections: &[Heading], line: usize) {
+    let after: Vec<&Heading> = sections.iter().filter(|s| s.start_line > line).collect();
+    if after.is_empty() {
+        return;
     }
-    if let Some(n) = last_line {
-        let next_start = n + 1;
-        let last_target = range_end.max(next_start);
-        let _ = writeln!(
-            cut,
-            "\n…truncated after line {n}. Call `graph_explore` with paths: [\"{path}:{next_start}-{last_target}\"] for the rest; do not Read it."
-        );
+    let mut list = String::from("\nSections after the cut:\n");
+    let mut listed = 0;
+    for heading in after.iter().take(MAX_LIST_ITEMS) {
+        let entry = section_line(heading);
+        // 32 bytes stay free for the count of the sections that did not fit.
+        if list.len() + entry.len() + 32 > SECTIONS_RESERVE_CHARS {
+            break;
+        }
+        list.push_str(&entry);
+        list.push('\n');
+        listed += 1;
     }
-    cut
+    if after.len() > listed {
+        let _ = writeln!(list, "- …and {} more", after.len() - listed);
+    }
+    out.push_str(&list);
 }
 
 pub(super) fn push_remainder(out: &mut String, total: usize) {

@@ -81,7 +81,7 @@ pub(super) fn definitions() -> Vec<Value> {
 fn review() -> Value {
     json!({
         "name": "memory_review",
-        "description": "Review the memory of this session's feature (or of `feature`, when the server is not bound to one) before delivery. Without arguments it lists the pages written in the feature, the gaps (a failed tool without a gotcha, no update page, an analysis approved without a memory_query) and the durable pages the feature's diff may have made stale (`stale`). `preexisting_broken` lists broken anchors the diff did not cause; it is informational and needs no verdict. An `update` page is never listed for a broken anchor. With confirm: true it records memory.reviewed, which `ivar feature deliver` requires; every page in `stale` needs a verdict. Gaps never block the confirmation.",
+        "description": "Review the memory of this session's feature (or of `feature`, when the server is not bound to one) before delivery. Without arguments it lists the pages written in the feature, the gaps (a failed tool without a gotcha, no update page, an analysis approved without a memory_query) and the durable pages the feature's diff may have made stale (`stale`). `preexisting_broken` lists broken anchors the diff did not cause; it is informational and needs no verdict. Records of a past delivery, the `update` pages and the decisions tagged `follow-ups`, are never listed in `stale` or `preexisting_broken`; if the page tags cannot be read, those decisions are listed, with a warning. With confirm: true it records memory.reviewed, which `ivar feature deliver` requires; every page in `stale` needs a verdict. Gaps never block the confirmation.",
         "inputSchema": {
             "type": "object",
             "properties": {

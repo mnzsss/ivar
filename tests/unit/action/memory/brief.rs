@@ -268,7 +268,7 @@ fn preferences_are_listed_with_a_header_and_cut_with_a_count() {
         "Shared one",
         "# Shared one\n\nAlways answer in Portuguese.",
     );
-    for n in 0..BRIEF_MAX_PREFERENCES {
+    for n in 0..15 {
         preference(
             &layout,
             &format!(".ivar/memory-local/preference/mine-{n:02}.md"),
@@ -283,7 +283,7 @@ fn preferences_are_listed_with_a_header_and_cut_with_a_count() {
     assert!(out.contains("Mine 00 (personal): Line 0\n"), "{out}");
     assert!(!out.contains("second line"), "{out}");
     let lines = out.lines().filter(|l| l.contains(" (personal): ")).count();
-    assert_eq!(lines, BRIEF_MAX_PREFERENCES, "{out}");
+    assert_eq!(lines, 15, "{out}");
     assert!(
         !out.contains("Shared one"),
         "personal pages come first: {out}"

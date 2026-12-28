@@ -238,3 +238,52 @@ fn a_graph_query_through_the_cli_is_recognised_anywhere_in_a_command() {
         assert!(!providers::search::runs_ivar_graph(command), "{command}");
     }
 }
+
+#[test]
+fn a_search_over_files_outside_the_code_is_not_recorded() {
+    for command in [
+        "grep -n error /private/tmp/x/run.output",
+        "grep -c x /var/folders/zz/T/a.json",
+        "rg panic .ivar/sessions/s1/.tmp/report.md",
+        "grep -n warning build.err",
+        r#"grep -n "two words" /tmp/a.txt"#,
+        r#"grep -n foo "/tmp/a dir/run.json""#,
+        "grep -n foo /tmp/a.json 2>/dev/null",
+        "grep -n foo /tmp/a.json 2> errors.rs",
+        "grep -n foo /tmp/a.json > found.rs",
+        "grep -n foo /tmp/a.json >> found.rs",
+        "grep -n foo /tmp/a.json 2>&1",
+        "grep -n foo /tmp/a.json &> found.rs",
+        "grep -n foo < input.rs /tmp/a.json",
+        "grep -e foo 2>/dev/null /tmp/a.json",
+        "rg '<error>' /tmp/build.json",
+        "rg foo /dev/stdin",
+        "grep 2>/dev/null foo /tmp/a.json",
+        "grep -n foo /tmp/a.json 2>'errors.rs'",
+    ] {
+        assert_eq!(bash_search(command), None, "{command}");
+    }
+}
+
+#[test]
+fn a_search_that_reads_any_code_is_recorded() {
+    for command in [
+        "rg foo src 2>/dev/null",
+        "rg foo src > /tmp/found.txt",
+        "grep -rn foo /tmp/a.json src/main.rs",
+        r#"grep -rn "foo bar" src"#,
+        "rg foo tmp/fixtures",
+        "rg foo /tmpdir",
+        "rg '<Button' src",
+        r#"rg "foo bar /tmp/a.json"#,
+        r#"grep -n foo "/tmp/a.json"#,
+        "rg foo",
+        "rg foo 2>/dev/null",
+        // A quoted or escaped `<` or `>` is a pattern, wherever it lands.
+        "rg --sort path '>' src /tmp/a.json",
+        r#"rg -M 200 ">" src /tmp/a.json"#,
+        r"rg --context 3 \< src /tmp/a.json",
+    ] {
+        assert_eq!(bash_search(command).as_deref(), Some(command), "{command}");
+    }
+}

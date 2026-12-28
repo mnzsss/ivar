@@ -12,8 +12,15 @@ const MIN_SPAN_CHARS: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Candidate {
-    Path { repo: Option<String>, path: String },
-    Symbol { scope: Option<String>, name: String },
+    Path {
+        repo: Option<String>,
+        path: String,
+    },
+    Symbol {
+        scope: Option<String>,
+        name: String,
+        plain: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -96,7 +103,10 @@ fn classify(raw: &str) -> Option<Candidate> {
     if raw.contains('/') || has_file_extension(raw) {
         return classify_path(raw);
     }
-    classify_symbol(raw.strip_suffix("()").unwrap_or(raw))
+    match raw.strip_suffix("()") {
+        Some(name) => classify_symbol(name, true),
+        None => classify_symbol(raw, false),
+    }
 }
 
 fn strip_line_suffix(raw: &str) -> &str {
@@ -152,15 +162,24 @@ fn classify_path(raw: &str) -> Option<Candidate> {
     })
 }
 
-fn classify_symbol(raw: &str) -> Option<Candidate> {
+fn classify_symbol(raw: &str, called: bool) -> Option<Candidate> {
     let (scope, name) = match raw.rsplit_once("::") {
         Some((scope, name)) => (Some(scope.rsplit("::").next()?.to_owned()), name),
         None => (None, raw),
     };
     (is_identifier(name) && scope.as_deref().is_none_or(is_identifier)).then(|| Candidate::Symbol {
+        plain: !called && scope.is_none() && is_plain_word(name),
         scope,
         name: name.to_owned(),
     })
+}
+
+fn is_plain_word(name: &str) -> bool {
+    let Some((first, rest)) = name.as_bytes().split_first() else {
+        return false;
+    };
+    name.bytes().all(|c| c.is_ascii_uppercase())
+        || (first.is_ascii_alphabetic() && rest.iter().all(u8::is_ascii_lowercase))
 }
 
 fn is_memory_page_target(path: &str) -> bool {

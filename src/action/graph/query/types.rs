@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::graph::{Edge, EdgeKind, Provenance, Symbol};
+use crate::domain::markdown::Heading;
 use crate::store::graph::db::GraphDbError;
 use crate::store::graph::db::row::symbol_from_row;
 
@@ -67,6 +68,10 @@ pub struct FileOutline {
     pub repo: String,
     pub symbols: Vec<Symbol>,
     pub imports: Vec<Edge>,
+    /// Sections of a Markdown file. Left out of the JSON when empty, so the
+    /// outline of a code file reads as it did before sections existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headings: Vec<Heading>,
 }
 
 /// An affected symbol reached during blast-radius impact traversal.

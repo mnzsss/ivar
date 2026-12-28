@@ -107,7 +107,7 @@ fn run_scores_hits_and_misses_without_recording_usage() {
         ],
     );
 
-    let report = run(&Ctx::new(root), &file, EVAL_LIMIT).unwrap();
+    let report = run(&Ctx::new(root), &file, EVAL_LIMIT, false).unwrap();
 
     assert!(report.warnings.is_empty());
     let out = report.value;
@@ -146,7 +146,9 @@ fn run_ranks_the_named_page_first_despite_follow_up_pages() {
         ],
     );
 
-    let out = run(&Ctx::new(root), &file, EVAL_LIMIT).unwrap().value;
+    let out = run(&Ctx::new(root), &file, EVAL_LIMIT, false)
+        .unwrap()
+        .value;
 
     assert!(out.queries[0].hit);
     assert!((out.queries[0].reciprocal_rank - 1.0).abs() < f64::EPSILON);
@@ -167,7 +169,7 @@ fn run_skips_unlabelled_lines_and_warns_about_missing_pages() {
         ],
     );
 
-    let report = run(&Ctx::new(root), &file, EVAL_LIMIT).unwrap();
+    let report = run(&Ctx::new(root), &file, EVAL_LIMIT, false).unwrap();
 
     assert_eq!(report.warnings.len(), 1);
     let out = report.value;
@@ -199,7 +201,9 @@ fn run_hits_the_subject_page_a_follow_ups_page_used_to_outrank() {
         ],
     );
 
-    let out = run(&Ctx::new(root), &file, EVAL_LIMIT).unwrap().value;
+    let out = run(&Ctx::new(root), &file, EVAL_LIMIT, false)
+        .unwrap()
+        .value;
 
     assert!(out.queries[0].hit);
     assert!((out.queries[0].reciprocal_rank - 1.0).abs() < f64::EPSILON);
@@ -236,7 +240,9 @@ fn run_hit_rate_is_not_below_the_fts_only_order() {
     let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
     let file = labels(&layout, &refs);
 
-    let out = run(&Ctx::new(root), &file, EVAL_LIMIT).unwrap().value;
+    let out = run(&Ctx::new(root), &file, EVAL_LIMIT, false)
+        .unwrap()
+        .value;
 
     let db = MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
     let filter = PageFilter {
@@ -250,7 +256,7 @@ fn run_hit_rate_is_not_below_the_fts_only_order() {
         .iter()
         .filter(|(q, e)| {
             let expr = fts_expression(q).unwrap();
-            search_pages(&db, &expr, &filter, EVAL_LIMIT)
+            search_pages(db.conn(), &expr, &filter, EVAL_LIMIT)
                 .unwrap()
                 .iter()
                 .any(|h| h.path == *e)
@@ -259,4 +265,80 @@ fn run_hit_rate_is_not_below_the_fts_only_order() {
     #[allow(clippy::cast_precision_loss)]
     let baseline_rate = baseline as f64 / cases.len() as f64;
     assert!(out.aggregate.hit_rate >= baseline_rate - f64::EPSILON);
+}
+
+fn snapshot(
+    dir: &camino::Utf8Path,
+) -> std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>> {
+    let mut entries = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            entries.extend(snapshot(camino::Utf8Path::from_path(&path).unwrap()));
+            entries.insert(path, None);
+        } else {
+            entries.insert(path.clone(), Some(std::fs::read(path).unwrap()));
+        }
+    }
+    entries
+}
+
+#[test]
+fn read_only_run_scores_the_indexed_version_without_writing() {
+    use crate::error::WriteHuman as _;
+
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let ctx = Ctx::new(root);
+    let path = "docs/memory/gotcha/a.md";
+    page(&layout, path, "# A\nabout teardown\n");
+    let file = labels(
+        &layout,
+        &[
+            r#"{"query":"teardown","expected":["docs/memory/gotcha/a.md"]}"#,
+            r#"{"query":"locks","expected":["docs/memory/gotcha/a.md"]}"#,
+        ],
+    );
+    let normal = run(&ctx, &file, EVAL_LIMIT, false).unwrap().value;
+    assert!(normal.queries[0].hit);
+    assert!(!normal.queries[1].hit);
+
+    // The edited page still ranks by its indexed text, as promised in the help.
+    page(&layout, path, "# A\nabout locks instead\n");
+    let before = snapshot(&layout.root().join(".ivar"));
+    let read_only = run(&ctx, &file, EVAL_LIMIT, true).unwrap();
+    assert_eq!(snapshot(&layout.root().join(".ivar")), before);
+    assert!(read_only.warnings.is_empty());
+
+    assert_eq!(
+        serde_json::to_value(&normal).unwrap(),
+        serde_json::to_value(&read_only.value).unwrap()
+    );
+    let mut normal_text = Vec::new();
+    let mut read_only_text = Vec::new();
+    normal.write_human(&mut normal_text).unwrap();
+    read_only.value.write_human(&mut read_only_text).unwrap();
+    assert_eq!(read_only_text, normal_text);
+}
+
+#[test]
+fn read_only_run_rejects_a_missing_or_old_index_without_writing() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root.clone());
+    let ctx = Ctx::new(root);
+    let db = layout.memory_db();
+    let file = labels(&layout, &[]);
+    if db.exists() {
+        std::fs::remove_file(&db).unwrap();
+    }
+    let failure = run(&ctx, &file, EVAL_LIMIT, true).unwrap_err();
+    assert_eq!(failure.code, "memory.db_unavailable");
+    assert!(!db.exists());
+
+    crate::test_support::memory_db_at_schema_eight(&db);
+    let before = snapshot(&layout.root().join(".ivar"));
+    let failure = run(&ctx, &file, EVAL_LIMIT, true).unwrap_err();
+    assert_eq!(failure.code, "memory.read_only_outdated");
+    assert_eq!(snapshot(&layout.root().join(".ivar")), before);
 }

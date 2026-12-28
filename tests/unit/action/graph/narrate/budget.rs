@@ -44,6 +44,7 @@ fn file_match(path: String, excerpt: &str) -> FileMatch {
 
 fn source_for_match(fm: &FileMatch) -> SourceFile {
     SourceFile {
+        headings: Vec::new(),
         repo: fm.repo.clone(),
         file_path: fm.file_path.clone(),
         line_count: 50,
@@ -152,4 +153,127 @@ fn split_graph_output_files_stay_under_the_commit_size_limit() {
         let size = std::fs::metadata(root.join(rel)).expect(rel).len();
         assert!(size < 20_000, "{rel} is {size} bytes");
     }
+}
+
+/// A file asked for by path, with one section of `body` lines per heading.
+fn sectioned(path: &str, sections: usize, body: usize) -> ExploreResult {
+    let lines: Vec<String> = (0..sections)
+        .flat_map(|n| {
+            std::iter::once(format!("## Section {n} {}", "long title ".repeat(8)))
+                .chain((0..body).map(|_| "text of the section".to_owned()))
+        })
+        .collect();
+    let code = lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| format!("{}\t{line}", i + 1))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut res = result(path);
+    let mut matched = file_match(path.to_owned(), "text");
+    matched.match_kind = FileMatchKind::ExactPath;
+    res.file_matches.push(matched);
+    res.sources.push(SourceFile {
+        headings: crate::domain::markdown::headings(&lines.join("\n")),
+        repo: "api".into(),
+        file_path: path.into(),
+        line_count: lines.len(),
+        excerpts: vec![SourceExcerpt {
+            start_line: 1,
+            end_line: lines.len(),
+            code,
+        }],
+        changed_since_index: false,
+    });
+    res
+}
+
+fn cut_line(out: &str) -> usize {
+    let after = out.split("…truncated after line ").nth(1).expect("a cut");
+    after.split('.').next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn a_cut_markdown_file_lists_the_sections_after_the_cut() {
+    let res = sectioned("docs/long.md", 400, 4);
+
+    for (out, cap) in [
+        (narrate_explore(&res), 18_000),
+        (narrate_requested_files(&res), 24_000),
+    ] {
+        assert!(out.len() <= cap, "{} chars", out.len());
+        let list = out.split("Sections after the cut:\n").nth(1).expect("list");
+        let first: usize = list
+            .trim_start_matches("- ")
+            .split('-')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(first > cut_line(&out), "{list}");
+        assert!(first <= cut_line(&out) + 5, "{list}");
+        assert!(list.contains(" ## Section "), "{list}");
+        assert!(list.contains("- …and "), "{list}");
+    }
+}
+
+#[test]
+fn a_cut_lists_at_most_forty_sections() {
+    let mut res = sectioned("docs/long.md", 400, 4);
+    for excerpt in res.sources.iter_mut().flat_map(|s| &mut s.excerpts) {
+        excerpt.code = excerpt.code.replace(&"long title ".repeat(8), "");
+    }
+    for heading in res.sources.iter_mut().flat_map(|s| &mut s.headings) {
+        heading.title = heading.title.replace(&" long title".repeat(8), "");
+    }
+
+    let out = narrate_requested_files(&res);
+
+    let list = out.split("Sections after the cut:\n").nth(1).expect("list");
+    let listed = list.lines().filter(|l| l.contains(" ## Section ")).count();
+    assert_eq!(listed, MAX_LIST_ITEMS, "{list}");
+    assert!(list.contains("- …and "), "{list}");
+}
+
+#[test]
+fn a_cut_range_keeps_its_line_numbers() {
+    let mut res = sectioned("docs/long.md", 400, 4);
+    let excerpt = res
+        .sources
+        .iter_mut()
+        .flat_map(|s| &mut s.excerpts)
+        .next()
+        .unwrap();
+    excerpt.start_line = 501;
+    let code: Vec<&str> = excerpt.code.lines().skip(500).collect();
+    excerpt.code = code.join("\n");
+
+    let out = narrate_requested_files(&res);
+
+    let list = out.split("Sections after the cut:\n").nth(1).expect("list");
+    let (first, _) = list.trim_start_matches("- ").split_once('-').unwrap();
+    assert_eq!(first.parse::<usize>().unwrap() % 5, 1, "{list}");
+    assert!(first.parse::<usize>().unwrap() > cut_line(&out), "{list}");
+}
+
+#[test]
+fn a_cut_with_no_later_section_keeps_the_whole_budget() {
+    let with_title = sectioned("docs/long.md", 1, 2_000);
+    let mut without = with_title.clone();
+    without.sources.iter_mut().for_each(|s| s.headings.clear());
+
+    let out = narrate_requested_files(&with_title);
+
+    assert!(!out.contains("Sections after the cut"), "{out}");
+    assert_eq!(cut_line(&out), cut_line(&narrate_requested_files(&without)));
+}
+
+#[test]
+fn a_cut_file_without_headings_lists_no_sections() {
+    let mut res = sectioned("docs/long.txt", 400, 4);
+    res.sources.iter_mut().for_each(|s| s.headings.clear());
+    let out = narrate_requested_files(&res);
+
+    assert!(out.contains("…truncated after line "), "{out}");
+    assert!(!out.contains("Sections after the cut"), "{out}");
 }

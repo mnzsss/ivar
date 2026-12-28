@@ -2,8 +2,10 @@
 
 use super::*;
 use crate::action::graph::ExploreOutcome;
+use crate::action::graph::usage::ResultCount;
 use crate::domain::graph::ExploreResult;
 use crate::domain::graph::{GraphStats, MissKind, MissRecord, UsageEvent, UsageSource, UsageStats};
+use crate::domain::markdown::Heading;
 use crate::error::WriteHuman;
 use crate::store::graph::db::GraphDb;
 
@@ -377,4 +379,54 @@ fn cli_explore_skips_related_memory_that_would_exceed_max_output_chars() {
     let text = String::from_utf8(buf).unwrap();
 
     assert!(!text.contains(&long_title));
+}
+
+fn file_outcome(headings: Vec<Heading>) -> FileOutcome {
+    FileOutcome(query::FileOutline {
+        file_path: "guide.md".to_owned(),
+        repo: "docs".to_owned(),
+        symbols: vec![],
+        imports: vec![],
+        headings,
+    })
+}
+
+fn human(outcome: &FileOutcome) -> String {
+    let mut out = Vec::new();
+    outcome.write_human(&mut out).unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn a_file_outline_shows_its_sections_in_every_form() {
+    let outcome = file_outcome(vec![Heading {
+        level: 2,
+        title: "a | b".to_owned(),
+        start_line: 3,
+        end_line: 9,
+    }]);
+
+    assert!(human(&outcome).ends_with("Sections (1):\n  - ## a | b (lines 3-9)\n"));
+    assert!(
+        outcome
+            .to_compact()
+            .ends_with("\n#SCHEMA: level|title|start_line|end_line\n2|a / b|3|9")
+    );
+    let json = serde_json::to_value(&outcome).unwrap();
+    assert_eq!(
+        json["headings"],
+        serde_json::json!([{"level": 2, "title": "a | b", "start_line": 3, "end_line": 9}])
+    );
+    assert_eq!(outcome.result_count(), Some(1));
+}
+
+#[test]
+fn a_file_outline_without_sections_reads_as_before() {
+    let outcome = file_outcome(vec![]);
+
+    assert!(!human(&outcome).contains("Sections"));
+    assert_eq!(outcome.to_compact(), compact::SYMBOL_SCHEMA);
+    let json = serde_json::to_value(&outcome).unwrap();
+    assert!(json.get("headings").is_none(), "{json}");
+    assert_eq!(outcome.result_count(), Some(0));
 }

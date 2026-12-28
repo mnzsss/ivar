@@ -201,12 +201,20 @@ fn a_resume_keeps_the_snapshot_of_a_database_an_upgrade_left_outdated() {
         .query_row("SELECT version FROM memory_schema", [], |row| row.get(0))
         .unwrap();
     assert_eq!(
-        version, 13,
+        version, 15,
         "the schema moved: undo its new migrations below"
     );
-    // Schema 12, before the migration that only added this table.
+    // Schema 12, before the migration that added the attempts table. The page index
+    // rebuild of 14 can run again; 15 is undone by putting its source table back.
     db.execute_batch(
         "DROP TABLE context_task_attempts;
+         CREATE TABLE context_snapshot_sources AS
+             SELECT l.snapshot_id, s.source_id, s.part, s.class, s.scope, s.hash, s.bytes,
+                    s.tokens_min, s.tokens_max, s.basis, s.counted
+               FROM context_snapshot_links l
+               JOIN context_sources s ON s.id = l.context_source_id;
+         DROP TABLE context_snapshot_links;
+         DROP TABLE context_sources;
          UPDATE memory_schema SET version = 12;",
     )
     .unwrap();

@@ -137,6 +137,19 @@ impl WriteHuman for FileOutcome {
                 writeln!(w, "      Signature: {}", sig)?;
             }
         }
+        if !outline.headings.is_empty() {
+            writeln!(w, "Sections ({}):", outline.headings.len())?;
+            for heading in &outline.headings {
+                writeln!(
+                    w,
+                    "  - {} {} (lines {}-{})",
+                    "#".repeat(heading.level),
+                    heading.title,
+                    heading.start_line,
+                    heading.end_line
+                )?;
+            }
+        }
         Ok(())
     }
 }
@@ -430,6 +443,20 @@ impl ToCompact for FileOutcome {
                 sym.span.start_col,
                 complexity_str
             );
+        }
+        if !self.0.headings.is_empty() {
+            out.push('\n');
+            out.push_str(compact::HEADING_SCHEMA);
+            for heading in &self.0.headings {
+                let _ = write!(
+                    out,
+                    "\n{}|{}|{}|{}",
+                    heading.level,
+                    heading.title.replace('|', "/"),
+                    heading.start_line,
+                    heading.end_line
+                );
+            }
         }
         out
     }

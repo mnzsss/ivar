@@ -21,6 +21,17 @@ pub enum PageKind {
 }
 
 impl PageKind {
+    pub const ALL: [Self; 8] = [
+        Self::Product,
+        Self::Update,
+        Self::Decision,
+        Self::Gotcha,
+        Self::Procedure,
+        Self::Concept,
+        Self::Preference,
+        Self::Session,
+    ];
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

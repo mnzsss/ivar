@@ -466,6 +466,7 @@ fn test_narrate_truncation_note_names_next_range() {
         entry_points: Vec::new(),
         transitive_consumers: Vec::new(),
         sources: vec![SourceFile {
+            headings: Vec::new(),
             repo: "api".to_owned(),
             file_path: "src/huge.ts".to_owned(),
             line_count: 2_000,

@@ -25,6 +25,7 @@ use crate::domain::graph::{
     EdgeKind, ExploreConfidence, ExploreResult, FileMatch, FileMention, MentionedSymbol,
     Provenance, SourceFile, SymbolSnippet,
 };
+use crate::domain::markdown::Heading;
 
 /// Definitions listed for a symbol before the rest are left out.
 pub(super) const MAX_RELATIONS_PER_SYMBOL: usize = 6;
@@ -50,6 +51,8 @@ pub(super) const MAX_REQUESTED_OUTPUT_CHARS: usize = 24_000;
 pub(super) const NOT_SHOWN_RESERVE_CHARS: usize = 4_000;
 /// Source keeps this much room even after long relation sections.
 pub(super) const MIN_SOURCE_CHARS: usize = 8_000;
+/// Room a cut Markdown file keeps for the list of the sections left out.
+pub(super) const SECTIONS_RESERVE_CHARS: usize = 2_000;
 /// Renders where a symbol is defined, its call sites and type uses, and the
 /// files that import it, so the answer leaves nothing for a grep to add.
 pub fn narrate_callers(
@@ -225,12 +228,13 @@ pub fn narrate_impact(res: &ImpactResult) -> String {
     out
 }
 
-/// Renders the symbols and imports declared in one file.
+/// Renders the symbols and imports declared in one file, and the sections of a
+/// Markdown file.
 pub fn narrate_outline(outline: &FileOutline) -> String {
     let mut out = String::new();
-    let _ = writeln!(
+    let _ = write!(
         out,
-        "**Outline of `{}` ({})**: {} symbol{}, {} import{}\n",
+        "**Outline of `{}` ({})**: {} symbol{}, {} import{}",
         outline.file_path,
         outline.repo,
         outline.symbols.len(),
@@ -238,6 +242,11 @@ pub fn narrate_outline(outline: &FileOutline) -> String {
         outline.imports.len(),
         plural(outline.imports.len()),
     );
+    let sections = outline.headings.len();
+    if sections > 0 {
+        let _ = write!(out, ", {sections} section{}", plural(sections));
+    }
+    out.push_str("\n\n");
     for symbol in &outline.symbols {
         let _ = write!(
             out,
@@ -252,6 +261,10 @@ pub fn narrate_outline(outline: &FileOutline) -> String {
         }
         out.push('\n');
     }
+    for heading in &outline.headings {
+        out.push_str(&section_line(heading));
+        out.push('\n');
+    }
     let imports: Vec<String> = outline
         .imports
         .iter()
@@ -262,6 +275,17 @@ pub fn narrate_outline(outline: &FileOutline) -> String {
         let _ = writeln!(out, "\nImports: {}", imports.join(", "));
     }
     out
+}
+
+/// One section as `- 12-40 ## Title`.
+pub(super) fn section_line(heading: &Heading) -> String {
+    format!(
+        "- {}-{} {} {}",
+        heading.start_line,
+        heading.end_line,
+        "#".repeat(heading.level),
+        heading.title
+    )
 }
 
 /// Describes how far a reader should trust an edge with this provenance.

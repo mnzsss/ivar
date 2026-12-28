@@ -230,7 +230,7 @@ where
                 Err(QueryError::FileNotFound { .. }) => return Ok((unknown_file(file), None)),
                 Err(e) => return Err(format!("get_file_outline failed: {e}")),
             };
-            let count = Some(outline.symbols.len());
+            let count = Some(outline.symbols.len() + outline.headings.len());
             let text = if args.get("format").and_then(Value::as_str) == Some("json") {
                 serde_json::to_string_pretty(&outline).map_err(|e| e.to_string())
             } else {

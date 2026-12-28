@@ -34,12 +34,21 @@ script approvals. What session capture does not record is in
 - Ranking constants (the fusion constant, the tier tie-break weights, the pinned bonus,
   the `follow-ups` prior that demotes pages tagged `follow-ups` unless the query or
   `--tag` names them) belong to the binary and are not configurable.
-- The result order follows the page FTS (BM25 weights title 10, tags 5, body 1) in
-  reciprocal-rank fusion with k=60, times the pinned bonus 1.1 and the `follow-ups`
-  prior 0.82. Nothing else scores.
+- A search answers in three groups: the durable pages the text search found, then the
+  `session` pages it found, then the pages only a link brings in. A `session` page comes
+  after every durable match, also when it is pinned or has the word in its title.
+- Inside each group the order is the score, then the tier, then the path. The score follows
+  the page FTS (BM25 weights title 10, tags 1, body 1) in reciprocal-rank fusion with k=60,
+  times the pinned bonus 1.1 and the `follow-ups` prior 0.82. Nothing else scores.
+- The text search keeps the 50 best durable matches and, apart from them, the 50 best
+  `session` matches, so one group never crowds out the other. A page below the 50 of its
+  group is not counted as found by the text.
+- Words are stemmed with the English `porter` stemmer, so `review`, `reviews` and `reviewing`
+  find `reviewed`. It is made for English: words in other languages, Portuguese included,
+  match almost only as written (case and accents aside).
 - Link expansion adds the neighbours of the ten best matches only as a tail: they come
-  after every FTS hit and never reorder them. It is skipped when `--kind`, `--tier` or
-  `--tag` is set.
+  after every FTS hit, never reorder them and add nothing to their score. It is skipped when
+  `--kind`, `--tier` or `--tag` is set.
 - Anchors are attached to each hit and listed with it, but they do not weigh in the
   score and do not bring pages into the result. A page is found as a whole, never at a
   heading.
@@ -58,6 +67,12 @@ script approvals. What session capture does not record is in
   `graph.db` nothing is re-resolved.
 - An ambiguous path or symbol becomes an anchor only when the page also cites a resolved path in
   the same repo or file; otherwise it is dropped.
+- An unqualified word in backticks, such as `title`, `Skipped` or `MAX`, may be ordinary prose.
+  If it is all lowercase, capitalized or all uppercase, it anchors to a symbol only when the
+  page also anchors to the defining file, even for a unique definition.
+  The next reindex under the updated rules drops old anchors that lack this evidence.
+  To keep a symbol anchor, cite the defining file or use a code form such as `title()`
+  or `Page::title`.
 - The guard counts a memory read from a `Read` target, a Grep or Glob `path`, or a Bash search
   command. A non-search Bash read such as `cat docs/memory/x.md` is not counted.
 - Usage and misses are written with a 50 ms busy timeout and dropped when the database is busy.
@@ -108,6 +123,9 @@ The tools are in [MCP tools](mcp-tools-memory.md).
   quotes a `docs/memory/` path in its content can count as that page.
 - A stale page is found only through its anchors. A page that cites the changed code in
   prose without an anchor is not listed.
+- The review never lists an `update` page or a `decision` tagged `follow-ups`, in `stale`
+  or in `preexisting_broken`: they record what a past delivery did. A rule written in one
+  of them that still holds, and that the diff contradicts, is not pointed out.
 - A confirmation too large for one 4 KiB observation body is recorded as several
   `memory.reviewed` events (parts) that share a `review_id`, and `last` joins them, so
   every verdict and every written and stale path is kept. If a part is missing or
@@ -154,6 +172,18 @@ a read, not a degraded run of the same command.
   locks and a consistent transaction. Confirmed damage is `memory.db_corrupt`; `ivar memory clean`
   wipes it. An operational failure during confirmation is `memory.db_not_checked`; retry when
   the database is accessible.
+
+## Read-only evaluation
+
+`ivar memory eval run <file> --read-only` takes no memory lock and skips draining the
+spool, migrating the database, consolidating sessions and reindexing pages. It uses
+the same ranking and scoring as a normal run. An edited page is measured in its
+indexed version without a staleness warning.
+
+The command requires an existing `memory.db` with the current schema. It reports
+`memory.read_only_outdated` for an older schema and `memory.db_unavailable` for a
+missing database. The same SQLite WAL limitations as for read-only status and
+review apply.
 
 ## Handoffs and messages
 

@@ -331,7 +331,13 @@ fn stale_pages_group_reasons_skip_written_pages_and_need_every_verdict() {
         ("ivar".to_owned(), "src/gone.rs".to_owned()),
     ];
 
-    let Staleness { stale, preexisting } = stale_pages(&changed, &changed_files, &broken, &written);
+    let Staleness { stale, preexisting } = stale_pages(
+        &changed,
+        &changed_files,
+        &broken,
+        &written,
+        &BTreeSet::new(),
+    );
 
     assert!(preexisting.is_empty());
 
@@ -383,7 +389,7 @@ fn a_broken_anchor_outside_the_diff_is_preexisting_and_needs_no_verdict() {
         ),
     ];
 
-    let found = stale_pages(&[], &changed_files, &broken, &[]);
+    let found = stale_pages(&[], &changed_files, &broken, &[], &BTreeSet::new());
 
     let paths = |pages: &[StalePage]| -> Vec<String> {
         pages.iter().map(|page| page.path.clone()).collect()
@@ -408,35 +414,28 @@ fn a_broken_anchor_outside_the_diff_is_preexisting_and_needs_no_verdict() {
 }
 
 #[test]
-fn an_update_page_is_never_listed_for_a_broken_anchor() {
-    let changed_files = [("ivar".to_owned(), "src/deleted.rs".to_owned())];
+fn records_of_a_past_delivery_are_in_neither_list() {
+    let update = "docs/memory/update/001-shipped.md";
+    let follow_ups = "docs/memory/decision/next.md";
+    let decision = "docs/memory/decision/a.md";
+    let changed = [update, follow_ups, decision]
+        .map(|page| (page.to_owned(), "ivar".to_owned(), "src/a.rs".to_owned()));
     let broken = [
-        broken("docs/memory/update/001-shipped.md", "src/deleted.rs"),
-        broken("docs/memory/update/002-older.md", "src/never.rs"),
+        broken(update, "src/never.rs"),
+        broken(follow_ups, "src/a.rs"),
     ];
-
-    let found = stale_pages(&[], &changed_files, &broken, &[]);
-
-    assert!(found.stale.is_empty(), "{:?}", found.stale);
-    assert!(found.preexisting.is_empty(), "{:?}", found.preexisting);
-}
-
-#[test]
-fn an_update_page_anchored_to_a_changed_file_is_still_stale() {
-    let changed = [(
-        "docs/memory/update/001-shipped.md".to_owned(),
-        "ivar".to_owned(),
-        "src/a.rs".to_owned(),
-    )];
 
     let found = stale_pages(
         &changed,
         &[("ivar".to_owned(), "src/a.rs".to_owned())],
+        &broken,
         &[],
-        &[],
+        &BTreeSet::from([follow_ups.to_owned()]),
     );
 
-    assert_eq!(found.stale.len(), 1);
+    let stale: Vec<&str> = found.stale.iter().map(|page| page.path.as_str()).collect();
+    assert_eq!(stale, [decision]);
+    assert!(found.preexisting.is_empty(), "{:?}", found.preexisting);
 }
 
 #[test]
@@ -453,6 +452,7 @@ fn a_page_stale_for_the_diff_is_not_repeated_among_the_preexisting() {
         &[("ivar".to_owned(), "src/a.rs".to_owned())],
         &broken,
         &[],
+        &BTreeSet::new(),
     );
 
     assert_eq!(found.stale.len(), 1);
@@ -472,7 +472,7 @@ fn a_page_the_feature_wrote_is_in_neither_list() {
     );
     let broken = [broken("docs/memory/decision/w.md", "src/never.rs")];
 
-    let found = stale_pages(&[], &[], &broken, &written);
+    let found = stale_pages(&[], &[], &broken, &written, &BTreeSet::new());
 
     assert_eq!(found, Staleness::default());
 }

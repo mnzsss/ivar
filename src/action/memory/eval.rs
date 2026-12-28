@@ -1,7 +1,7 @@
 //! `ivar memory eval`: measure retrieval quality against hand-labelled queries.
 //!
 //! `sample` exports queries from the usage log; a human fills in `expected`.
-//! `run` ranks each labelled query with the same `search` as `ivar memory
+//! `run` ranks each labelled query with the same page ranking as `ivar memory
 //! query` and scores it. It never records usage.
 
 use std::collections::BTreeSet;
@@ -11,11 +11,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::action::memory::drain::epoch_secs_now;
-use crate::action::memory::query::{MAX_LIMIT, QueryInput, search};
+use crate::action::memory::query::{MAX_LIMIT, QueryInput, indexed_pages, search};
 use crate::action::{Ctx, discover_hall};
 use crate::domain::memory_rank::asks_for_everything;
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
+use crate::store::layout::Layout;
 use crate::store::memory::db::{ReadOnlyOpen, open_current_read_only};
 
 /// One line of the label file.
@@ -262,69 +263,89 @@ fn score(
     }))
 }
 
+fn open_index(layout: &Layout) -> Result<rusqlite::Connection, Failure> {
+    let db_path = layout.memory_db();
+    match open_current_read_only(db_path.as_std_path()) {
+        Ok(ReadOnlyOpen::Current(conn)) => Ok(conn),
+        Ok(ReadOnlyOpen::Outdated { found, current }) => {
+            Err(crate::action::memory::review::outdated(found, current))
+        }
+        Err(error) => Err(Failure::failed(
+            "memory.db_unavailable",
+            format!("could not read `{db_path}`: {error}"),
+        )),
+    }
+}
+
 /// Scores are cut at `k` (hit@k, recall@k, MRR@k): a first relevant page past
 /// rank `k` counts as a miss with a reciprocal rank of 0.
 ///
 /// # Errors
 ///
 /// When no hall is found, the label file is unreadable or malformed, or the index cannot be read.
-pub fn run(ctx: &Ctx, file: &Path, k: usize) -> Outcome<EvalOutcome> {
+pub fn run(ctx: &Ctx, file: &Path, k: usize, read_only: bool) -> Outcome<EvalOutcome> {
     let layout = discover_hall(ctx)?;
     let k = k.clamp(1, MAX_LIMIT);
     let labels = read_labels(file)?;
     let mut warnings: Vec<Warning> = Vec::new();
     let mut unlabelled = 0;
-    // Rank every labelled query before opening the read-only connection.
-    // `search` refreshes the index when it can acquire `memory.lock`.
+    // Read-only measures the indexed version of edited pages. Staleness is expected
+    // in this mode and documented in the help, so it does not add a warning.
+    let mut indexed = read_only.then(|| open_index(&layout)).transpose()?;
+    // Keep the same SQLite snapshot for ranking and expected-page checks.
+    let snapshot = indexed
+        .as_mut()
+        .map(rusqlite::Connection::transaction)
+        .transpose()
+        .map_err(|e| Failure::failed("memory.read_failed", e.to_string()))?;
+    // Normal searches can refresh the index, so open their scoring connection afterwards.
     let mut ranked = Vec::new();
     for label in labels {
         if label.expected.is_empty() {
             unlabelled += 1;
             continue;
         }
-        let report = search(
-            &layout,
-            &QueryInput {
-                text: label.query.clone(),
-                kinds: Vec::new(),
-                tier: None,
-                tag: None,
-                limit: MAX_LIMIT,
-                include_expired: false,
-                explain: false,
-            },
-        )?;
-        for w in report.warnings {
-            if !warnings
-                .iter()
-                .any(|x| x.code == w.code && x.subject == w.subject && x.what == w.what)
-            {
-                warnings.push(w);
+        let input = QueryInput {
+            text: label.query.clone(),
+            kinds: Vec::new(),
+            tier: None,
+            tag: None,
+            limit: MAX_LIMIT,
+            include_expired: false,
+            explain: false,
+        };
+        let pages = if let Some(conn) = snapshot.as_deref() {
+            indexed_pages(conn, &input)?
+        } else {
+            let report = search(&layout, &input)?;
+            for w in report.warnings {
+                if !warnings
+                    .iter()
+                    .any(|x| x.code == w.code && x.subject == w.subject && x.what == w.what)
+                {
+                    warnings.push(w);
+                }
             }
-        }
-        let returned: Vec<String> = report.value.pages.into_iter().map(|h| h.path).collect();
+            report.value.pages
+        };
+        let returned = pages.into_iter().map(|h| h.path).collect();
         ranked.push((label, returned));
     }
     let mut scores = Vec::new();
     let mut unresolvable = 0;
     if !ranked.is_empty() {
-        let db_path = layout.memory_db();
-        let conn = match open_current_read_only(db_path.as_std_path()) {
-            Ok(ReadOnlyOpen::Current(conn)) => conn,
-            Ok(ReadOnlyOpen::Outdated { found, current }) => {
-                return Err(crate::action::memory::review::outdated(found, current));
-            }
-            Err(error) => {
-                return Err(Failure::failed(
-                    "memory.db_unavailable",
-                    format!("could not read `{db_path}`: {error}"),
-                ));
+        let scoring_index;
+        let conn = match snapshot.as_deref() {
+            Some(conn) => conn,
+            None => {
+                scoring_index = open_index(&layout)?;
+                &scoring_index
             }
         };
         let now = rfc3339_now();
         let mut warned = BTreeSet::new();
         for (label, returned) in ranked {
-            match score(&conn, label, returned, k, &now, &mut warned, &mut warnings)? {
+            match score(conn, label, returned, k, &now, &mut warned, &mut warnings)? {
                 Some(score) => scores.push(score),
                 None => unresolvable += 1,
             }

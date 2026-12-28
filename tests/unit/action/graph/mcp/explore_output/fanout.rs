@@ -180,6 +180,7 @@ fn caller_relation(i: usize) -> crate::domain::graph::OperationalRelation {
 
 fn big_source(lines: usize) -> crate::domain::graph::SourceFile {
     crate::domain::graph::SourceFile {
+        headings: Vec::new(),
         repo: "api".into(),
         file_path: "src/big.rs".into(),
         line_count: lines,
