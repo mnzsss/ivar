@@ -1,3 +1,4 @@
+use crate::domain::markdown::Heading;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +78,10 @@ pub struct SourceFile {
     pub excerpts: Vec<SourceExcerpt>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub changed_since_index: bool,
+    /// Sections of a Markdown file, told from its whole text, so an excerpt
+    /// neither shortens a section nor loses track of a code fence.
+    #[serde(skip)]
+    pub headings: Vec<Heading>,
 }
 
 /// A contiguous run of numbered source lines.

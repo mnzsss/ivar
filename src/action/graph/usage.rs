@@ -67,7 +67,7 @@ impl ResultCount for CalleesOutcome {
 
 impl ResultCount for FileOutcome {
     fn result_count(&self) -> Option<usize> {
-        Some(self.0.symbols.len())
+        Some(self.0.symbols.len() + self.0.headings.len())
     }
 }
 

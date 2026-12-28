@@ -88,7 +88,7 @@ List all outgoing calls (callees) from a symbol
 
 ## `ivar graph file`
 
-Show file outline with all defined symbols
+Show file outline with all defined symbols and Markdown sections
 
 | argument | required | description |
 | --- | --- | --- |

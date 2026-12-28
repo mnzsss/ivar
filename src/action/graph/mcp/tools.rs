@@ -120,7 +120,7 @@ fn tool_get_callees() -> Value {
 fn tool_get_file_outline() -> Value {
     json!({
         "name": "get_file_outline",
-        "description": "All symbols and imports declared in one file, with line numbers. Cheaper than reading the file when you only need its shape before deciding what to open.",
+        "description": "All symbols and imports declared in one file, with line numbers, and the sections of a Markdown file with their first and last lines. Cheaper than reading the file when you only need its shape before deciding what to open.",
         "annotations": { "readOnlyHint": true },
         "inputSchema": {
             "type": "object",

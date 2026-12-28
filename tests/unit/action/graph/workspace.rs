@@ -90,6 +90,7 @@ fn explore_answers_name_files_the_way_the_agent_sees_them() {
         entry_points: Vec::new(),
         transitive_consumers: Vec::new(),
         sources: vec![SourceFile {
+            headings: Vec::new(),
             repo: "api".into(),
             file_path: "src/routes/auth.ts".into(),
             line_count: 30,
@@ -257,6 +258,7 @@ fn workspace_fixture_with_file_match(repo_name: &str, file_rel_path: &str) -> Wo
         entry_points: Vec::new(),
         transitive_consumers: Vec::new(),
         sources: vec![SourceFile {
+            headings: Vec::new(),
             repo: repo_name.into(),
             file_path: file_rel_path.into(),
             line_count: 10,

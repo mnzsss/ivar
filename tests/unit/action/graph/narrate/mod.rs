@@ -11,6 +11,7 @@ use crate::domain::graph::{
     OperationalRelation, PathResult, PathStep, Provenance, RelationDirection, RelationEndpoint,
     SourceExcerpt, SourceFile, Span, Symbol, SymbolKind, SymbolSnippet,
 };
+use crate::domain::markdown::Heading;
 
 pub(super) fn symbol(name: &str, repo: &str, line: usize) -> Symbol {
     Symbol {
@@ -50,6 +51,7 @@ pub(super) fn source(repo: &str, file: &str, lines: usize) -> SourceFile {
         .collect::<Vec<_>>()
         .join("\n");
     SourceFile {
+        headings: Vec::new(),
         repo: repo.into(),
         file_path: file.into(),
         line_count: lines,
