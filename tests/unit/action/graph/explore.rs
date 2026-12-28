@@ -140,8 +140,8 @@ pub fn caller_func() {
     assert!(snippet.code.contains("4\t    setup_logging(&hall);"));
     assert!(snippet.code.contains("6\t}"));
 
-    // Call flows check
-    assert_eq!(result.call_flows.len(), 2);
+    // Call flows check: nothing in the hall declares `setup_logging`, so it is left out
+    assert_eq!(result.call_flows.len(), 1);
     let caller_flow = result
         .call_flows
         .iter()
@@ -150,21 +150,13 @@ pub fn caller_func() {
     assert_eq!(caller_flow.callee, "init_hall");
     assert_eq!(caller_flow.line, 9);
 
-    let callee_flow = result
-        .call_flows
-        .iter()
-        .find(|f| f.callee == "setup_logging")
-        .unwrap();
-    assert_eq!(callee_flow.caller, "init_hall");
-    assert_eq!(callee_flow.line, 4);
-
     // Impact summary check
     assert!(result.impact_summary.is_some());
     let summary = result.impact_summary.unwrap();
     assert!(summary.contains("Modifying 'init_hall' directly impacts 1 caller across 1 file."));
 
     // Direct relations & entry points check
-    assert_eq!(result.direct_relations.len(), 2);
+    assert_eq!(result.direct_relations.len(), 1);
     let in_rel = result
         .direct_relations
         .iter()

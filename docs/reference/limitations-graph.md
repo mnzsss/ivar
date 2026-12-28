@@ -35,6 +35,14 @@ The codebase graph indexes all Git-tracked UTF-8 text files, but applies clear o
   every candidate is weak the answer says `confidence: none` and lists them as locations without source;
   see [graph_explore precision](../product/012-graph-explore-precision.md). Matching is by whole word
   (plurals folded), so a query whose words are synonyms of the code's names can still miss.
+- **Library calls are left out of explore:** an outgoing call the index did not link is listed by
+  `graph_explore` and `ivar graph explore` only when a hall symbol could be it, judged by name. The name is
+  split on `::` and `.`, and the last two parts count. A bare `foo` stays when a symbol of any kind is
+  named `foo`. `Type::foo` or `a.foo` stays when the qualifier is a hall type (struct, enum, class, trait,
+  interface or impl), or a hall module and `foo` a hall function or method. So `Vec::new` and `out.push`
+  are left out, and so are calls through a variable or `self` that the index did not link, while a method
+  a hall type no longer has stays. Linked calls and callers are never left out, and `ivar graph callees`
+  lists every call.
 - Pages under `docs/memory/` are not in the content index: find them with `memory_query`, or read one by exact path.
 
 ## The graph hint on an agent's first repo search
