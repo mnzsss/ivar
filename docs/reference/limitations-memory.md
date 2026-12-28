@@ -173,6 +173,18 @@ a read, not a degraded run of the same command.
   wipes it. An operational failure during confirmation is `memory.db_not_checked`; retry when
   the database is accessible.
 
+## Read-only evaluation
+
+`ivar memory eval run <file> --read-only` takes no memory lock and skips draining the
+spool, migrating the database, consolidating sessions and reindexing pages. It uses
+the same ranking and scoring as a normal run. An edited page is measured in its
+indexed version without a staleness warning.
+
+The command requires an existing `memory.db` with the current schema. It reports
+`memory.read_only_outdated` for an older schema and `memory.db_unavailable` for a
+missing database. The same SQLite WAL limitations as for read-only status and
+review apply.
+
 ## Handoffs and messages
 
 The tools are in [MCP tools](mcp-tools-memory.md#handoffs-and-messages).

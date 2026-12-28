@@ -96,6 +96,7 @@ Run each labelled query through the ranking `ivar memory query` uses and report 
 | flag | value | default | description |
 | --- | --- | --- | --- |
 | `--k` | `<K>` | `3` | How many top results count |
+| `--read-only` |  |  | Only read: take no lock, drain nothing, migrate, consolidate and reindex nothing, so it works where `.ivar/` is not writable. It measures the index as it is, even when a page changed since the last reindex |
 
 
 ## `ivar memory handoff`

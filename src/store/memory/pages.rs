@@ -305,7 +305,7 @@ fn push_filter(sql: &mut String, args: &mut Vec<Value>, filter: &PageFilter) {
 ///
 /// Returns the `SQLite` error when the query fails or a stored kind or tier is unknown.
 pub fn search_pages(
-    db: &MemoryDb,
+    conn: &Connection,
     fts_query: &str,
     filter: &PageFilter,
     limit: usize,
@@ -322,7 +322,7 @@ pub fn search_pages(
     sql.push_str(BM25);
     sql.push_str(" LIMIT ?");
     args.push(i64::try_from(limit).unwrap_or(i64::MAX).into());
-    let mut stmt = db.conn().prepare(&sql)?;
+    let mut stmt = conn.prepare(&sql)?;
     stmt.query_map(rusqlite::params_from_iter(args), hit_from_row)?
         .collect()
 }
@@ -334,7 +334,7 @@ pub fn search_pages(
 ///
 /// Returns the `SQLite` error when the query fails or a stored kind or tier is unknown.
 pub fn list_pages(
-    db: &MemoryDb,
+    conn: &Connection,
     filter: &PageFilter,
     limit: usize,
 ) -> rusqlite::Result<Vec<PageHit>> {
@@ -347,7 +347,7 @@ pub fn list_pages(
     push_filter(&mut sql, &mut args, filter);
     sql.push_str(" ORDER BY p.pinned DESC, p.mtime_ns DESC, p.path LIMIT ?");
     args.push(i64::try_from(limit).unwrap_or(i64::MAX).into());
-    let mut stmt = db.conn().prepare(&sql)?;
+    let mut stmt = conn.prepare(&sql)?;
     let mut hits: Vec<PageHit> = stmt
         .query_map(rusqlite::params_from_iter(args), hit_from_row)?
         .collect::<rusqlite::Result<_>>()?;
@@ -362,8 +362,8 @@ pub fn list_pages(
 /// # Errors
 ///
 /// Returns the `SQLite` error when the query fails.
-pub fn linked_paths(db: &MemoryDb, paths: &[String]) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = db.conn().prepare(
+pub fn linked_paths(conn: &Connection, paths: &[String]) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare(
         "SELECT to_path FROM page_links
           WHERE from_path = ?1 AND to_path IN (SELECT path FROM pages)
          UNION
@@ -391,12 +391,11 @@ fn prefix_snippet(body: &str) -> String {
 ///
 /// Returns the `SQLite` error when the query fails or a stored kind or tier is unknown.
 pub fn page_by_path(
-    db: &MemoryDb,
+    conn: &Connection,
     path: &str,
     snippet_of: Option<&str>,
     live_at: Option<&str>,
 ) -> rusqlite::Result<Option<PageHit>> {
-    let conn = db.conn();
     let Some(mut hit) = conn
         .query_row(
             "SELECT p.path, p.kind, p.tier, p.title, p.pinned, pages_fts.body, 0.0, p.tags
