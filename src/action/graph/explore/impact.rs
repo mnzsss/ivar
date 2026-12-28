@@ -1,6 +1,6 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use crate::action::graph::query::{self, SymbolLocation};
+use crate::action::graph::query::{self, QueryError, SymbolLocation};
 use crate::domain::graph::{
     CallFlowItem, EdgeKind, ExploreImpact, OperationalRelation, Provenance, RelationDirection,
     RelationEndpoint,
@@ -20,6 +20,77 @@ type SeenRelations = HashSet<(
     EdgeKind,
 )>;
 
+const TYPE_KINDS: &str = ",struct,enum,class,trait,interface,impl,";
+const CALLABLE_KINDS: &str = ",fn,method,";
+const NAMESPACE_KINDS: &str = ",mod,const,";
+const ANY_KIND: &str = "";
+
+/// Tells whether a call the index left unlinked may still be to a hall symbol,
+/// judged by name alone. Answers are kept because call names repeat.
+struct HallNames<'a> {
+    db: &'a GraphDb,
+    asked: HashMap<String, bool>,
+}
+
+impl HallNames<'_> {
+    /// Only the last two parts of the name count: a bare `foo` needs a symbol
+    /// of that name; `q::foo` or `q.foo` needs `q` to be a hall type, or `foo`
+    /// a hall function or method with `q` being `Self`, a hall module or
+    /// constant, or the name of a TypeScript or JavaScript file.
+    fn may_declare(&mut self, callee: &str) -> Result<bool, ExploreError> {
+        if let Some(&answer) = self.asked.get(callee) {
+            return Ok(answer);
+        }
+        let path = callee.replace("::", ".");
+        let mut parts = path.rsplit('.');
+        let name = parts.next().unwrap_or_default();
+        let answer = match parts.next() {
+            None => self.declares(name, ANY_KIND)?,
+            Some(qualifier) => {
+                self.declares(qualifier, TYPE_KINDS)?
+                    || (self.declares(name, CALLABLE_KINDS)?
+                        && (qualifier == "Self"
+                            || self.declares(qualifier, NAMESPACE_KINDS)?
+                            || self.names_script_file(qualifier)?))
+            }
+        };
+        self.asked.insert(callee.to_owned(), answer);
+        Ok(answer)
+    }
+
+    /// Whether a visible symbol has this name and one of the comma-wrapped
+    /// `kinds`, or any kind when `kinds` is empty.
+    fn declares(&self, name: &str, kinds: &str) -> Result<bool, ExploreError> {
+        let found = self
+            .db
+            .conn()
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM visible_symbols \
+                 WHERE name = ?1 AND (?2 = '' OR instr(?2, ',' || kind || ',')))",
+            )
+            .and_then(|mut stmt| stmt.query_row([name, kinds], |row| row.get(0)))
+            .map_err(QueryError::from)?;
+        Ok(found)
+    }
+
+    /// Whether a visible TypeScript or JavaScript file is named `stem`, as
+    /// `import * as stem` of it would be. Those files declare no module symbol.
+    fn names_script_file(&self, stem: &str) -> Result<bool, ExploreError> {
+        let found = self
+            .db
+            .conn()
+            .prepare_cached(
+                "WITH script(ext) AS \
+                 (VALUES ('.ts'), ('.tsx'), ('.js'), ('.jsx'), ('.mjs'), ('.cjs')) \
+                 SELECT EXISTS (SELECT 1 FROM visible_files, script \
+                 WHERE substr('/' || path, -length('/' || ?1 || ext)) = '/' || ?1 || ext)",
+            )
+            .and_then(|mut stmt| stmt.query_row([stem], |row| row.get(0)))
+            .map_err(QueryError::from)?;
+        Ok(found)
+    }
+}
+
 pub(crate) struct RelationsAnalysis {
     pub(crate) call_flows: Vec<CallFlowItem>,
     pub(crate) direct_relations: Vec<OperationalRelation>,
@@ -36,6 +107,10 @@ pub(crate) fn collect_relations(
     let mut direct_relations = Vec::new();
     let mut entry_points = Vec::new();
     let mut seen_relations = HashSet::new();
+    let mut hall_names = HallNames {
+        db,
+        asked: HashMap::new(),
+    };
 
     for candidate in candidates {
         let candidate_endpoint = RelationEndpoint {
@@ -63,6 +138,7 @@ pub(crate) fn collect_relations(
                 candidate,
                 &candidate_endpoint,
                 sym_id,
+                &mut hall_names,
                 &mut seen_flows,
                 &mut seen_relations,
                 &mut call_flows,
@@ -166,6 +242,7 @@ fn collect_callee_relations(
     candidate: &SymbolLocation,
     candidate_endpoint: &RelationEndpoint,
     sym_id: i64,
+    hall_names: &mut HallNames<'_>,
     seen_flows: &mut HashSet<(String, String, usize)>,
     seen_relations: &mut SeenRelations,
     call_flows: &mut Vec<CallFlowItem>,
@@ -204,6 +281,13 @@ fn collect_callee_relations(
 
     let callees = query::get_callees(db, sym_id)?;
     for callee in callees {
+        // Only calls: an unlinked HTTP edge names a route, not a symbol.
+        if callee.edge_kind == EdgeKind::Calls
+            && callee.callee_symbol.is_none()
+            && !hall_names.may_declare(&callee.callee_name)?
+        {
+            continue;
+        }
         let flow_key = (
             candidate.symbol.name.clone(),
             callee.callee_name.clone(),

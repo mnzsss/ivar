@@ -409,3 +409,7 @@ mod tests;
 #[cfg(test)]
 #[path = "../../../../tests/unit/action/graph/explore_related.rs"]
 mod related_tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/graph/explore_unlinked.rs"]
+mod unlinked_tests;
