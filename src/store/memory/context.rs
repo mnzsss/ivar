@@ -69,7 +69,7 @@ pub struct Header {
 pub fn save(conn: &mut Connection, header: &Header, records: &[Record]) -> rusqlite::Result<()> {
     // Immediate: two sessions starting at once queue instead of deadlocking.
     let tx = Transaction::new(conn, TransactionBehavior::Immediate)?;
-    match &header.name {
+    let replaced = match &header.name {
         Some(name) => tx.execute("DELETE FROM context_snapshots WHERE name = ?1", [name])?,
         None => tx.execute(
             "DELETE FROM context_snapshots WHERE name IS NULL AND session_id = ?1",
@@ -136,7 +136,10 @@ pub fn save(conn: &mut Connection, header: &Header, records: &[Record]) -> rusql
             ])?;
         }
     }
-    delete_orphan_sources(&tx)?;
+    // Both scans are too costly to run under the write lock for nothing.
+    if replaced > 0 {
+        delete_orphan_sources(&tx)?;
+    }
     tx.commit()
 }
 
@@ -263,7 +266,9 @@ pub fn prune(conn: &Connection, cutoff: &str) -> rusqlite::Result<usize> {
         "DELETE FROM context_snapshots WHERE name IS NULL AND created_at < ?1",
         [cutoff],
     )?;
-    delete_orphan_sources(&tx)?;
+    if pruned > 0 {
+        delete_orphan_sources(&tx)?;
+    }
     tx.commit()?;
     Ok(pruned)
 }

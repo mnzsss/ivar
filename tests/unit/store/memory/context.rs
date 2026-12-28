@@ -176,3 +176,23 @@ fn replacing_expiring_and_forgetting_delete_the_sources_nothing_else_links() {
     tx.commit().unwrap();
     assert_eq!(count(&db, "context_sources"), 0);
 }
+
+#[test]
+fn a_save_or_prune_that_removes_no_snapshot_skips_the_source_cleanup() {
+    let (_g, path) = database();
+    let mut db = MemoryDb::open(&path).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO context_sources
+             (source_id, part, class, scope, hash, bytes, tokens_min, tokens_max, basis, counted)
+             VALUES ('x', 'whole', 'instruction', 'hall', 'h', 1, 1, 1, 'b', 1)",
+            [],
+        )
+        .unwrap();
+    let at = "2026-01-01T00:00:00Z";
+
+    save(db.conn_mut(), &header(None, "s1", at), &[record("a")]).unwrap();
+    assert_eq!(prune(db.conn(), at).unwrap(), 0);
+
+    assert_eq!(count(&db, "context_sources"), 2);
+}
