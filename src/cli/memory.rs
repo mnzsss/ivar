@@ -133,6 +133,9 @@ pub enum EvalCommand {
         /// How many top results count.
         #[arg(long, default_value_t = 3)]
         k: usize,
+        /// Only read: take no lock, drain nothing, migrate, consolidate and reindex nothing, so it works where `.ivar/` is not writable. It measures the index as it is, even when a page changed since the last reindex.
+        #[arg(long)]
+        read_only: bool,
     },
 }
 

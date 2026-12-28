@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::action::memory::consolidate::consolidate_if_free;
@@ -147,7 +148,7 @@ fn parse_tier(tier: Option<&str>) -> Result<Option<Tier>, Failure> {
 /// Appends the link neighbours the text search did not find. A link never scores a page it
 /// did find.
 fn add_link_tail(
-    db: &MemoryDb,
+    conn: &Connection,
     ranked: &mut BTreeMap<String, Ranked>,
     linked: Vec<String>,
     live_at: Option<&str>,
@@ -156,7 +157,7 @@ fn add_link_tail(
         if ranked.contains_key(&path) {
             continue;
         }
-        let Some(mut hit) = pages::page_by_path(db, &path, None, live_at)? else {
+        let Some(mut hit) = pages::page_by_path(conn, &path, None, live_at)? else {
             continue;
         };
         hit.snippet.clone_from(&hit.title);
@@ -189,7 +190,7 @@ fn query_terms(text: &str) -> Vec<String> {
 /// The best durable matches and, apart from them, the best `session` matches: each group has
 /// its own candidate limit, so neither crowds the other out.
 fn text_hits(
-    db: &MemoryDb,
+    conn: &Connection,
     expression: &str,
     filter: &PageFilter,
 ) -> rusqlite::Result<Vec<Vec<PageHit>>> {
@@ -209,18 +210,18 @@ fn text_hits(
                 kinds,
                 ..filter.clone()
             };
-            pages::search_pages(db, expression, &group, CANDIDATES)
+            pages::search_pages(conn, expression, &group, CANDIDATES)
         })
         .collect()
 }
 
 fn fuse(
-    db: &MemoryDb,
+    conn: &Connection,
     expression: &str,
     filter: &PageFilter,
     filtered: bool,
 ) -> rusqlite::Result<Vec<Ranked>> {
-    let groups = text_hits(db, expression, filter)?;
+    let groups = text_hits(conn, expression, filter)?;
     let mut ranked: BTreeMap<String, Ranked> = BTreeMap::new();
     for (rank, hit) in groups.iter().flat_map(|group| group.iter().enumerate()) {
         ranked.insert(
@@ -246,8 +247,8 @@ fn fuse(
         .take(NEIGHBOUR_SEEDS)
         .map(|hit| hit.path.clone())
         .collect();
-    let linked = pages::linked_paths(db, &seeds)?;
-    add_link_tail(db, &mut ranked, linked, live_at)?;
+    let linked = pages::linked_paths(conn, &seeds)?;
+    add_link_tail(conn, &mut ranked, linked, live_at)?;
     Ok(ranked.into_values().collect())
 }
 
@@ -395,80 +396,104 @@ fn open_db(layout: &Layout) -> Result<MemoryDb, Failure> {
         .map_err(|error| Failure::failed("memory.db_unavailable", error.to_string()))
 }
 
-/// The answer to a query with no words: the filtered pages, unscored, and no observations.
-fn list(layout: &Layout, filter: &PageFilter, limit: usize) -> Outcome<QueryOutcome> {
-    let db = open_db(layout)?;
-    let mut pages: Vec<QueryHit> = pages::list_pages(&db, filter, limit)
-        .map_err(|error| sqlite_failure(&error))?
-        .into_iter()
-        .map(|hit| {
-            let unscored = Ranked {
-                hit,
-                score: 0.0,
-                sources: Vec::new(),
-            };
-            into_query_hit(unscored, false, false)
+struct Search {
+    filter: PageFilter,
+    expression: Option<String>,
+    limit: usize,
+    explain: bool,
+    demote_follow_ups: bool,
+}
+
+impl Search {
+    fn new(input: &QueryInput) -> Result<Self, Failure> {
+        Ok(Self {
+            filter: PageFilter {
+                kinds: parse_kinds(&input.kinds)?,
+                tier: parse_tier(input.tier.as_deref())?,
+                tag: input.tag.clone(),
+                include_expired: input.include_expired,
+                now: rfc3339_now(),
+            },
+            expression: fts_expression(&input.text).filter(|_| !asks_for_everything(&input.text)),
+            limit: input.limit.clamp(1, MAX_LIMIT),
+            explain: input.explain,
+            demote_follow_ups: !query_names_follow_ups(&query_terms(&input.text))
+                && input.tag.as_deref() != Some(FOLLOW_UPS_TAG),
         })
-        .collect();
-    attach_anchors(layout, &db, &mut pages);
-    Ok(Report::new(QueryOutcome {
-        pages,
-        observations: Vec::new(),
-    }))
+    }
+
+    fn filtered(&self) -> bool {
+        !self.filter.kinds.is_empty() || self.filter.tier.is_some() || self.filter.tag.is_some()
+    }
+
+    fn pages(&self, conn: &Connection) -> rusqlite::Result<Vec<QueryHit>> {
+        let Some(expression) = &self.expression else {
+            return Ok(pages::list_pages(conn, &self.filter, self.limit)?
+                .into_iter()
+                .map(|hit| {
+                    into_query_hit(
+                        Ranked {
+                            hit,
+                            score: 0.0,
+                            sources: Vec::new(),
+                        },
+                        false,
+                        false,
+                    )
+                })
+                .collect());
+        };
+        let (mut pages, mut sessions, mut link_only) = (Vec::new(), Vec::new(), Vec::new());
+        for ranked in fuse(conn, expression, &self.filter, self.filtered())? {
+            let from_fts = ranked.sources.iter().any(|s| s.source == "fts");
+            let hit = into_query_hit(ranked, self.explain, self.demote_follow_ups);
+            if !from_fts {
+                link_only.push(hit);
+            } else if hit.kind == PageKind::Session.as_str() {
+                sessions.push(hit);
+            } else {
+                pages.push(hit);
+            }
+        }
+        // Durable text hits, then session text hits, then link neighbours, whatever the pinned
+        // bonus or follow-ups prior does.
+        sort_hits(&mut pages);
+        sort_hits(&mut sessions);
+        sort_hits(&mut link_only);
+        pages.append(&mut sessions);
+        pages.append(&mut link_only);
+        pages.truncate(self.limit);
+        Ok(pages)
+    }
+}
+
+pub(super) fn indexed_pages(
+    conn: &Connection,
+    input: &QueryInput,
+) -> Result<Vec<QueryHit>, Failure> {
+    Search::new(input)?
+        .pages(conn)
+        .map_err(|error| sqlite_failure(&error))
 }
 
 /// The ranking `query_in` answers with, without recording the query.
 pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcome> {
-    let kinds = parse_kinds(&input.kinds)?;
-    let tier = parse_tier(input.tier.as_deref())?;
-    let limit = input.limit.clamp(1, MAX_LIMIT);
-    let filtered = !kinds.is_empty() || tier.is_some() || input.tag.is_some();
-    let filter = PageFilter {
-        kinds,
-        tier,
-        tag: input.tag.clone(),
-        include_expired: input.include_expired,
-        now: rfc3339_now(),
-    };
+    let search = Search::new(input)?;
     let _ = consolidate_if_free(layout, epoch_secs_now());
     let _ = reindex::refresh_if_free(layout);
-    // Text with a word in it always yields an expression.
-    let expression = fts_expression(&input.text).filter(|_| !asks_for_everything(&input.text));
-    let Some(expression) = expression else {
-        return list(layout, &filter, limit);
-    };
     let db = open_db(layout)?;
-    let terms = query_terms(&input.text);
-    let demote_follow_ups =
-        !query_names_follow_ups(&terms) && input.tag.as_deref() != Some(FOLLOW_UPS_TAG);
-    let (mut pages, mut sessions, mut link_only) = (Vec::new(), Vec::new(), Vec::new());
-    for ranked in
-        fuse(&db, &expression, &filter, filtered).map_err(|error| sqlite_failure(&error))?
-    {
-        let from_fts = ranked.sources.iter().any(|s| s.source == "fts");
-        let hit = into_query_hit(ranked, input.explain, demote_follow_ups);
-        if !from_fts {
-            link_only.push(hit);
-        } else if hit.kind == PageKind::Session.as_str() {
-            sessions.push(hit);
-        } else {
-            pages.push(hit);
-        }
-    }
-    // Durable text hits, then session text hits, then link neighbours, whatever the pinned
-    // bonus or follow-ups prior does.
-    sort_hits(&mut pages);
-    sort_hits(&mut sessions);
-    sort_hits(&mut link_only);
-    pages.append(&mut sessions);
-    pages.append(&mut link_only);
-    pages.truncate(limit);
+    let mut pages = search
+        .pages(db.conn())
+        .map_err(|error| sqlite_failure(&error))?;
     attach_anchors(layout, &db, &mut pages);
-    let observations = if pages.is_empty() && !filtered {
+    let observations = if let Some(expression) = &search.expression
+        && pages.is_empty()
+        && !search.filtered()
+    {
         observation_search::search(
             &db,
-            &expression,
-            limit,
+            expression,
+            search.limit,
             &cutoff_before(epoch_secs_now(), SESSION_RETENTION_DAYS),
         )
         .map_err(|error| sqlite_failure(&error))?
