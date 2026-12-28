@@ -4,9 +4,9 @@ use super::memory_page::Tier;
 
 pub const RRF_K: f64 = 60.0;
 pub const NEIGHBOUR_SEEDS: usize = 10;
-/// How many FTS candidates fusion takes.
+/// How many FTS candidates fusion takes from the durable pages, and again from the `session` ones.
 pub const CANDIDATES: usize = 50;
-/// Rank where link neighbours start: past every FTS candidate, so they trail the FTS hits.
+/// Rank where link neighbours start: past every rank of either group's FTS candidates, so they trail the FTS hits.
 pub const LINK_TAIL_START: usize = CANDIDATES;
 pub const PINNED_BONUS: f64 = 1.1;
 pub const FOLLOW_UPS_TAG: &str = "follow-ups";

@@ -186,15 +186,43 @@ fn query_terms(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The best durable matches and, apart from them, the best `session` matches: each group has
+/// its own candidate limit, so neither crowds the other out.
+fn text_hits(
+    db: &MemoryDb,
+    expression: &str,
+    filter: &PageFilter,
+) -> rusqlite::Result<Vec<Vec<PageHit>>> {
+    let wanted = if filter.kinds.is_empty() {
+        PageKind::ALL.to_vec()
+    } else {
+        filter.kinds.clone()
+    };
+    let (durable, session): (Vec<_>, Vec<_>) =
+        wanted.into_iter().partition(|kind| kind.is_durable());
+    [durable, session]
+        .into_iter()
+        // A filter with no kinds lets every kind through.
+        .filter(|kinds| !kinds.is_empty())
+        .map(|kinds| {
+            let group = PageFilter {
+                kinds,
+                ..filter.clone()
+            };
+            pages::search_pages(db, expression, &group, CANDIDATES)
+        })
+        .collect()
+}
+
 fn fuse(
     db: &MemoryDb,
     expression: &str,
     filter: &PageFilter,
     filtered: bool,
 ) -> rusqlite::Result<Vec<Ranked>> {
-    let fts_hits = pages::search_pages(db, expression, filter, CANDIDATES)?;
+    let groups = text_hits(db, expression, filter)?;
     let mut ranked: BTreeMap<String, Ranked> = BTreeMap::new();
-    for (rank, hit) in fts_hits.iter().enumerate() {
+    for (rank, hit) in groups.iter().flat_map(|group| group.iter().enumerate()) {
         ranked.insert(
             hit.path.clone(),
             Ranked {
@@ -211,7 +239,9 @@ fn fuse(
         return Ok(ranked.into_values().collect());
     }
     let live_at = (!filter.include_expired).then_some(filter.now.as_str());
-    let seeds: Vec<String> = fts_hits
+    let mut best: Vec<&PageHit> = groups.iter().flatten().collect();
+    best.sort_by(|a, b| a.fts_rank.total_cmp(&b.fts_rank));
+    let seeds: Vec<String> = best
         .iter()
         .take(NEIGHBOUR_SEEDS)
         .map(|hit| hit.path.clone())

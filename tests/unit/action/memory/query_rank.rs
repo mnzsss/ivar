@@ -175,3 +175,28 @@ fn inflections_of_a_word_find_a_page_that_says_another() {
         assert_eq!(paths(&found(&layout, word)), [reviewed], "{word}");
     }
 }
+
+#[test]
+fn session_matches_never_crowd_a_durable_match_out_of_the_candidates() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    for n in 0..CANDIDATES {
+        page(
+            &layout,
+            &format!(".ivar/memory/session/s{n:02}.md"),
+            "# Teardown\nteardown teardown\n",
+        );
+    }
+    let durable = "docs/memory/gotcha/mention.md";
+    page(
+        &layout,
+        durable,
+        &format!("# Notes\n{}teardown\n", "filler ".repeat(60)),
+    );
+
+    let hits = found(&layout, "teardown");
+
+    assert_eq!(hits[0].path, durable);
+    assert_eq!(source_names(&hits[0]), ["fts"]);
+    assert_eq!(hits.len(), MAX_LIMIT);
+}

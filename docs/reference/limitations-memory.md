@@ -40,8 +40,9 @@ script approvals. What session capture does not record is in
 - Inside each group the order is the score, then the tier, then the path. The score follows
   the page FTS (BM25 weights title 10, tags 1, body 1) in reciprocal-rank fusion with k=60,
   times the pinned bonus 1.1 and the `follow-ups` prior 0.82. Nothing else scores.
-- The text search keeps its 50 best matches, `session` pages included, before the groups are
-  made. A durable page below those is not counted as found by the text.
+- The text search keeps the 50 best durable matches and, apart from them, the 50 best
+  `session` matches, so one group never crowds out the other. A page below the 50 of its
+  group is not counted as found by the text.
 - Words are stemmed with the English `porter` stemmer, so `review`, `reviews` and `reviewing`
   find `reviewed`. It is made for English: words in other languages, Portuguese included,
   match almost only as written (case and accents aside).
