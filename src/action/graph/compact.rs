@@ -9,6 +9,7 @@ use crate::domain::graph::{
 use crate::store::graph::db::{edge_kind_to_str, symbol_kind_to_str};
 
 pub const SYMBOL_SCHEMA: &str = "#SCHEMA: id|name|kind|file|line|col|complexity";
+pub const HEADING_SCHEMA: &str = "#SCHEMA: level|title|start_line|end_line";
 pub const DEAD_CODE_SCHEMA: &str = "#SCHEMA: name|kind|file|line";
 pub const COMPLEXITY_SCHEMA: &str = "#SCHEMA: complexity|name|kind|file|line";
 pub const HIERARCHY_SCHEMA: &str = "#SCHEMA: symbol|kind|file|bases|implementations";

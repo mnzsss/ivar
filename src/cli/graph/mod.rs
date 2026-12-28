@@ -22,7 +22,7 @@ pub enum GraphCommand {
     Callers(GraphCallersArgs),
     /// List all outgoing calls (callees) from a symbol.
     Callees(GraphCalleesArgs),
-    /// Show file outline with all defined symbols.
+    /// Show file outline with all defined symbols and Markdown sections.
     File(GraphFileArgs),
     /// Incrementally update or build the codebase graph index.
     Index(GraphIndexArgs),

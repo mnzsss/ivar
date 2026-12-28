@@ -11,6 +11,7 @@ use crate::domain::graph::{
     OperationalRelation, PathResult, PathStep, Provenance, RelationDirection, RelationEndpoint,
     SourceExcerpt, SourceFile, Span, Symbol, SymbolKind, SymbolSnippet,
 };
+use crate::domain::markdown::Heading;
 
 pub(super) fn symbol(name: &str, repo: &str, line: usize) -> Symbol {
     Symbol {

@@ -27,6 +27,7 @@ pub mod graph;
 pub mod guard;
 pub mod harness_profile;
 pub mod health;
+pub mod markdown;
 pub mod mcp;
 pub mod memory_anchor;
 pub mod memory_page;

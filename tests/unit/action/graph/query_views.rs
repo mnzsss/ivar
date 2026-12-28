@@ -77,3 +77,29 @@ fn test_query_reads_reflect_session_layer_and_hide_shadowed_symbols() {
     assert_eq!(outline.symbols.len(), 1);
     assert_eq!(outline.symbols[0].name, "login_v2");
 }
+
+#[test]
+fn a_markdown_outline_reads_the_sections_of_the_layer_file() {
+    let base = tempfile::tempdir().unwrap();
+    let layer = tempfile::tempdir().unwrap();
+    std::fs::write(base.path().join("guide.md"), "# Base\n").unwrap();
+    std::fs::write(layer.path().join("guide.md"), "# Layer\ntext\n").unwrap();
+    let db = GraphDb::open_in_memory().unwrap();
+    db.ensure_views_base_mode().unwrap();
+    for (repo, root) in [("docs", base.path()), ("docs/1", layer.path())] {
+        db.insert_repo(repo, root.to_str().unwrap(), "main", None)
+            .unwrap();
+        db.upsert_file(repo, "guide.md", repo, 1, 1).unwrap();
+    }
+    db.configure_session_mode(&[("docs", "docs/1")]).unwrap();
+
+    let outline = get_file_outline(&db, "docs", "guide.md").unwrap();
+    assert_eq!(outline.headings.len(), 1);
+    assert_eq!(outline.headings[0].title, "Layer");
+    assert_eq!(outline.headings[0].end_line, 2);
+
+    // Still indexed, gone from disk.
+    std::fs::remove_file(layer.path().join("guide.md")).unwrap();
+    let outline = get_file_outline(&db, "docs", "guide.md").unwrap();
+    assert!(outline.headings.is_empty());
+}

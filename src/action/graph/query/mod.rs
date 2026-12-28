@@ -10,6 +10,7 @@ mod name_match;
 mod references;
 pub mod types;
 
+use camino::Utf8Path;
 use rusqlite::{OptionalExtension, params};
 
 pub use callers::{get_callers, get_callers_of};
@@ -19,6 +20,7 @@ pub use references::{get_references, get_references_of};
 pub use types::*;
 
 use crate::domain::graph::{Edge, GraphStats, Span, Symbol};
+use crate::domain::markdown::{self, Heading};
 use crate::store::graph::db::{GraphDb, parse_edge_kind, parse_provenance, parse_symbol_kind};
 
 /// Retrieves all outgoing calls/callees from a specific symbol ID.
@@ -110,7 +112,8 @@ pub fn get_callees(db: &GraphDb, symbol_id: i64) -> Result<Vec<CalleeInfo>, Quer
     Ok(callees)
 }
 
-/// Retrieves symbols and imports for a single file outline.
+/// Retrieves symbols and imports for a single file outline, and the sections
+/// of a Markdown file.
 pub fn get_file_outline(db: &GraphDb, repo: &str, path: &str) -> Result<FileOutline, QueryError> {
     let conn = db.conn();
 
@@ -182,7 +185,21 @@ pub fn get_file_outline(db: &GraphDb, repo: &str, path: &str) -> Result<FileOutl
         repo: repo.to_owned(),
         symbols,
         imports,
+        headings: file_headings(db, repo, path)?,
     })
+}
+
+/// Read from disk on each call, so the index holds nothing about sections. A
+/// file gone since the last index has none.
+fn file_headings(db: &GraphDb, repo: &str, path: &str) -> Result<Vec<Heading>, QueryError> {
+    if !markdown::is_markdown(path) {
+        return Ok(Vec::new());
+    }
+    let Some(repo_row) = db.get_visible_repo(repo)? else {
+        return Ok(Vec::new());
+    };
+    let text = crate::infra::fs::read_text(&Utf8Path::new(&repo_row.root_path).join(path))?;
+    Ok(text.map_or_else(Vec::new, |text| markdown::headings(&text)))
 }
 
 /// Returns overall graph statistics.

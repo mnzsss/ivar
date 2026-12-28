@@ -46,6 +46,14 @@ The codebase graph indexes all Git-tracked UTF-8 text files, but applies clear o
   (`import * as userApi from './api'`, or a folder's `index.ts`) is left out too, unless that name is
   itself a hall type, module or constant. Unlinked HTTP client calls, linked calls and callers are never
   left out, and `ivar graph callees` lists every call.
+- **Markdown sections are read, not indexed:** `ivar graph file` and `get_file_outline` list the
+  sections of a `.md` or `.mdx` file with their first and last lines, read from the file on each call, and
+  a `graph_explore` answer that cuts such a file lists the sections after the cut (up to 40, within 2,000
+  characters). A section runs to the line before the next heading of the same or a higher level. Only `#`
+  to `######` headings count: not one inside a code fence or the frontmatter, not one without a title, and
+  not the `===` or `---` underlined form. Headings are not symbols, so no search finds them and no call
+  asks for a section by name. The list after a cut comes from the source already read, so a line range that
+  starts inside a code fence may list one heading too many.
 - Pages under `docs/memory/` are not in the content index: find them with `memory_query`, or read one by exact path.
 
 ## The graph hint on an agent's first repo search
