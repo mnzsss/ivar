@@ -98,8 +98,14 @@ fn a_markdown_outline_reads_the_sections_of_the_layer_file() {
     assert_eq!(outline.headings[0].title, "Layer");
     assert_eq!(outline.headings[0].end_line, 2);
 
-    // Still indexed, gone from disk.
-    std::fs::remove_file(layer.path().join("guide.md")).unwrap();
-    let outline = get_file_outline(&db, "docs", "guide.md").unwrap();
-    assert!(outline.headings.is_empty());
+    // Still indexed, no longer UTF-8, then a directory, then gone from disk.
+    let path = layer.path().join("guide.md");
+    let headings = || get_file_outline(&db, "docs", "guide.md").unwrap().headings;
+    std::fs::write(&path, b"# Layer\n\xff\n").unwrap();
+    assert!(headings().is_empty());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(headings().is_empty());
+    std::fs::remove_dir(&path).unwrap();
+    assert!(headings().is_empty());
 }

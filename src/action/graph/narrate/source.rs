@@ -36,13 +36,13 @@ pub(super) fn narrate_source(
             let last_line = source
                 .and_then(|s| s.excerpts.last().map(|e| e.end_line))
                 .unwrap_or(0);
-            let sections = source_sections(file.path, source);
+            let sections = source.map_or(&[][..], |s| s.headings.as_slice());
             out.push_str(&truncate_block(
                 &block,
                 limit.saturating_sub(out.len() + 160),
                 file.path,
                 last_line,
-                &sections,
+                sections,
             ));
             emitted = true;
         } else {
@@ -191,29 +191,6 @@ fn is_whole_file(source: &SourceFile) -> bool {
     matches!(source.excerpts.as_slice(), [only] if only.start_line == 1 && only.end_line == source.line_count)
 }
 
-/// The headings of a Markdown file, taken from the source this answer already
-/// read rather than from disk. An excerpt that starts inside a code fence may
-/// list one heading too many, which is accepted.
-fn source_sections(path: &str, source: Option<&SourceFile>) -> Vec<Heading> {
-    if !markdown::is_markdown(path) {
-        return Vec::new();
-    }
-    source
-        .into_iter()
-        .flat_map(|source| &source.excerpts)
-        .flat_map(|excerpt| {
-            // Blank lines up to the excerpt keep its line numbers, and keep a
-            // `---` in the middle of the file from reading as frontmatter.
-            let mut text = "\n".repeat(excerpt.start_line.saturating_sub(1));
-            for line in excerpt.code.lines() {
-                text.push_str(line.split_once('\t').map_or(line, |(_, code)| code));
-                text.push('\n');
-            }
-            markdown::headings(&text)
-        })
-        .collect()
-}
-
 fn truncate_block(
     block: &str,
     max_len: usize,
@@ -221,11 +198,29 @@ fn truncate_block(
     range_end: usize,
     sections: &[Heading],
 ) -> String {
-    let max_len = if sections.is_empty() {
-        max_len
-    } else {
-        max_len.saturating_sub(SECTIONS_RESERVE_CHARS)
-    };
+    let (mut cut, mut last_line) = cut_lines(block, max_len);
+    // The list takes room from the source only when it has a section to name.
+    if last_line.is_some_and(|n| sections.iter().any(|s| s.start_line > n)) {
+        (cut, last_line) = cut_lines(block, max_len.saturating_sub(SECTIONS_RESERVE_CHARS));
+    }
+    if cut.matches("```").count() % 2 == 1 {
+        cut.push_str("```\n");
+    }
+    if let Some(n) = last_line {
+        let next_start = n + 1;
+        let last_target = range_end.max(next_start);
+        let _ = writeln!(
+            cut,
+            "\n…truncated after line {n}. Call `graph_explore` with paths: [\"{path}:{next_start}-{last_target}\"] for the rest; do not Read it."
+        );
+        push_sections_after(&mut cut, sections, n);
+    }
+    cut
+}
+
+/// The whole lines of `block` that fit in `max_len`, and the number of the last
+/// source line among them.
+fn cut_lines(block: &str, max_len: usize) -> (String, Option<usize>) {
     let mut cut = String::new();
     let mut last_line = None;
     for line in block.lines() {
@@ -241,19 +236,7 @@ fn truncate_block(
             last_line = Some(n);
         }
     }
-    if cut.matches("```").count() % 2 == 1 {
-        cut.push_str("```\n");
-    }
-    if let Some(n) = last_line {
-        let next_start = n + 1;
-        let last_target = range_end.max(next_start);
-        let _ = writeln!(
-            cut,
-            "\n…truncated after line {n}. Call `graph_explore` with paths: [\"{path}:{next_start}-{last_target}\"] for the rest; do not Read it."
-        );
-        push_sections_after(&mut cut, sections, n);
-    }
-    cut
+    (cut, last_line)
 }
 
 /// Lists the sections that start after `line`, within [`SECTIONS_RESERVE_CHARS`].

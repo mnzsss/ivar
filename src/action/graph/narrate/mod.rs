@@ -25,7 +25,7 @@ use crate::domain::graph::{
     EdgeKind, ExploreConfidence, ExploreResult, FileMatch, FileMention, MentionedSymbol,
     Provenance, SourceFile, SymbolSnippet,
 };
-use crate::domain::markdown::{self, Heading};
+use crate::domain::markdown::Heading;
 
 /// Definitions listed for a symbol before the rest are left out.
 pub(super) const MAX_RELATIONS_PER_SYMBOL: usize = 6;

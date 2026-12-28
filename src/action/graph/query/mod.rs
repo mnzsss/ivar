@@ -190,7 +190,8 @@ pub fn get_file_outline(db: &GraphDb, repo: &str, path: &str) -> Result<FileOutl
 }
 
 /// Read from disk on each call, so the index holds nothing about sections. A
-/// file gone since the last index has none.
+/// file that can no longer be read as text has none, and the rest of its
+/// outline still stands.
 fn file_headings(db: &GraphDb, repo: &str, path: &str) -> Result<Vec<Heading>, QueryError> {
     if !markdown::is_markdown(path) {
         return Ok(Vec::new());
@@ -198,8 +199,11 @@ fn file_headings(db: &GraphDb, repo: &str, path: &str) -> Result<Vec<Heading>, Q
     let Some(repo_row) = db.get_visible_repo(repo)? else {
         return Ok(Vec::new());
     };
-    let text = crate::infra::fs::read_text(&Utf8Path::new(&repo_row.root_path).join(path))?;
-    Ok(text.map_or_else(Vec::new, |text| markdown::headings(&text)))
+    let text = crate::infra::fs::read_text(&Utf8Path::new(&repo_row.root_path).join(path));
+    Ok(text
+        .ok()
+        .flatten()
+        .map_or_else(Vec::new, |text| markdown::headings(&text)))
 }
 
 /// Returns overall graph statistics.

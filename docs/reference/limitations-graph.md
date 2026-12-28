@@ -52,8 +52,8 @@ The codebase graph indexes all Git-tracked UTF-8 text files, but applies clear o
   characters). A section runs to the line before the next heading of the same or a higher level. Only `#`
   to `######` headings count: not one inside a code fence or the frontmatter, not one without a title, and
   not the `===` or `---` underlined form. Headings are not symbols, so no search finds them and no call
-  asks for a section by name. The list after a cut comes from the source already read, so a line range that
-  starts inside a code fence may list one heading too many.
+  asks for a section by name. The list after a cut is told from the whole file, so it also names sections
+  past the end of a requested line range.
 - Pages under `docs/memory/` are not in the content index: find them with `memory_query`, or read one by exact path.
 
 ## The graph hint on an agent's first repo search

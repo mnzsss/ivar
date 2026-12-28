@@ -44,6 +44,7 @@ fn file_match(path: String, excerpt: &str) -> FileMatch {
 
 fn source_for_match(fm: &FileMatch) -> SourceFile {
     SourceFile {
+        headings: Vec::new(),
         repo: fm.repo.clone(),
         file_path: fm.file_path.clone(),
         line_count: 50,
@@ -173,6 +174,7 @@ fn sectioned(path: &str, sections: usize, body: usize) -> ExploreResult {
     matched.match_kind = FileMatchKind::ExactPath;
     res.file_matches.push(matched);
     res.sources.push(SourceFile {
+        headings: crate::domain::markdown::headings(&lines.join("\n")),
         repo: "api".into(),
         file_path: path.into(),
         line_count: lines.len(),
@@ -221,6 +223,9 @@ fn a_cut_lists_at_most_forty_sections() {
     for excerpt in res.sources.iter_mut().flat_map(|s| &mut s.excerpts) {
         excerpt.code = excerpt.code.replace(&"long title ".repeat(8), "");
     }
+    for heading in res.sources.iter_mut().flat_map(|s| &mut s.headings) {
+        heading.title = heading.title.replace(&" long title".repeat(8), "");
+    }
 
     let out = narrate_requested_files(&res);
 
@@ -252,8 +257,22 @@ fn a_cut_range_keeps_its_line_numbers() {
 }
 
 #[test]
-fn a_cut_code_file_lists_no_sections() {
-    let out = narrate_requested_files(&sectioned("docs/long.txt", 400, 4));
+fn a_cut_with_no_later_section_keeps_the_whole_budget() {
+    let with_title = sectioned("docs/long.md", 1, 2_000);
+    let mut without = with_title.clone();
+    without.sources.iter_mut().for_each(|s| s.headings.clear());
+
+    let out = narrate_requested_files(&with_title);
+
+    assert!(!out.contains("Sections after the cut"), "{out}");
+    assert_eq!(cut_line(&out), cut_line(&narrate_requested_files(&without)));
+}
+
+#[test]
+fn a_cut_file_without_headings_lists_no_sections() {
+    let mut res = sectioned("docs/long.txt", 400, 4);
+    res.sources.iter_mut().for_each(|s| s.headings.clear());
+    let out = narrate_requested_files(&res);
 
     assert!(out.contains("…truncated after line "), "{out}");
     assert!(!out.contains("Sections after the cut"), "{out}");

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::action::graph::query::QueryError;
 use crate::domain::graph::{SourceExcerpt, SourceFile};
+use crate::domain::markdown::{self, Heading};
 use crate::infra::hash;
 use crate::store::graph::db::GraphDb;
 
@@ -84,7 +85,9 @@ pub(crate) fn collect_sources(
                 code: number_lines(lines, start, end),
             })
             .collect();
+        let headings = file_headings(&file.file_path, lines);
         sources.push(SourceFile {
+            headings,
             repo: file.repo,
             file_path: file.file_path,
             line_count: lines.len(),
@@ -93,6 +96,18 @@ pub(crate) fn collect_sources(
         });
     }
     Ok(sources)
+}
+
+fn file_headings(path: &str, lines: &[String]) -> Vec<Heading> {
+    if !markdown::is_markdown(path) {
+        return Vec::new();
+    }
+    // Every line is ended, so a blank last line still counts.
+    let text: String = lines
+        .iter()
+        .flat_map(|line| [line.as_str(), "\n"])
+        .collect();
+    markdown::headings(&text)
 }
 
 fn merge_spans(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)> {

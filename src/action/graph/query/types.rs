@@ -19,8 +19,6 @@ pub enum QueryError {
     Db(#[from] GraphDbError),
     #[error("sqlite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error(transparent)]
-    Fs(#[from] crate::infra::fs::Error),
 }
 
 /// Symbol with associated file path.

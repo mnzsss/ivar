@@ -1482,3 +1482,24 @@ fn a_confident_answer_leaves_the_confidence_out() {
     assert!(json["primary_symbols"][0].get("weak").is_none(), "{json}");
     assert!(!result.sources.is_empty());
 }
+
+#[test]
+fn a_markdown_excerpt_keeps_the_sections_of_the_whole_file() {
+    let content = "# Guide\n```sh\n# shell comment\n```\n## Install\ntext\n## Use\ntext\n\n";
+    let (db, temp) = index_single_file(content, "guide.md", &[]);
+
+    // The range starts inside the fence and ends before the file does.
+    let res = explore(&db, temp.path(), "guide.md:3-6", None).expect("explore");
+
+    let source = &res.sources[0];
+    assert_eq!(source.excerpts[0].end_line, 6);
+    let sections: Vec<(&str, usize, usize)> = source
+        .headings
+        .iter()
+        .map(|h| (h.title.as_str(), h.start_line, h.end_line))
+        .collect();
+    assert_eq!(
+        sections,
+        [("Guide", 1, 9), ("Install", 5, 6), ("Use", 7, 9)]
+    );
+}

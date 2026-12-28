@@ -51,6 +51,7 @@ pub(super) fn source(repo: &str, file: &str, lines: usize) -> SourceFile {
         .collect::<Vec<_>>()
         .join("\n");
     SourceFile {
+        headings: Vec::new(),
         repo: repo.into(),
         file_path: file.into(),
         line_count: lines,
