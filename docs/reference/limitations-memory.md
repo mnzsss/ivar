@@ -67,6 +67,12 @@ script approvals. What session capture does not record is in
   `graph.db` nothing is re-resolved.
 - An ambiguous path or symbol becomes an anchor only when the page also cites a resolved path in
   the same repo or file; otherwise it is dropped.
+- An unqualified word in backticks, such as `title`, `Skipped` or `MAX`, may be ordinary prose.
+  If it is all lowercase, capitalized or all uppercase, it anchors to a symbol only when the
+  page also anchors to the defining file, even for a unique definition.
+  The next reindex under the updated rules drops old anchors that lack this evidence.
+  To keep a symbol anchor, cite the defining file or use a code form such as `title()`
+  or `Page::title`.
 - The guard counts a memory read from a `Read` target, a Grep or Glob `path`, or a Bash search
   command. A non-search Bash read such as `cat docs/memory/x.md` is not counted.
 - Usage and misses are written with a 50 ms busy timeout and dropped when the database is busy.

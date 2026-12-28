@@ -60,3 +60,6 @@ mod repo_instructions;
 
 #[path = "personas/t3_open.rs"]
 mod t3_open;
+
+#[path = "personas/memory_upgrade.rs"]
+mod memory_upgrade;

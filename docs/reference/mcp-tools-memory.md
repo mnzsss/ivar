@@ -10,7 +10,7 @@ is the scope. The read tools carry `readOnlyHint`. `memory_delete_page` carries
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `memory_query` | `query`, `kind[]`, `tier`, `tag`, `limit` (default 10, maximum 20), `include_expired`, `feature` | Pages with title, kind, tier, path, excerpt and `pinned`. Each page lists up to 10 `anchors` `{repo, path, symbol?, broken}`, broken first. Observations appear only as a fallback, in a separate section. Without words in `query` it [lists pages](#listing-pages). |
+| `memory_query` | `query`, `kind[]`, `tier`, `tag`, `limit` (default 10, maximum 20), `include_expired`, `feature` | Pages with title, kind, tier, path, excerpt and `pinned`. Each page lists up to 3 `anchors` `{repo, path, symbol?, broken}`, broken first. Observations appear only as a fallback, in a separate section. Without words in `query` it [lists pages](#listing-pages). |
 | `memory_read_page` | `path` | Frontmatter fields and body. Also reads `.ivar/memory/` pages. Refuses a file that is not a regular file or is larger than 256 KiB. |
 | `memory_write_page` | `kind` and `title` (required), `body`, `slug`, `tags`, `pinned`, `relations[{type,target}]`, `expires_at`, `replace`, `feature` | `path`, `hash`, `indexed`, `similar`. |
 | `memory_patch_page` | `path` (required), `old`, `new`, `tags`, `pinned`, `relations`, `expires_at`, `feature`; only `pinned` and `expires_at` on a `session` page | `path`, `hash`, `indexed`. |

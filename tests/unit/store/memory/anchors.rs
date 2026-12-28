@@ -58,6 +58,7 @@ fn sym(scope: Option<&str>, name: &str) -> Candidate {
     Candidate::Symbol {
         scope: scope.map(str::to_owned),
         name: name.to_owned(),
+        plain: false,
     }
 }
 
@@ -76,6 +77,29 @@ fn resolved(f: &mut Fixture, candidates: &[Candidate]) -> Vec<Anchor> {
     tx.commit().unwrap();
     detach_graph(f.memory.conn());
     anchors
+}
+
+#[test]
+fn a_plain_symbol_needs_a_path_anchor_to_its_defining_file() {
+    let mut f = fixture();
+    let plain = Candidate::Symbol {
+        scope: None,
+        name: "refresh_locked".into(),
+        plain: true,
+    };
+    // A bare word may be prose even when there is only one definition.
+    assert!(resolved(&mut f, std::slice::from_ref(&plain)).is_empty());
+    assert_eq!(
+        resolved(&mut f, &[plain.clone(), path(None, "src/b.ts")]),
+        [anchor("web", "src/b.ts", None)]
+    );
+    assert_eq!(
+        resolved(&mut f, &[plain, path(None, "src/a.rs")]),
+        [
+            anchor("ivar", "src/a.rs", None),
+            anchor("ivar", "src/a.rs", Some("refresh_locked")),
+        ]
+    );
 }
 
 #[test]
