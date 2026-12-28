@@ -49,7 +49,9 @@ pub(crate) fn runs_ivar_graph(command: &str) -> bool {
 }
 
 const NON_CODE_DIRS: [&str; 5] = ["dist", "build", "node_modules", "target", ".next"];
-const NON_CODE_EXTENSIONS: [&str; 3] = ["log", "txt", "out"];
+const NON_CODE_ROOTS: [&str; 4] = ["/tmp", "/private/tmp", "/var/folders", "/dev"];
+const SCRATCH_DIR: &str = ".tmp";
+const NON_CODE_EXTENSIONS: [&str; 4] = ["log", "txt", "out", "err"];
 
 const VALUE_FLAGS: [&str; 14] = [
     "-g",
@@ -68,15 +70,29 @@ const VALUE_FLAGS: [&str; 14] = [
     "--regexp",
 ];
 
-// ponytail: whitespace tokenising; quoted paths with spaces are misread, upgrade to a word splitter if that shows up in misses
 fn targets_only_non_code(args: &str) -> bool {
-    let mut tokens = args.split_whitespace();
+    // A command `shlex` cannot read, such as one with an unclosed quote, is
+    // split on whitespace.
+    let words: Vec<&str> = if shlex::split(args).is_some() {
+        quoted_words(args).collect()
+    } else {
+        args.split_whitespace().collect()
+    };
+    let mut words = words.into_iter();
     let mut positional = Vec::new();
     let mut pattern_from_flag = false;
-    while let Some(token) = tokens.next() {
-        if VALUE_FLAGS.contains(&token) {
-            pattern_from_flag |= matches!(token, "-e" | "-f" | "--regexp");
-            tokens.next();
+    while let Some(word) = words.next() {
+        // Read before the quotes go: `'>'` is a pattern, `>` a redirection.
+        if let Some(file) = redirected_file(word) {
+            if file.is_empty() {
+                words.next();
+            }
+            continue;
+        }
+        let token = unquote(word);
+        if VALUE_FLAGS.contains(&token.as_str()) {
+            pattern_from_flag |= matches!(token.as_str(), "-e" | "-f" | "--regexp");
+            words.next();
         } else if !token.starts_with('-') {
             positional.push(token);
         }
@@ -87,10 +103,45 @@ fn targets_only_non_code(args: &str) -> bool {
     !targets.is_empty() && targets.iter().all(|t| is_non_code(t))
 }
 
+/// The words of `args`, split on blanks outside quotes, with the quotes kept.
+fn quoted_words(args: &str) -> impl Iterator<Item = &str> {
+    let (mut quote, mut escaped) = (None::<char>, false);
+    args.split(move |c: char| {
+        if escaped {
+            escaped = false;
+            return false;
+        }
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some('"') | None, '\\') => escaped = true,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, _) => return c.is_ascii_whitespace(),
+        }
+        false
+    })
+    .filter(|word| !word.is_empty())
+}
+
+fn unquote(word: &str) -> String {
+    shlex::split(word)
+        .and_then(|parts| parts.into_iter().next())
+        .unwrap_or_else(|| word.to_owned())
+}
+
+/// What follows the operator when `word` is a redirection (`>`, `2>/dev/null`,
+/// `&>out`, `<in`). Empty when the file is the next word.
+fn redirected_file(word: &str) -> Option<&str> {
+    word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&')
+        .strip_prefix(['<', '>'])
+        .map(|rest| rest.trim_start_matches(['<', '>', '&']))
+}
+
 fn is_non_code(target: &str) -> bool {
-    let path = camino::Utf8Path::new(target.trim_matches(['\'', '"']));
+    let path = camino::Utf8Path::new(target);
     let relative = path.strip_prefix("./").unwrap_or(path);
-    path.starts_with("/tmp")
+    NON_CODE_ROOTS.iter().any(|root| path.starts_with(root))
+        || path.components().any(|c| c.as_str() == SCRATCH_DIR)
         || path
             .extension()
             .is_some_and(|ext| NON_CODE_EXTENSIONS.contains(&ext))
