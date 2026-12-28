@@ -8,7 +8,7 @@ use super::fingerprints;
 pub const APPLICATION_ID: i32 = 0x6976_6d31;
 
 /// The memory schema this binary migrates to.
-pub const MEMORY_SCHEMA_VERSION: i64 = 13;
+pub const MEMORY_SCHEMA_VERSION: i64 = 14;
 
 /// Every schema object a memory database up to [`MEMORY_SCHEMA_VERSION`]
 /// owns. Anything else in the file was put there by another program.
@@ -435,6 +435,15 @@ CREATE TABLE context_task_attempts (
 CREATE INDEX context_task_attempts_agent ON context_task_attempts (agent_id);
 ";
 
+// The page index gains English stemming. An FTS5 tokenizer cannot be altered, so the
+// table is rebuilt from the rows it already holds; no page file is read.
+pub(crate) const MIGRATION_V14: &str = "
+CREATE VIRTUAL TABLE pages_fts_porter USING fts5(title, tags, body, tokenize = 'porter unicode61 remove_diacritics 2');
+INSERT INTO pages_fts_porter (rowid, title, tags, body) SELECT rowid, title, tags, body FROM pages_fts;
+DROP TABLE pages_fts;
+ALTER TABLE pages_fts_porter RENAME TO pages_fts;
+";
+
 pub(crate) fn migrate(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
     if from < 1 {
         tx.execute_batch(MIGRATION_V1)?;
@@ -478,6 +487,9 @@ pub(crate) fn migrate(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
     }
     if from < 13 {
         tx.execute_batch(MIGRATION_V13)?;
+    }
+    if from < 14 {
+        tx.execute_batch(MIGRATION_V14)?;
     }
     tx.execute(
         "UPDATE memory_schema SET version = ?1",

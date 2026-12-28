@@ -34,12 +34,21 @@ script approvals. What session capture does not record is in
 - Ranking constants (the fusion constant, the tier tie-break weights, the pinned bonus,
   the `follow-ups` prior that demotes pages tagged `follow-ups` unless the query or
   `--tag` names them) belong to the binary and are not configurable.
-- The result order follows the page FTS (BM25 weights title 10, tags 5, body 1) in
-  reciprocal-rank fusion with k=60, times the pinned bonus 1.1 and the `follow-ups`
-  prior 0.82. Nothing else scores.
+- A search answers in three groups: the durable pages the text search found, then the
+  `session` pages it found, then the pages only a link brings in. A `session` page comes
+  after every durable match, also when it is pinned or has the word in its title.
+- Inside each group the order is the score, then the tier, then the path. The score follows
+  the page FTS (BM25 weights title 10, tags 1, body 1) in reciprocal-rank fusion with k=60,
+  times the pinned bonus 1.1 and the `follow-ups` prior 0.82. Nothing else scores.
+- The text search keeps the 50 best durable matches and, apart from them, the 50 best
+  `session` matches, so one group never crowds out the other. A page below the 50 of its
+  group is not counted as found by the text.
+- Words are stemmed with the English `porter` stemmer, so `review`, `reviews` and `reviewing`
+  find `reviewed`. It is made for English: words in other languages, Portuguese included,
+  match almost only as written (case and accents aside).
 - Link expansion adds the neighbours of the ten best matches only as a tail: they come
-  after every FTS hit and never reorder them. It is skipped when `--kind`, `--tier` or
-  `--tag` is set.
+  after every FTS hit, never reorder them and add nothing to their score. It is skipped when
+  `--kind`, `--tier` or `--tag` is set.
 - Anchors are attached to each hit and listed with it, but they do not weigh in the
   score and do not bring pages into the result. A page is found as a whole, never at a
   heading.

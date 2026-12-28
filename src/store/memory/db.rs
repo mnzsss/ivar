@@ -423,3 +423,7 @@ fn quote(name: &str) -> String {
 #[cfg(test)]
 #[path = "../../../tests/unit/store/memory/db.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/store/memory/migrations.rs"]
+mod migration_tests;

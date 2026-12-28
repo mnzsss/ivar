@@ -38,6 +38,7 @@ Rejected: a tier field in the file. It would let the file and the kind disagree.
 `pages`, `pages_fts` and `page_links` index the pages; `observations_fts` is an
 external-content index over `observations`, kept by insert and delete triggers.
 The page body lives only in `pages_fts`. The page reindex never touches observations.
+Schema 14 rebuilds `pages_fts` with the `porter` stemmer from its own rows.
 
 Rejected: external-content FTS for pages, because the body would exist twice or need a
 second table; a plain FTS copy of observations, which duplicates up to 4 KiB per row; a
@@ -56,14 +57,15 @@ its exit code to 1. A failure goes to `_reindex.json` and `ivar doctor` instead.
 
 ### D5 — The query fuses two sources
 
-`ivar memory query` fuses page FTS (bm25 weighted toward title and tags) and the
-one-hop link neighbourhood by reciprocal-rank fusion (k = 60), then applies a `pinned`
-bonus. Pages tagged `follow-ups` are demoted by a fixed factor
+`ivar memory query` scores page FTS (bm25 weighted toward the title; tags weigh as the body;
+English `porter` stemming) by reciprocal-rank fusion (k = 60), then applies a `pinned`
+bonus. It answers with the durable pages the text found, then the `session` pages the text
+found, then the one-hop link neighbours the text did not find. A link adds no score. Pages tagged `follow-ups` are demoted by a fixed factor
 (`FOLLOW_UPS_PRIOR`) after fusion, unless the query names follow-ups or
 `--tag follow-ups` is set. The tier only breaks ties between equal scores (then the
 path); it never moves a page past one the fused order ranks higher. Every term of the
 user's text is quoted, so it never reaches the FTS5 parser as syntax. Link expansion is
-skipped under any filter, and link neighbours rank behind their seeds. With no page hit
+skipped under any filter. With no page hit
 and no filter, observations answer in a separate section.
 
 Rejected: AND-first with an OR fallback, as extra code for no tested need.

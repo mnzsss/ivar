@@ -11,7 +11,7 @@ use crate::domain::memory_page::{
     DURABLE_ROOT, EPHEMERAL_ROOT, PERSONAL_ROOT, Page, PageKind, Tier,
 };
 
-const BM25: &str = "bm25(pages_fts, 10.0, 5.0, 1.0)";
+const BM25: &str = "bm25(pages_fts, 10.0, 1.0, 1.0)";
 const SNIPPET: &str = "snippet(pages_fts, 2, '', '', '...', 24)";
 const FALLBACK_SNIPPET_CHARS: usize = 160;
 
