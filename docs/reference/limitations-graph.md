@@ -62,9 +62,8 @@ hint never changes the guard's decision.
   hinted nor recorded by `ivar graph misses`. Outside the code are paths under `/tmp`, `/private/tmp`,
   `/var/folders` or `/dev`, paths with a `.tmp` directory, paths starting in `dist`, `build`,
   `node_modules`, `target` or `.next`, and `.log`, `.txt`, `.out` and `.err` files. A relative `tmp/` is
-  code, and a search with no target counts. Redirections are not targets, but one written before the
-  pattern (`grep 2>/dev/null foo /tmp/a.json`) is read as the pattern, so that search still counts. The
-  Grep and Glob tools and `git grep` are not filtered this way.
+  code, and a search with no target counts. A redirection is neither a target nor the pattern, wherever
+  it is written. The Grep and Glob tools and `git grep` are not filtered this way.
 - **Once per agent:** an agent that called `graph_explore` or ran an `ivar graph` command is never
   hinted. A subagent counts as its own agent. OMP names its main agent `main` in every chat, so outside
   an `ivar` session only the first chat is hinted until its file is removed.
