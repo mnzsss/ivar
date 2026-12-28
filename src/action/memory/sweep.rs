@@ -35,6 +35,14 @@ use crate::store::memory::usage::{self, USAGE_RETENTION_DAYS};
 /// batches stays a handful of rows.
 const BATCH: usize = if cfg!(test) { 2 } else { 1000 };
 const STATE_FILE: &str = "_sweep.json";
+/// The sweep compacts `memory.db` once at least one page in this many is free,
+const COMPACT_FREE_SHARE: i64 = 4;
+/// and the free pages hold at least this many bytes.
+const COMPACT_FREE_BYTES: i64 = if cfg!(test) {
+    256 * 1024
+} else {
+    32 * 1024 * 1024
+};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -194,10 +202,18 @@ fn delete_all_expired(
         &cutoff_before(now_epoch_secs, TELEMETRY_RETENTION_DAYS),
     )
     .map_err(|e| e.to_string())?;
-    if total > 0 || fingerprints_pruned > 0 {
-        db.conn()
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
-            .map_err(|e| e.to_string())?;
+    // A failed compaction (full disk, busy database) leaves the file as it was
+    // and is not reported: the next sweep tries again.
+    let compacted = needs_compaction(db.conn()).map_err(|e| e.to_string())?
+        && db.conn().execute_batch("VACUUM").is_ok();
+    if total > 0 || fingerprints_pruned > 0 || compacted {
+        let checkpoint = db
+            .conn()
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        // After a compaction, a full disk can fail here too.
+        if !compacted {
+            checkpoint.map_err(|e| e.to_string())?;
+        }
     }
     Ok(Expired {
         deleted: total,
@@ -205,6 +221,14 @@ fn delete_all_expired(
         fingerprints_pruned,
         decisions,
     })
+}
+
+fn needs_compaction(conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    let pragma =
+        |name: &str| conn.query_row(&format!("PRAGMA {name}"), [], |row| row.get::<_, i64>(0));
+    let free = pragma("freelist_count")?;
+    Ok(free * COMPACT_FREE_SHARE >= pragma("page_count")?
+        && free * pragma("page_size")? >= COMPACT_FREE_BYTES)
 }
 
 fn expire_coordination(layout: &Layout, now_epoch_secs: u64) -> Result<CoordinationSwept, String> {

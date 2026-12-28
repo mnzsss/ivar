@@ -158,7 +158,7 @@ fn a_word_in_a_tag_weighs_as_one_in_the_body() {
         now: rfc3339_now(),
     };
 
-    let hits = pages::search_pages(&db, "\"teardown\"", &filter, CANDIDATES).unwrap();
+    let hits = pages::search_pages(db.conn(), "\"teardown\"", &filter, CANDIDATES).unwrap();
 
     assert_eq!(hits.len(), 2);
     assert!((hits[0].fts_rank - hits[1].fts_rank).abs() < 1e-12);

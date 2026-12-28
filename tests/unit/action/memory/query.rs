@@ -5,13 +5,13 @@ use crate::action::Ctx;
 use crate::store::layout::Layout;
 use crate::test_support::seeded_hall;
 
-fn page(layout: &Layout, rel: &str, text: &str) {
+pub(super) fn page(layout: &Layout, rel: &str, text: &str) {
     let path = layout.root().join(rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
 
-fn input(text: &str) -> QueryInput {
+pub(super) fn input(text: &str) -> QueryInput {
     QueryInput {
         text: text.into(),
         kinds: vec![],
@@ -466,7 +466,7 @@ fn a_kind_filter_leaves_the_anchors_source_out() {
     );
 }
 
-fn seed_store_files(layout: &Layout, count: usize) {
+pub(super) fn seed_store_files(layout: &Layout, count: usize) {
     let g = crate::store::graph::db::GraphDb::open(layout.graph_db().as_std_path()).unwrap();
     g.conn()
         .execute(
@@ -513,7 +513,7 @@ fn a_directory_segment_shared_through_anchors_does_not_beat_a_title_match() {
         .iter()
         .find(|h| h.path == "docs/memory/gotcha/b.md")
         .unwrap();
-    assert_eq!(b.anchors.len(), 10, "anchors are still listed");
+    assert_eq!(b.anchors.len(), 3, "anchors are still listed");
 }
 
 #[test]

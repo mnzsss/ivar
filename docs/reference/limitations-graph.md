@@ -40,12 +40,13 @@ The codebase graph indexes all Git-tracked UTF-8 text files, but applies clear o
   split on `::` and `.`, and the last two parts count. A bare `foo` stays when a symbol of any kind is
   named `foo`. `Type::foo` or `a.foo` stays when the qualifier is a hall type (struct, enum, class, trait,
   interface or impl). It also stays when `foo` is a hall function or method and the qualifier is `Self`, a
-  hall module or constant, or the file name of a TypeScript or JavaScript file (`api.foo` with an `api.ts`).
-  So `Vec::new` and `out.push` are left out, and so are calls through a variable, `self` or `this` that the
-  index did not link. A TypeScript or JavaScript import under another name than the file's
-  (`import * as userApi from './api'`, or a folder's `index.ts`) is left out too, unless that name is
-  itself a hall type, module or constant. Unlinked HTTP client calls, linked calls and callers are never
-  left out, and `ivar graph callees` lists every call.
+  hall module, a hall constant exported on its own declaration, or the file name of a TypeScript or
+  JavaScript file (`api.foo` with an `api.ts`). A constant that is not exported does not count, nor does one
+  exported apart (`export { log }`). So `Vec::new` and `out.push` are left out, and so are calls through a
+  variable, `self` or `this` that the index did not link. A TypeScript or JavaScript import under another
+  name than the file's (`import * as userApi from './api'`, or a folder's `index.ts`) is left out too,
+  unless that name is itself a hall type, module or exported constant. Unlinked HTTP client calls, linked
+  calls and callers are never left out, and `ivar graph callees` lists every call.
 - **Markdown sections are read, not indexed:** `ivar graph file` and `get_file_outline` list the
   sections of a `.md` or `.mdx` file with their first and last lines, read from the file on each call, and
   a `graph_explore` answer that cuts such a file lists the sections after the cut (up to 40, within 2,000
@@ -65,6 +66,12 @@ hint never changes the guard's decision.
 - **What counts as a search:** the Grep and Glob tools, and a shell command whose pipeline starts with
   `rg`, `grep` or `git grep`, when the call names a path under `.ivar/repos/` or runs in one. A search
   rooted above the repos does not count, and neither does reading a file with `cat` or `sed`.
+- **Files outside the code:** an `rg` or `grep` command whose targets are all outside the code is neither
+  hinted nor recorded by `ivar graph misses`. Outside the code are paths under `/tmp`, `/private/tmp`,
+  `/var/folders` or `/dev`, paths with a `.tmp` directory, paths starting in `dist`, `build`,
+  `node_modules`, `target` or `.next`, and `.log`, `.txt`, `.out` and `.err` files. A relative `tmp/` is
+  code, and a search with no target counts. A redirection is neither a target nor the pattern, wherever
+  it is written. The Grep and Glob tools and `git grep` are not filtered this way.
 - **Once per agent:** an agent that called `graph_explore` or ran an `ivar graph` command is never
   hinted. A subagent counts as its own agent. OMP names its main agent `main` in every chat, so outside
   an `ivar` session only the first chat is hinted until its file is removed.

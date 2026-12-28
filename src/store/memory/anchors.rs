@@ -155,7 +155,7 @@ fn symbol_hits(
 }
 
 /// Resolves candidates against the graph base layer; needs `graph` attached.
-/// An ambiguous citation survives only when another resolved path anchor disambiguates it.
+/// A resolved path anchor is required for plain words and disambiguates other citations.
 ///
 /// # Errors
 ///
@@ -163,7 +163,7 @@ fn symbol_hits(
 pub fn resolve(tx: &Transaction<'_>, candidates: &[Candidate]) -> rusqlite::Result<Vec<Anchor>> {
     let mut resolved = BTreeSet::new();
     let mut ambiguous_paths = Vec::new();
-    let mut ambiguous_symbols = Vec::new();
+    let mut uncertain_symbols = Vec::new();
     for candidate in candidates {
         match candidate {
             Candidate::Path { repo, path } => {
@@ -182,18 +182,20 @@ pub fn resolve(tx: &Transaction<'_>, candidates: &[Candidate]) -> rusqlite::Resu
                     _ => ambiguous_paths.push(hits),
                 }
             }
-            Candidate::Symbol { scope, name } => {
+            Candidate::Symbol { scope, name, plain } => {
+                // A unique definition can still be an incidental match for a plain word.
+                // Dropping real bare citations without their file is intentional.
                 let hits = symbol_hits(tx, scope.as_deref(), name)?;
                 match hits.as_slice() {
                     [] => {}
-                    [(repo, path)] => {
+                    [(repo, path)] if !plain => {
                         resolved.insert(Anchor {
                             repo: repo.clone(),
                             path: path.clone(),
                             symbol: Some(name.clone()),
                         });
                     }
-                    _ => ambiguous_symbols.push((name.clone(), hits)),
+                    _ => uncertain_symbols.push((name.clone(), hits)),
                 }
             }
         }
@@ -220,7 +222,7 @@ pub fn resolve(tx: &Transaction<'_>, candidates: &[Candidate]) -> rusqlite::Resu
         }
     }
     let known = path_repos(&resolved);
-    for (name, hits) in ambiguous_symbols {
+    for (name, hits) in uncertain_symbols {
         for (repo, path) in hits {
             if known.contains(&(repo.clone(), path.clone())) {
                 resolved.insert(Anchor {

@@ -52,7 +52,7 @@ fn a_page_is_found_by_title_and_body_and_replaced_on_upsert() {
         "# Worktree teardown\n\nremoves orphans\n",
     );
     assert_eq!(
-        search_pages(&db, "\"orphans\"", &filter(), 10)
+        search_pages(db.conn(), "\"orphans\"", &filter(), 10)
             .unwrap()
             .len(),
         1
@@ -63,12 +63,12 @@ fn a_page_is_found_by_title_and_body_and_replaced_on_upsert() {
         "# Worktree teardown\n\nnow different\n",
     );
     assert!(
-        search_pages(&db, "\"orphans\"", &filter(), 10)
+        search_pages(db.conn(), "\"orphans\"", &filter(), 10)
             .unwrap()
             .is_empty()
     );
     assert_eq!(
-        search_pages(&db, "\"different\"", &filter(), 10)
+        search_pages(db.conn(), "\"different\"", &filter(), 10)
             .unwrap()
             .len(),
         1
@@ -89,7 +89,7 @@ fn filters_narrow_by_kind_tag_and_expiry() {
         "---\nexpires_at: 2020-01-01T00:00:00Z\n---\n# B\nshared word\n",
     );
     assert_eq!(
-        search_pages(&db, "\"shared\"", &filter(), 10)
+        search_pages(db.conn(), "\"shared\"", &filter(), 10)
             .unwrap()
             .len(),
         1
@@ -97,7 +97,7 @@ fn filters_narrow_by_kind_tag_and_expiry() {
     let mut with_expired = filter();
     with_expired.include_expired = true;
     assert_eq!(
-        search_pages(&db, "\"shared\"", &with_expired, 10)
+        search_pages(db.conn(), "\"shared\"", &with_expired, 10)
             .unwrap()
             .len(),
         2
@@ -105,13 +105,15 @@ fn filters_narrow_by_kind_tag_and_expiry() {
     let mut gotchas = with_expired.clone();
     gotchas.kinds = vec![PageKind::Gotcha];
     assert_eq!(
-        search_pages(&db, "\"shared\"", &gotchas, 10).unwrap().len(),
+        search_pages(db.conn(), "\"shared\"", &gotchas, 10)
+            .unwrap()
+            .len(),
         1
     );
     let mut tagged = with_expired;
     tagged.tag = Some("fts".into());
     assert_eq!(
-        search_pages(&db, "\"shared\"", &tagged, 10).unwrap()[0].path,
+        search_pages(db.conn(), "\"shared\"", &tagged, 10).unwrap()[0].path,
         "docs/memory/gotcha/a.md"
     );
 }
@@ -127,11 +129,11 @@ fn links_resolve_by_slug_and_by_kind_and_slug_in_both_directions() {
     put(&mut db, "docs/memory/decision/b.md", "# B\n");
     put(&mut db, "docs/memory/concept/c.md", "# C\n");
     resolve(&mut db);
-    let mut around_b = linked_paths(&db, &["docs/memory/decision/b.md".into()]).unwrap();
+    let mut around_b = linked_paths(db.conn(), &["docs/memory/decision/b.md".into()]).unwrap();
     around_b.sort();
     assert_eq!(around_b, ["docs/memory/gotcha/a.md"]);
     assert_eq!(
-        linked_paths(&db, &["docs/memory/gotcha/a.md".into()])
+        linked_paths(db.conn(), &["docs/memory/gotcha/a.md".into()])
             .unwrap()
             .len(),
         2
@@ -146,7 +148,7 @@ fn a_link_by_slug_resolves_to_an_update_numbered_past_999() {
     resolve(&mut db);
 
     assert_eq!(
-        linked_paths(&db, &["docs/memory/gotcha/a.md".into()]).unwrap(),
+        linked_paths(db.conn(), &["docs/memory/gotcha/a.md".into()]).unwrap(),
         ["docs/memory/update/1000-login.md"]
     );
 }
@@ -211,7 +213,7 @@ fn removing_a_page_removes_its_search_row_and_links() {
     remove_page(&tx, "docs/memory/gotcha/a.md").unwrap();
     tx.commit().unwrap();
     assert!(
-        search_pages(&db, "\"uniqueword\"", &filter(), 10)
+        search_pages(db.conn(), "\"uniqueword\"", &filter(), 10)
             .unwrap()
             .is_empty()
     );

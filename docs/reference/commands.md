@@ -145,7 +145,9 @@ is a rendering error, not silent truncation. `ivar graph explore --json` and
 **`ivar graph misses` shows where the graph fell short.** The guard records a
 `skipped` miss when a session greps (Grep, Glob, or an `rg`/`grep` Bash
 command) without having asked the graph anything, and a `followup` miss for the
-first grep within two minutes of a graph call, carrying that call's query. The
+first grep within two minutes of a graph call, carrying that call's query. An
+`rg`/`grep` Bash command only over temporary files, build output or `.log`,
+`.txt`, `.out` and `.err` files is not a miss ([list](limitations-graph.md)). The
 `graph_feedback` MCP tool, advertised under both `--tools` surfaces, lets the
 agent record a `feedback` miss with the query it asked and why the answer did
 not help. `graph_explore` itself records a `weak` miss, with the query and the reason
