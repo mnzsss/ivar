@@ -65,9 +65,16 @@ fn reviews_always_ask_whether_follow_ups_land_in_the_same_feature_and_record_the
             text.contains("tags: [follow-ups]") || text.contains("tag `follow-ups`"),
             "{name}"
         );
-        assert!(text.contains("Follow-up preference"), "{name}");
+        assert!(
+            text.contains(concat!(
+                "patch the page titled \"Follow-up preference\" ",
+                "(a `preference`, or a `procedure` in an older hall), ",
+                "or write it as a `preference` with `visibility: shared`"
+            )),
+            "{name}"
+        );
     }
-    assert!(EXECUTE.contains("Goal mode applies the `Follow-up preference` procedure"));
+    assert!(EXECUTE.contains("Goal mode applies the `Follow-up preference` page when it exists"));
 }
 
 #[test]
