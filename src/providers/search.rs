@@ -49,7 +49,9 @@ pub(crate) fn runs_ivar_graph(command: &str) -> bool {
 }
 
 const NON_CODE_DIRS: [&str; 5] = ["dist", "build", "node_modules", "target", ".next"];
-const NON_CODE_EXTENSIONS: [&str; 3] = ["log", "txt", "out"];
+const NON_CODE_ROOTS: [&str; 4] = ["/tmp", "/private/tmp", "/var/folders", "/dev"];
+const SCRATCH_DIR: &str = ".tmp";
+const NON_CODE_EXTENSIONS: [&str; 4] = ["log", "txt", "out", "err"];
 
 const VALUE_FLAGS: [&str; 14] = [
     "-g",
@@ -68,9 +70,12 @@ const VALUE_FLAGS: [&str; 14] = [
     "--regexp",
 ];
 
-// ponytail: whitespace tokenising; quoted paths with spaces are misread, upgrade to a word splitter if that shows up in misses
 fn targets_only_non_code(args: &str) -> bool {
-    let mut tokens = args.split_whitespace();
+    // A command `shlex` cannot read, such as one with an unclosed quote, is
+    // split on whitespace.
+    let words =
+        shlex::split(args).unwrap_or_else(|| args.split_whitespace().map(str::to_owned).collect());
+    let mut tokens = words.iter().map(String::as_str);
     let mut positional = Vec::new();
     let mut pattern_from_flag = false;
     while let Some(token) = tokens.next() {
@@ -78,7 +83,15 @@ fn targets_only_non_code(args: &str) -> bool {
             pattern_from_flag |= matches!(token, "-e" | "-f" | "--regexp");
             tokens.next();
         } else if !token.starts_with('-') {
-            positional.push(token);
+            // The first word may be the pattern (`'<error>'`), never a redirection.
+            let may_redirect = pattern_from_flag || !positional.is_empty();
+            match redirected_file(token).filter(|_| may_redirect) {
+                Some("") => {
+                    tokens.next();
+                }
+                Some(_) => {}
+                None => positional.push(token),
+            }
         }
     }
     let targets = positional
@@ -87,10 +100,19 @@ fn targets_only_non_code(args: &str) -> bool {
     !targets.is_empty() && targets.iter().all(|t| is_non_code(t))
 }
 
+/// What follows the operator when `word` is a redirection (`>`, `2>/dev/null`,
+/// `&>out`, `<in`). Empty when the file is the next word.
+fn redirected_file(word: &str) -> Option<&str> {
+    word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&')
+        .strip_prefix(['<', '>'])
+        .map(|rest| rest.trim_start_matches(['<', '>', '&']))
+}
+
 fn is_non_code(target: &str) -> bool {
-    let path = camino::Utf8Path::new(target.trim_matches(['\'', '"']));
+    let path = camino::Utf8Path::new(target);
     let relative = path.strip_prefix("./").unwrap_or(path);
-    path.starts_with("/tmp")
+    NON_CODE_ROOTS.iter().any(|root| path.starts_with(root))
+        || path.components().any(|c| c.as_str() == SCRATCH_DIR)
         || path
             .extension()
             .is_some_and(|ext| NON_CODE_EXTENSIONS.contains(&ext))
