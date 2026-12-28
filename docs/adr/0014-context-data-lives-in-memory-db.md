@@ -29,8 +29,13 @@ for request captures, which live in local files.
 ### D3 — The rows are the token cache
 
 A count is looked up by content hash and basis (method, encoder, family and
-factors version) in the snapshot rows. A separate cache table would repeat the
-same data and need its own retention.
+factors version) in the source rows of the snapshots. A separate cache table would
+repeat the same data and need its own retention.
+
+Each distinct source is one row, linked from every snapshot that holds it, because
+most of a snapshot repeats the previous one. A row is deleted with the last
+snapshot that links to it, and the hourly sweep compacts `memory.db` when much of
+the file is free.
 
 ### D4 — The user can delete it
 

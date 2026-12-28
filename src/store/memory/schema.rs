@@ -2,13 +2,13 @@
 
 use rusqlite::Transaction;
 
-use super::fingerprints;
+use super::{context, fingerprints};
 
 /// `PRAGMA application_id` of a hall memory database: ASCII `ivm1`.
 pub const APPLICATION_ID: i32 = 0x6976_6d31;
 
 /// The memory schema this binary migrates to.
-pub const MEMORY_SCHEMA_VERSION: i64 = 14;
+pub const MEMORY_SCHEMA_VERSION: i64 = 15;
 
 /// Every schema object a memory database up to [`MEMORY_SCHEMA_VERSION`]
 /// owns. Anything else in the file was put there by another program.
@@ -67,8 +67,9 @@ pub(crate) const MEMORY_OBJECTS: &[&str] = &[
     "script_approvals",
     "context_snapshots",
     "context_snapshots_session",
-    "context_snapshot_sources",
-    "context_snapshot_sources_hash",
+    "context_sources",
+    "context_sources_hash",
+    "context_snapshot_links",
     "context_session_totals",
     "context_requests",
     "context_loads",
@@ -78,6 +79,11 @@ pub(crate) const MEMORY_OBJECTS: &[&str] = &[
     "context_task_attempts",
     "context_task_attempts_agent",
 ];
+
+/// Objects a migration reads and drops. Without this list, opening a database
+/// would drop them as foreign before the migration copied their rows.
+pub(crate) const RETIRED_OBJECTS: &[&str] =
+    &["context_snapshot_sources", "context_snapshot_sources_hash"];
 
 pub(crate) const OBSERVATIONS_TABLE: &str = "observations";
 
@@ -490,6 +496,9 @@ pub(crate) fn migrate(tx: &Transaction<'_>, from: i64) -> rusqlite::Result<()> {
     }
     if from < 14 {
         tx.execute_batch(MIGRATION_V14)?;
+    }
+    if from < 15 {
+        tx.execute_batch(context::MIGRATION_V15)?;
     }
     tx.execute(
         "UPDATE memory_schema SET version = ?1",

@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
-use super::schema::{APPLICATION_ID, MEMORY_OBJECTS, MEMORY_SCHEMA_VERSION, migrate};
+use super::schema::{
+    APPLICATION_ID, MEMORY_OBJECTS, MEMORY_SCHEMA_VERSION, RETIRED_OBJECTS, migrate,
+};
 
 /// Why a hall memory database could not be opened or inspected.
 #[derive(Debug, thiserror::Error)]
@@ -386,7 +388,8 @@ fn foreign_objects(conn: &Connection) -> rusqlite::Result<Vec<(String, String, b
     let mut foreign = Vec::new();
     for row in rows {
         let (kind, name, is_virtual): (String, String, bool) = row?;
-        if !MEMORY_OBJECTS.contains(&name.as_str()) {
+        let name_str = name.as_str();
+        if !MEMORY_OBJECTS.contains(&name_str) && !RETIRED_OBJECTS.contains(&name_str) {
             foreign.push((kind, name, is_virtual));
         }
     }

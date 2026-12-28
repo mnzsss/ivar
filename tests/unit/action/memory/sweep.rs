@@ -189,3 +189,62 @@ fn a_busy_lock_leaves_no_error_and_no_state() {
 
     assert_eq!(read_state(&layout), SweepState::default());
 }
+
+/// `rows` rows of 16 KiB, then the first `deleted` of them gone: their pages are
+/// free.
+fn plant_free_pages(layout: &Layout, rows: u32, deleted: u32) {
+    let db = MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
+    db.conn()
+        .execute_batch(&format!(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {rows})
+             INSERT INTO script_approvals (path, sha256, approved_at)
+             SELECT printf('%06d', i), hex(zeroblob(8192)), 'now' FROM n;
+             DELETE FROM script_approvals WHERE CAST(path AS INTEGER) <= {deleted};
+             PRAGMA wal_checkpoint(TRUNCATE);"
+        ))
+        .unwrap();
+}
+
+fn free_pages_and_rows(layout: &Layout) -> (i64, i64) {
+    let db = MemoryDb::open(layout.memory_db().as_std_path()).unwrap();
+    db.conn()
+        .query_row(
+            "SELECT (SELECT * FROM pragma_freelist_count),
+                    (SELECT COUNT(*) FROM script_approvals)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+}
+
+fn size(layout: &Layout) -> u64 {
+    std::fs::metadata(layout.memory_db()).unwrap().len()
+}
+
+#[test]
+fn a_mostly_free_database_is_compacted_and_keeps_its_rows() {
+    let (_guard, root) = crate::test_support::seeded_hall();
+    let layout = Layout::at(root);
+    plant_free_pages(&layout, 100, 60);
+    let before = size(&layout);
+
+    sweep(&layout, NOW).unwrap();
+
+    assert_eq!(free_pages_and_rows(&layout), (0, 40));
+    assert!(size(&layout) < before);
+}
+
+#[test]
+fn a_database_with_a_tenth_of_free_pages_is_left_alone() {
+    let (_guard, root) = crate::test_support::seeded_hall();
+    let layout = Layout::at(root);
+    // Past the byte limit, so only the share holds the compaction back.
+    plant_free_pages(&layout, 300, 30);
+    let (free, _) = free_pages_and_rows(&layout);
+    let before = size(&layout);
+
+    sweep(&layout, NOW).unwrap();
+
+    assert_eq!(free_pages_and_rows(&layout), (free, 270));
+    assert_eq!(size(&layout), before);
+}

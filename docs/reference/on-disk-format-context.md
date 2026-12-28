@@ -14,7 +14,28 @@ pruned after 30 days.
 | Table | Columns |
 | --- | --- |
 | `context_snapshots` | `id`, `name` (unique), `session_id`, `created_at`, `model`, `profile_hash` |
-| `context_snapshot_sources` | `snapshot_id` (deleted with its snapshot), `source_id`, `part`, `class`, `scope`, `hash`, `bytes`, `tokens_min`, `tokens_max`, `basis`, `counted` |
+| `context_sources` | `id`, `source_id`, `part`, `class`, `scope`, `hash`, `bytes`, `tokens_min`, `tokens_max`, `basis`, `counted` (schema 15) |
+| `context_snapshot_links` | `snapshot_id` (deleted with its snapshot), `context_source_id` (schema 15) |
+
+Since schema 15 each distinct source is stored once, in `context_sources`, and every
+snapshot that holds it links to that row. Two sources are the same when all ten columns
+other than `id` are equal. A snapshot holds one record per (`source_id`, `part`): the last
+one given. Replacing, expiring or forgetting a snapshot deletes the sources no other
+snapshot links to. The index `context_sources_hash (hash, basis)` makes the rows the token
+cache.
+
+The migration copies the rows of `context_snapshot_sources`, the table of schema 10, into
+the two new tables and drops it, in the migration's transaction. An `ivar` that only knows
+schema 14 refuses the migrated database as newer than it supports.
+
+### Compaction
+
+Deleting rows leaves free pages in `memory.db`. After its deletions, under `memory.lock`, the
+hourly sweep runs `VACUUM` and `wal_checkpoint(TRUNCATE)` when the free pages are at least a
+quarter of the file and at least 32 MiB. No hook waits for it. `VACUUM` needs free disk space
+of about the size of the file. A compaction that fails, for a full disk or a busy database,
+leaves the file as it was and is not reported; the next sweep tries again. `graph.db` is not
+compacted.
 
 ## Context telemetry (schema 11)
 

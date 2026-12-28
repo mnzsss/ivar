@@ -80,6 +80,11 @@ no session. It sees only fingerprints already in `memory.db`, so with `--no-drai
 the drain fails, the newest prompts are missing. A fingerprint written in the older form
 (see above) can fail to join a newer one until it ages out.
 
+The same sweep compacts `memory.db` once free pages are at least a quarter of the file
+and at least 32 MiB. Until then the space of deleted rows stays in the file. The compaction
+needs free disk space of about the size of the file; when it fails, nothing is reported and
+the next sweep tries again. There is no command to compact by hand.
+
 The same sweep marks handoffs and messages past `memory.handoff_ttl_days` as expired, and
 deletes accepted, popped, cancelled and expired rows 30 days after they ended. The read
 tools skip an expired row on their own, so a late sweep only delays the deletion.
