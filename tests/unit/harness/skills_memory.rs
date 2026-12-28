@@ -65,16 +65,18 @@ fn reviews_always_ask_whether_follow_ups_land_in_the_same_feature_and_record_the
             text.contains("tags: [follow-ups]") || text.contains("tag `follow-ups`"),
             "{name}"
         );
-        assert!(
-            text.contains(concat!(
-                "patch the page titled \"Follow-up preference\" ",
-                "(a `preference`, or a `procedure` in an older hall), ",
-                "or write it as a `preference` with `visibility: shared`"
-            )),
-            "{name}"
-        );
+        for phrase in [
+            "`query: \"Follow-up preference\"` and `kind: [\"preference\"]`",
+            "Match the exact title",
+            "patching the matching shared preference with `memory_patch_page`",
+            "writing a `preference` with `visibility: shared` if absent",
+            "including halls with only a legacy `procedure`",
+        ] {
+            assert!(flat(text).contains(phrase), "{name} missing: {phrase}");
+        }
     }
-    assert!(EXECUTE.contains("Goal mode applies the `Follow-up preference` page when it exists"));
+    assert!(flat(EXECUTE).contains("or in goal mode, call `memory_query`"));
+    assert!(flat(EXECUTE).contains("Goal mode applies the retrieved preference"));
 }
 
 #[test]
