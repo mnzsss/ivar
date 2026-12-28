@@ -291,7 +291,13 @@ pub fn run(ctx: &Ctx, file: &Path, k: usize, read_only: bool) -> Outcome<EvalOut
     let mut unlabelled = 0;
     // Read-only measures the indexed version of edited pages. Staleness is expected
     // in this mode and documented in the help, so it does not add a warning.
-    let indexed = read_only.then(|| open_index(&layout)).transpose()?;
+    let mut indexed = read_only.then(|| open_index(&layout)).transpose()?;
+    // Keep the same SQLite snapshot for ranking and expected-page checks.
+    let snapshot = indexed
+        .as_mut()
+        .map(rusqlite::Connection::transaction)
+        .transpose()
+        .map_err(|e| Failure::failed("memory.read_failed", e.to_string()))?;
     // Normal searches can refresh the index, so open their scoring connection afterwards.
     let mut ranked = Vec::new();
     for label in labels {
@@ -308,7 +314,7 @@ pub fn run(ctx: &Ctx, file: &Path, k: usize, read_only: bool) -> Outcome<EvalOut
             include_expired: false,
             explain: false,
         };
-        let pages = if let Some(conn) = &indexed {
+        let pages = if let Some(conn) = snapshot.as_deref() {
             indexed_pages(conn, &input)?
         } else {
             let report = search(&layout, &input)?;
@@ -328,14 +334,18 @@ pub fn run(ctx: &Ctx, file: &Path, k: usize, read_only: bool) -> Outcome<EvalOut
     let mut scores = Vec::new();
     let mut unresolvable = 0;
     if !ranked.is_empty() {
-        let conn = match indexed {
+        let scoring_index;
+        let conn = match snapshot.as_deref() {
             Some(conn) => conn,
-            None => open_index(&layout)?,
+            None => {
+                scoring_index = open_index(&layout)?;
+                &scoring_index
+            }
         };
         let now = rfc3339_now();
         let mut warned = BTreeSet::new();
         for (label, returned) in ranked {
-            match score(&conn, label, returned, k, &now, &mut warned, &mut warnings)? {
+            match score(conn, label, returned, k, &now, &mut warned, &mut warnings)? {
                 Some(score) => scores.push(score),
                 None => unresolvable += 1,
             }
