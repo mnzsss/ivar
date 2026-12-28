@@ -58,6 +58,13 @@ hint never changes the guard's decision.
 - **What counts as a search:** the Grep and Glob tools, and a shell command whose pipeline starts with
   `rg`, `grep` or `git grep`, when the call names a path under `.ivar/repos/` or runs in one. A search
   rooted above the repos does not count, and neither does reading a file with `cat` or `sed`.
+- **Files outside the code:** an `rg` or `grep` command whose targets are all outside the code is neither
+  hinted nor recorded by `ivar graph misses`. Outside the code are paths under `/tmp`, `/private/tmp`,
+  `/var/folders` or `/dev`, paths with a `.tmp` directory, paths starting in `dist`, `build`,
+  `node_modules`, `target` or `.next`, and `.log`, `.txt`, `.out` and `.err` files. A relative `tmp/` is
+  code, and a search with no target counts. Redirections are not targets, but one written before the
+  pattern (`grep 2>/dev/null foo /tmp/a.json`) is read as the pattern, so that search still counts. The
+  Grep and Glob tools and `git grep` are not filtered this way.
 - **Once per agent:** an agent that called `graph_explore` or ran an `ivar graph` command is never
   hinted. A subagent counts as its own agent. OMP names its main agent `main` in every chat, so outside
   an `ivar` session only the first chat is hinted until its file is removed.
