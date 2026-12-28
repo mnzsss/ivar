@@ -116,9 +116,9 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
    - Goal mode: dispatch the blocking findings and carried failures to a fix subagent and rerun both reviews. Leftovers go to `follow_ups`; proceed to Phase 4.
    - Default mode: ask once — **(a) Fix all blocking findings and rerun the reviews**, **(b) Fix the findings I select** (no rerun), **(c) Continue to delivery** with the rest in `follow_ups`. Then, whatever the answer, always ask whether the non-blocking findings and follow-ups land in this same feature: **(a) Fix them now in this feature**, **(b) Fix the ones I pick**, **(c) Leave them in `follow_ups`**. A fix dispatched here counts toward the 3-round cap.
 4. Only the coordinator writes memory. Query `memory_query` with tag `follow-ups`, then record the answer with `memory_write_page` as a `decision` (`tags: [follow-ups]`, title "Follow-ups in <feature>: <fixed now | picked | deferred>"), naming the findings and choice. Without the tool, record it in `docs/memory/decision/`. Pass `feature: <feature>` for calls outside a session bound to the feature.
-   - When three or more decisions agree, or in goal mode, call `memory_query` with `query: "Follow-up preference"` and `kind: ["preference"]`. Match the exact title and read the page with `memory_read_page`.
-   - Save the repeated choice by patching the matching shared preference with `memory_patch_page`, or writing a `preference` with `visibility: shared` if absent, including halls with only a legacy `procedure`.
-   - Goal mode applies the retrieved preference when the leftovers fit the cap. Otherwise carry leftovers in `follow_ups`.
+   - When three or more decisions agree, or in goal mode, call `memory_query` with `query: "Follow-up preference"` and `kind: ["preference", "procedure"]`. Match the exact title and read the page with `memory_read_page`: a shared `preference`, or without one the `procedure` of an older hall.
+   - Save the repeated choice by patching that page with `memory_patch_page`, never adding a second one. With neither, write a `preference` with `visibility: shared`.
+   - Goal mode applies that page when the leftovers fit the cap. Otherwise carry leftovers in `follow_ups`.
 
 ## Phase 4: Finish and hand off
 

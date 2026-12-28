@@ -144,8 +144,8 @@ workflow writes no file.
    the ranking the split exists to prevent.
 
 8. **Ask about follow-ups.** After the report, always ask whether the findings land in this same feature: **(a) Fix them now**, **(b) Fix the ones I pick**, **(c) Leave them for later**. Then record the answer with `memory_write_page` as a `decision` (`tags: [follow-ups]`, title "Follow-ups in <feature or PR>: <choice>"). Outside a session bound to the feature, pass `feature: <feature>` for memory calls.
-   - When three or more `follow-ups` decisions agree, call `memory_query` with `query: "Follow-up preference"` and `kind: ["preference"]`. Match the exact title and read the matching shared preference with `memory_read_page`.
-   - Save the repeated choice by patching the matching shared preference with `memory_patch_page`, or writing a `preference` with `visibility: shared` if absent, including halls with only a legacy `procedure`. Memory being unavailable never blocks the review.
+   - When three or more `follow-ups` decisions agree, call `memory_query` with `query: "Follow-up preference"` and `kind: ["preference", "procedure"]`. Match the exact title and read the page with `memory_read_page`: a shared `preference`, or without one the `procedure` of an older hall.
+   - Save the repeated choice by patching that page with `memory_patch_page`, never adding a second one. With neither, write a `preference` with `visibility: shared`. Memory being unavailable never blocks the review.
 
 9. **Check the change against affected consumers and hall relations.**
    - Query `ivar graph affected <files...>` against changed files to identify reverse-dependent callers and tests across repositories. Compare affected consumers with the diff to spot missed consumers or broken call sites in review scope. Graph evidence is advisory: if graph results are unavailable, empty, or unmodeled, fall back to direct source grep and diff inspection.
