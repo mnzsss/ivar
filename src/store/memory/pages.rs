@@ -70,6 +70,25 @@ fn hit_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PageHit> {
     })
 }
 
+/// The paths of the `kind` pages that carry `tag`.
+///
+/// # Errors
+///
+/// Returns the `SQLite` error when the query fails, also when the tags of a page
+/// of that kind are not JSON.
+pub fn tagged_paths(
+    conn: &Connection,
+    kind: PageKind,
+    tag: &str,
+) -> rusqlite::Result<BTreeSet<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT path FROM pages
+         WHERE kind = ?1 AND EXISTS (SELECT 1 FROM json_each(tags) WHERE value = ?2)",
+    )?;
+    stmt.query_map(params![kind.as_str(), tag], |row| row.get(0))?
+        .collect()
+}
+
 /// # Errors
 ///
 /// Returns the `SQLite` error when the query fails.

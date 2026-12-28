@@ -108,6 +108,9 @@ The tools are in [MCP tools](mcp-tools-memory.md).
   quotes a `docs/memory/` path in its content can count as that page.
 - A stale page is found only through its anchors. A page that cites the changed code in
   prose without an anchor is not listed.
+- The review never lists an `update` page or a `decision` tagged `follow-ups`, in `stale`
+  or in `preexisting_broken`: they record what a past delivery did. A rule written in one
+  of them that still holds, and that the diff contradicts, is not pointed out.
 - A confirmation too large for one 4 KiB observation body is recorded as several
   `memory.reviewed` events (parts) that share a `review_id`, and `last` joins them, so
   every verdict and every written and stale path is kept. If a part is missing or

@@ -136,8 +136,10 @@ failed tool without a `gotcha`, no `update` page, and an Analysis approved witho
 file the feature's diff changed, including a broken anchor whose file the diff deleted,
 renamed or changed; each needs a verdict. `preexisting_broken` lists the pages whose
 anchor was already broken and whose file the diff left alone: it is informational, needs
-no verdict and never blocks the confirmation. An `update` page is never listed for a
-broken anchor, because it cannot be edited. Without `graph.db` the broken anchors are
+no verdict and never blocks the confirmation. Neither list holds a record of a past
+delivery, which new code cannot make wrong: a page under `docs/memory/update/`, or a
+`decision` tagged `follow-ups`. If the page tags cannot be read, `warnings` says so and
+those decisions are listed. Without `graph.db` the broken anchors are
 left out, with a warning. When `memory.db`, the manifest, a repo's
 diff or the anchors cannot be read, the read still answers with a warning, but the
 confirmation is refused with `memory.review_unreadable`. `memory.reviewed` records the

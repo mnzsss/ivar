@@ -2,7 +2,7 @@
 //! its gaps and the durable pages its diff may have made stale, and the
 //! confirmation that gates `deliver apply`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -17,6 +17,8 @@ use crate::action::feature::select::resolve_single_feature;
 use crate::action::feature::{base, relations};
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::feature::{Feature, Gate, GateState, WorktreeState};
+use crate::domain::memory_page::PageKind;
+use crate::domain::memory_rank::FOLLOW_UPS_TAG;
 pub use crate::domain::memory_review::Verdict;
 use crate::domain::memory_review::{
     Gap, ObservationFact, PageAction, StalePage, USAGE_EVENT, Unattributed, WrittenPage,
@@ -37,6 +39,7 @@ use crate::store::memory::db::{MemoryDb, MemoryDbError, ReadOnlyOpen, open_curre
 use crate::store::memory::observations::{
     FeatureObservation, feature_observations, feature_observations_on, unattributed_page_writes,
 };
+use crate::store::memory::pages::tagged_paths;
 use crate::store::memory::usage::{session_queries, unattributed_queries};
 
 /// Room the sanitizer may take back from a part's body: redaction and the
@@ -307,8 +310,8 @@ fn review_with(
     );
     explain_gaps(&mut gaps, &unattributed, queries_before_approval);
     let changed = changed_files(layout, &feature, &mut notes);
-    let (anchored, broken) = anchor_matches(layout, &changed, access, &mut notes);
-    let staleness = stale_pages(&anchored, &changed, &broken, &written);
+    let (anchored, broken, follow_ups) = anchor_matches(layout, &changed, access, &mut notes);
+    let staleness = stale_pages(&anchored, &changed, &broken, &written, &follow_ups);
     let last = last_record(&rows, name);
     if last.as_ref().is_some_and(|last| last.incomplete) {
         notes.warn(
@@ -737,7 +740,7 @@ fn usage_facts(
         .filter(|row| !row.session_id.is_empty())
         .map(|row| row.session_id.clone())
         .chain(attributed)
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
     if sessions.is_empty() {
@@ -817,8 +820,7 @@ fn unattributed_since_start(
         }
     };
     let write_facts: Vec<ObservationFact> = writes.iter().map(fact).collect();
-    let attributed: std::collections::BTreeSet<&str> =
-        written.iter().map(|page| page.path.as_str()).collect();
+    let attributed: BTreeSet<&str> = written.iter().map(|page| page.path.as_str()).collect();
     let pages = written_pages(&write_facts, layout.root().as_str())
         .into_iter()
         .filter(|page| !attributed.contains(page.path.as_str()))
@@ -1023,24 +1025,33 @@ type Anchored = Vec<(String, String, String)>;
 type Broken = Vec<(String, String, String, Option<String>)>;
 
 /// Every broken anchor of a durable page; [`stale_pages`] keeps those whose
-/// file the diff touched and reports the rest as pre-existing.
+/// file the diff touched and reports the rest as pre-existing. The set holds the
+/// decisions tagged `follow-ups`; unreadable tags leave it empty, so those
+/// decisions are still asked about.
 fn anchor_matches(
     layout: &Layout,
     changed: &[(String, String)],
     access: Access,
     notes: &mut Notes,
-) -> (Anchored, Broken) {
+) -> (Anchored, Broken, BTreeSet<String>) {
     let conn = match open_conn(layout, access) {
         Ok(conn) => conn,
         Err(failure) => {
             notes.unread(format!("the anchors could not be read: {}", failure.what));
-            return (Vec::new(), Vec::new());
+            return (Vec::new(), Vec::new(), BTreeSet::new());
         }
     };
     let anchored = anchored_files(&conn, changed).unwrap_or_else(|error| {
         notes.unread(format!("the anchors could not be read: {error}"));
         Vec::new()
     });
+    let follow_ups =
+        tagged_paths(&conn, PageKind::Decision, FOLLOW_UPS_TAG).unwrap_or_else(|error| {
+            notes.warn(format!(
+                "the page tags could not be read, so `follow-ups` decisions are listed too: {error}"
+            ));
+            BTreeSet::new()
+        });
     let graph = match access {
         Access::Drain => attach_graph(&conn, &layout.graph_db()),
         Access::ReadOnly => attach_graph_untouched(&conn, &layout.graph_db()),
@@ -1049,11 +1060,11 @@ fn anchor_matches(
         GraphAttach::Attached => {}
         GraphAttach::Missing => {
             notes.warn("graph.db is missing: broken anchors were not checked".to_owned());
-            return (anchored, Vec::new());
+            return (anchored, Vec::new(), follow_ups);
         }
         GraphAttach::Unreadable => {
             notes.unread("graph.db could not be read: broken anchors were not checked".to_owned());
-            return (anchored, Vec::new());
+            return (anchored, Vec::new(), follow_ups);
         }
     }
     let broken = broken_anchors(&conn)
@@ -1068,5 +1079,5 @@ fn anchor_matches(
             Vec::new()
         });
     detach_graph(&conn);
-    (anchored, broken)
+    (anchored, broken, follow_ups)
 }

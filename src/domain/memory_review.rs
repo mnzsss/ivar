@@ -1,7 +1,7 @@
 //! A feature's memory review, computed from its Observations: the pages it
 //! wrote, the gaps, and the durable pages its diff may have made stale.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -360,14 +360,16 @@ pub struct Staleness {
 /// `changed` are the pages anchored to a file the diff touched, and
 /// `changed_files` the `(repo, path)` pairs of the diff. A broken anchor is
 /// stale only when its file is in the diff (deleted, renamed, or a symbol
-/// removed); any other is pre-existing. An `update` page is immutable, so a
-/// broken anchor never lists it. Pages the feature wrote are skipped.
+/// removed); any other is pre-existing. Pages the feature wrote are skipped, and
+/// so are the records of a past delivery, which new code cannot make wrong: the
+/// `update` pages and `follow_ups`, the decisions tagged `follow-ups`.
 #[must_use]
 pub fn stale_pages(
     changed: &[(String, String, String)],
     changed_files: &[(String, String)],
     broken: &[(String, String, String, Option<String>)],
     written: &[WrittenPage],
+    follow_ups: &BTreeSet<String>,
 ) -> Staleness {
     let mut stale: BTreeMap<&str, Vec<StaleReason>> = BTreeMap::new();
     let mut preexisting: BTreeMap<&str, Vec<StaleReason>> = BTreeMap::new();
@@ -381,9 +383,6 @@ pub fn stale_pages(
             });
     }
     for (page, repo, path, symbol) in broken {
-        if is_update_page(page) {
-            continue;
-        }
         let reason = StaleReason::BrokenAnchor {
             repo: repo.clone(),
             path: path.clone(),
@@ -403,6 +402,7 @@ pub fn stale_pages(
     let pages = |group: BTreeMap<&str, Vec<StaleReason>>| -> Vec<StalePage> {
         group
             .into_iter()
+            .filter(|(path, _)| !is_update_page(path) && !follow_ups.contains(*path))
             .filter(|(path, _)| !written.iter().any(|page| page.path == *path))
             .map(|(path, reasons)| StalePage {
                 path: path.to_owned(),
