@@ -65,18 +65,20 @@ fn reviews_always_ask_whether_follow_ups_land_in_the_same_feature_and_record_the
             text.contains("tags: [follow-ups]") || text.contains("tag `follow-ups`"),
             "{name}"
         );
+        // Halls from before the page was a `preference` keep it as a `procedure`. It
+        // still holds: skipping it loses the saved choice and adds a second page.
         for phrase in [
-            "`query: \"Follow-up preference\"` and `kind: [\"preference\"]`",
+            "`query: \"Follow-up preference\"` and `kind: [\"preference\", \"procedure\"]`",
             "Match the exact title",
-            "patching the matching shared preference with `memory_patch_page`",
-            "writing a `preference` with `visibility: shared` if absent",
-            "including halls with only a legacy `procedure`",
+            "a shared `preference`, or without one the `procedure` of an older hall",
+            "patching that page with `memory_patch_page`, never adding a second one",
+            "With neither, write a `preference` with `visibility: shared`",
         ] {
             assert!(flat(text).contains(phrase), "{name} missing: {phrase}");
         }
     }
     assert!(flat(EXECUTE).contains("or in goal mode, call `memory_query`"));
-    assert!(flat(EXECUTE).contains("Goal mode applies the retrieved preference"));
+    assert!(flat(EXECUTE).contains("Goal mode applies that page when the leftovers fit the cap"));
 }
 
 #[test]
