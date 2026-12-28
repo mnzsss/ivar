@@ -201,10 +201,11 @@ fn a_resume_keeps_the_snapshot_of_a_database_an_upgrade_left_outdated() {
         .query_row("SELECT version FROM memory_schema", [], |row| row.get(0))
         .unwrap();
     assert_eq!(
-        version, 13,
+        version, 14,
         "the schema moved: undo its new migrations below"
     );
-    // Schema 12, before the migration that only added this table.
+    // Schema 12, before the migration that added this table. The later one only rebuilds
+    // the page index, so it can run again.
     db.execute_batch(
         "DROP TABLE context_task_attempts;
          UPDATE memory_schema SET version = 12;",

@@ -144,34 +144,34 @@ fn parse_tier(tier: Option<&str>) -> Result<Option<Tier>, Failure> {
     .transpose()
 }
 
-fn add_source(
+/// Appends the link neighbours the text search did not find. A link never scores a page it
+/// did find.
+fn add_link_tail(
     db: &MemoryDb,
     ranked: &mut BTreeMap<String, Ranked>,
-    source: &str,
-    paths: impl IntoIterator<Item = (usize, String)>,
+    linked: Vec<String>,
     live_at: Option<&str>,
 ) -> rusqlite::Result<()> {
-    for (rank, path) in paths {
-        if let Some(entry) = ranked.get_mut(&path) {
-            entry.score += rrf_contribution(rank);
-            entry.sources.push(SourceRank {
-                source: source.into(),
-                rank,
-            });
-        } else if let Some(mut hit) = pages::page_by_path(db, &path, None, live_at)? {
-            hit.snippet.clone_from(&hit.title);
-            ranked.insert(
-                path,
-                Ranked {
-                    hit,
-                    score: rrf_contribution(rank),
-                    sources: vec![SourceRank {
-                        source: source.into(),
-                        rank,
-                    }],
-                },
-            );
+    for (index, path) in linked.into_iter().enumerate() {
+        if ranked.contains_key(&path) {
+            continue;
         }
+        let Some(mut hit) = pages::page_by_path(db, &path, None, live_at)? else {
+            continue;
+        };
+        hit.snippet.clone_from(&hit.title);
+        let rank = LINK_TAIL_START + index;
+        ranked.insert(
+            path,
+            Ranked {
+                hit,
+                score: rrf_contribution(rank),
+                sources: vec![SourceRank {
+                    source: "links".into(),
+                    rank,
+                }],
+            },
+        );
     }
     Ok(())
 }
@@ -216,11 +216,8 @@ fn fuse(
         .take(NEIGHBOUR_SEEDS)
         .map(|hit| hit.path.clone())
         .collect();
-    let linked = pages::linked_paths(db, &seeds)?
-        .into_iter()
-        .enumerate()
-        .map(|(index, path)| (LINK_TAIL_START + index, path));
-    add_source(db, &mut ranked, "links", linked, live_at)?;
+    let linked = pages::linked_paths(db, &seeds)?;
+    add_link_tail(db, &mut ranked, linked, live_at)?;
     Ok(ranked.into_values().collect())
 }
 
@@ -414,21 +411,26 @@ pub(super) fn search(layout: &Layout, input: &QueryInput) -> Outcome<QueryOutcom
     let terms = query_terms(&input.text);
     let demote_follow_ups =
         !query_names_follow_ups(&terms) && input.tag.as_deref() != Some(FOLLOW_UPS_TAG);
-    let (mut pages, mut link_only): (Vec<QueryHit>, Vec<QueryHit>) = (Vec::new(), Vec::new());
+    let (mut pages, mut sessions, mut link_only) = (Vec::new(), Vec::new(), Vec::new());
     for ranked in
         fuse(&db, &expression, &filter, filtered).map_err(|error| sqlite_failure(&error))?
     {
         let from_fts = ranked.sources.iter().any(|s| s.source == "fts");
         let hit = into_query_hit(ranked, input.explain, demote_follow_ups);
-        if from_fts {
-            pages.push(hit);
-        } else {
+        if !from_fts {
             link_only.push(hit);
+        } else if hit.kind == PageKind::Session.as_str() {
+            sessions.push(hit);
+        } else {
+            pages.push(hit);
         }
     }
-    // Link neighbours trail every FTS hit whatever the pinned bonus or follow-ups prior does.
+    // Durable text hits, then session text hits, then link neighbours, whatever the pinned
+    // bonus or follow-ups prior does.
     sort_hits(&mut pages);
+    sort_hits(&mut sessions);
     sort_hits(&mut link_only);
+    pages.append(&mut sessions);
     pages.append(&mut link_only);
     pages.truncate(limit);
     attach_anchors(layout, &db, &mut pages);
@@ -463,3 +465,7 @@ mod tests;
 #[cfg(test)]
 #[path = "../../../tests/unit/action/memory/query_list.rs"]
 mod list_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/memory/query_rank.rs"]
+mod rank_tests;
