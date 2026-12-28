@@ -22,7 +22,7 @@ type SeenRelations = HashSet<(
 
 const TYPE_KINDS: &str = ",struct,enum,class,trait,interface,impl,";
 const CALLABLE_KINDS: &str = ",fn,method,";
-const NAMESPACE_KINDS: &str = ",mod,const,";
+const MODULE_KINDS: &str = ",mod,";
 const ANY_KIND: &str = "";
 
 /// Tells whether a call the index left unlinked may still be to a hall symbol,
@@ -35,8 +35,8 @@ struct HallNames<'a> {
 impl HallNames<'_> {
     /// Only the last two parts of the name count: a bare `foo` needs a symbol
     /// of that name; `q::foo` or `q.foo` needs `q` to be a hall type, or `foo`
-    /// a hall function or method with `q` being `Self`, a hall module or
-    /// constant, or the name of a TypeScript or JavaScript file.
+    /// a hall function or method with `q` being `Self`, a hall module, an
+    /// exported hall constant, or the name of a TypeScript or JavaScript file.
     fn may_declare(&mut self, callee: &str) -> Result<bool, ExploreError> {
         if let Some(&answer) = self.asked.get(callee) {
             return Ok(answer);
@@ -50,7 +50,8 @@ impl HallNames<'_> {
                 self.declares(qualifier, TYPE_KINDS)?
                     || (self.declares(name, CALLABLE_KINDS)?
                         && (qualifier == "Self"
-                            || self.declares(qualifier, NAMESPACE_KINDS)?
+                            || self.declares(qualifier, MODULE_KINDS)?
+                            || self.exports_const(qualifier)?
                             || self.names_script_file(qualifier)?))
             }
         };
@@ -61,31 +62,43 @@ impl HallNames<'_> {
     /// Whether a visible symbol has this name and one of the comma-wrapped
     /// `kinds`, or any kind when `kinds` is empty.
     fn declares(&self, name: &str, kinds: &str) -> Result<bool, ExploreError> {
-        let found = self
-            .db
-            .conn()
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM visible_symbols \
-                 WHERE name = ?1 AND (?2 = '' OR instr(?2, ',' || kind || ',')))",
-            )
-            .and_then(|mut stmt| stmt.query_row([name, kinds], |row| row.get(0)))
-            .map_err(QueryError::from)?;
-        Ok(found)
+        self.any(
+            "SELECT EXISTS (SELECT 1 FROM visible_symbols \
+             WHERE name = ?1 AND (?2 = '' OR instr(?2, ',' || kind || ',')))",
+            [name, kinds],
+        )
+    }
+
+    /// Whether a visible constant of this name is exported where it is
+    /// declared. A local one is only a value: with a `const out` anywhere in
+    /// the hall, `out.push` would be listed.
+    fn exports_const(&self, name: &str) -> Result<bool, ExploreError> {
+        self.any(
+            "SELECT EXISTS (SELECT 1 FROM visible_symbols \
+             WHERE name = ?1 AND kind = 'const' AND is_exported)",
+            [name],
+        )
     }
 
     /// Whether a visible TypeScript or JavaScript file is named `stem`, as
     /// `import * as stem` of it would be. Those files declare no module symbol.
     fn names_script_file(&self, stem: &str) -> Result<bool, ExploreError> {
+        self.any(
+            "WITH script(ext) AS \
+             (VALUES ('.ts'), ('.tsx'), ('.js'), ('.jsx'), ('.mjs'), ('.cjs')) \
+             SELECT EXISTS (SELECT 1 FROM visible_files, script \
+             WHERE substr('/' || path, -length('/' || ?1 || ext)) = '/' || ?1 || ext)",
+            [stem],
+        )
+    }
+
+    /// The answer of a `SELECT EXISTS` query.
+    fn any(&self, sql: &str, params: impl rusqlite::Params) -> Result<bool, ExploreError> {
         let found = self
             .db
             .conn()
-            .prepare_cached(
-                "WITH script(ext) AS \
-                 (VALUES ('.ts'), ('.tsx'), ('.js'), ('.jsx'), ('.mjs'), ('.cjs')) \
-                 SELECT EXISTS (SELECT 1 FROM visible_files, script \
-                 WHERE substr('/' || path, -length('/' || ?1 || ext)) = '/' || ?1 || ext)",
-            )
-            .and_then(|mut stmt| stmt.query_row([stem], |row| row.get(0)))
+            .prepare_cached(sql)
+            .and_then(|mut stmt| stmt.query_row(params, |row| row.get(0)))
             .map_err(QueryError::from)?;
         Ok(found)
     }

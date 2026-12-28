@@ -40,12 +40,13 @@ The codebase graph indexes all Git-tracked UTF-8 text files, but applies clear o
   split on `::` and `.`, and the last two parts count. A bare `foo` stays when a symbol of any kind is
   named `foo`. `Type::foo` or `a.foo` stays when the qualifier is a hall type (struct, enum, class, trait,
   interface or impl). It also stays when `foo` is a hall function or method and the qualifier is `Self`, a
-  hall module or constant, or the file name of a TypeScript or JavaScript file (`api.foo` with an `api.ts`).
-  So `Vec::new` and `out.push` are left out, and so are calls through a variable, `self` or `this` that the
-  index did not link. A TypeScript or JavaScript import under another name than the file's
-  (`import * as userApi from './api'`, or a folder's `index.ts`) is left out too, unless that name is
-  itself a hall type, module or constant. Unlinked HTTP client calls, linked calls and callers are never
-  left out, and `ivar graph callees` lists every call.
+  hall module, a hall constant exported on its own declaration, or the file name of a TypeScript or
+  JavaScript file (`api.foo` with an `api.ts`). A constant that is not exported does not count, nor does one
+  exported apart (`export { log }`). So `Vec::new` and `out.push` are left out, and so are calls through a
+  variable, `self` or `this` that the index did not link. A TypeScript or JavaScript import under another
+  name than the file's (`import * as userApi from './api'`, or a folder's `index.ts`) is left out too,
+  unless that name is itself a hall type, module or exported constant. Unlinked HTTP client calls, linked
+  calls and callers are never left out, and `ivar graph callees` lists every call.
 - Pages under `docs/memory/` are not in the content index: find them with `memory_query`, or read one by exact path.
 
 ## The graph hint on an agent's first repo search
@@ -61,9 +62,8 @@ hint never changes the guard's decision.
   hinted nor recorded by `ivar graph misses`. Outside the code are paths under `/tmp`, `/private/tmp`,
   `/var/folders` or `/dev`, paths with a `.tmp` directory, paths starting in `dist`, `build`,
   `node_modules`, `target` or `.next`, and `.log`, `.txt`, `.out` and `.err` files. A relative `tmp/` is
-  code, and a search with no target counts. Redirections are not targets, but one written before the
-  pattern (`grep 2>/dev/null foo /tmp/a.json`) is read as the pattern, so that search still counts. The
-  Grep and Glob tools and `git grep` are not filtered this way.
+  code, and a search with no target counts. A redirection is neither a target nor the pattern, wherever
+  it is written. The Grep and Glob tools and `git grep` are not filtered this way.
 - **Once per agent:** an agent that called `graph_explore` or ran an `ivar graph` command is never
   hinted. A subagent counts as its own agent. OMP names its main agent `main` in every chat, so outside
   an `ivar` session only the first chat is hinted until its file is removed.
