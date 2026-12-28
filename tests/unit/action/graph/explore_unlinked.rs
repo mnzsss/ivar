@@ -57,7 +57,7 @@ fn hall(symbols: &[(&str, &str)], calls: &[&str], linked: &[&str]) -> (GraphDb, 
             signature: None,
             docstring: None,
             span: Span::new(1, 1, 1, 14),
-            is_exported: true,
+            is_exported: *kind != "const",
             complexity: None,
         })
         .collect();
@@ -114,7 +114,7 @@ fn explore_lists_only_the_unlinked_calls_a_hall_symbol_could_be() {
         "out.push",
         "paths::missing",
         "paths::limit",
-        "limit.missing",
+        "limit.helper",
     ];
     let calls: Vec<&str> = kept.iter().chain(&dropped).copied().collect();
     let (db, temp, start) = hall(HALL, &calls, &[]);
@@ -237,6 +237,26 @@ fn explore_keeps_calls_through_a_ts_module_or_object() {
     let (flows, _) = explored(&db, &temp);
 
     assert_eq!(flows, ["api.fetchUser", "client.send"]);
+}
+
+// Halls have local constants called `out` and `lines`, and functions called `push`. If any
+// constant counted, `out.push` and `lines.push` would be listed again.
+#[test]
+fn only_an_exported_constant_keeps_a_call_through_it() {
+    let (db, temp) = indexed(&[
+        (
+            "lib.ts",
+            "export const log = { warn() {} };\nexport function push() {}\n\
+             const out: string[] = [];\n",
+        ),
+        (
+            "start.ts",
+            "import { log } from './lib';\nexport function start(out: string[]) {\n  \
+             log.warn();\n  log.missing();\n  out.push('a');\n}\n",
+        ),
+    ]);
+
+    assert_eq!(explored(&db, &temp).0, ["log.warn"]);
 }
 
 #[test]
