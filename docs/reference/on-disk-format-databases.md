@@ -153,7 +153,7 @@ a pass that indexes and removes nothing does not rewrite it. The `ivar` that bui
 index owns it; `ivar doctor` reports a failed reindex, or a lock it could not take, as
 `memory.index_failed`.
 
-`link_rules` is the version of the rules that read `page_links` from a page, now `1`; absent
+`link_rules` is the version of the rules that derive `page_links` and `page_anchors` from a page, now `2`; absent
 means `0`. When it differs, the next pass that may re-resolve anchors is full and records it.
 The refresh of `memory_lint`, which keeps anchors, leaves that to the next one.
 

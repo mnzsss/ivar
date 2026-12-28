@@ -1,9 +1,9 @@
-//! `link_rules`: pages indexed under other link rules are read once more.
+//! `link_rules`: pages indexed under other link or anchor rules are read once more.
 
 #![allow(clippy::unwrap_used)]
 
 use super::tests::{count, refresh_if_free_keeping_anchors, seed_graph, seed_symbol, write_page};
-use super::{read_state, refresh, write_state};
+use super::{LINK_RULES, read_state, refresh, write_state};
 use crate::store::layout::Layout;
 use crate::store::memory::db::MemoryDb;
 use crate::test_support::seeded_hall;
@@ -55,7 +55,7 @@ fn the_first_pass_after_an_upgrade_reads_every_page_and_the_second_none() {
     let first = refresh(&layout).unwrap();
     assert_eq!((first.indexed, first.unchanged, first.removed), (2, 0, 0));
     assert_eq!(count(&layout, RESOLVED), 1);
-    assert_eq!(read_state(&layout).link_rules, 1);
+    assert_eq!(read_state(&layout).link_rules, LINK_RULES);
 
     let second = refresh(&layout).unwrap();
     assert_eq!((second.indexed, second.unchanged), (0, 2));
@@ -81,7 +81,7 @@ fn a_hall_without_pages_records_the_rules() {
 
     refresh(&layout).unwrap();
 
-    assert_eq!(read_state(&layout).link_rules, 1);
+    assert_eq!(read_state(&layout).link_rules, LINK_RULES);
 }
 
 #[test]
@@ -107,5 +107,46 @@ fn a_pass_that_keeps_anchors_leaves_the_upgrade_to_the_next_one() {
 
     let routine = refresh(&layout).unwrap();
     assert_eq!((routine.indexed, routine.unchanged), (1, 0));
-    assert_eq!(read_state(&layout).link_rules, 1);
+    assert_eq!(read_state(&layout).link_rules, LINK_RULES);
+}
+
+#[test]
+fn version_one_plain_word_anchors_are_removed_without_editing_pages() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    seed_graph(&layout);
+    seed_symbol(&layout, "title");
+    write_page(&layout, "docs/memory/gotcha/a.md", "# A\n\nSee `title`.\n");
+    write_page(
+        &layout,
+        "docs/memory/gotcha/b.md",
+        "# B\n\nSee `src/a.rs` and `title`.\n",
+    );
+    refresh(&layout).unwrap();
+    MemoryDb::open(layout.memory_db().as_std_path())
+        .unwrap()
+        .conn()
+        .execute(
+            "INSERT INTO page_anchors (page_path, repo, path, symbol)
+             VALUES ('docs/memory/gotcha/a.md', 'ivar', 'src/a.rs', 'title')",
+            [],
+        )
+        .unwrap();
+    let mut state = read_state(&layout);
+    state.link_rules = 1;
+    write_state(&layout, &state);
+    let unsupported =
+        "SELECT count(*) FROM page_anchors WHERE page_path = 'docs/memory/gotcha/a.md'";
+    let supported = "SELECT count(*) FROM page_anchors WHERE page_path = 'docs/memory/gotcha/b.md'";
+    assert_eq!(count(&layout, unsupported), 1);
+
+    let upgraded = refresh(&layout).unwrap();
+
+    assert_eq!((upgraded.indexed, upgraded.unchanged), (2, 0));
+    assert_eq!(count(&layout, unsupported), 0);
+    assert_eq!(count(&layout, supported), 2);
+    assert_eq!(read_state(&layout).link_rules, 2);
+
+    let next = refresh(&layout).unwrap();
+    assert_eq!((next.indexed, next.unchanged, next.anchored), (0, 2, 0));
 }

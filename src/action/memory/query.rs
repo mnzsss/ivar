@@ -28,7 +28,7 @@ use crate::store::memory::retention::{SESSION_RETENTION_DAYS, cutoff_before};
 use crate::store::memory::usage::{self, MemoryMiss, MemoryMissKind, QueryRecord};
 
 pub(super) const MAX_LIMIT: usize = 20;
-const ANCHORS_PER_HIT: usize = 10;
+const ANCHORS_PER_HIT: usize = 3;
 
 #[derive(Debug, Clone)]
 pub struct QueryInput {
@@ -499,3 +499,7 @@ mod list_tests;
 #[cfg(test)]
 #[path = "../../../tests/unit/action/memory/query_rank.rs"]
 mod rank_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/memory/query_anchors.rs"]
+mod anchor_tests;
