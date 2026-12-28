@@ -73,31 +73,60 @@ const VALUE_FLAGS: [&str; 14] = [
 fn targets_only_non_code(args: &str) -> bool {
     // A command `shlex` cannot read, such as one with an unclosed quote, is
     // split on whitespace.
-    let words =
-        shlex::split(args).unwrap_or_else(|| args.split_whitespace().map(str::to_owned).collect());
-    let mut tokens = words.iter().map(String::as_str);
+    let words: Vec<&str> = if shlex::split(args).is_some() {
+        quoted_words(args).collect()
+    } else {
+        args.split_whitespace().collect()
+    };
+    let mut words = words.into_iter();
     let mut positional = Vec::new();
     let mut pattern_from_flag = false;
-    while let Some(token) = tokens.next() {
-        if VALUE_FLAGS.contains(&token) {
-            pattern_from_flag |= matches!(token, "-e" | "-f" | "--regexp");
-            tokens.next();
-        } else if !token.starts_with('-') {
-            // The first word may be the pattern (`'<error>'`), never a redirection.
-            let may_redirect = pattern_from_flag || !positional.is_empty();
-            match redirected_file(token).filter(|_| may_redirect) {
-                Some("") => {
-                    tokens.next();
-                }
-                Some(_) => {}
-                None => positional.push(token),
+    while let Some(word) = words.next() {
+        // Read before the quotes go: `'>'` is a pattern, `>` a redirection.
+        if let Some(file) = redirected_file(word) {
+            if file.is_empty() {
+                words.next();
             }
+            continue;
+        }
+        let token = unquote(word);
+        if VALUE_FLAGS.contains(&token.as_str()) {
+            pattern_from_flag |= matches!(token.as_str(), "-e" | "-f" | "--regexp");
+            words.next();
+        } else if !token.starts_with('-') {
+            positional.push(token);
         }
     }
     let targets = positional
         .get(usize::from(!pattern_from_flag)..)
         .unwrap_or_default();
     !targets.is_empty() && targets.iter().all(|t| is_non_code(t))
+}
+
+/// The words of `args`, split on blanks outside quotes, with the quotes kept.
+fn quoted_words(args: &str) -> impl Iterator<Item = &str> {
+    let (mut quote, mut escaped) = (None::<char>, false);
+    args.split(move |c: char| {
+        if escaped {
+            escaped = false;
+            return false;
+        }
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some('"') | None, '\\') => escaped = true,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, _) => return c.is_ascii_whitespace(),
+        }
+        false
+    })
+    .filter(|word| !word.is_empty())
+}
+
+fn unquote(word: &str) -> String {
+    shlex::split(word)
+        .and_then(|parts| parts.into_iter().next())
+        .unwrap_or_else(|| word.to_owned())
 }
 
 /// What follows the operator when `word` is a redirection (`>`, `2>/dev/null`,

@@ -258,6 +258,8 @@ fn a_search_over_files_outside_the_code_is_not_recorded() {
         "grep -e foo 2>/dev/null /tmp/a.json",
         "rg '<error>' /tmp/build.json",
         "rg foo /dev/stdin",
+        "grep 2>/dev/null foo /tmp/a.json",
+        "grep -n foo /tmp/a.json 2>'errors.rs'",
     ] {
         assert_eq!(bash_search(command), None, "{command}");
     }
@@ -277,8 +279,10 @@ fn a_search_that_reads_any_code_is_recorded() {
         r#"grep -n foo "/tmp/a.json"#,
         "rg foo",
         "rg foo 2>/dev/null",
-        // Known limit: a redirection before the pattern is read as the pattern.
-        "grep 2>/dev/null foo /tmp/a.json",
+        // A quoted or escaped `<` or `>` is a pattern, wherever it lands.
+        "rg --sort path '>' src /tmp/a.json",
+        r#"rg -M 200 ">" src /tmp/a.json"#,
+        r"rg --context 3 \< src /tmp/a.json",
     ] {
         assert_eq!(bash_search(command).as_deref(), Some(command), "{command}");
     }
