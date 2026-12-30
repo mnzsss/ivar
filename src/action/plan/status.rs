@@ -10,6 +10,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
 use crate::action::Ctx;
+use crate::action::linear::{self, LinearSource};
 use crate::action::plan::identity::PlanIdentity;
 use crate::domain::feature::{ApprovalState, Gate, GateState, RunReceipt, RunStatus};
 use crate::domain::name::FeatureName;
@@ -57,6 +58,9 @@ pub struct StatusOutcome {
     pub receipt: Option<ReceiptStatus>,
     /// Whether receipt evidence exists, including archived receipts.
     pub evidence_available: bool,
+    /// The Linear issue the feature is planned from; absent on disk.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linear: Option<LinearSource>,
 }
 
 impl WriteHuman for StatusOutcome {
@@ -66,6 +70,9 @@ impl WriteHuman for StatusOutcome {
             "SPDD status for feature `{}` (plan: {}):",
             self.feature, self.plan_path
         )?;
+        if let Some(linear) = &self.linear {
+            linear.write_human(w)?;
+        }
         let mut table = crate::infra::table::new(&["GATE", "STATE", "NOTE"]);
         for gate in &self.gates {
             let note = gate.invalidated_by.as_deref().unwrap_or("");
@@ -123,6 +130,7 @@ pub fn status(ctx: &Ctx, input: &StatusInput) -> Outcome<StatusOutcome> {
     let evidence_available = receipt.is_some() || !run::history(&layout, &feature)?.is_empty();
 
     Ok(Report::new(StatusOutcome {
+        linear: linear::source(&layout, &feature)?,
         root: layout.root().to_path_buf(),
         feature,
         plan_path,

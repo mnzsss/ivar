@@ -163,6 +163,8 @@ mod script_approval;
 #[path = "cli/script_list.rs"]
 mod script_list;
 
+#[path = "cli/linear_approve.rs"]
+mod linear_approve;
 #[path = "cli/linear_create.rs"]
 mod linear_create;
 #[path = "cli/linear_refresh.rs"]

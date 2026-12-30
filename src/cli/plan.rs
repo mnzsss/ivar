@@ -1,5 +1,6 @@
 use clap::{Args, Subcommand};
 
+use super::feature::LinearCheckArgs;
 use crate::action::plan::approve as plan_approve;
 use crate::action::plan::lint as plan_lint;
 use crate::action::plan::refresh as plan_refresh;
@@ -86,6 +87,8 @@ pub struct PlanApproveArgs {
     pub feature: Option<String>,
     /// The gate: `requirements`, `analysis`, or `plan`.
     pub gate: String,
+    #[command(flatten)]
+    pub linear: LinearCheckArgs,
 }
 
 /// Arguments for `ivar plan refresh`.
@@ -142,7 +145,11 @@ impl From<PlanShowArgs> for plan_show::ShowInput {
 
 impl From<PlanApproveArgs> for plan_approve::ApproveInput {
     fn from(args: PlanApproveArgs) -> Self {
-        let PlanApproveArgs { feature, gate } = args;
+        let PlanApproveArgs {
+            feature,
+            gate,
+            linear: _,
+        } = args;
         Self {
             feature: feature.unwrap_or_default(),
             gate,

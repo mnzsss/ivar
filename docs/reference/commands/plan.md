@@ -40,6 +40,10 @@ Approve one of a feature's SPDD gates: requirements, analysis, plan. Requires ev
 | `feature` | no | The feature whose gate to approve |
 | `gate` | yes | The gate: `requirements`, `analysis`, or `plan` |
 
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--skip-linear-check` | `<REASON>` |  | Go on when Linear cannot be read, recording REASON. A human decision: never pass it on your own. A text that changed still refuses |
+
 
 ## `ivar plan refresh`
 

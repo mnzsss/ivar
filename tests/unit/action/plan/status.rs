@@ -314,6 +314,7 @@ fn status_derives_feature_from_features_dir() {
 #[test]
 fn the_human_surface_renders_gates_table() {
     let outcome = StatusOutcome {
+        linear: None,
         root: Utf8PathBuf::from("/hall"),
         feature: FeatureName::new("checkout").unwrap(),
         plan_path: Utf8PathBuf::from(".ivar/features/checkout/plan.md"),

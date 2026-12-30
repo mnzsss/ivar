@@ -3,6 +3,7 @@ use clap::Subcommand;
 mod delivery;
 mod execution;
 mod lifecycle;
+mod linear;
 mod remote;
 
 pub use delivery::FeatureDeliverArgs;
@@ -15,6 +16,7 @@ pub use lifecycle::{
     FeatureIntegrateArgs, FeaturePromoteArgs, FeatureRebaseArgs, FeatureRenameArgs,
     FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs, FeatureWorkspaceArgs,
 };
+pub use linear::LinearCheckArgs;
 pub use remote::{FeatureListArgs, FeaturePullArgs, FeaturePushArgs};
 
 /// The `ivar feature` surface: one branch across the repos it has promoted.

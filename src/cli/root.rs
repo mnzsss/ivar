@@ -312,7 +312,7 @@ pub use feature::{
     FeatureCleanupArgs, FeatureCloseArgs, FeatureCommand, FeatureCreateArgs, FeatureDeleteArgs,
     FeatureDeliverArgs, FeatureDemoteArgs, FeatureIntegrateArgs, FeatureListArgs,
     FeaturePromoteArgs, FeaturePullArgs, FeaturePushArgs, FeatureRebaseArgs, FeatureRenameArgs,
-    FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs, FeatureWorkspaceArgs,
+    FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs, FeatureWorkspaceArgs, LinearCheckArgs,
 };
 pub use hall::HallCommand;
 pub use mcp::{

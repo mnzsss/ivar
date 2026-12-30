@@ -150,7 +150,7 @@ pub(super) fn dispatch_plan(
             match resolve_single_feature(ctx, args.feature, "Select a feature to approve gate") {
                 Ok(feature) => respond(
                     plan_approve::approve(
-                        ctx,
+                        &ctx.clone().with_linear_skip(args.linear.skip_linear_check),
                         plan_approve::ApproveInput {
                             feature,
                             gate: args.gate,
