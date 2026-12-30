@@ -143,9 +143,9 @@ pub(crate) struct Unchanged {
 }
 
 impl Unchanged {
-    /// Record the skipped comparison and return the notices. Call it once
-    /// nothing can refuse the command anymore, and before its first lasting
-    /// effect: a refused command went on with nothing.
+    /// Record the skipped comparison and return the notices. Call it after the
+    /// command's last check and before its first lasting effect, a push
+    /// included: a refused command went on with nothing.
     ///
     /// The link is read again, because it may have changed while ivar waited
     /// for Linear.
