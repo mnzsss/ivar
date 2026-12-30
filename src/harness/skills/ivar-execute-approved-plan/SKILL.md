@@ -61,7 +61,7 @@ Print evidence to the transcript: each wave's validation output and result, each
 
 ## Phase 2: Waves
 
-Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Before dispatching each wave, run `ivar plan status <feature> --json`. Require the Plan gate to be approved, the receipt to be active and the receipt's `plan_matches` to be true. If a gate needs revision or a packet changed, stop the wave and use the revision workflow before dispatching more work.
+Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Before dispatching each wave, run `ivar plan status <feature> --json`. When it shows `linear`, follow "Run" in `/ivar-plan-linear-issue` too. Require the Plan gate to be approved, the receipt to be active and the receipt's `plan_matches` to be true. If a gate needs revision or a packet changed, stop the wave and use the revision workflow before dispatching more work.
 
 1. **Dispatch:** send the wave's task packets to implementation subagents, each prompt built from `references/subagent.md` with absolute paths and the packet's `**Design ref:**`. The coordinator NEVER writes or edits feature code; subagents make every edit.
    Copy the packet's `**Context:**` into the prompt too. `ivar feature execute start` (and `--resume`) has already saved each packet's `agent:<feature>/<task>` snapshot, so you only mark the dispatch: start each subagent prompt with `agent:<feature>/<task>` on its own first word, and the capture hook binds the agent to the task by itself. When the hook cannot (no id in the tool result, a background launch), run `ivar context bind <feature>/<task> <agent_id>` yourself as the fallback (see `references/subagent.md`). An `execute.task_snapshot_failed` warning or a failed bind is never a reason to skip the task.
@@ -69,12 +69,10 @@ Process waves in plan order. Checkpoint Wave `K` before starting Wave `K+1`. Bef
    When the `t3-code` MCP tools `delegate_task` and `task_status` are available,
    you may dispatch each packet with `delegate_task` instead of your harness's own
    subagent tool, so the packet shows up as a child thread in T3 Code. Target the
-   `claudeAgent` provider instance (the one `orchestrator_capabilities` reports for
-   Claude, and the one you run on) and never set `isolation`: the ivar guard hook
+   `claudeAgent` provider instance and never set `isolation`: the ivar guard hook
    runs only in Claude Code, and the feature's promoted worktrees are the only
    writable code, so a child on another provider or in a separate checkout would
-   write unguarded or to code ivar does not track. Without those tools, dispatch
-   as before.
+   write unguarded or to code ivar does not track.
 
    **Configured models.** At every run start (a new run, a resumed run and a `--restart`ed run), and whatever the resolved policy says, first run `ivar workflow writers <feature> --json` and reconcile every open writer reservation it lists, as `references/writer-recovery.md` says, before you resolve anything and before any dispatch: a writer a dead coordinator left running must never get a second one, even when the `implementation` policy has since been removed, and `--restart` abandons the receipt, not the child process. When the run came from `ivar feature pull`, or its last coordinator may have run on another machine, that list is empty, so ask the human to confirm the previous machine's writers have stopped before dispatching anything (`references/writer-recovery.md`). Reconcile in two passes: record every open writer's outcome first, never calling `select` or dispatching meanwhile; then run `ivar workflow resolve --feature <feature> --json` at the start of the run and
    again on resume, and only then `select` or dispatch what the recorded outcomes call for. A `succeeded` writer of a superseded run (its `run_id` is not the current run's) does not complete a packet: verify the work against the current plan as `references/writer-recovery.md` says. When the human names models for this run, pass them to that command as `--override-json '<policy>'`, even when no stage is configured. It replaces the run's whole override: resolve without it first, and copy into the policy the other stages and the cooldown whose source is `override`. `--feature` keeps and reapplies the run's explicit `--override-json`. Reuse this resolved policy, the `code_review` stage included, for the review barrier; never call `resolve` without `--feature` inside a run. A stage whose `source` is `inherit` (no configuration) keeps everything

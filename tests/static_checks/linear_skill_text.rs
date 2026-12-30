@@ -32,6 +32,21 @@ fn the_skill_takes_an_issue_through_every_gate_and_never_skips_one_alone() {
 }
 
 #[test]
+fn whoever_plans_runs_or_delivers_is_sent_to_the_skill() {
+    for file in [
+        "skills/ivar-plan-feature/SKILL.md",
+        "skills/ivar-execute-approved-plan/SKILL.md",
+        "skills/ivar-deliver-feature/SKILL.md",
+        "commands/feature-create.md",
+    ] {
+        assert!(
+            shipped(file).contains("/ivar-plan-linear-issue"),
+            "{file} must name the skill"
+        );
+    }
+}
+
+#[test]
 fn every_hall_is_told_that_an_issue_is_not_a_plan() {
     let hall = ivar::domain::name::HallName::new("acme").unwrap();
     let block = ivar::harness::config::instructions::build_block(&hall, &[]);
