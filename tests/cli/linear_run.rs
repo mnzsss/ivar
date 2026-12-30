@@ -48,8 +48,20 @@ fn a_run_goes_on_without_linear_when_a_person_says_so() {
     let hall = Hall::approved();
     hall.linear.fail(Some(500));
     assert_eq!(hall.run(&START, 2)["code"], "linear.unreachable");
-    hall.run(&[&START[..], &SKIP[..]].concat(), 0);
-    hall.run(&[&WAVE[..], &SKIP[..]].concat(), 0);
-    let status = hall.run(&["plan", "status", "export"], 0);
-    assert_eq!(status["linear"]["skipped_checks"], 2);
+    let start = [&START[..], &SKIP[..]].concat();
+    hall.run(&start, 0);
+    assert_eq!(hall.skipped(), 1);
+
+    // A refused command compared nothing and did nothing: no record of it.
+    assert_eq!(hall.run(&start, 2)["code"], "execute.run_active");
+    let mut wave = [&WAVE[..], &SKIP[..]].concat();
+    wave[5] = "9";
+    assert_eq!(hall.run(&wave, 2)["code"], "execute.wave_not_in_plan");
+    assert_eq!(hall.skipped(), 1);
+
+    hall.run(&[&start[..], &["--resume"]].concat(), 0);
+    assert_eq!(hall.skipped(), 2);
+    wave[5] = "1";
+    hall.run(&wave, 0);
+    assert_eq!(hall.skipped(), 3);
 }

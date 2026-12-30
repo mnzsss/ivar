@@ -44,7 +44,7 @@ pub fn create(ctx: &Ctx, issue: &str, short: bool, input: CreateInput) -> Outcom
     let link = LinearLink::new(issue.task.identifier.clone(), issue.task.url.clone(), short);
     link.write(&layout, &name)?;
     if !short {
-        fs::write_text(&copy, &requirements(&issue))?;
+        fs::write_atomic(&copy, requirements(&issue).as_bytes())?;
     }
     feature.write(&layout)?;
 

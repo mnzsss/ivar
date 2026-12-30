@@ -11,9 +11,15 @@ const CREATE: [&str; 5] = ["feature", "create", "export", "--issue", "abc-1"];
 #[test]
 fn a_feature_from_an_issue_starts_with_its_text_and_shows_where_it_came_from() {
     let hall = Hall::new();
+    // An earlier copy, left by a creation that failed, open in an editor.
+    let earlier = "# Export\n\n> Copied from Linear: ABC-1\n";
+    hall.write("requirements.md", earlier);
+    let path = hall.root.join(".ivar/features/export/requirements.md");
+    let being_read = std::fs::File::open(path).unwrap();
 
     let created = hall.run(&CREATE, 0);
 
+    assert_eq!(std::io::read_to_string(being_read).unwrap(), earlier);
     assert_eq!(created["linear"]["issue"], "ABC-1");
     let requirements = hall.read("requirements.md");
     assert!(

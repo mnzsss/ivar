@@ -60,7 +60,7 @@ fn abc(description: &str) -> Value {
 }
 
 impl Fixture {
-    fn check(&self, skip: Option<&str>) -> Result<Vec<Warning>, Failure> {
+    fn compare(&self, skip: Option<&str>) -> Result<Unchanged, Failure> {
         let ctx = self.ctx.clone().with_linear_skip(skip.map(str::to_owned));
         require_unchanged(
             &ctx,
@@ -69,6 +69,10 @@ impl Fixture {
             Gate::Plan,
             "plan approve",
         )
+    }
+
+    fn check(&self, skip: Option<&str>) -> Result<Vec<Warning>, Failure> {
+        self.compare(skip)?.record(&self.layout, &self.feature)
     }
 
     fn skipped(&self) -> Vec<SkippedCheck> {
@@ -145,6 +149,21 @@ fn a_linear_that_cannot_be_read_stops_unless_a_person_gives_a_reason() {
     assert_eq!(skipped[0].reason, "Linear is down");
     assert_eq!(skipped[0].cause, "linear.unreachable");
     assert_eq!(skipped[0].command, "plan approve");
+}
+
+#[test]
+fn a_skip_is_added_to_the_link_as_it_is_when_the_command_goes_on() {
+    let fixture = fixture();
+    fixture.linear.fail(Some(500));
+    let unchanged = fixture.compare(Some("Linear is down")).unwrap();
+    assert!(fixture.skipped().is_empty(), "the command can still refuse");
+
+    // Another command goes on first.
+    fixture.check(Some("in a hurry")).unwrap();
+    unchanged.record(&fixture.layout, &fixture.feature).unwrap();
+
+    let reasons: Vec<String> = fixture.skipped().into_iter().map(|s| s.reason).collect();
+    assert_eq!(reasons, ["in a hurry", "Linear is down"]);
 }
 
 #[test]

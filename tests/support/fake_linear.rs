@@ -16,6 +16,10 @@ struct State {
     answer: Value,
     /// The HTTP status every request gets instead of an answer.
     failure: Option<u16>,
+    /// The JSON-RPC error `tools/call` gets instead of a result.
+    refusal: Option<i64>,
+    /// What happens elsewhere while Linear answers.
+    meanwhile: Option<Box<dyn Fn() + Send>>,
     requests: Vec<Value>,
 }
 
@@ -65,6 +69,16 @@ impl FakeLinear {
         self.state.lock().unwrap().failure = status;
     }
 
+    /// Refuse the tool call with the JSON-RPC error `code`.
+    pub(crate) fn refuse(&self, code: i64) {
+        self.state.lock().unwrap().refusal = Some(code);
+    }
+
+    /// Do `what` while each request waits for its answer.
+    pub(crate) fn meanwhile(&self, what: impl Fn() + Send + 'static) {
+        self.state.lock().unwrap().meanwhile = Some(Box::new(what));
+    }
+
     /// Every message received, in order.
     pub(crate) fn requests(&self) -> Vec<Value> {
         self.state.lock().unwrap().requests.clone()
@@ -110,11 +124,16 @@ fn serve(stream: &mut TcpStream, state: &Mutex<State>) {
     let request: Value = serde_json::from_slice(&body).unwrap();
 
     let mut state = state.lock().unwrap();
-    let result = match request["method"].as_str() {
-        Some("initialize") => json!({ "protocolVersion": "2025-03-26" }),
-        _ => state.answer.clone(),
-    };
-    let reply = json!({ "jsonrpc": "2.0", "id": request["id"], "result": result }).to_string();
+    if let Some(meanwhile) = &state.meanwhile {
+        meanwhile();
+    }
+    let mut reply = json!({ "jsonrpc": "2.0", "id": request["id"] });
+    match (request["method"].as_str(), state.refusal) {
+        (Some("initialize"), _) => reply["result"] = json!({ "protocolVersion": "2025-03-26" }),
+        (_, Some(code)) => reply["error"] = json!({ "code": code, "message": "refused" }),
+        _ => reply["result"] = state.answer.clone(),
+    }
+    let reply = reply.to_string();
     let status = state.failure.unwrap_or(200);
     state.requests.push(request);
     drop(state);

@@ -133,21 +133,56 @@ pub(crate) fn compare(
     Ok(source.compare(&files, gate))
 }
 
-/// Refuse when the text `gate` covers is not what Linear has now. `Ok` carries
-/// what the person should know and that stops nothing.
+/// What lets a command go on: what the person should know, and the comparison
+/// they chose to skip, still to be recorded.
+#[derive(Debug, Default)]
+#[must_use = "a skipped comparison has to be recorded"]
+pub(crate) struct Unchanged {
+    notices: Vec<Warning>,
+    skipped: Option<SkippedCheck>,
+}
+
+impl Unchanged {
+    /// Record the skipped comparison and return the notices. Call it once
+    /// nothing can refuse the command anymore, and before its first lasting
+    /// effect: a refused command went on with nothing.
+    ///
+    /// The link is read again, because it may have changed while ivar waited
+    /// for Linear.
+    pub(crate) fn record(
+        self,
+        layout: &Layout,
+        feature: &FeatureName,
+    ) -> Result<Vec<Warning>, Failure> {
+        if let Some(skipped) = self.skipped
+            && let Some(mut link) = link(layout, feature)?
+        {
+            link.skipped.push(skipped);
+            link.write(layout, feature)?;
+        }
+        Ok(self.notices)
+    }
+
+    /// The notices alone, for a preview: it does nothing worth a record.
+    pub(crate) fn into_notices(self) -> Vec<Warning> {
+        self.notices
+    }
+}
+
+/// Refuse when the text `gate` covers is not what Linear has now.
 ///
 /// When Linear cannot be read the refusal has a code of its own, and
-/// `--skip-linear-check "<reason>"` goes on, recorded in the link. The flag
-/// never lifts a difference that ivar did see.
+/// `--skip-linear-check "<reason>"` goes on, which [`Unchanged::record`] keeps
+/// in the link. The flag never lifts a difference that ivar did see.
 pub(crate) fn require_unchanged(
     ctx: &Ctx,
     layout: &Layout,
     feature: &FeatureName,
     gate: Gate,
     command: &str,
-) -> Result<Vec<Warning>, Failure> {
-    let Some(mut link) = link(layout, feature)? else {
-        return Ok(Vec::new());
+) -> Result<Unchanged, Failure> {
+    let Some(link) = link(layout, feature)? else {
+        return Ok(Unchanged::default());
     };
     let reason = ctx.skip_linear_check()?;
     let issue = match read_issue(layout, &link.issue) {
@@ -156,26 +191,28 @@ pub(crate) fn require_unchanged(
             let Some(reason) = reason else {
                 return Err(offer_skip(failure));
             };
-            link.skipped.push(SkippedCheck {
-                at: rfc3339_now(),
-                command: command.to_owned(),
-                reason: reason.to_owned(),
-                cause: failure.code.to_owned(),
+            let went_on = Warning::new(
+                "linear.check_skipped",
+                feature.as_str(),
+                format!("went on without comparing with Linear: {}", failure.what),
+            );
+            return Ok(Unchanged {
+                notices: vec![went_on.advisory()],
+                skipped: Some(SkippedCheck {
+                    at: rfc3339_now(),
+                    command: command.to_owned(),
+                    reason: reason.to_owned(),
+                    cause: failure.code.to_owned(),
+                }),
             });
-            link.write(layout, feature)?;
-            return Ok(vec![
-                Warning::new(
-                    "linear.check_skipped",
-                    feature.as_str(),
-                    format!("went on without comparing with Linear: {}", failure.what),
-                )
-                .advisory(),
-            ]);
         }
     };
     let found = compare(layout, feature, &link, &issue, gate)?;
     if found.is_empty() {
-        return Ok(notices(&issue));
+        return Ok(Unchanged {
+            notices: notices(&issue),
+            skipped: None,
+        });
     }
     Err(changed(feature, &link, &found))
 }

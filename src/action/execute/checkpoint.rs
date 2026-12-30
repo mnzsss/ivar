@@ -108,11 +108,11 @@ pub fn checkpoint(ctx: &Ctx, input: CheckpointInput) -> Outcome<CheckpointOutcom
     // A run that takes no wave is refused below, with no call to Linear.
     let active = RunReceipt::read(&layout, &feature)?
         .is_some_and(|receipt| receipt.status == RunStatus::Active);
-    let mut warnings = if active {
+    let unchanged = if active {
         let command = "feature execute checkpoint";
         linear::require_unchanged(ctx, &layout, &feature, Gate::Plan, command)?
     } else {
-        Vec::new()
+        linear::Unchanged::default()
     };
     let run_lock = super::lock_run(&layout, &feature)?;
     let mut receipt =
@@ -131,6 +131,7 @@ pub fn checkpoint(ctx: &Ctx, input: CheckpointInput) -> Outcome<CheckpointOutcom
     }
     ensure_wave_in_plan(&plan, input.wave)?;
     receipt.checkpoint_wave(input.wave, input.summary, session, provider, rfc3339_now())?;
+    let mut warnings = unchanged.record(&layout, &feature)?;
     receipt.write(&layout)?;
     // The push below takes network time; the run lock is not needed for it.
     drop(run_lock);

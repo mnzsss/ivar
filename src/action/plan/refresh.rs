@@ -100,6 +100,10 @@ pub fn refresh(ctx: &Ctx, input: RefreshInput) -> Outcome<RefreshOutcome> {
     let found = linear::compare(&layout, &feature, &link, &issue, Gate::Plan)?;
     if !input.check {
         write(&layout, &feature, &found)?;
+        // Read again: a command may have recorded a skip while Linear answered.
+        if let Some(now) = LinearLink::read(&layout, &feature)? {
+            link.skipped = now.skipped;
+        }
         link.write(&layout, &feature)?;
     }
     let after = reconciled(&before, &layout, &feature)?;
@@ -212,7 +216,7 @@ fn write(layout: &Layout, feature: &FeatureName, found: &Comparison) -> Result<(
         return Err(linear::local_text(feature, &change.file));
     }
     for change in &found.changes {
-        fs::write_text(&dir.join(&change.file), &change.new)?;
+        fs::write_atomic(&dir.join(&change.file), change.new.as_bytes())?;
     }
     Ok(())
 }

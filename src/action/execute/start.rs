@@ -77,7 +77,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     })?;
     crate::action::feature::ensure_unrestricted_session_allowed(&layout, &feature_record)?;
     // Before the run lock, which nothing should hold for a network call.
-    let notices =
+    let unchanged =
         linear::require_unchanged(ctx, &layout, &feature, Gate::Plan, "feature execute start")?;
     let now = rfc3339_now();
     let _run_lock = super::lock_run(&layout, &feature)?;
@@ -100,6 +100,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         if let Some(mode) = mode {
             receipt.change_mode(mode, session.id, state.provider, now)?;
         }
+        let notices = unchanged.record(&layout, &feature)?;
         receipt.write(&layout)?;
         return Ok(started(ctx, &layout, receipt, true, notices));
     }
@@ -114,13 +115,6 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     }
     let identity = PlanIdentity::require(&plan)?;
     super::require_plan_approval(&layout, &feature, &identity)?;
-    if let Some(mut receipt) = current {
-        if receipt.holds_lock() {
-            receipt.interrupt(now.clone())?;
-            receipt.write(&layout)?;
-        }
-        run::archive_current(&layout, &feature)?;
-    }
     let worktrees = feature_record
         .promotions
         .keys()
@@ -132,6 +126,15 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         })
         .collect::<BTreeMap<_, _>>();
     let baseline = snapshot::baseline(&worktrees)?;
+    // Everything that can refuse is above: a refused start changes nothing.
+    let notices = unchanged.record(&layout, &feature)?;
+    if let Some(mut receipt) = current {
+        if receipt.holds_lock() {
+            receipt.interrupt(now.clone())?;
+            receipt.write(&layout)?;
+        }
+        run::archive_current(&layout, &feature)?;
+    }
     let receipt = RunReceipt::start(
         crate::domain::feature::RunId::new(uuid::Uuid::new_v4().to_string())?,
         feature,

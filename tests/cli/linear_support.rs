@@ -82,6 +82,12 @@ impl Hall {
         String::from_utf8(assert.get_output().stdout.clone()).unwrap()
     }
 
+    /// How many comparisons the feature says were skipped.
+    pub(super) fn skipped(&self) -> u64 {
+        let status = self.run(&["plan", "status", "export"], 0);
+        status["linear"]["skipped_checks"].as_u64().unwrap_or(0)
+    }
+
     fn path(&self, file: &str) -> Utf8PathBuf {
         self.root.join(".ivar/features/export").join(file)
     }

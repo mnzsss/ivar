@@ -222,7 +222,8 @@ pub fn approve(ctx: &Ctx, input: ApproveInput) -> Outcome<ApproveOutcome> {
         super::artifact_fingerprint(&layout, &feature, gate)?.ok_or_else(missing_artifact)?
     };
 
-    let warnings = linear::require_unchanged(ctx, &layout, &feature, gate, "plan approve")?;
+    let warnings = linear::require_unchanged(ctx, &layout, &feature, gate, "plan approve")?
+        .record(&layout, &feature)?;
 
     approvals.set(gate, GateState::Approved, Some(fingerprint));
     approvals.write(&layout, &feature)?;

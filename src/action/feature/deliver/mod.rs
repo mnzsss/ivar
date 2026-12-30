@@ -12,6 +12,7 @@ mod evidence;
 mod memory_gate;
 mod plan_skip;
 mod preview;
+mod pull_request;
 mod push;
 mod refusals;
 pub(crate) mod repos;
@@ -273,7 +274,7 @@ fn run(
     let git = git::System;
     let skipping = memory_gate::check_skip(&input)?;
     let no_plan = plan_skip::check(&input)?;
-    let (feature_name, feature, preview, mut memory_warnings) =
+    let (feature_name, feature, preview, memory_warnings) =
         preflight_and_resolve(ctx, layout, &manifest, &git, &input)?;
     // Read live, so a plan written after the preview voids `--no-plan`.
     let plan_artifacts = plan_skip::any_artifact(layout, &feature_name);
@@ -281,7 +282,7 @@ fn run(
     if input.preview {
         let mut report = preview_report(layout, &input, preview, plan_artifacts, memory_warnings);
         match unchanged_in_linear(ctx, layout, &feature_name) {
-            Ok(notices) => report.warnings.extend(notices),
+            Ok(unchanged) => report.warnings.extend(unchanged.into_notices()),
             Err(failure) => report
                 .value
                 .blockers
@@ -303,7 +304,7 @@ fn run(
     }
 
     check_fingerprint(&feature_name, input.fingerprint, &preview.fingerprint)?;
-    memory_warnings.extend(unchanged_in_linear(ctx, layout, &feature_name)?);
+    let unchanged = unchanged_in_linear(ctx, layout, &feature_name)?;
     let skipped = input
         .skip_memory_review
         .filter(|_| preview.memory_review == MemoryReviewGate::Missing);
@@ -319,6 +320,7 @@ fn run(
         contracts::refuse_vanished_declaration(layout)?;
         let checks = run_land_checks(&manifest, layout, &feature, &preview, emitter)?;
         let contract_results = run_approved_contracts(&git, layout, &manifest, &feature, &preview)?;
+        warnings.extend(unchanged.record(layout, &feature_name)?);
         let land_results = land::execute(&git, layout, &plans, &mut warnings)?;
         events::emit_land_outcome(emitter, &feature, &preview.repos, &land_results);
         if let Some(reason) = &skipped {
@@ -357,7 +359,10 @@ fn run(
         &feature_name,
         &feature,
         preview,
-        Some(emitter),
+        Some(push::Applying {
+            emitter,
+            linear: unchanged,
+        }),
     )
     .map(|mut report| {
         report.warnings.splice(0..0, memory_warnings);
@@ -377,7 +382,7 @@ fn unchanged_in_linear(
     ctx: &Ctx,
     layout: &Layout,
     feature: &FeatureName,
-) -> Result<Vec<Warning>, Failure> {
+) -> Result<linear::Unchanged, Failure> {
     linear::require_unchanged(ctx, layout, feature, Gate::Plan, "feature deliver")
 }
 

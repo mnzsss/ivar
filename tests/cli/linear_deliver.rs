@@ -39,5 +39,7 @@ fn the_flag_belongs_to_the_apply() {
         .args([&PREVIEW[..], &skip[..]].concat())
         .assert()
         .code(2);
+    assert_eq!(hall.skipped(), 0, "the preview records nothing");
     hall.run(&[&apply[..], &skip[..]].concat(), 0);
+    assert_eq!(hall.skipped(), 1);
 }

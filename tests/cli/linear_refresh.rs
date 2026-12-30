@@ -21,7 +21,11 @@ fn a_new_text_is_written_and_only_the_gates_it_touches_need_approval() {
             .contains("> One line per order.")
     );
 
+    let path = hall.root.join(".ivar/features/export/tasks/01-csv.md");
+    let being_read = std::fs::File::open(path).unwrap();
     let refreshed = hall.run(&REFRESH, 0);
+    let whole = std::io::read_to_string(being_read).unwrap();
+    assert!(whole.contains("> One line per order."), "{whole}");
     let diff = refreshed["diff"].as_str().unwrap();
     assert!(diff.contains("-> One line per order."), "{diff}");
     assert!(diff.contains("+> One line per item."), "{diff}");
@@ -70,6 +74,23 @@ fn a_task_with_no_packet_is_a_problem_the_refresh_reports() {
     let text = hall.text(&REFRESH, 1);
     assert!(!text.contains("equal to Linear"), "{text}");
     assert!(text.contains("by hand"), "{text}");
+}
+
+#[test]
+fn a_check_skipped_while_linear_answers_stays_recorded() {
+    let hall = Hall::linked();
+    let path = hall.root.join(".ivar/features/export/planning/linear.json");
+    hall.linear.meanwhile(move || {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut link: serde_json::Value = serde_json::from_str(&text).unwrap();
+        link["skipped"] = json!([{
+            "at": "2026-12-30T00:00:00Z", "command": "plan approve",
+            "reason": "Linear is down", "cause": "linear.unreachable"
+        }]);
+        std::fs::write(&path, link.to_string()).unwrap();
+    });
+    hall.run(&REFRESH, 0);
+    assert_eq!(hall.skipped(), 1);
 }
 
 #[test]

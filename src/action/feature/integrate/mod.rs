@@ -139,7 +139,8 @@ pub fn integrate(ctx: &Ctx, input: IntegrateInput) -> Outcome<IntegrateOutcome> 
             .command(format!("ivar plan approve {name} plan")),
         ));
     }
-    let notices = linear::require_unchanged(ctx, &layout, &name, Gate::Plan, "feature integrate")?;
+    let unchanged =
+        linear::require_unchanged(ctx, &layout, &name, Gate::Plan, "feature integrate")?;
 
     // 3. Leaves first: every blocking descendant refuses the whole run, and
     // the failure names each blocker.
@@ -176,6 +177,8 @@ pub fn integrate(ctx: &Ctx, input: IntegrateInput) -> Outcome<IntegrateOutcome> 
         )
         .map(|_| ())
     })?;
+    // The question about the parent can still refuse, so not before it.
+    let notices = unchanged.record(&layout, &name)?;
 
     // 7. Per-repo, in name order: reuse, re-verify, or resume. Each result is
     // persisted immediately — partial and resumable, never atomic. The child
