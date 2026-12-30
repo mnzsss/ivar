@@ -394,6 +394,8 @@ fn check_containment(
     }
 }
 
+const STEP_FAILED: &str = "sync.undeclared_repo_step_failed";
+
 pub(super) fn reconcile_undeclared(
     git: &impl Git,
     layout: &Layout,
@@ -401,7 +403,6 @@ pub(super) fn reconcile_undeclared(
     entries: &mut Vec<Entry>,
     warnings: &mut Vec<Warning>,
 ) {
-    const FAILED: &str = "sync.undeclared_repo_step_failed";
     let paths = match candidates(layout, manifest) {
         Ok(paths) => paths,
         Err(error) => {
@@ -425,18 +426,14 @@ pub(super) fn reconcile_undeclared(
         let _repo_store = match fs::try_lock_exclusive(&layout.repo_store_lock()) {
             Ok(Some(lock)) => lock,
             Ok(None) => {
-                warnings.push(Warning::new(
-                    "sync.undeclared_repo_kept",
-                    &surface,
-                    "another ivar operation is using the repo store; retry sync",
-                ));
+                warnings.push(busy_warning(&surface, "repo store"));
                 continue;
             }
             Err(error) => {
                 record_step(
                     entries,
                     warnings,
-                    FAILED,
+                    STEP_FAILED,
                     &surface,
                     path.to_string(),
                     error.into(),
@@ -450,7 +447,7 @@ pub(super) fn reconcile_undeclared(
                 record_step(
                     entries,
                     warnings,
-                    FAILED,
+                    STEP_FAILED,
                     "graph",
                     raw_name.to_owned(),
                     error,
@@ -463,18 +460,14 @@ pub(super) fn reconcile_undeclared(
         let _graph = match fs::try_lock_exclusive(&layout.graph_lock()) {
             Ok(Some(lock)) => lock,
             Ok(None) => {
-                warnings.push(Warning::new(
-                    "sync.undeclared_repo_kept",
-                    &surface,
-                    "another ivar operation is using the graph index; retry sync",
-                ));
+                warnings.push(busy_warning(&surface, "graph index"));
                 continue;
             }
             Err(error) => {
                 record_step(
                     entries,
                     warnings,
-                    FAILED,
+                    STEP_FAILED,
                     "graph",
                     raw_name.to_owned(),
                     error.into(),
@@ -484,56 +477,89 @@ pub(super) fn reconcile_undeclared(
         };
         let assessment = assess(git, layout, raw_name);
         if !assessment.blockers.is_empty() {
-            let warning = Warning::new(
-                "sync.undeclared_repo_kept",
-                &surface,
-                format!(
-                    "{}; inspect it, then run `ivar cleanup`",
-                    assessment.facts()
-                ),
-            );
-            // An offline origin alone preserves sync's existing exit status.
-            warnings.push(
-                if assessment.remote_unavailable && assessment.blockers.len() == 1 {
-                    warning.advisory()
-                } else {
-                    warning
-                },
-            );
+            warnings.push(kept_warning(&surface, &assessment));
             continue;
         }
         let Ok(name) = RepoName::new(raw_name) else {
             continue;
         };
-        let label = format!(".ivar/repos/{name}/");
         // The candidate list can predate a repo add or a manifest edit.
         match read_manifest(layout) {
             Ok(current) if current.repos().iter().any(|repo| repo.name() == &name) => continue,
             Ok(_) => {}
             Err(error) => {
-                record_step(entries, warnings, FAILED, &surface, label, error);
+                record_step(
+                    entries,
+                    warnings,
+                    STEP_FAILED,
+                    &surface,
+                    format!(".ivar/repos/{name}/"),
+                    error,
+                );
                 break;
             }
         }
-        let before = warnings.len();
-        if let Err(error) = repair_view_dir_symlinks(layout, &name, entries, warnings, FAILED) {
-            record_step(entries, warnings, FAILED, &surface, label, error);
-            continue;
+        teardown_undeclared(layout, &graph_db, &name, &surface, entries, warnings);
+    }
+}
+
+fn busy_warning(surface: &str, resource: &str) -> Warning {
+    Warning::new(
+        "sync.undeclared_repo_kept",
+        surface,
+        format!("another ivar operation is using the {resource}; retry sync"),
+    )
+}
+
+fn kept_warning(surface: &str, assessment: &Assessment) -> Warning {
+    let warning = Warning::new(
+        "sync.undeclared_repo_kept",
+        surface,
+        format!(
+            "{}; inspect it, then run `ivar cleanup`",
+            assessment.facts()
+        ),
+    );
+    // An offline origin alone preserves sync's existing exit status.
+    if assessment.remote_unavailable && assessment.blockers.len() == 1 {
+        warning.advisory()
+    } else {
+        warning
+    }
+}
+
+fn teardown_undeclared(
+    layout: &Layout,
+    graph_db: &Utf8Path,
+    name: &RepoName,
+    surface: &str,
+    entries: &mut Vec<Entry>,
+    warnings: &mut Vec<Warning>,
+) {
+    let label = format!(".ivar/repos/{name}/");
+    let before = warnings.len();
+    if let Err(error) = repair_view_dir_symlinks(layout, name, entries, warnings, STEP_FAILED) {
+        record_step(entries, warnings, STEP_FAILED, surface, label, error);
+        return;
+    }
+    if warnings.len() == before {
+        // Keep the directory available for a retry if graph teardown fails.
+        match forget_graph_rows_locked(graph_db, name.as_str(), false) {
+            Ok(true) => entries.push(Entry::new("graph", name.to_string(), Change::Removed)),
+            Ok(false) => {}
+            Err(error) => record_step(
+                entries,
+                warnings,
+                STEP_FAILED,
+                "graph",
+                name.to_string(),
+                error,
+            ),
         }
-        if warnings.len() == before {
-            // Keep the directory available for a retry if graph teardown fails.
-            match forget_graph_rows_locked(&graph_db, name.as_str(), false) {
-                Ok(true) => entries.push(Entry::new("graph", name.to_string(), Change::Removed)),
-                Ok(false) => {}
-                Err(error) => {
-                    record_step(entries, warnings, FAILED, "graph", name.to_string(), error)
-                }
-            }
-        }
-        if warnings.len() == before
-            && let Err(error) = remove_repo_dir(layout, &name, &surface, entries, warnings, FAILED)
-        {
-            record_step(entries, warnings, FAILED, &surface, label, error);
-        }
+    }
+    if warnings.len() == before
+        && let Err(error) = remove_repo_dir(layout, name, surface, entries, warnings, STEP_FAILED)
+    {
+        record_step(entries, warnings, STEP_FAILED, surface, label, error);
     }
 }
