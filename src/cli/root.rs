@@ -312,14 +312,15 @@ pub use feature::{
     FeatureCleanupArgs, FeatureCloseArgs, FeatureCommand, FeatureCreateArgs, FeatureDeleteArgs,
     FeatureDeliverArgs, FeatureDemoteArgs, FeatureIntegrateArgs, FeatureListArgs,
     FeaturePromoteArgs, FeaturePullArgs, FeaturePushArgs, FeatureRebaseArgs, FeatureRenameArgs,
-    FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs, FeatureWorkspaceArgs,
+    FeatureReparentArgs, FeatureStatusArgs, FeatureViewArgs, FeatureWorkspaceArgs, LinearCheckArgs,
 };
 pub use hall::HallCommand;
 pub use mcp::{
     McpAddArgs, McpAuthArgs, McpCommand, McpEditArgs, McpProxyArgs, McpRemoveArgs, McpStatusArgs,
 };
 pub use plan::{
-    PlanApproveArgs, PlanCommand, PlanCreateArgs, PlanInvalidateArgs, PlanShowArgs, PlanStatusArgs,
+    PlanApproveArgs, PlanCommand, PlanCreateArgs, PlanInvalidateArgs, PlanRefreshArgs,
+    PlanShowArgs, PlanStatusArgs,
 };
 pub use provider::{ProviderAddArgs, ProviderCommand, ProviderDefaultArgs, ProviderRemoveArgs};
 pub use repo::{

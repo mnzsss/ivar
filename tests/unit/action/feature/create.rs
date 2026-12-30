@@ -162,6 +162,7 @@ fn an_explicit_branch_is_still_validated() {
 #[test]
 fn the_human_surface_names_the_feature_branch_and_root() {
     let outcome = CreateOutcome {
+        linear: None,
         root: Utf8PathBuf::from("/hall"),
         name: FeatureName::new("checkout").unwrap(),
         branch: BranchName::new("checkout").unwrap(),
@@ -181,6 +182,7 @@ fn the_human_surface_names_the_feature_branch_and_root() {
 #[test]
 fn the_human_surface_names_the_base_when_declared() {
     let outcome = CreateOutcome {
+        linear: None,
         root: Utf8PathBuf::from("/hall"),
         name: FeatureName::new("checkout").unwrap(),
         branch: BranchName::new("checkout").unwrap(),
@@ -200,6 +202,7 @@ fn the_human_surface_names_the_base_when_declared() {
 #[test]
 fn the_human_surface_of_a_subfeature_names_the_next_steps() {
     let outcome = CreateOutcome {
+        linear: None,
         root: Utf8PathBuf::from("/hall"),
         name: FeatureName::new("checkout-ui").unwrap(),
         branch: BranchName::new("checkout-ui").unwrap(),

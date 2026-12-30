@@ -5,6 +5,7 @@ artifacts, three approval gates, then provider-coordinated execution.
 
 This is optional. A one-repo bug fix does not need it. Reach for it when the
 change spans repos and you want the design settled before code starts.
+To keep these texts in a Linear issue, see [Planning in Linear](linear.md).
 
 ## From Discovery to Requirements
 
@@ -265,7 +266,7 @@ moves the receipt to `blocked`; it does not restart execution by itself.
 
 A feature's working documents are local, but they can travel to your other
 machines. Its portable files (`feature.json`, `discovery.md`, the three
-artifacts, `tasks/`, `planning/approvals.json`, `execution/` and
+artifacts, `tasks/`, `planning/{approvals,linear}.json`, `execution/` and
 `review/comments.json`) are committed as a snapshot on
 `refs/ivar/features/<feature>` of the hall's own remote
 ([ADR-0013](../adr/0013-feature-snapshots-travel-on-a-hall-ref.md)). Sessions,

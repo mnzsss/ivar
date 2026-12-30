@@ -7,8 +7,8 @@ use serde::Serialize;
 use crate::action::context::inspect::save_task_snapshot;
 use crate::action::plan::identity::{PlanIdentity, read_packets};
 use crate::action::session::lookup;
-use crate::action::{Ctx, discover_hall};
-use crate::domain::feature::{Feature, RunReceipt};
+use crate::action::{Ctx, discover_hall, linear};
+use crate::domain::feature::{Feature, Gate, RunReceipt};
 use crate::domain::name::FeatureName;
 use crate::domain::plan_lint::context_entries;
 use crate::domain::session::rfc3339_now;
@@ -76,6 +76,9 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         )
     })?;
     crate::action::feature::ensure_unrestricted_session_allowed(&layout, &feature_record)?;
+    // Before the run lock, which nothing should hold for a network call.
+    let unchanged =
+        linear::require_unchanged(ctx, &layout, &feature, Gate::Plan, "feature execute start")?;
     let now = rfc3339_now();
     let _run_lock = super::lock_run(&layout, &feature)?;
     let mut current = RunReceipt::read(&layout, &feature)?;
@@ -97,8 +100,9 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         if let Some(mode) = mode {
             receipt.change_mode(mode, session.id, state.provider, now)?;
         }
+        let notices = unchanged.record(&layout, &feature)?;
         receipt.write(&layout)?;
-        return Ok(started(ctx, &layout, receipt, true));
+        return Ok(started(ctx, &layout, receipt, true, notices));
     }
     if !input.restart
         && let Some(receipt) = current.as_ref().filter(|receipt| receipt.holds_lock())
@@ -111,13 +115,6 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     }
     let identity = PlanIdentity::require(&plan)?;
     super::require_plan_approval(&layout, &feature, &identity)?;
-    if let Some(mut receipt) = current {
-        if receipt.holds_lock() {
-            receipt.interrupt(now.clone())?;
-            receipt.write(&layout)?;
-        }
-        run::archive_current(&layout, &feature)?;
-    }
     let worktrees = feature_record
         .promotions
         .keys()
@@ -129,6 +126,15 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         })
         .collect::<BTreeMap<_, _>>();
     let baseline = snapshot::baseline(&worktrees)?;
+    // Everything that can refuse is above: a refused start changes nothing.
+    let notices = unchanged.record(&layout, &feature)?;
+    if let Some(mut receipt) = current {
+        if receipt.holds_lock() {
+            receipt.interrupt(now.clone())?;
+            receipt.write(&layout)?;
+        }
+        run::archive_current(&layout, &feature)?;
+    }
     let receipt = RunReceipt::start(
         crate::domain::feature::RunId::new(uuid::Uuid::new_v4().to_string())?,
         feature,
@@ -141,7 +147,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     )
     .with_mode(mode.unwrap_or_default());
     receipt.write(&layout)?;
-    Ok(started(ctx, &layout, receipt, false))
+    Ok(started(ctx, &layout, receipt, false, notices))
 }
 
 /// `resuming` keeps what the snapshot of a packet already records: its agent
@@ -152,8 +158,9 @@ fn started(
     layout: &Layout,
     receipt: RunReceipt,
     resuming: bool,
+    mut warnings: Vec<Warning>,
 ) -> Report<StartOutcome> {
-    let warnings = save_task_snapshots(ctx, layout, &receipt, resuming);
+    warnings.extend(save_task_snapshots(ctx, layout, &receipt, resuming));
     Report::with_warnings(
         StartOutcome {
             receipt_path: run::current_path(layout, &receipt.feature),

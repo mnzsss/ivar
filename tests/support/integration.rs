@@ -21,6 +21,9 @@ mod shared;
 
 pub(crate) use shared::*;
 
+#[path = "fake_linear.rs"]
+pub(crate) mod fake_linear;
+
 #[path = "fake_gh.rs"]
 mod fake_gh;
 

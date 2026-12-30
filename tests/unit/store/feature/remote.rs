@@ -24,6 +24,7 @@ fn remote_record_portable_paths_are_exactly_the_durable_feature_files() {
             "plan.md",
             "tasks",
             "planning/approvals.json",
+            "planning/linear.json",
             "execution",
             "review/comments.json",
         ]

@@ -62,7 +62,7 @@ use crate::store::layout::Layout;
 
 use self::plan_checks::{require_known_repos, require_runnable_commands};
 use super::super::discover_hall;
-use crate::action::Ctx;
+use crate::action::{Ctx, linear};
 
 mod plan_checks;
 
@@ -222,20 +222,26 @@ pub fn approve(ctx: &Ctx, input: ApproveInput) -> Outcome<ApproveOutcome> {
         super::artifact_fingerprint(&layout, &feature, gate)?.ok_or_else(missing_artifact)?
     };
 
+    let warnings = linear::require_unchanged(ctx, &layout, &feature, gate, "plan approve")?
+        .record(&layout, &feature)?;
+
     approvals.set(gate, GateState::Approved, Some(fingerprint));
     approvals.write(&layout, &feature)?;
     let analysis_without_query = gate == Gate::Analysis
         && crate::action::memory::review::analysis_queried(&layout, &feature) == Some(false);
 
     let visible = visible_gates(&approvals, &layout, &feature)?;
-    Ok(Report::new(ApproveOutcome {
-        root: layout.root().to_path_buf(),
-        feature,
-        gate,
-        approvals,
-        visible,
-        analysis_without_query,
-    }))
+    Ok(Report::with_warnings(
+        ApproveOutcome {
+            root: layout.root().to_path_buf(),
+            feature,
+            gate,
+            approvals,
+            visible,
+            analysis_without_query,
+        },
+        warnings,
+    ))
 }
 
 /// Declare `gate` under revision for `input.feature`: mark it and everything

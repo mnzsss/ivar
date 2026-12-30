@@ -3,8 +3,8 @@ use std::io;
 use camino::Utf8PathBuf;
 use serde::Serialize;
 
-use crate::action::{Ctx, discover_hall};
-use crate::domain::feature::RunReceipt;
+use crate::action::{Ctx, discover_hall, linear};
+use crate::domain::feature::{Gate, RunReceipt, RunStatus};
 use crate::domain::name::FeatureName;
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, Outcome, Report, WriteHuman};
@@ -105,13 +105,22 @@ fn ensure_wave_in_plan(plan: &camino::Utf8Path, wave: u32) -> Result<(), Failure
 pub fn checkpoint(ctx: &Ctx, input: CheckpointInput) -> Outcome<CheckpointOutcome> {
     let layout = discover_hall(ctx)?;
     let feature = FeatureName::new(input.feature)?;
+    // A run that takes no wave is refused below, with no call to Linear.
+    let active = RunReceipt::read(&layout, &feature)?
+        .is_some_and(|receipt| receipt.status == RunStatus::Active);
+    let unchanged = if active {
+        let command = "feature execute checkpoint";
+        linear::require_unchanged(ctx, &layout, &feature, Gate::Plan, command)?
+    } else {
+        linear::Unchanged::default()
+    };
     let run_lock = super::lock_run(&layout, &feature)?;
     let mut receipt =
         RunReceipt::read(&layout, &feature)?.ok_or_else(|| super::run_missing(&feature))?;
     let (session, provider) = super::resolve_coordinator(&layout, &feature, &receipt)?;
     let plan = ctx.resolve(&receipt.plan_path);
     // Preserve state errors for a run that cannot accept a wave at all.
-    if receipt.status == crate::domain::feature::RunStatus::Active {
+    if receipt.status == RunStatus::Active {
         super::require_run_plan(
             &layout,
             &mut receipt,
@@ -122,10 +131,11 @@ pub fn checkpoint(ctx: &Ctx, input: CheckpointInput) -> Outcome<CheckpointOutcom
     }
     ensure_wave_in_plan(&plan, input.wave)?;
     receipt.checkpoint_wave(input.wave, input.summary, session, provider, rfc3339_now())?;
+    let mut warnings = unchanged.record(&layout, &feature)?;
     receipt.write(&layout)?;
     // The push below takes network time; the run lock is not needed for it.
     drop(run_lock);
-    let warnings = super::sync_run(&layout, &feature);
+    warnings.extend(super::sync_run(&layout, &feature));
     Ok(Report::with_warnings(
         CheckpointOutcome {
             receipt_path: run::current_path(&layout, &feature),

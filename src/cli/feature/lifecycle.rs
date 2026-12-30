@@ -6,6 +6,8 @@ use crate::action::feature::{
     workspace,
 };
 
+use super::LinearCheckArgs;
+
 /// Arguments for `ivar feature create`.
 #[derive(Debug, Args)]
 pub struct FeatureCreateArgs {
@@ -34,6 +36,15 @@ pub struct FeatureCreateArgs {
     /// applies. Persisted at creation.
     #[arg(long)]
     pub strategy: Option<String>,
+    /// Plan this feature in Linear, from this issue: its identifier or link.
+    /// Copies it to `requirements.md` through the hall's Linear MCP server.
+    /// Refused for an issue in progress, or one another open feature has.
+    #[arg(long)]
+    pub issue: Option<String>,
+    /// With `--issue`, the short path: `plan.md` alone, with no requirements
+    /// and no analysis to approve.
+    #[arg(long, requires = "issue")]
+    pub short: bool,
 }
 
 /// Arguments for `ivar feature promote`.
@@ -101,6 +112,8 @@ pub struct FeatureIntegrateArgs {
     /// and merge subject. Defaults to `feat: integrate <child>`.
     #[arg(long)]
     pub name: Option<String>,
+    #[command(flatten)]
+    pub linear: LinearCheckArgs,
 }
 
 /// Arguments for `ivar feature reparent`.
@@ -230,6 +243,9 @@ impl From<FeatureCreateArgs> for create::CreateInput {
             parent,
             via,
             strategy,
+            // `create_from_issue` takes these two.
+            issue: _,
+            short: _,
         } = args;
         Self {
             name,
@@ -294,6 +310,7 @@ impl From<FeatureIntegrateArgs> for integrate::IntegrateInput {
             via,
             strategy,
             name,
+            linear: _,
         } = args;
         Self {
             feature: feature.unwrap_or_default(),

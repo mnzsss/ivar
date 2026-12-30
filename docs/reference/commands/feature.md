@@ -8,7 +8,7 @@ Manage features
 
 ## `ivar feature create`
 
-Create a feature: name, branch, no repos promoted yet. A subfeature is created with `--parent <feature>`, which derives its base from the parent's branch; `--via`/`--strategy` persist the feature's own integration-policy override
+Create a feature: name, branch, no repos promoted yet. A subfeature is created with `--parent <feature>`, which derives its base from the parent's branch; `--via`/`--strategy` persist the feature's own integration-policy override. With `--issue`, the feature is planned in Linear and every gate compares its files with the issue
 
 | argument | required | description |
 | --- | --- | --- |
@@ -21,6 +21,8 @@ Create a feature: name, branch, no repos promoted yet. A subfeature is created w
 | `--parent` | `<PARENT>` |  | The parent feature this subfeature integrates into. Conflicts with `--base`: the child's base is derived from the parent's branch |
 | `--via` | `<VIA>` |  | This feature's integration via override: `pr` or `local`. Omitted, the hall default (or the embedded `local`) applies. Persisted at creation; there is no policy-configure command |
 | `--strategy` | `<STRATEGY>` |  | This feature's integration strategy override: `squash`, `merge`, or `rebase`. Omitted, the hall default (or the embedded `squash`) applies. Persisted at creation |
+| `--issue` | `<ISSUE>` |  | Plan this feature in Linear, from this issue: its identifier or link. Copies it to `requirements.md` through the hall's Linear MCP server. Refused for an issue in progress, or one another open feature has |
+| `--short` |  |  | With `--issue`, the short path: `plan.md` alone, with no requirements and no analysis to approve |
 
 
 ## `ivar feature list`
@@ -87,6 +89,7 @@ Integrate a child into its immediate parent, leaves first: each promoted repo's 
 | `--via` | `<VIA>` |  | The via override for this run: `pr` or `local`. Ignored once the first receipt froze the policy |
 | `--strategy` | `<STRATEGY>` |  | The strategy override for this run: `squash`, `merge`, or `rebase`. Ignored once the first receipt froze the policy |
 | `--name` | `<NAME>` |  | The integration title, e.g. `feat: add checkout tax`: the squash or merge commit message on the parent, and with `--via pr` the PR title and merge subject. Defaults to `feat: integrate <child>` |
+| `--skip-linear-check` | `<REASON>` |  | Go on when Linear cannot be read, recording REASON. A human decision: never pass it on your own. A text that changed still refuses |
 
 
 ## `ivar feature reparent`
@@ -135,6 +138,7 @@ Start a new run, resume a blocked run, or restart a non-terminal run
 | `--resume` |  |  |  |
 | `--restart` |  |  |  |
 | `--mode` | `<MODE>` |  | Execution mode: `default` keeps every human gate; `goal` runs to the delivery gate without stopping. Omitted on `--resume`, the run keeps its recorded mode; omitted otherwise, a new run is `default` |
+| `--skip-linear-check` | `<REASON>` |  | Go on when Linear cannot be read, recording REASON. A human decision: never pass it on your own. A text that changed still refuses |
 
 
 ### `ivar feature execute finish`
@@ -193,6 +197,7 @@ Record an approved wave on the active run without editing the plan
 | --- | --- | --- | --- |
 | `--wave` | `<WAVE>` |  | The wave number exactly as `plan.md` numbers it (a plan may start at Wave 0 or Wave 1) |
 | `--summary` | `<SUMMARY>` |  | Completed tasks, satisfied exit criteria, and deferred validation failures |
+| `--skip-linear-check` | `<REASON>` |  | Go on when Linear cannot be read, recording REASON. A human decision: never pass it on your own. A text that changed still refuses |
 
 
 ### `ivar feature execute pause`
@@ -227,6 +232,7 @@ Preview, then push, a feature's promoted repos. `--preview` prints the side-effe
 
 | flag | value | default | description |
 | --- | --- | --- | --- |
+| `--skip-linear-check` | `<REASON>` |  | Go on when Linear cannot be read, recording REASON. A human decision: never pass it on your own. A text that changed still refuses |
 | `--preview` |  |  | Print the delivery preview and push nothing. |
 | `--land` |  |  | Land feature branches into default branches (fast-forward only), then push each default branch to its remote. |
 | `--fingerprint` | `<FINGERPRINT>` |  | The fingerprint from the preview the human approved; required to apply. It covers `--name`, `--body`, `--draft`, `--repo`, `--only` and `--land`, so apply with the same values the preview used. Apply recomputes the preview and refuses when either the options or the state differ from the preview's. |

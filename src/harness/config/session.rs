@@ -37,7 +37,9 @@ Before proposing or editing anything, re-derive planning state:
 3. Continue from the first approval gate that is `pending` or
    `needs-revision`. A `needs-revision` gate means its artifact changed since
    it was approved: revise the artifact, then re-approve the gate with
-   `ivar plan approve {feature} <gate>`.
+   `ivar plan approve {feature} <gate>`. For a feature planned in Linear
+   (`ivar plan status` names its issue), revise the text there with
+   `/ivar-plan-linear-issue`, never in the copy.
 4. New human approval gates can appear at any time — pause and wait for them.
 
 When the Plan gate is approved, inspect the current Run Receipt before acting:

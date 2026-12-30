@@ -163,6 +163,23 @@ mod script_approval;
 #[path = "cli/script_list.rs"]
 mod script_list;
 
+#[path = "cli/linear_approve.rs"]
+mod linear_approve;
+#[path = "cli/linear_create.rs"]
+mod linear_create;
+#[path = "cli/linear_deliver.rs"]
+mod linear_deliver;
+#[path = "cli/linear_integrate.rs"]
+mod linear_integrate;
+#[path = "cli/linear_link.rs"]
+mod linear_link;
+#[path = "cli/linear_refresh.rs"]
+mod linear_refresh;
+#[path = "cli/linear_run.rs"]
+mod linear_run;
+#[path = "cli/linear_support.rs"]
+mod linear_support;
+
 #[path = "cli/shipped_commands.rs"]
 mod shipped_commands;
 

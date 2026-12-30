@@ -10,8 +10,8 @@ use crate::action::execute::{
 };
 use crate::action::feature::select::{resolve_multi_features, resolve_single_feature};
 use crate::action::feature::{
-    cleanup, close, create, delete, deliver, demote, integrate, promote, prune as feature_prune,
-    rebase, rename, reparent, status, view, workspace,
+    cleanup, close, create, create_from_issue, delete, deliver, demote, integrate, promote,
+    prune as feature_prune, rebase, rename, reparent, status, view, workspace,
 };
 use crate::cli::root::{ExecuteCommand, FeatureCommand};
 use crate::error::Report;
@@ -29,9 +29,14 @@ pub(super) fn dispatch_feature(
     stdout: &mut impl io::Write,
     stderr: &mut impl io::Write,
 ) -> ExitCode {
+    let ctx = &ctx.clone().with_linear_skip(cmd.skip_linear_check());
     match cmd {
-        FeatureCommand::Create(args) => {
-            respond(create::create(ctx, args.into()), json, stdout, stderr)
+        FeatureCommand::Create(mut args) => {
+            let created = match args.issue.take() {
+                Some(issue) => create_from_issue::create(ctx, &issue, args.short, args.into()),
+                None => create::create(ctx, args.into()),
+            };
+            respond(created, json, stdout, stderr)
         }
         FeatureCommand::List(args) => dispatch_list(args.remote, ctx, json, stdout, stderr),
         FeatureCommand::Promote(args) => {

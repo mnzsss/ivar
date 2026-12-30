@@ -52,6 +52,8 @@ fn feature_create_refuses_base_alongside_parent() {
 #[test]
 fn feature_create_args_convert_into_create_input_without_change() {
     let args = FeatureCreateArgs {
+        issue: None,
+        short: false,
         name: "checkout".to_owned(),
         branch: Some("feat/checkout".to_owned()),
         base: Some("develop".to_owned()),
@@ -92,6 +94,7 @@ fn feature_reparent_args_convert_into_reparent_input() {
 #[test]
 fn feature_integrate_args_convert_into_integrate_input() {
     let args = FeatureIntegrateArgs {
+        linear: LinearCheckArgs::default(),
         feature: Some("child".to_owned()),
         via: Some("pr".to_owned()),
         strategy: Some("merge".to_owned()),

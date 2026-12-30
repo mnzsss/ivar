@@ -20,6 +20,7 @@
 //! the private legacy-board import that turns a pre-receipt
 //! `execution/board.json` into a terminal imported receipt.
 //!
+pub mod linear;
 pub mod remote;
 pub mod run;
 pub mod workflow_override;

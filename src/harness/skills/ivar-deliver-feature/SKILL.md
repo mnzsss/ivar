@@ -24,6 +24,10 @@ ivar feature deliver <feature> --fingerprint <fp>
 
 Run `ivar feature deliver <feature> --help` for the full flag surface.
 
+A feature planned in Linear is compared with its issue: a text that moved since
+the approval is a blocker (`linear.changed`), and so is a Linear that cannot be
+read. `/ivar-plan-linear-issue` says what to do with each.
+
 ## Review memory before apply
 
 Delivery refuses a feature whose memory was not reviewed

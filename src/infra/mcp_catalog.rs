@@ -1,5 +1,6 @@
-//! A bounded MCP client for catalog discovery over stdio and Streamable HTTP.
-//! Called only by the opt-in `ivar context inspect --live-mcp` command.
+//! A bounded MCP client over stdio and Streamable HTTP. It lists a server's
+//! tools for the opt-in `ivar context inspect --live-mcp`, and calls one tool
+//! for a feature planned in Linear.
 
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -20,6 +21,10 @@ const STOP_GRACE: Duration = Duration::from_millis(500);
 pub(crate) enum Error {
     Failed,
     Timeout,
+    /// HTTP 401 or 403: the server wants a login it did not get.
+    Unauthorized,
+    /// The server answered the request with this JSON-RPC error code.
+    Rpc(i64),
 }
 
 type Result<T> = std::result::Result<T, Error>;
@@ -88,6 +93,33 @@ fn stdio(mut input: impl Write, mut output: impl BufRead) -> Result<Vec<Value>> 
 }
 
 pub(crate) fn http(url: &str, timeout: Duration, bearer: Option<&str>) -> Result<Vec<Value>> {
+    catalog(exchange(url, timeout, bearer))
+}
+
+/// Open a session on `url`, call `tool` once and return the call's `result`.
+/// `timeout` covers the whole exchange.
+pub(crate) fn call(
+    url: &str,
+    timeout: Duration,
+    bearer: Option<&str>,
+    tool: &str,
+    arguments: &Value,
+) -> Result<Value> {
+    let mut request = exchange(url, timeout, bearer);
+    handshake(&mut request)?;
+    request(json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": tool, "arguments": arguments }
+    }))
+}
+
+/// One Streamable HTTP session: each call sends a message and waits for its
+/// answer, if it has one.
+fn exchange(
+    url: &str,
+    timeout: Duration,
+    bearer: Option<&str>,
+) -> impl FnMut(Value) -> Result<Value> {
     let deadline = Instant::now() + timeout;
     let mut session = None;
     let mut protocol = PROTOCOL.to_owned();
@@ -95,7 +127,7 @@ pub(crate) fn http(url: &str, timeout: Duration, bearer: Option<&str>) -> Result
         .max_redirects(0)
         .build()
         .into();
-    catalog(|request| {
+    move |request| {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err(Error::Timeout);
@@ -114,13 +146,13 @@ pub(crate) fn http(url: &str, timeout: Duration, bearer: Option<&str>) -> Result
         if let Some(token) = bearer {
             post = post.header("Authorization", &format!("Bearer {token}"));
         }
-        let mut response = post.send(request.to_string().as_str()).map_err(|err| {
-            if matches!(err, ureq::Error::Timeout(_)) {
-                Error::Timeout
-            } else {
-                Error::Failed
-            }
-        })?;
+        let mut response = post
+            .send(request.to_string().as_str())
+            .map_err(|err| match err {
+                ureq::Error::Timeout(_) => Error::Timeout,
+                ureq::Error::StatusCode(401 | 403) => Error::Unauthorized,
+                _ => Error::Failed,
+            })?;
         if !response.status().is_success() {
             return Err(Error::Failed);
         }
@@ -140,7 +172,7 @@ pub(crate) fn http(url: &str, timeout: Duration, bearer: Option<&str>) -> Result
                 .clone_into(&mut protocol);
         }
         Ok(result)
-    })
+    }
 }
 
 fn http_result(response: &mut ureq::http::Response<ureq::Body>, id: &Value) -> Result<Value> {
@@ -210,8 +242,9 @@ fn read_response(input: &mut impl BufRead, id: &Value, sse: bool) -> Result<Valu
 
 fn rpc_result(mut message: Value, id: &Value) -> Option<Result<Value>> {
     (message.get("id") == Some(id)).then(|| {
-        if message.get("error").is_some() {
-            return Err(Error::Failed);
+        if let Some(error) = message.get("error") {
+            let code = error.get("code").and_then(Value::as_i64);
+            return Err(code.map_or(Error::Failed, Error::Rpc));
         }
         message
             .get_mut("result")
@@ -220,7 +253,7 @@ fn rpc_result(mut message: Value, id: &Value) -> Option<Result<Value>> {
     })
 }
 
-fn catalog(mut request: impl FnMut(Value) -> Result<Value>) -> Result<Vec<Value>> {
+fn handshake(request: &mut impl FnMut(Value) -> Result<Value>) -> Result<()> {
     request(json!({
         "jsonrpc": "2.0", "id": 0, "method": "initialize",
         "params": {
@@ -229,6 +262,11 @@ fn catalog(mut request: impl FnMut(Value) -> Result<Value>) -> Result<Vec<Value>
         }
     }))?;
     request(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
+    Ok(())
+}
+
+fn catalog(mut request: impl FnMut(Value) -> Result<Value>) -> Result<Vec<Value>> {
+    handshake(&mut request)?;
 
     let mut tools = Vec::new();
     let mut cursors = HashSet::new();

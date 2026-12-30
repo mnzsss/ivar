@@ -32,6 +32,7 @@ use super::request_capture;
 use super::start;
 use super::view;
 use crate::action::Ctx;
+use crate::action::linear::{self, LinearSource};
 
 /// What `ivar session connect` needs. At least one of the two must be given.
 #[derive(Debug, Clone)]
@@ -66,6 +67,9 @@ pub struct ConnectOutcome {
     /// Repos the approved plan declared that this connect promoted.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub promoted: Vec<RepoName>,
+    /// The Linear issue the feature is planned from; absent on disk.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linear: Option<LinearSource>,
 }
 
 impl WriteHuman for ConnectOutcome {
@@ -75,6 +79,10 @@ impl WriteHuman for ConnectOutcome {
         if !self.promoted.is_empty() {
             let names: Vec<&str> = self.promoted.iter().map(RepoName::as_str).collect();
             writeln!(w, "# ivar: promoted {}", names.join(", "))?;
+        }
+        if let Some(linear) = &self.linear {
+            write!(w, "# ")?;
+            linear.write_human(w)?;
         }
         writeln!(w, "export IVAR_SESSION_ID={}", self.session_id)?;
         if let Some(feature) = &self.feature {
@@ -154,6 +162,12 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
         crate::action::feature::ensure_unrestricted_session_allowed(&layout, feature)?;
     }
 
+    // A bad link refuses here, before the first change below.
+    let linear = match &session.feature {
+        Some(name) => linear::source(&layout, name)?,
+        None => None,
+    };
+
     let (promoted, promote_warnings) = match &feature {
         Some(record) => promote_declared_repos(ctx, &layout, record)?,
         None => (Vec::new(), Vec::new()),
@@ -228,6 +242,7 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
     ));
     Ok(Report::with_warnings(
         ConnectOutcome {
+            linear,
             session_id: session.id.to_string(),
             feature: session.feature.clone(),
             view_dir: session.view_dir,
@@ -332,6 +347,8 @@ fn attach_or_create(
         return Ok(None);
     };
     let name = FeatureName::new(feature)?;
+    // A bad link refuses here, before a session is started for it.
+    linear::source(layout, &name)?;
 
     for session in lookup::by_recency(layout, &name)? {
         let Some(state) = session.state.as_ref() else {

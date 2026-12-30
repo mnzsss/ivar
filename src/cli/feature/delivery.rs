@@ -1,3 +1,4 @@
+use super::LinearCheckArgs;
 use crate::action::feature::deliver;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,10 +22,14 @@ pub struct FeatureDeliverArgs {
     pub skip_memory_review: Option<String>,
     /// Apply without a plan gate for a feature with no plan artifacts.
     pub no_plan: Option<String>,
+    /// Apply when Linear cannot be read, recording this reason.
+    pub linear: LinearCheckArgs,
 }
 
 impl clap::Args for FeatureDeliverArgs {
     fn augment_args(cmd: clap::Command) -> clap::Command {
+        let cmd = LinearCheckArgs::augment_args(cmd)
+            .mut_arg("skip_linear_check", |arg| arg.conflicts_with("preview"));
         cmd.arg(
             clap::Arg::new("feature")
                 .help("The feature to deliver.")
@@ -126,6 +131,8 @@ impl clap::FromArgMatches for FeatureDeliverArgs {
 
         let (global_metadata, repo_overrides) = Self::parse_metadata(matches)?;
 
+        let linear = LinearCheckArgs::from_arg_matches(matches)?;
+
         Ok(Self {
             feature,
             preview,
@@ -136,6 +143,7 @@ impl clap::FromArgMatches for FeatureDeliverArgs {
             only,
             skip_memory_review,
             no_plan,
+            linear,
         })
     }
 
@@ -281,6 +289,7 @@ impl From<FeatureDeliverArgs> for deliver::DeliverInput {
             only,
             skip_memory_review,
             no_plan,
+            linear: _,
         } = args;
 
         Self {

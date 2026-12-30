@@ -1,7 +1,9 @@
 use clap::{Args, Subcommand};
 
+use super::feature::LinearCheckArgs;
 use crate::action::plan::approve as plan_approve;
 use crate::action::plan::lint as plan_lint;
+use crate::action::plan::refresh as plan_refresh;
 use crate::action::plan::{create as plan_create, show as plan_show};
 
 /// The `ivar plan` surface: the SPDD artifacts, committed per feature, and
@@ -27,6 +29,11 @@ pub enum PlanCommand {
     /// (`plan.invalid_packets`); the checks against repository files run only
     /// in `ivar plan lint`.
     Approve(PlanApproveArgs),
+    /// Copy a feature planned in Linear again: `requirements.md`,
+    /// `analysis.md` and the contract inside each `tasks/*.md`. Prints what
+    /// changed; a gate whose file changed needs a new approval. ivar only
+    /// reads Linear.
+    Refresh(PlanRefreshArgs),
     /// Declare a revision of an approved gate, marking it — and every gate
     /// downstream — as needing revision.
     Invalidate(PlanInvalidateArgs),
@@ -80,6 +87,22 @@ pub struct PlanApproveArgs {
     pub feature: Option<String>,
     /// The gate: `requirements`, `analysis`, or `plan`.
     pub gate: String,
+    #[command(flatten)]
+    pub linear: LinearCheckArgs,
+}
+
+/// Arguments for `ivar plan refresh`.
+#[derive(Debug, Args)]
+pub struct PlanRefreshArgs {
+    /// The feature whose copy to refresh.
+    pub feature: Option<String>,
+    /// Show the difference and write nothing. Exits `1` when there is one.
+    #[arg(long, conflicts_with = "analysis")]
+    pub check: bool,
+    /// The link of the document that holds the analysis. It must be attached
+    /// to the issue. Needed once: later refreshes find the same document.
+    #[arg(long, value_name = "LINK")]
+    pub analysis: Option<String>,
 }
 
 /// Arguments for `ivar plan invalidate`.
@@ -122,10 +145,29 @@ impl From<PlanShowArgs> for plan_show::ShowInput {
 
 impl From<PlanApproveArgs> for plan_approve::ApproveInput {
     fn from(args: PlanApproveArgs) -> Self {
-        let PlanApproveArgs { feature, gate } = args;
+        let PlanApproveArgs {
+            feature,
+            gate,
+            linear: _,
+        } = args;
         Self {
             feature: feature.unwrap_or_default(),
             gate,
+        }
+    }
+}
+
+impl From<PlanRefreshArgs> for plan_refresh::RefreshInput {
+    fn from(args: PlanRefreshArgs) -> Self {
+        let PlanRefreshArgs {
+            feature,
+            check,
+            analysis,
+        } = args;
+        Self {
+            feature: feature.unwrap_or_default(),
+            check,
+            analysis,
         }
     }
 }

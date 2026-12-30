@@ -17,6 +17,9 @@ use crate::store::layout::Layout;
 use crate::store::manifest::{Manifest, Providers, Repo};
 use crate::test_support::{hall_root, seeded_repo};
 
+#[path = "status/outside_plan.rs"]
+mod outside_plan;
+
 fn hall_with_feature() -> (tempfile::TempDir, Utf8PathBuf) {
     let (guard, root) = hall_root();
     let ctx = Ctx::new(root.clone());
@@ -138,6 +141,7 @@ fn status_is_rejected_for_a_missing_feature() {
 #[test]
 fn the_human_surface_lists_repos_and_their_states() {
     let outcome = StatusOutcome {
+        linear: None,
         root: Utf8PathBuf::from("/hall"),
         name: FeatureName::new("checkout").unwrap(),
         branch: "checkout".to_owned(),
@@ -174,6 +178,7 @@ fn the_human_surface_lists_repos_and_their_states() {
 #[test]
 fn the_human_surface_marks_a_diverged_base() {
     let outcome = StatusOutcome {
+        linear: None,
         root: Utf8PathBuf::from("/hall"),
         name: FeatureName::new("checkout").unwrap(),
         branch: "checkout".to_owned(),
@@ -406,6 +411,7 @@ fn feature_status_json_surfaces_subfeature_plan_approval_and_pr_url() {
 #[test]
 fn feature_status_json_omits_none_parent_and_none_pr_url() {
     let outcome = StatusOutcome {
+        linear: None,
         root: Utf8PathBuf::from("/hall"),
         name: FeatureName::new("root-feat").unwrap(),
         branch: "root-feat".to_owned(),
@@ -541,6 +547,7 @@ fn status_subtree_human_output_renders_tree_glyphs() {
     ];
 
     let outcome = StatusOutcome {
+        linear: None,
         root: Utf8PathBuf::from("/hall"),
         name: FeatureName::new("root-feature").unwrap(),
         branch: "root-feature".to_owned(),
@@ -566,74 +573,6 @@ fn status_subtree_human_output_renders_tree_glyphs() {
             "  └── child-b  state integrated  plan approved  repos 0  no run  sessions 0"
         )
     );
-}
-
-fn promoted_checkout_with_plan(repos: Option<&str>) -> (tempfile::TempDir, Utf8PathBuf, Ctx) {
-    let (guard, root) = hall_with_feature();
-    let ctx = Ctx::new(root.clone());
-    promote::promote(
-        &ctx,
-        PromoteInput {
-            feature: "checkout".to_owned(),
-            repo: "api".to_owned(),
-            base: None,
-        },
-    )
-    .unwrap();
-    if let Some(repos) = repos {
-        let layout = Layout::at(root.clone());
-        let plan_dir = layout.plan_dir(&FeatureName::new("checkout").unwrap());
-        std::fs::create_dir_all(&plan_dir).unwrap();
-        std::fs::write(
-            plan_dir.join("plan.md"),
-            format!("---\nrepos: [{repos}]\n---\n# Plan\n"),
-        )
-        .unwrap();
-    }
-    (guard, root, ctx)
-}
-
-fn api_outside_plan(ctx: &Ctx) -> bool {
-    let report = status(
-        ctx,
-        StatusInput {
-            feature: "checkout".to_owned(),
-            recursive: false,
-            attention: false,
-        },
-    )
-    .unwrap();
-    assert!(report.is_clean());
-    report.value.repos[0].outside_plan
-}
-
-#[test]
-fn status_flags_a_clean_promotion_the_plan_leaves_out() {
-    let (_guard, _root, ctx) = promoted_checkout_with_plan(Some("web"));
-
-    assert!(api_outside_plan(&ctx));
-}
-
-#[test]
-fn status_does_not_flag_a_repo_the_plan_lists() {
-    let (_guard, _root, ctx) = promoted_checkout_with_plan(Some("api"));
-
-    assert!(!api_outside_plan(&ctx));
-}
-
-#[test]
-fn status_does_not_flag_when_the_plan_declares_no_repos() {
-    let (_guard, _root, ctx) = promoted_checkout_with_plan(None);
-
-    assert!(!api_outside_plan(&ctx));
-}
-
-#[test]
-fn status_does_not_flag_a_left_out_repo_that_carries_work() {
-    let (_guard, root, ctx) = promoted_checkout_with_plan(Some("web"));
-    std::fs::write(root.join(".ivar/repos/api/checkout/wip.txt"), "wip\n").unwrap();
-
-    assert!(!api_outside_plan(&ctx));
 }
 
 #[test]

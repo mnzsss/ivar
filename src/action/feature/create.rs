@@ -24,6 +24,9 @@ use crate::error::{Failure, FixAction, Outcome, Report, WriteHuman};
 use super::super::discover_hall;
 use super::relations;
 use crate::action::Ctx;
+use crate::action::linear::LinearSource;
+use crate::store::feature::linear::LinearLink;
+use crate::store::layout::Layout;
 
 /// What `ivar feature create` needs.
 #[derive(Debug, Clone)]
@@ -69,6 +72,22 @@ pub struct CreateOutcome {
     /// The parent, for a subfeature.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<FeatureName>,
+    /// The issue the feature is planned from; absent for one planned on disk.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linear: Option<LinearSource>,
+}
+
+impl CreateOutcome {
+    pub(super) fn new(layout: &Layout, feature: Feature, linear: Option<LinearSource>) -> Self {
+        Self {
+            root: layout.root().to_path_buf(),
+            name: feature.name,
+            branch: feature.branch,
+            base: feature.base,
+            parent: feature.parent,
+            linear,
+        }
+    }
 }
 
 impl WriteHuman for CreateOutcome {
@@ -103,6 +122,13 @@ impl WriteHuman for CreateOutcome {
                 )?;
             }
         }
+        if let Some(linear) = &self.linear {
+            linear.write_human(w)?;
+            writeln!(
+                w,
+                "Next: move the issue to in progress in Linear, so nobody else starts it."
+            )?;
+        }
         if let Some(parent) = &self.parent {
             writeln!(
                 w,
@@ -133,6 +159,38 @@ impl WriteHuman for CreateOutcome {
 /// `--base` alongside `--parent` (the base is the parent's branch).
 pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
     let layout = discover_hall(ctx)?;
+    let feature = prepare(&layout, input)?;
+    refuse_unfinished(&layout, &feature.name)?;
+    feature.write(&layout)?;
+    Ok(Report::new(CreateOutcome::new(&layout, feature, None)))
+}
+
+/// A creation from a Linear issue that stopped halfway leaves its link, and
+/// this feature would be planned in Linear with nobody asking for it.
+fn refuse_unfinished(layout: &Layout, name: &FeatureName) -> Result<(), Failure> {
+    let Some(link) = LinearLink::read(layout, name)? else {
+        return Ok(());
+    };
+    let command = format!("ivar feature create {name} --issue {}", link.issue);
+    Err(Failure::blocked(
+        "linear.unfinished_create",
+        format!("creating `{name}` from {} did not finish", link.issue),
+    )
+    .expected("no link to a Linear issue")
+    .actual(format!("`{}`", layout.linear_link(name)))
+    .fix(
+        FixAction::safe(
+            "linear.finish_create",
+            format!(
+                "Finish it with `{command}`. To plan it on disk, delete that file and the copied `requirements.md` first."
+            ),
+        )
+        .command(command),
+    ))
+}
+
+/// The feature `input` describes, checked against the hall and not written yet.
+pub(super) fn prepare(layout: &Layout, input: CreateInput) -> Result<Feature, Failure> {
     let name = FeatureName::new(input.name.clone())?;
     let branch = BranchName::new(input.branch.unwrap_or(input.name))?;
 
@@ -154,7 +212,7 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
     let (base, parent) = match input.parent.clone() {
         Some(raw_parent) => {
             let parent_name = FeatureName::new(raw_parent)?;
-            let parent_feature = relations::read_feature(&layout, &parent_name)?;
+            let parent_feature = relations::read_feature(layout, &parent_name)?;
             (Some(parent_feature.branch), Some(parent_name))
         }
         None => (input.base.map(BranchName::new).transpose()?, None),
@@ -180,7 +238,7 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
     // to promote precisely the names that earned promotion by being thought
     // about first, which is the whole path a discovery session takes.
     let dir = layout.feature_dir(&name);
-    if Feature::read(&layout, &name)?.is_some() {
+    if Feature::read(layout, &name)?.is_some() {
         return Err(Failure::blocked(
             "feature.already_exists",
             format!("feature `{name}` already exists"),
@@ -193,7 +251,7 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
         )));
     }
 
-    if let Some(owner) = relations::read_all(&layout)?
+    if let Some(owner) = relations::read_all(layout)?
         .into_iter()
         .find(|other| other.branch == branch)
     {
@@ -212,19 +270,11 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
         )));
     }
 
-    let mut feature = Feature::new(name.clone(), branch.clone());
-    feature.base.clone_from(&base);
-    feature.parent.clone_from(&parent);
+    let mut feature = Feature::new(name, branch);
+    feature.base = base;
+    feature.parent = parent;
     feature.integration = integration;
-    feature.write(&layout)?;
-
-    Ok(Report::new(CreateOutcome {
-        root: layout.root().to_path_buf(),
-        name,
-        branch,
-        base,
-        parent,
-    }))
+    Ok(feature)
 }
 
 #[cfg(test)]

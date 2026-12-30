@@ -32,6 +32,11 @@ fn the_block_names_the_feature_and_how_to_re_derive_planning_state() {
     );
     assert!(block.contains("needs-revision"), "was: {block}");
     assert!(
+        block.contains("(`ivar plan status` names its issue), revise the text there with")
+            && block.contains("`/ivar-plan-linear-issue`, never in the copy"),
+        "was: {block}"
+    );
+    assert!(
         !block.contains("plans/checkout"),
         "stale plans/ path: {block}"
     );

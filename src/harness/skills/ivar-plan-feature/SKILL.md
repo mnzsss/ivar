@@ -12,6 +12,9 @@ The feature to plan is the one the user named; when none was named, fall back
 to `$IVAR_FEATURE`; with neither, ask which feature to plan. Every `<feature>`
 below is that resolved name.
 
+When the work starts from a Linear issue, load `/ivar-plan-linear-issue` first:
+it opens the feature from the issue and says what changes in these phases.
+
 ## Prerequisites
 
 - You must be inside a **Feature Session** (`IVAR_FEATURE` must be set).

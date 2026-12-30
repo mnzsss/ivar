@@ -19,6 +19,13 @@ parent's branch:
 ivar feature create <child> --parent <current>
 ```
 
+A feature that starts from a Linear issue is created from it. Load
+`/ivar-plan-linear-issue`, which does it and takes the issue through the gates:
+
+```bash
+ivar feature create <name> --issue <ISSUE>
+```
+
 ## What happens
 
 1. Creates `.ivar/features/<name>/` with the feature's state.

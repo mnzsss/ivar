@@ -22,7 +22,8 @@ use crate::infra::fs;
 
 use super::super::discover_hall;
 use super::Artifact;
-use crate::action::Ctx;
+use crate::action::{Ctx, linear};
+use crate::domain::linear::stub;
 
 /// The plan scaffold records implementation intent and verification for a
 /// provider-native coordinator; it does not encode a local execution graph.
@@ -206,7 +207,15 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
     // filtered down to what was asked for — this both orders and deduplicates
     // the request for free.
     let no_subset = input.artifacts.is_empty();
-    let wanted: Vec<Artifact> = if no_subset {
+    // A feature planned in Linear writes only its plan here: the other two are
+    // copies of the issue and of its document.
+    let link = linear::link(&layout, &feature)?;
+    if link.is_some() && input.artifacts.contains(&Artifact::Analysis) {
+        return Err(analysis_in_linear(&feature));
+    }
+    let wanted: Vec<Artifact> = if no_subset && link.is_some() {
+        vec![Artifact::Plan]
+    } else if no_subset {
         Artifact::ALL.to_vec()
     } else {
         Artifact::ALL
@@ -242,7 +251,11 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
 
     fs::ensure_dir(&plan_dir)?;
     for artifact in &missing {
-        fs::write_text(&plan_dir.join(artifact.filename()), template_for(*artifact))?;
+        let text = match (&link, artifact) {
+            (Some(link), Artifact::Requirements) => stub(&link.url),
+            _ => template_for(*artifact).to_owned(),
+        };
+        fs::write_text(&plan_dir.join(artifact.filename()), &text)?;
     }
 
     Ok(Report::new(CreateOutcome {
@@ -252,6 +265,20 @@ pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
         created: missing,
         skipped: present,
     }))
+}
+
+fn analysis_in_linear(feature: &FeatureName) -> Failure {
+    Failure::blocked(
+        "linear.analysis_not_attached",
+        format!("the analysis of `{feature}` is written in Linear, not here"),
+    )
+    .expected("a document attached to the issue")
+    .fix(FixAction::safe(
+        "linear.attach_analysis",
+        format!(
+            "Create the document on the issue in Linear, then run `ivar plan refresh {feature} --analysis <link>`."
+        ),
+    ))
 }
 
 /// Split `wanted` into what already exists on disk and what doesn't, both in

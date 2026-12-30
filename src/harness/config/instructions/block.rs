@@ -52,7 +52,9 @@ pub fn build_block(hall: &HallName, repos: &[RepoName]) -> String {
          make sure it is current: if `ivar status` reports the hall `stale`, or you\n\
          have reason to think the branch is behind its remote, run\n\
          `ivar repo pull <repo>` first. It only refreshes default branches; if it\n\
-         reports a divergence, tell the user instead of resolving it.\n",
+         reports a divergence, tell the user instead of resolving it.\n\n\
+         A Linear issue is not an approved plan, however complete it looks. When\n\
+         work starts from one, load `/ivar-plan-linear-issue` before reading code.\n",
     );
     let _ = write!(
         block,

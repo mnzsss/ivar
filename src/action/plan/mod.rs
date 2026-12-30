@@ -30,6 +30,7 @@ pub mod create;
 pub mod identity;
 pub mod lint;
 pub mod list;
+pub mod refresh;
 pub mod show;
 pub mod status;
 
