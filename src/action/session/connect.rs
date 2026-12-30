@@ -117,7 +117,10 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
         None => None,
     };
 
-    let (session, mut warnings) = match attach_or_create(ctx, &layout, input)? {
+    let created = attach_or_create(ctx, &layout, input)?;
+    let _repo_store = crate::action::repo::lock_store(&layout)?;
+    let manifest = read_manifest(&layout)?;
+    let (session, mut warnings) = match created {
         Some(report) => (report.value, report.warnings),
         None => (
             lookup::resolve(

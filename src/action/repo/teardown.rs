@@ -20,10 +20,7 @@ pub(crate) fn repair_view_dir_symlinks(
     code: &'static str,
 ) -> Result<(), Failure> {
     for view_dir in live_view_dirs(layout)? {
-        for candidate in [
-            view_dir.join(name.as_str()),
-            view_dir.join("repos").join(name.as_str()),
-        ] {
+        for candidate in view_repo_links(&view_dir, name) {
             if matches!(fs::read_symlink(&candidate)?, fs::SymlinkTarget::Target(_)) {
                 match fs::remove_file(&candidate) {
                     Ok(()) => steps.push(Entry::new(
@@ -179,13 +176,17 @@ pub(crate) fn live_view_dirs(layout: &Layout) -> Result<Vec<Utf8PathBuf>, Failur
     Ok(dirs)
 }
 
+fn view_repo_links(view_dir: &Utf8Path, name: &RepoName) -> [Utf8PathBuf; 2] {
+    [
+        view_dir.join(name.as_str()),
+        view_dir.join("repos").join(name.as_str()),
+    ]
+}
+
 /// Whether `view_dir` references `name`: a symlink named after the repo — or
 /// under a `repos/` subdir, the valhalla view-dir shape — pointing somewhere.
 pub(crate) fn view_dir_references(view_dir: &Utf8Path, name: &RepoName) -> Result<bool, Failure> {
-    for candidate in [
-        view_dir.join(name.as_str()),
-        view_dir.join("repos").join(name.as_str()),
-    ] {
+    for candidate in view_repo_links(view_dir, name) {
         if matches!(fs::read_symlink(&candidate)?, fs::SymlinkTarget::Target(_)) {
             return Ok(true);
         }

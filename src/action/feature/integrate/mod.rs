@@ -90,6 +90,7 @@ pub(crate) fn parent_integration_running(layout: &Layout, parent: &FeatureName) 
 /// resumable receipt model.
 pub fn integrate(ctx: &Ctx, input: IntegrateInput) -> Outcome<IntegrateOutcome> {
     let layout = discover_hall(ctx)?;
+    let _repo_store = crate::action::repo::lock_store(&layout)?;
     let manifest = read_manifest(&layout)?;
     let git = git::System;
     let name = FeatureName::new(input.feature)?;

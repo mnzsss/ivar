@@ -171,6 +171,7 @@ pub(crate) fn materialise_under(
     view_dir: &Utf8Path,
     profile: Option<&str>,
 ) -> Result<MaterialiseReport, Failure> {
+    let _repo_store = crate::action::repo::lock_store(layout)?;
     fs::ensure_dir(view_dir)?;
 
     // The scratch dir: where an agent's temporary and working files belong.

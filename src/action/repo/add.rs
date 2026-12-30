@@ -91,6 +91,7 @@ impl WriteHuman for AddOutcome {
 /// to every teammate who runs `ivar sync`.
 pub fn add(ctx: &Ctx, input: AddInput) -> Outcome<AddOutcome> {
     let layout = discover_hall(ctx)?;
+    let _repo_store = crate::action::repo::lock_store(&layout)?;
     let manifest = read_manifest(&layout)?;
     let git = git::System;
 

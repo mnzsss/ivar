@@ -319,6 +319,7 @@ impl WriteHuman for SyncOutcome {
 /// this deliberately does not do.
 pub fn sync(ctx: &Ctx, input: &SyncInput) -> Outcome<SyncOutcome> {
     let layout = discover_hall(ctx)?;
+    let repo_store = crate::action::repo::lock_store(&layout)?;
     let manifest = read_manifest(&layout)?;
     let git = git::System;
 
@@ -396,6 +397,7 @@ pub fn sync(ctx: &Ctx, input: &SyncInput) -> Outcome<SyncOutcome> {
         );
     }
 
+    drop(repo_store);
     undeclared::reconcile_undeclared(&git, &layout, &manifest, &mut entries, &mut warnings);
 
     // Built once, not once per provider: the block every provider gets is the

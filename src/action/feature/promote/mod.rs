@@ -144,6 +144,7 @@ impl WriteHuman for PromoteOutcome {
 /// warnings, not failures — see the module doc.
 pub fn promote(ctx: &Ctx, input: PromoteInput) -> Outcome<PromoteOutcome> {
     let layout = discover_hall(ctx)?;
+    let _repo_store = crate::action::repo::lock_store(&layout)?;
     let manifest = read_manifest(&layout)?;
     let git = git::System;
 

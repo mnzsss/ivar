@@ -26,7 +26,7 @@ pub use io::{
     remove_path, rename, rename_no_replace, stat, write_atomic, write_bytes,
     write_sensitive_atomic, write_text,
 };
-pub use lock::{Lock, lock_exclusive, try_lock_exclusive};
+pub use lock::{Lock, lock_exclusive, lock_shared, try_lock_exclusive};
 pub use symlink::{
     SymlinkTarget, create_symlink, entry_id, is_same_entry, read_symlink, replace_symlink,
     replace_symlink_if_changed,

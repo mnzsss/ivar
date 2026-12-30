@@ -64,38 +64,92 @@ pub(crate) fn candidates(
 }
 
 pub(crate) fn assess(git: &impl Git, layout: &Layout, name: &str) -> Assessment {
-    inspect(git, layout, name, true)
+    let Ok(name) = RepoName::new(name) else {
+        return invalid_name();
+    };
+    let bare = layout.repo_bare(&name);
+    let mut result = Assessment::default();
+    let mut tips = Vec::new();
+    if !inspect_local(git, layout, &name, &mut result, &mut tips) {
+        return result;
+    }
+    let remote = git.origin_refs(&bare);
+
+    // Re-read all local evidence after the network request. In particular,
+    // remote containment must use the worktree HEADs observed this time.
+    result = Assessment::default();
+    tips.clear();
+    if !inspect_local(git, layout, &name, &mut result, &mut tips) {
+        return result;
+    }
+    let tags = local_tags_and_branch_tips(git, &bare, &mut result, &mut tips);
+    match remote {
+        Ok(Some(refs)) => {
+            for (name, oid) in tags {
+                if refs.get(&name) != Some(&oid) {
+                    result.blockers.push(format!(
+                        "tag `{name}` has an object ID not backed up by origin"
+                    ));
+                }
+            }
+            check_containment(git, &bare, &refs, tips, &mut result);
+        }
+        Ok(None) => {
+            result.remote_unavailable = true;
+            result
+                .blockers
+                .push("origin did not respond or no longer exists".to_owned());
+        }
+        Err(error) => result
+            .blockers
+            .push(format!("cannot check origin: {error}")),
+    }
+    result
 }
 
 pub(crate) fn assess_local(git: &impl Git, layout: &Layout, name: &str) -> Assessment {
-    inspect(git, layout, name, false)
+    let Ok(name) = RepoName::new(name) else {
+        return invalid_name();
+    };
+    let mut result = Assessment::default();
+    inspect_local(git, layout, &name, &mut result, &mut Vec::new());
+    result
 }
 
-fn inspect(git: &impl Git, layout: &Layout, name: &str, check_remote: bool) -> Assessment {
-    let mut result = Assessment::default();
-    let Ok(name) = RepoName::new(name) else {
-        result.blockers.push("invalid repo name".to_owned());
-        return result;
-    };
-    let dir = layout.repo_dir(&name);
+fn invalid_name() -> Assessment {
+    Assessment {
+        blockers: vec!["invalid repo name".to_owned()],
+        ..Assessment::default()
+    }
+}
+
+/// Inspect local evidence and report whether a bare clone needs a remote check.
+fn inspect_local(
+    git: &impl Git,
+    layout: &Layout,
+    name: &RepoName,
+    result: &mut Assessment,
+    tips: &mut Vec<(String, String)>,
+) -> bool {
+    let dir = layout.repo_dir(name);
     match result.check("repo directory", fs::is_real_dir(&dir)) {
         Some(true) => {}
         Some(false) => {
             result
                 .blockers
                 .push("path is not a real repo directory".to_owned());
-            return result;
+            return false;
         }
-        None => return result,
+        None => return false,
     }
+    references(layout, name, result);
     if result
         .check("repo directory contents", fs::read_dir(&dir))
         .is_some_and(|paths| paths.is_empty())
     {
-        return result;
+        return false;
     }
-    references(layout, &name, &mut result);
-    let bare = layout.repo_bare(&name);
+    let bare = layout.repo_bare(name);
     if !matches!(
         result.check("bare clone directory", fs::is_real_dir(&bare)),
         Some(true)
@@ -103,17 +157,13 @@ fn inspect(git: &impl Git, layout: &Layout, name: &str, check_remote: bool) -> A
         result
             .blockers
             .push("missing real .bare directory".to_owned());
-        return result;
+        return false;
     }
-    let mut tips = Vec::new();
-    inspect_worktrees(git, &dir, &bare, &mut result, &mut tips);
+    inspect_worktrees(git, &dir, &bare, result, tips);
     if result.check("stash", git.has_stash(&bare)) == Some(true) {
         result.blockers.push("stash exists".to_owned());
     }
-    if check_remote {
-        inspect_refs(git, &bare, &mut result, tips);
-    }
-    result
+    true
 }
 
 fn references(layout: &Layout, name: &RepoName, result: &mut Assessment) {
@@ -223,6 +273,15 @@ fn inspect_worktrees(
                 .blockers
                 .push(format!("{label} has uncommitted or untracked changes"));
         }
+        if result.check(
+            &format!("index flags for {label}"),
+            git.has_hidden_index_entries(&tree.path),
+        ) == Some(true)
+        {
+            result.blockers.push(format!(
+                "{label} has assume-unchanged or skip-worktree paths whose contents cannot be verified"
+            ));
+        }
     }
     inspect_contents(&dir, &registered, result);
 }
@@ -267,12 +326,12 @@ fn inspect_contents(dir: &Utf8Path, registered: &[Utf8PathBuf], result: &mut Ass
     }
 }
 
-fn inspect_refs(
+fn local_tags_and_branch_tips(
     git: &impl Git,
     bare: &Utf8Path,
     result: &mut Assessment,
-    mut tips: Vec<(String, String)>,
-) {
+    tips: &mut Vec<(String, String)>,
+) -> Vec<(String, String)> {
     // Repo add clones before writing the manifest. An unborn bare may still be in flight.
     if let Some(branches) = result.check("local branches", git.list_branches_strict(bare)) {
         if branches.is_empty() {
@@ -290,34 +349,9 @@ fn inspect_refs(
             }
         }
     }
-    let tags = result
+    result
         .check("local tags", git.local_tags(bare))
-        .unwrap_or_default();
-    let refs = match git.origin_refs(bare) {
-        Ok(Some(refs)) => refs,
-        Ok(None) => {
-            result.remote_unavailable = true;
-            result
-                .blockers
-                .push("origin did not respond or no longer exists".to_owned());
-            return;
-        }
-        Err(error) => {
-            result
-                .blockers
-                .push(format!("cannot check origin: {error}"));
-            return;
-        }
-    };
-    for (name, oid) in tags {
-        if refs.get(&name) != Some(&oid) {
-            let label = format!("tag `{name}`");
-            if let Some(tip) = result.check(&label, git.revision_commit(bare, &name)) {
-                tips.push((label, tip));
-            }
-        }
-    }
-    check_containment(git, bare, &refs, tips, result);
+        .unwrap_or_default()
 }
 
 fn check_containment(
@@ -387,6 +421,29 @@ pub(super) fn reconcile_undeclared(
             continue;
         };
         let surface = format!("repo {raw_name}");
+        // Keep the same store in place from the origin query through removal.
+        let _repo_store = match fs::try_lock_exclusive(&layout.repo_store_lock()) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => {
+                warnings.push(Warning::new(
+                    "sync.undeclared_repo_kept",
+                    &surface,
+                    "another ivar operation is using the repo store; retry sync",
+                ));
+                continue;
+            }
+            Err(error) => {
+                record_step(
+                    entries,
+                    warnings,
+                    FAILED,
+                    &surface,
+                    path.to_string(),
+                    error.into(),
+                );
+                break;
+            }
+        };
         let assessment = assess(git, layout, raw_name);
         if !assessment.blockers.is_empty() {
             let warning = Warning::new(
@@ -411,7 +468,7 @@ pub(super) fn reconcile_undeclared(
             continue;
         };
         let label = format!(".ivar/repos/{name}/");
-        // Repo add can declare this store while the remote check is running.
+        // The candidate list can predate a repo add or a manifest edit.
         match read_manifest(layout) {
             Ok(current) if current.repos().iter().any(|repo| repo.name() == &name) => continue,
             Ok(_) => {}

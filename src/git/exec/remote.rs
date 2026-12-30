@@ -8,10 +8,7 @@ use super::super::{Error, PushOutcome, Upstream};
 use super::clone::remote_branch_ref;
 use super::{git, run, run_with_deadline, run_with_deadline_group};
 
-/// How long a push or a pull of the worktree's own upstream may run before it
-/// is given up on. Unattended runs (cron, an agent's last step) have nobody to
-/// notice a hung connection, and the hall sync holds a lock for as long as it
-/// lasts.
+/// Time limit for network commands that run unattended or hold a lock.
 pub(crate) const NETWORK_DEADLINE: Duration = Duration::from_secs(120);
 
 /// `git -C <worktree> push --porcelain <remote> HEAD:<branch_ref>` — the
@@ -166,11 +163,12 @@ pub(crate) fn origin_refs(
         .args(["remote", "get-url", "origin"]))?;
     let command = git().arg("--git-dir").arg(git_dir.as_str()).args([
         "ls-remote",
+        "--refs",
         "--heads",
         "--tags",
         "origin",
     ]);
-    let stdout = match run(&command) {
+    let stdout = match run_with_deadline_group(&command, NETWORK_DEADLINE) {
         Ok(stdout) => stdout,
         Err(Error::Refused { .. }) => return Ok(None),
         Err(error) => return Err(error),

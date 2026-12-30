@@ -49,6 +49,19 @@ fn read_checked(command: &crate::infra::proc::Command) -> Result<String, Error> 
     }
 }
 
+pub(crate) fn has_hidden_index_entries(path: &Utf8Path) -> Result<bool, Error> {
+    let entries =
+        read_checked(
+            &git()
+                .cwd(path)
+                .args(["ls-files", "-v", "-z", "--recurse-submodules"]),
+        )?;
+    // -v lowercases assume-unchanged entries. Skip-worktree entries use S.
+    Ok(entries.split_terminator('\0').any(|entry| {
+        entry.starts_with('S') || entry.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+    }))
+}
+
 /// `git -C <worktree> status --porcelain` — whether the worktree holds
 /// uncommitted changes.
 ///

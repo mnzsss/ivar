@@ -163,6 +163,7 @@ fn rename_blocked(blockers: &[plan::Blocker]) -> Failure {
 /// still needs the writer reservations to be clear, as for a fresh rename.
 pub fn rename(ctx: &Ctx, input: RenameInput) -> Outcome<RenameOutcome> {
     let layout = discover_hall(ctx)?;
+    let _repo_store = crate::action::repo::lock_store(&layout)?;
     let manifest = read_manifest(&layout)?;
     let git = git::System;
 

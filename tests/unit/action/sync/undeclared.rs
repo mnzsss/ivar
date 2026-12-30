@@ -120,6 +120,18 @@ fn keeps_untracked_worktree_files_even_when_git_config_hides_them() {
 }
 
 #[test]
+fn keeps_edits_hidden_by_index_flags() {
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        let (_guard, root) = dropped_repo();
+        let tree = root.join(".ivar/repos/api/main");
+        git(&tree, &["update-index", flag, "README.md"]);
+        std::fs::write(tree.join("README.md"), "hidden local edit").unwrap();
+        assert!(!crate::git::System.worktree_dirty(&tree).unwrap());
+        kept(&root, "assume-unchanged or skip-worktree", false);
+    }
+}
+
+#[test]
 fn keeps_stashed_work() {
     let (_guard, root) = dropped_repo();
     let tree = root.join(".ivar/repos/api/main");
@@ -219,9 +231,83 @@ fn keeps_tag_whose_commit_is_absent_from_origin() {
     git(&tree, &["reset", "--hard", "HEAD^"]);
     kept(
         &root,
-        "tag `refs/tags/local-only` has a commit not proven",
+        "tag `refs/tags/local-only` has an object ID not backed up",
         false,
     );
+}
+
+#[test]
+fn requires_the_exact_annotated_tag_even_when_its_commit_is_on_origin() {
+    let (_guard, root) = dropped_repo();
+    let tree = root.join(".ivar/repos/api/main");
+    git(&tree, &["tag", "-a", "release", "-m", "origin annotation"]);
+    git(&tree, &["push", "origin", "refs/tags/release"]);
+    git(
+        &tree,
+        &["tag", "-f", "-a", "release", "-m", "local annotation"],
+    );
+    git(
+        &tree,
+        &["tag", "-a", "unpublished", "-m", "local-only annotation"],
+    );
+
+    kept(
+        &root,
+        "tag `refs/tags/release` has an object ID not backed up",
+        false,
+    );
+    kept(
+        &root,
+        "tag `refs/tags/unpublished` has an object ID not backed up",
+        false,
+    );
+
+    git(&tree, &["tag", "-d", "unpublished"]);
+    git(
+        &tree,
+        &["fetch", "origin", "+refs/tags/release:refs/tags/release"],
+    );
+    assert!(run_sync(&root).is_clean());
+    assert!(!tree.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn keeps_worktree_edited_during_the_origin_query() {
+    let (_guard, root) = dropped_repo();
+    let repo = root.join(".ivar/repos/api");
+    let script = root.join("origin-upload-pack");
+    crate::test_support::write_executable(
+        &script,
+        "#!/bin/sh\nprintf 'edit during query' > \"$1\"\nexec git upload-pack \"$2\"\n",
+    );
+    let url = format!(
+        "ext::{} {} {}",
+        script,
+        repo.join("main/README.md"),
+        root.parent().unwrap().join("origins/api"),
+    );
+    let bare = repo.join(".bare");
+    git(&bare, &["config", "protocol.ext.allow", "always"]);
+    git(&bare, &["remote", "set-url", "origin", &url]);
+
+    kept(&root, "uncommitted or untracked", false);
+}
+
+#[test]
+fn keeps_clone_while_an_ivar_operation_is_acquiring_repo_state() {
+    let (_guard, root) = dropped_repo();
+    let lock = crate::action::repo::lock_store(&Layout::at(&root)).unwrap();
+    let report = run_sync(&root);
+    assert!(report.warnings.iter().any(|warning| {
+        warning.code == "sync.undeclared_repo_kept"
+            && warning.what.contains("another ivar operation")
+    }));
+    assert!(root.join(".ivar/repos/api").is_dir());
+    drop(lock);
+
+    assert!(run_sync(&root).is_clean());
+    assert!(!root.join(".ivar/repos/api").exists());
 }
 
 #[test]
@@ -282,6 +368,20 @@ fn removes_empty_store_and_ignores_loose_files_and_symlinks() {
     assert!(dir.join(".DS_Store").is_file());
     assert!(dir.join("linked").is_symlink());
     assert!(target.is_dir());
+}
+
+#[test]
+fn keeps_empty_store_and_links_when_referenced_by_a_live_session() {
+    let (_guard, root) = hall_with(&[]);
+    fs::ensure_dir(&root.join(".ivar/repos/api")).unwrap();
+    let view = linked_view(&root, None);
+    SessionState::new(Provider::ClaudeCode, "2026-12-30T00:00:00Z")
+        .write(&view)
+        .unwrap();
+
+    kept(&root, "referenced by live session", false);
+    assert!(view.join("api").is_symlink());
+    assert!(view.join("repos/api").is_symlink());
 }
 
 #[test]

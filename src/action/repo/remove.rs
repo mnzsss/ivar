@@ -91,6 +91,7 @@ impl WriteHuman for RemoveOutcome {
 /// blocker, unless `input.force` lifts the gate (S-DEREGISTER-SAFETY).
 pub fn remove(ctx: &Ctx, input: RemoveInput) -> Outcome<RemoveOutcome> {
     let layout = discover_hall(ctx)?;
+    let _repo_store = crate::action::repo::lock_store(&layout)?;
     let manifest = read_manifest(&layout)?;
     let git = git::System;
 

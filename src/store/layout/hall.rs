@@ -384,6 +384,12 @@ impl Layout {
         self.root.join(IVAR_DIR)
     }
 
+    /// Coordinates repo store and session acquisition with undeclared clone teardown.
+    #[must_use]
+    pub fn repo_store_lock(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("repo-store.lock")
+    }
+
     /// `<hall>/.ivar/hall-sync.lock` — held while the hall's pending changes
     /// are committed and pushed, so two runs never interleave their git
     /// commands. Ignored by the `.ivar/*` line like the rest of local state.

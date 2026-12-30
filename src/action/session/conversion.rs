@@ -83,6 +83,7 @@ impl WriteHuman for ConvertOutcome {
 /// then lets the next attempt resume.
 pub fn convert(ctx: &Ctx, input: &ConvertInput) -> Outcome<ConvertOutcome> {
     let layout = discover_hall(ctx)?;
+    let _repo_store = crate::action::repo::lock_store(&layout)?;
     let manifest = read_manifest(&layout)?;
 
     // 1. An interrupted conversion? Resume it first, before anything reads

@@ -120,6 +120,15 @@ macro_rules! git_status_methods {
         /// Returns [`Error`] if `git status` cannot be run at `path`.
         fn worktree_dirty(&self, path: &Utf8Path) -> Result<bool, Error>;
 
+        /// Whether the index contains paths that Git status can hide.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`Error`] if the index cannot be inspected.
+        fn has_hidden_index_entries(&self, path: &Utf8Path) -> Result<bool, Error> {
+            exec::has_hidden_index_entries(path)
+        }
+
         /// Whether a rebase is in progress in the worktree at `path`.
         ///
         /// # Errors
