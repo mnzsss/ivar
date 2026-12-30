@@ -5,6 +5,7 @@
 use serde_json::json;
 
 use super::linear_support::{Hall, abc};
+use crate::common::fake_linear::task;
 
 const REFRESH: [&str; 3] = ["plan", "refresh", "export"];
 
@@ -74,6 +75,30 @@ fn a_task_with_no_packet_is_a_problem_the_refresh_reports() {
     let text = hall.text(&REFRESH, 1);
     assert!(!text.contains("equal to Linear"), "{text}");
     assert!(text.contains("by hand"), "{text}");
+}
+
+#[test]
+fn a_packet_written_by_hand_is_approved_again_though_no_refresh_names_its_gate() {
+    let hall = Hall::approved();
+    let mut issue = abc("Write a CSV.", "One line per order.");
+    let tasks = issue["subIssues"]["items"].as_array_mut().unwrap();
+    tasks.push(task("ABC-3", "Write the header", "One name per column."));
+    hall.linear.set(&issue);
+
+    let refused = hall.run(&["plan", "approve", "export", "plan"], 2);
+    assert_eq!(refused["code"], "linear.changed");
+    let way_out = refused["fix_actions"][0]["what"].as_str().unwrap();
+    for needle in ["`ivar plan status export`", "`needs-revision`"] {
+        assert!(way_out.contains(needle), "{way_out}");
+    }
+
+    let packet = "### Task 2: Write the header\n\n<!-- linear:ABC-3 -->\n<!-- /linear -->\n";
+    hall.write("tasks/02-header.md", packet);
+    assert_eq!(hall.run(&REFRESH, 0)["needs_approval"], json!([]));
+    let status = hall.run(&["plan", "status", "export"], 0);
+    let gates = status["gates"].as_array().unwrap();
+    let plan = gates.iter().find(|gate| gate["gate"] == "plan").unwrap();
+    assert_eq!(plan["state"], "needs_revision");
 }
 
 #[test]

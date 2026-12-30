@@ -51,7 +51,14 @@ fn each_way_of_not_reading_the_issue_has_its_own_code() {
     assert_eq!(failure.code, "linear.unreadable");
     assert_eq!(failure.actual.as_deref(), Some("no such field"));
     linear.fail(Some(401));
-    assert_eq!(code(), "linear.not_signed_in");
+    let failure = issue(&layout, "ABC-1").unwrap_err();
+    assert_eq!(failure.code, "linear.not_signed_in");
+    // The refused token can still look valid here, and then only `--force`
+    // opens the browser.
+    let fix = &failure.fix_actions[0];
+    let command = "ivar mcp auth linear --force";
+    assert_eq!(fix.command.as_deref(), Some(command));
+    assert!(fix.what.contains(command), "{}", fix.what);
     linear.fail(Some(500));
     assert_eq!(code(), "linear.unreachable");
     linear.fail(None);

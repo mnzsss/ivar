@@ -28,13 +28,15 @@ pub fn create(ctx: &Ctx, issue: &str, short: bool, input: CreateInput) -> Outcom
         )
         .expected("an identifier such as `ABC-123`, or the link of an issue")
     })?;
+    // Before the name is checked: a feature of this issue is one to continue,
+    // whatever name it has.
+    refuse_taken(&layout, &id)?;
     let feature = prepare(&layout, input)?;
     let name = feature.name.clone();
     let copy = layout.plan_dir(&name).join("requirements.md");
     if !short && fs::read_text(&copy)?.is_some_and(|text| copied_from(&text).is_none()) {
         return Err(linear::local_text(&name, "requirements.md"));
     }
-    refuse_taken(&layout, &id)?;
 
     let issue = linear::read_issue(&layout, &id)?;
     // An issue that moved to another team answers with its new identifier.

@@ -126,7 +126,8 @@ fn parse(id: &str, mut answer: Value) -> Result<Issue, Failure> {
 }
 
 fn not_signed_in(server: &McpServerDef, why: &str) -> Failure {
-    let command = format!("ivar mcp auth {}", server.name);
+    // Without `--force` nothing happens while the refused token looks valid.
+    let command = format!("ivar mcp auth {} --force", server.name);
     Failure::blocked("linear.not_signed_in", "the hall has no valid Linear login")
         .actual(why)
         .fix(

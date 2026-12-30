@@ -272,7 +272,7 @@ fn changed(feature: &FeatureName, link: &LinearLink, found: &Comparison) -> Fail
         FixAction::unsafe_(
             "linear.refresh",
             format!(
-                "Show the difference to the person. When they accept it, run `{command}`, approve again every gate it names, then run this command again: with a run open, it says how to accept the revision."
+                "Show the difference to the person. When they accept it, run `{command}`, approve again, in order, every gate that `ivar plan status {feature}` shows as `needs-revision`, then run this command again: with a run open, it says how to accept the revision."
             ),
         )
         .command(command),

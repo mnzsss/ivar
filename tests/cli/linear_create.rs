@@ -65,6 +65,19 @@ fn an_issue_in_progress_or_with_a_feature_is_refused_and_leaves_no_feature() {
 }
 
 #[test]
+fn the_name_of_a_feature_is_taken_only_for_another_issue() {
+    let hall = Hall::linked();
+
+    let refused = hall.run(&CREATE, 2);
+    assert_eq!(refused["code"], "linear.issue_taken");
+    let what = refused["what"].as_str().unwrap();
+    assert!(what.contains("`export`"), "{what}");
+
+    let other = hall.run(&["feature", "create", "export", "--issue", "ABC-9"], 2);
+    assert_eq!(other["code"], "feature.already_exists");
+}
+
+#[test]
 fn a_linear_that_cannot_be_read_leaves_no_feature() {
     let hall = Hall::new();
     hall.linear.fail(Some(500));
