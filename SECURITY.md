@@ -30,8 +30,9 @@ nothing is backported.
 in the binary**; the installer sends one opt-in event only when
 `IVAR_INSTALL_ANALYTICS=1` is set. The binary's network calls go to GitHub (the
 update check, `git`/`gh` with your credentials, external skills) and to the MCP
-servers a hall declares and their authorization servers: the login, and the calls
-`ivar mcp proxy` forwards. So there is no hosted surface to
+servers a hall declares and their authorization servers: the login, the calls
+`ivar mcp proxy` forwards, and reading the Linear issue of a feature created
+with `--issue`. So there is no hosted surface to
 attack, and no infrastructure disclosure to coordinate with. Everything below is
 on the machine that runs the binary.
 

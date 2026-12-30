@@ -92,6 +92,20 @@ there. This applies to a hall's `.ivar/`. Your home `~/.ivar/global/` holds
 global skills; unsent changes have no other copy. See the [global skills on-disk
 format](on-disk-format-global.md).
 
+## Planning in Linear
+
+A feature [planned in Linear](../guides/linear.md) needs the network and your
+login at each gate, wave and delivery. `ivar` reads one issue, its sub-issues and
+one analysis document, from one Linear server per hall.
+
+- It never writes to Linear. When your agent has no Linear tools, the text and
+  the status of the issue stay as they are.
+- It copies text only. An image or a file in the issue stays a link, without the
+  signature Linear adds to it on each read, so open the file from the issue.
+- A feature planned on disk cannot move to Linear, or back.
+- A short-path feature that lost `planning/linear.json` looks like one planned on
+  disk, because no copied file is left to say otherwise.
+
 ## A feature can span only registered repos
 
 `ivar` cannot promote a repository it does not know about. Register it first with

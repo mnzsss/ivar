@@ -18,6 +18,8 @@ Then, by task:
   The loop you actually spend your week in.
 - **[Planning and execution](guides/planning-and-execution.md)** — the SPDD
   artifacts, the three approval gates, and the Run Receipt lifecycle.
+- **[Planning in Linear](guides/linear.md)** — start a feature from an issue, and
+  what `ivar` refuses when its text changes.
 - **[Choosing a model for each stage](guides/model-routing.md)** — the `workflow`
   setting, fallback and cooldown, and which writer pairs are verified.
 - **[Cross-repo contracts](guides/contracts.md)** — `ivar.contracts.json`,

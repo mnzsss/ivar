@@ -3,6 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-12-01
 - **Supersedes:** one consequence of [ADR-0005](0005-local-working-documents.md), "Working documents are gitignored, so `git pull` does not carry them between machines". Everything else in ADR-0005 stands.
+- **Amended by:** [ADR-0021](0021-linear-holds-the-text-ivar-holds-the-approval.md)
 
 ## Context
 
@@ -14,7 +15,7 @@ The person who needs this is the same human on a second machine. Sharing a featu
 
 ### D1 — A snapshot commit on `refs/ivar/features/<feature>` of the hall remote
 
-A feature's portable files are committed as a snapshot on `refs/ivar/features/<feature>` of the hall's remote, the remote of the hall branch's upstream. The portable set is `feature.json`, `discovery.md`, `requirements.md`, `analysis.md`, `plan.md`, `tasks/`, `planning/approvals.json`, `execution/` and `review/comments.json`, without any `*.lock` file. Sessions, `integration/`, logs, `remote.json`, `.ivar/secrets/` and `state.json` never enter it: a path not in the set never reaches the index the snapshot is built from. Each push of changed files adds a commit whose parent is the previous snapshot, and a push of unchanged files adds none.
+A feature's portable files are committed as a snapshot on `refs/ivar/features/<feature>` of the hall's remote, the remote of the hall branch's upstream. The portable set is `feature.json`, `discovery.md`, `requirements.md`, `analysis.md`, `plan.md`, `tasks/`, `planning/approvals.json`, `planning/linear.json`, `execution/` and `review/comments.json`, without any `*.lock` file. Sessions, `integration/`, logs, `remote.json`, `.ivar/secrets/` and `state.json` never enter it: a path not in the set never reaches the index the snapshot is built from. Each push of changed files adds a commit whose parent is the previous snapshot, and a push of unchanged files adds none.
 
 The hall's `main` never receives these files, so ADR-0005 D1 still holds for the hall's history. Rejected: committing `.ivar/features/` on `main`, which is what ADR-0005 removed.
 

@@ -190,7 +190,8 @@ The migration is local, restartable, and never changes a repository or remote.
 `refs/ivar/features/<feature>` on the hall's remote, never to the hall's `main`
 ([ADR-0013](../adr/0013-feature-snapshots-travel-on-a-hall-ref.md)). The files
 are `feature.json`, `discovery.md`, `requirements.md`, `analysis.md`,
-`plan.md`, `tasks/`, `planning/approvals.json`, `execution/` and
+`plan.md`, `tasks/`, `planning/approvals.json`, `planning/linear.json`
+([planned in Linear](../guides/linear.md#the-link-on-disk)), `execution/` and
 `review/comments.json`, with no `*.lock` file. Each push of changed files adds
 a commit on top of the last one. `remote.json` (version 1, local, never in the
 snapshot) records the snapshot, its tree and each repo branch tip this machine

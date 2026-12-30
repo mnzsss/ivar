@@ -173,6 +173,8 @@ The binary makes network requests in these cases, none of them to an ivar server
 - OAuth with the MCP servers your hall declares (`ivar mcp auth`), and the
   calls and token refreshes that `ivar mcp proxy` makes to each HTTP server on
   your harness's behalf;
+- reading the Linear issue of a feature created with `--issue`, through the
+  Linear MCP server your hall declares; a feature planned on disk never does it;
 - the GitHub API, to fetch external skills;
 - `git`, to exchange global skills with the connected repository in `ivar skill sync -g`;
 - scheduled agents: it pulls the ivar agent images from GHCR, lets an agent
