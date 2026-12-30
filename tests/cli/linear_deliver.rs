@@ -17,6 +17,8 @@ fn a_text_that_moved_blocks_the_preview_and_the_apply() {
     let preview = hall.run(&PREVIEW, 0);
     let blockers = preview["blockers"].to_string();
     assert!(blockers.contains("linear.changed"), "{blockers}");
+    let show = "`ivar plan refresh export --check` shows the difference";
+    assert!(blockers.contains(show), "{blockers}");
     let fingerprint = preview["preview"]["fingerprint"].as_str().unwrap();
     let apply = ["feature", "deliver", "export", "--fingerprint", fingerprint];
     assert_eq!(hall.run(&apply, 2)["code"], "linear.changed");

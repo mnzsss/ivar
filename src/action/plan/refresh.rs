@@ -45,13 +45,21 @@ pub struct RefreshOutcome {
     pub diff: String,
     /// The gates that were approved and now need a new approval.
     pub needs_approval: Vec<Gate>,
+    /// Whether something differs that no refresh fixes. The warnings say what.
+    #[serde(skip)]
+    pub has_problems: bool,
 }
 
 impl WriteHuman for RefreshOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
         self.linear.write_human(w)?;
         if self.files.is_empty() {
-            return writeln!(w, "`{}` is equal to Linear", self.feature);
+            let state = if self.has_problems {
+                "has nothing to copy, and something to fix by hand"
+            } else {
+                "is equal to Linear"
+            };
+            return writeln!(w, "`{}` {state}", self.feature);
         }
         writeln!(w, "{}", self.diff)?;
         let verb = if self.written { "Updated" } else { "Differs" };
@@ -125,6 +133,7 @@ pub fn refresh(ctx: &Ctx, input: RefreshInput) -> Outcome<RefreshOutcome> {
             files: found.changes.iter().map(|c| c.file.clone()).collect(),
             diff: linear::diff(&found),
             needs_approval,
+            has_problems: !found.problems.is_empty(),
         },
         warnings,
     ))

@@ -65,6 +65,11 @@ fn a_task_with_no_packet_is_a_problem_the_refresh_reports() {
     let report = hall.run(&REFRESH, 1);
     let problems = report["warnings"].to_string();
     assert!(problems.contains("ABC-2 has no packet"), "{problems}");
+    assert_eq!(report["files"], json!([]));
+
+    let text = hall.text(&REFRESH, 1);
+    assert!(!text.contains("equal to Linear"), "{text}");
+    assert!(text.contains("by hand"), "{text}");
 }
 
 #[test]

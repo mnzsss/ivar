@@ -224,7 +224,7 @@ fn changed(feature: &FeatureName, link: &LinearLink, found: &Comparison) -> Fail
         .iter()
         .map(|change| change.file.as_str())
         .collect();
-    Failure::blocked(
+    let failure = Failure::blocked(
         "linear.changed",
         format!("`{feature}` is not what {} says in Linear now", link.issue),
     )
@@ -232,14 +232,21 @@ fn changed(feature: &FeatureName, link: &LinearLink, found: &Comparison) -> Fail
     .actual(actual)
     .details(serde_json::json!({ "files": files, "problems": found.problems }))
     .fix(
-        FixAction::safe(
+        FixAction::unsafe_(
             "linear.refresh",
             format!(
                 "Show the difference to the person. When they accept it, run `{command}`, approve again every gate it names, then run this command again: with a run open, it says how to accept the revision."
             ),
         )
         .command(command),
-    )
+    );
+    if found.problems.is_empty() {
+        return failure;
+    }
+    failure.fix(FixAction::unsafe_(
+        "linear.fix_problems",
+        "A refresh does not fix a missing packet, a packet of a canceled sub-issue or an analysis with no document. Write the packet of the new sub-issue, remove the packet of the canceled one, or name the document with `ivar plan refresh --analysis <link>`.",
+    ))
 }
 
 fn offer_skip(failure: Failure) -> Failure {

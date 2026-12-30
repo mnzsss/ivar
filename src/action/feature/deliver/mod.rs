@@ -285,7 +285,7 @@ fn run(
             Err(failure) => report
                 .value
                 .blockers
-                .push(format!("{} (`{}`)", failure.what, failure.code)),
+                .push(linear_blocker(&feature_name, &failure)),
         }
         return Ok(report);
     }
@@ -379,6 +379,15 @@ fn unchanged_in_linear(
     feature: &FeatureName,
 ) -> Result<Vec<Warning>, Failure> {
     linear::require_unchanged(ctx, layout, feature, Gate::Plan, "feature deliver")
+}
+
+/// The preview has room for one sentence, so it says where the difference is.
+fn linear_blocker(feature: &FeatureName, failure: &Failure) -> String {
+    let blocker = format!("{} (`{}`)", failure.what, failure.code);
+    if failure.code != "linear.changed" {
+        return blocker;
+    }
+    format!("{blocker}: `ivar plan refresh {feature} --check` shows the difference")
 }
 
 fn preview_report(

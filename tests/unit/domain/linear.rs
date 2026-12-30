@@ -411,3 +411,21 @@ fn a_title_with_line_breaks_stays_on_its_line_wherever_it_is_written() {
         "{blocked}"
     );
 }
+
+#[test]
+fn a_sub_issue_nobody_will_do_is_a_notice_and_a_completed_one_is_progress() {
+    let told = |field: &str, value: Value| -> Vec<(&'static str, String)> {
+        let mut raw = raw();
+        raw["subIssues"]["items"][1][field] = value;
+        raw["subIssues"]["items"][1]["status"] = json!("Closed");
+        issue(raw).notices()
+    };
+    let closed = |state: &str| {
+        let what = format!("ABC-3 is `{state}` in Linear");
+        vec![("linear.issue_closed", what)]
+    };
+    assert_eq!(told("statusType", json!("canceled")), closed("Closed"));
+    assert_eq!(told("statusType", json!("duplicate")), closed("Closed"));
+    assert_eq!(told("trashed", json!(true)), closed("Deleted"));
+    assert_eq!(told("statusType", json!("completed")), []);
+}

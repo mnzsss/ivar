@@ -71,6 +71,17 @@ impl Hall {
         serde_json::from_slice(&assert.get_output().stdout).expect("the command emits JSON")
     }
 
+    /// Run `ivar`, expect `code` and return the text a person reads.
+    pub(super) fn text(&self, args: &[&str], code: i32) -> String {
+        let assert = ivar()
+            .current_dir(&self.root)
+            .env_remove("IVAR_SESSION_ID")
+            .args(args)
+            .assert()
+            .code(code);
+        String::from_utf8(assert.get_output().stdout.clone()).unwrap()
+    }
+
     fn path(&self, file: &str) -> Utf8PathBuf {
         self.root.join(".ivar/features/export").join(file)
     }

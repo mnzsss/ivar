@@ -66,7 +66,7 @@ impl Fixture {
             &ctx,
             &self.layout,
             &self.feature,
-            Gate::Requirements,
+            Gate::Plan,
             "plan approve",
         )
     }
@@ -94,6 +94,29 @@ fn an_equal_text_passes_and_a_changed_one_is_refused_with_the_difference() {
         assert!(actual.contains("+Write an XLSX."), "{actual}");
     }
     assert!(fixture.skipped().is_empty());
+}
+
+#[test]
+fn the_way_out_of_a_change_is_for_a_person_and_says_what_a_refresh_does_not_fix() {
+    let fixture = fixture();
+    let ways_out = || -> Vec<(&'static str, bool)> {
+        let failure = fixture.check(None).unwrap_err();
+        assert_eq!(failure.code, "linear.changed");
+        let fixes = failure.fix_actions.iter();
+        fixes.map(|fix| (fix.code, fix.safe)).collect()
+    };
+    fixture.linear.set(&abc("Write an XLSX."));
+    assert_eq!(ways_out(), [("linear.refresh", false)]);
+
+    let analysis = fixture
+        .layout
+        .plan_dir(&fixture.feature)
+        .join("analysis.md");
+    fs::write_text(&analysis, "# Analysis\n").unwrap();
+    assert_eq!(
+        ways_out(),
+        [("linear.refresh", false), ("linear.fix_problems", false)]
+    );
 }
 
 #[test]

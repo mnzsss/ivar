@@ -168,24 +168,25 @@ impl Issue {
     }
 
     /// What the person should know and that stops nothing: work handed to
-    /// another agent, a closed issue, a blocker outside this issue still open.
-    /// Each entry is a warning code and its sentence.
+    /// another agent, an issue or a sub-issue nobody will do, a blocker outside
+    /// this issue still open. A completed sub-issue is progress. Each entry is a
+    /// warning code and its sentence.
     #[must_use]
     pub fn notices(&self) -> Vec<(&'static str, String)> {
         let mut found = Vec::new();
-        if self.task.closed() {
-            let state = if self.task.trashed {
-                "Deleted"
-            } else {
-                &self.task.status
-            };
-            found.push((
-                "linear.issue_closed",
-                format!("{} is `{state}` in Linear", self.task.identifier),
-            ));
-        }
         for task in std::iter::once(&self.task).chain(&self.sub_issues.items) {
             if task.closed() {
+                if task.gone() || task.identifier == self.task.identifier {
+                    let state = if task.trashed {
+                        "Deleted"
+                    } else {
+                        &task.status
+                    };
+                    found.push((
+                        "linear.issue_closed",
+                        format!("{} is `{state}` in Linear", task.identifier),
+                    ));
+                }
                 continue;
             }
             if let Some(delegate) = &task.delegate {
