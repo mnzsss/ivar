@@ -96,6 +96,17 @@ fn a_missing_login_and_a_refused_request_are_told_apart() {
     );
 }
 
+#[test]
+fn a_server_that_never_answers_a_call_times_out() {
+    // The kernel accepts the connection, and nobody reads it.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/mcp", silent.local_addr().unwrap());
+
+    let result = call(&url, Duration::from_millis(100), None, "Read", &json!({}));
+
+    assert_eq!(result, Err(Error::Timeout));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_timed_out_server_is_stopped_with_the_processes_it_started() {

@@ -54,6 +54,16 @@ fn each_way_of_not_reading_the_issue_has_its_own_code() {
     assert_eq!(code(), "linear.not_signed_in");
     linear.fail(Some(500));
     assert_eq!(code(), "linear.unreachable");
+    linear.fail(None);
+    // JSON-RPC: a tool or an argument Linear no longer has, or its own fault.
+    for (refusal, expected) in [
+        (-32601, "linear.unreadable"),
+        (-32602, "linear.unreadable"),
+        (-32603, "linear.unreachable"),
+    ] {
+        linear.refuse(refusal);
+        assert_eq!(code(), expected, "{refusal}");
+    }
 }
 
 #[test]
