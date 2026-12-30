@@ -6,6 +6,7 @@
 )]
 
 use super::*;
+use crate::domain::feature::GateState;
 
 mod apply;
 mod attribution;
