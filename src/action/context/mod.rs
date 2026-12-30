@@ -29,6 +29,8 @@ pub(crate) mod tool_usage;
 pub(crate) mod usage;
 pub mod usage_view;
 
+pub(crate) use catalog::hall_bearer;
+
 #[cfg(test)]
 #[path = "../../../tests/unit/action/context/mod.rs"]
 mod tests;

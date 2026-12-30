@@ -29,6 +29,7 @@ pub mod global;
 pub mod graph;
 pub mod hall;
 pub mod harness_profile;
+pub mod linear;
 pub mod mcp;
 pub mod memory;
 pub mod plan;
@@ -115,6 +116,10 @@ pub struct Ctx {
     /// single-feature verb falls back to when its argument is omitted.
     session_feature: Option<String>,
     delivery_events: Arc<dyn DeliverySink>,
+    /// Why the person chose to go on when Linear cannot be read, from
+    /// `--skip-linear-check`. It rides here because every verb that compares a
+    /// feature with Linear takes it, and only [`linear`] reads it.
+    linear_skip: Option<String>,
 }
 
 impl Ctx {
@@ -131,6 +136,7 @@ impl Ctx {
             home: None,
             session_feature: None,
             delivery_events: Arc::new(delivery::Silent),
+            linear_skip: None,
         }
     }
 
@@ -139,6 +145,28 @@ impl Ctx {
     pub fn with_session_feature(mut self, feature: Option<String>) -> Self {
         self.session_feature = feature;
         self
+    }
+
+    /// The same context, going on when Linear cannot be read, for `reason`.
+    #[must_use]
+    pub fn with_linear_skip(mut self, reason: Option<String>) -> Self {
+        self.linear_skip = reason;
+        self
+    }
+
+    /// The reason given with `--skip-linear-check`, refused when it is blank.
+    pub(crate) fn skip_linear_check(&self) -> Result<Option<&str>, Failure> {
+        match self.linear_skip.as_deref().map(str::trim) {
+            Some("") => Err(Failure::blocked(
+                "linear.skip_reason_required",
+                "`--skip-linear-check` needs a reason",
+            )
+            .fix(FixAction::safe(
+                "linear.give_skip_reason",
+                "Say why the person goes on without comparing: `--skip-linear-check \"<reason>\"`.",
+            ))),
+            reason => Ok(reason),
+        }
     }
 
     pub(crate) fn session_feature(&self) -> Option<&str> {

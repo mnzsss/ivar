@@ -162,7 +162,10 @@ fn gap(mut source: ContextSource, evidence: Evidence, reason: &str) -> Catalog {
 
 /// The hall token of an HTTP server, or `None` for one that declares no login;
 /// `Err` carries the reason it is unusable.
-fn hall_bearer(layout: &Layout, server: &McpServerDef) -> Result<Option<String>, String> {
+pub(crate) fn hall_bearer(
+    layout: &Layout,
+    server: &McpServerDef,
+) -> Result<Option<String>, String> {
     let Some(url) = server.url.as_deref() else {
         return Ok(None);
     };
