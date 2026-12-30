@@ -156,6 +156,45 @@ pub(crate) fn remote_branch_tip(
     Ok(stdout.split_whitespace().next().map(str::to_owned))
 }
 
+pub(crate) fn origin_refs(
+    git_dir: &Utf8Path,
+) -> Result<Option<std::collections::BTreeMap<String, String>>, Error> {
+    // Without this check Git can treat "origin" as a relative path.
+    run(&git()
+        .arg("--git-dir")
+        .arg(git_dir.as_str())
+        .args(["remote", "get-url", "origin"]))?;
+    let command = git().arg("--git-dir").arg(git_dir.as_str()).args([
+        "ls-remote",
+        "--heads",
+        "--tags",
+        "origin",
+    ]);
+    let stdout = match run(&command) {
+        Ok(stdout) => stdout,
+        Err(Error::Refused { .. }) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    stdout
+        .lines()
+        .map(|line| {
+            let (oid, name) = line
+                .split_once('\t')
+                .filter(|(oid, name)| {
+                    matches!(oid.len(), 40 | 64)
+                        && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+                        && (name.starts_with("refs/heads/") || name.starts_with("refs/tags/"))
+                })
+                .ok_or_else(|| Error::Refused {
+                    command: command.display(),
+                    detail: format!("invalid remote ref record: {line}"),
+                })?;
+            Ok((name.to_owned(), oid.to_owned()))
+        })
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
 /// `git --git-dir <git_dir> push <remote> <from>:<mapped>`.
 ///
 /// Pushes from the bare clone, which holds every worktree's refs — the feature

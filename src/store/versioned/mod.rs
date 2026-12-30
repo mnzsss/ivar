@@ -218,6 +218,11 @@ where
         Ok(Some(value))
     }
 
+    /// Read and migrate in memory without persisting any changes.
+    pub(crate) fn read_only(&self) -> Result<Option<T>, Error> {
+        Ok(self.read_migrated()?.map(|(value, _)| value))
+    }
+
     /// Validate `value`, stamp it to `current`, and write it atomically.
     ///
     /// Refuses if the file already on disk is newer than `current` (for

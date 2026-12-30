@@ -51,7 +51,7 @@ pub fn prune(ctx: &Ctx) -> Outcome<PruneOutcome> {
     // could be mid-conversion, its state record not yet written.
     for session in &sessions {
         if is_dead(session)
-            && let Some(lock) = pending_lock(&layout, session)
+            && let Some(lock) = pending_lock(&layout, session).unwrap_or(None)
         {
             return Err(prune_refused(session, &lock));
         }
@@ -64,7 +64,7 @@ pub fn prune(ctx: &Ctx) -> Outcome<PruneOutcome> {
 }
 
 /// Every session in the hall — discovery and feature sessions alike.
-fn enumerate(layout: &Layout) -> Result<Vec<SessionRef>, Failure> {
+pub(crate) fn enumerate(layout: &Layout) -> Result<Vec<SessionRef>, Failure> {
     let mut sessions = lookup::list_discovery(layout)?;
     if fs::is_dir(&layout.features_dir())? {
         for entry in fs::read_dir(&layout.features_dir())? {
@@ -85,7 +85,7 @@ fn enumerate(layout: &Layout) -> Result<Vec<SessionRef>, Failure> {
 /// A session is dead when its View Dir holds no readable `state.json` — a
 /// stale orphan. A View Dir that is gone entirely is already stopped; `lookup`
 /// never lists those, and removing a gone dir is a no-op anyway.
-fn is_dead(session: &SessionRef) -> bool {
+pub(crate) fn is_dead(session: &SessionRef) -> bool {
     match fs::exists(&session.view_dir) {
         Ok(true) => session.state.is_none(), // present, but no record → orphan
         Ok(false) => true,                   // gone → already stopped
@@ -98,10 +98,15 @@ fn is_dead(session: &SessionRef) -> bool {
 /// The only current lock is the `.converting` transition marker written by
 /// `conversion` during an in-flight session conversion. If this marker exists
 /// for the session's feature, pruning must wait.
-fn pending_lock(layout: &Layout, session: &SessionRef) -> Option<Utf8PathBuf> {
-    let feature = session.feature.as_ref()?;
+pub(crate) fn pending_lock(
+    layout: &Layout,
+    session: &SessionRef,
+) -> Result<Option<Utf8PathBuf>, Failure> {
+    let Some(feature) = session.feature.as_ref() else {
+        return Ok(None);
+    };
     let lock = layout.feature_dir(feature).join(".converting");
-    fs::exists(&lock).unwrap_or(false).then_some(lock)
+    Ok(fs::exists(&lock)?.then_some(lock))
 }
 
 /// The `Blocked` failure naming the lock that stopped a prune.

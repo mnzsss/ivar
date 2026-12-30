@@ -265,6 +265,8 @@ pub struct WorktreeEntry {
     /// `None` for the bare entry and detached worktrees.
     pub branch: Option<String>,
     pub detached: bool,
+    /// Commit recorded by Git for this worktree.
+    pub head: Option<String>,
     /// Git still holds the registration but its directory is gone.
     pub prunable: bool,
 }

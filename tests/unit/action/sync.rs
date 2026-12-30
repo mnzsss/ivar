@@ -134,3 +134,5 @@ mod retire;
 mod settings;
 #[path = "sync/setup.rs"]
 mod setup;
+#[path = "sync/undeclared.rs"]
+mod undeclared;

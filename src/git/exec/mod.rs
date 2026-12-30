@@ -48,13 +48,13 @@ pub(crate) use self::conflict::{blob_text, commit_info, conflicts, take_side};
 #[cfg(test)]
 pub(crate) use self::remote::publish_remote_branch;
 pub(crate) use self::remote::{
-    delete_remote_branch, fetch, fetch_commit, pull_rebase, push, push_upstream, push_with_lease,
-    remote_branch_tip,
+    delete_remote_branch, fetch, fetch_commit, origin_refs, pull_rebase, push, push_upstream,
+    push_with_lease, remote_branch_tip,
 };
 pub(crate) use self::snapshot::FeatureRefs;
 pub(crate) use self::status::{
-    changed_paths, commit_patch_id, diff_patch_id, head_commit, paths_changed_since_fork,
-    paths_committed_since, respelled, worktree_dirty,
+    changed_paths, commit_patch_id, diff_patch_id, has_stash, head_commit, local_tags,
+    paths_changed_since_fork, paths_committed_since, respelled, worktree_dirty,
 };
 pub(crate) use self::worktree::{
     add_detached_worktree, add_worktree, add_worktree_tracking_origin, create_branch_and_worktree,

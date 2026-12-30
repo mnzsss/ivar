@@ -43,10 +43,10 @@ Multi-repo worktrees for coding agents: one feature across repos, on one branch,
 | verb | what it does |
 | --- | --- |
 | [`ivar init`](commands/init.md) | Create a hall: `ivar.json`, `.ivar/`, and the hall's `.gitignore` lines |
-| [`ivar sync`](commands/sync.md) | Bring the local hall in line with `ivar.json`: clone missing repos, materialise harness config, run setup scripts |
+| [`ivar sync`](commands/sync.md) | Bring the local hall in line with `ivar.json`: clone missing repos, remove safe undeclared clones, materialise harness config, run setup scripts |
 | [`ivar status`](commands/status.md) | Report hall health |
 | [`ivar doctor`](commands/doctor.md) | Diagnose problems and suggest fixes |
-| [`ivar cleanup`](commands/cleanup.md) | Reconcile stale state (interactive; asks before deleting) |
+| [`ivar cleanup`](commands/cleanup.md) | Review safety facts and confirm removal of undeclared clones |
 | [`ivar migrate`](commands/migrate.md) | Advance `ivar.json`'s schema version (interactive; shows the change, then asks) |
 | [`ivar hall`](commands/hall.md) | Commit and push what is pending |
 | [`ivar repo`](commands/repo.md) | Manage repos |
@@ -78,9 +78,8 @@ you upgraded `ivar`, the new build's `ivar.json` format is newer than the one
 your hall was written with, and something refused to write until a human agreed
 to advance it. See [On-disk format](on-disk-format.md).
 
-**`ivar cleanup` and `ivar migrate` both ask, and both refuse to act when nobody
-is there to answer.** Run either piped and they print what they
-*would* do and change nothing. Deliberate: no unattended script may delete
+**`ivar cleanup` and `ivar migrate` ask before making changes.** Piped runs
+show the proposed changes and leave the hall untouched. Deliberate: no unattended script may delete
 files or rewrite a committed one. There is no `--yes`.
 
 **`ivar graph index` indexes all tracked text files and declares the graph MCP server.**
@@ -191,6 +190,7 @@ Misses and usage rows are pruned after 30 days, the window `ivar graph stats` re
 | `provider.capture_hook_missing` | `memory.capture` is on and a provider has no capture hook | `ivar sync`, or set `memory.capture` to false in `ivar.json` |
 | `repo.worktree_orphaned` | a worktree on a branch no feature owns | safe to remove or needs a look; `--github` checks its PR, `--fix` removes safe ones: [rules](doctor-worktrees.md) |
 | `repo.worktree_unregistered` | a checkout under `repos/<repo>/` that git does not list as a worktree, often from a failed removal | if unneeded, `rm -rf` it (`chmod u+w` first if read-only) |
+| `repo.undeclared_clone` | clone absent from `ivar.json` | `ivar sync` or `ivar cleanup` |
 | `hall.sync_*` | hall sync diverged, unpushed or stopped | [details](doctor-hall-sync.md) |
 
 **`ivar memory query` searches the pages under `docs/memory/`.** `ivar memory query [TEXT]`

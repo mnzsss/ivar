@@ -113,6 +113,22 @@ macro_rules! git_remote_methods {
             branch: &str,
         ) -> Result<Option<String>, Error>;
 
+        /// Current heads and tags advertised by the configured origin.
+        /// `None` means the remote could not be reached.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`Error`] when origin is unconfigured or its listing cannot be read.
+        fn origin_refs(
+            &self,
+            git_dir: &Utf8Path,
+        ) -> Result<Option<std::collections::BTreeMap<String, String>>, Error> {
+            Err(Error::Refused {
+                command: format!("inspect origin in {git_dir}"),
+                detail: "origin inspection is unavailable".to_owned(),
+            })
+        }
+
         /// Push `from` to `to` on `remote`, from the repository at `git_dir`.
         ///
         /// `to` is a full ref (`refs/heads/<name>`); `remote` is the URL, so the
@@ -233,6 +249,13 @@ macro_rules! system_remote_methods {
 
         fn fetch_branch(&self, worktree: &Utf8Path, branch: &str) -> Result<(), Error> {
             exec::fetch_branch(worktree, branch)
+        }
+
+        fn origin_refs(
+            &self,
+            git_dir: &Utf8Path,
+        ) -> Result<Option<std::collections::BTreeMap<String, String>>, Error> {
+            exec::origin_refs(git_dir)
         }
 
         fn remote_branch_tip(

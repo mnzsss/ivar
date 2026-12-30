@@ -17,6 +17,7 @@ pub mod list;
 pub mod pull;
 pub mod remove;
 pub mod setup;
+pub(crate) mod teardown;
 pub mod upstream;
 pub mod view;
 

@@ -296,6 +296,7 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     // Instruction filtering needs a policy block to tell policy from the rest.
     ("instructions.filtering_unavailable", Severity::Info),
     ("integrate.staging_stale", Severity::Warning),
+    ("repo.undeclared_clone", Severity::Warning),
     ("graph.repo_stale", Severity::Warning),
     ("graph.repo_incomplete", Severity::Warning),
     ("graph.watch_catchup_pending", Severity::Warning),

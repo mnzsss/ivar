@@ -3,5 +3,5 @@
 
 # `ivar cleanup`
 
-Reconcile stale state (interactive; asks before deleting)
+Review safety facts and confirm removal of undeclared clones. Cleanup asks before deleting and keeps everything on a non-interactive run.
 

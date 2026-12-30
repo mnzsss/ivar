@@ -1,0 +1,317 @@
+//! Undeclared clone safety, using only local origins.
+
+use super::*;
+use crate::domain::feature::Feature;
+use crate::domain::name::{FeatureName, SessionId};
+use crate::domain::session::SessionState;
+use crate::git::Git as _;
+use crate::store::graph::db::GraphDb;
+use crate::test_support::git;
+
+fn dropped_repo() -> (tempfile::TempDir, Utf8PathBuf) {
+    let (guard, root) = hall_with(&[("api", "main")]);
+    sync(&Ctx::new(root.clone()), &SyncInput::default()).unwrap();
+    let layout = Layout::at(&root);
+    let manifest = read_manifest(&layout).unwrap();
+    let updated = manifest
+        .with_repo_removed(&RepoName::new("api").unwrap())
+        .unwrap();
+    Manifest::write(&layout, &updated).unwrap();
+    (guard, root)
+}
+
+fn run_sync(root: &Utf8Path) -> Report<SyncOutcome> {
+    sync(&Ctx::new(root.to_path_buf()), &SyncInput::default()).unwrap()
+}
+
+fn kept(root: &Utf8Path, reason: &str, advisory: bool) {
+    let report = run_sync(root);
+    let warning = report
+        .warnings
+        .iter()
+        .find(|warning| warning.code == "sync.undeclared_repo_kept")
+        .unwrap_or_else(|| panic!("expected blocker {reason}: {:?}", report.warnings));
+    assert_eq!(warning.subject, "repo api");
+    assert!(warning.what.contains(reason), "{}", warning.what);
+    assert!(warning.what.contains("ivar cleanup"));
+    assert_eq!(warning.is_advisory(), advisory);
+    assert_eq!(report.is_clean(), advisory, "{:?}", report.warnings);
+    assert!(root.join(".ivar/repos/api").exists());
+}
+
+fn linked_view(root: &Utf8Path, feature: Option<&FeatureName>) -> Utf8PathBuf {
+    let layout = Layout::at(root);
+    let id = SessionId::new("9a8b7c6d-5e4f-4a3b-9c2d-1e0f1a2b3c4d").unwrap();
+    let view = feature.map_or_else(
+        || layout.discovery_session(&id),
+        |feature| layout.feature_session(feature, &id),
+    );
+    fs::ensure_dir(&view.join("repos")).unwrap();
+    for link in [view.join("api"), view.join("repos/api")] {
+        fs::create_symlink(&root.join(".ivar/repos/api/main"), &link).unwrap();
+    }
+    view
+}
+
+#[test]
+fn removes_clean_pushed_clone_dead_view_links_and_graph_rows_once() {
+    let (_guard, root) = dropped_repo();
+    let view = linked_view(&root, None);
+    std::fs::write(view.join("state.json"), "unreadable session record").unwrap();
+    let db_path = root.join(".ivar/graph.db");
+    GraphDb::open(db_path.as_std_path())
+        .unwrap()
+        .insert_repo(
+            "api",
+            root.join(".ivar/repos/api/main").as_str(),
+            "main",
+            None,
+        )
+        .unwrap();
+
+    let report = run_sync(&root);
+    assert!(report.is_clean(), "{:?}", report.warnings);
+    assert_eq!(
+        entry(&report.value, "repo api", ".ivar/repos/api/").change,
+        Change::Removed
+    );
+    assert!(!root.join(".ivar/repos/api").exists());
+    for link in [view.join("api"), view.join("repos/api")] {
+        assert!(std::fs::symlink_metadata(link).is_err());
+    }
+    assert!(
+        GraphDb::open_read_only(db_path.as_std_path())
+            .unwrap()
+            .get_repo("api")
+            .unwrap()
+            .is_none()
+    );
+
+    let again = run_sync(&root);
+    assert!(
+        again
+            .value
+            .entries
+            .iter()
+            .all(|entry| entry.surface != "repo api")
+    );
+    assert!(
+        again
+            .warnings
+            .iter()
+            .all(|warning| warning.subject != "repo api")
+    );
+}
+
+#[test]
+fn keeps_modified_worktree() {
+    let (_guard, root) = dropped_repo();
+    std::fs::write(root.join(".ivar/repos/api/main/README.md"), "local edit").unwrap();
+    kept(&root, "uncommitted or untracked", false);
+}
+
+#[test]
+fn keeps_untracked_worktree_files_even_when_git_config_hides_them() {
+    let (_guard, root) = dropped_repo();
+    let tree = root.join(".ivar/repos/api/main");
+    git(&tree, &["config", "status.showUntrackedFiles", "no"]);
+    std::fs::write(tree.join("untracked"), "local edit").unwrap();
+    kept(&root, "uncommitted or untracked", false);
+}
+
+#[test]
+fn keeps_stashed_work() {
+    let (_guard, root) = dropped_repo();
+    let tree = root.join(".ivar/repos/api/main");
+    std::fs::write(tree.join("README.md"), "local edit").unwrap();
+    git(&tree, &["stash"]);
+    kept(&root, "stash exists", false);
+}
+
+#[test]
+fn keeps_local_branch_tip_missing_from_origin() {
+    let (_guard, root) = dropped_repo();
+    git(
+        &root.join(".ivar/repos/api/main"),
+        &["commit", "--allow-empty", "-m", "local"],
+    );
+    kept(&root, "branch `main` has a commit not proven", false);
+}
+
+#[test]
+fn keeps_clone_when_only_origin_is_gone_without_failing_sync() {
+    let (_guard, root) = dropped_repo();
+    let bare = root.join(".ivar/repos/api/.bare");
+    git(
+        &bare,
+        &["update-ref", "refs/remotes/origin/main", "refs/heads/main"],
+    );
+    fs::remove_path(&root.parent().unwrap().join("origins/api")).unwrap();
+    // An unavailable origin alone is advisory. A second blocker still exits 1.
+    kept(&root, "origin did not respond", true);
+    std::fs::write(root.join(".ivar/repos/api/main/untracked"), "local").unwrap();
+    kept(&root, "origin did not respond", false);
+}
+
+#[test]
+fn keeps_promoted_clone() {
+    let (_guard, root) = dropped_repo();
+    let mut feature = Feature::new(
+        FeatureName::new("checkout").unwrap(),
+        BranchName::new("checkout").unwrap(),
+    );
+    feature.promote(RepoName::new("api").unwrap());
+    let layout = Layout::at(&root);
+    feature.write(&layout).unwrap();
+    let record = layout.feature_dir(&feature.name).join("feature.json");
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    old["version"] = serde_json::json!(2);
+    let old = serde_json::to_vec(&old).unwrap();
+    std::fs::write(&record, &old).unwrap();
+
+    kept(&root, "promoted into feature `checkout`", false);
+    assert_eq!(std::fs::read(record).unwrap(), old);
+}
+
+#[test]
+fn keeps_clone_referenced_by_live_view() {
+    let (_guard, root) = dropped_repo();
+    let view = linked_view(&root, None);
+    SessionState::new(Provider::ClaudeCode, "2026-12-30T00:00:00Z")
+        .write(&view)
+        .unwrap();
+    kept(&root, &format!("live session view dir `{view}`"), false);
+}
+
+#[test]
+fn keeps_clone_referenced_by_dead_view_during_conversion() {
+    let (_guard, root) = dropped_repo();
+    let feature = FeatureName::new("checkout").unwrap();
+    let view = linked_view(&root, Some(&feature));
+    std::fs::write(
+        Layout::at(&root).feature_dir(&feature).join(".converting"),
+        "",
+    )
+    .unwrap();
+    kept(
+        &root,
+        &format!("session view dir `{view}` has pending conversion"),
+        false,
+    );
+}
+
+#[test]
+fn keeps_unpushed_detached_head() {
+    let (_guard, root) = dropped_repo();
+    let tree = root.join(".ivar/repos/api/main");
+    git(&tree, &["switch", "--detach"]);
+    git(&tree, &["commit", "--allow-empty", "-m", "detached"]);
+    kept(&root, "detached worktree", false);
+}
+
+#[test]
+fn keeps_tag_whose_commit_is_absent_from_origin() {
+    let (_guard, root) = dropped_repo();
+    let tree = root.join(".ivar/repos/api/main");
+    git(&tree, &["commit", "--allow-empty", "-m", "tagged"]);
+    git(&tree, &["tag", "-a", "local-only", "-m", "local"]);
+    git(&tree, &["reset", "--hard", "HEAD^"]);
+    kept(
+        &root,
+        "tag `refs/tags/local-only` has a commit not proven",
+        false,
+    );
+}
+
+#[test]
+fn keeps_unregistered_checkout() {
+    let (_guard, root) = dropped_repo();
+    let stray = root.join(".ivar/repos/api/stray");
+    git(
+        &root,
+        &[
+            "clone",
+            root.parent().unwrap().join("origins/api").as_str(),
+            stray.as_str(),
+        ],
+    );
+    kept(&root, &format!("unregistered path `{stray}`"), false);
+}
+
+#[test]
+fn keeps_clone_with_registered_external_worktree() {
+    let (_guard, root) = dropped_repo();
+    let external = root.join("external");
+    crate::git::System
+        .add_detached_worktree(&root.join(".ivar/repos/api/.bare"), &external, "main")
+        .unwrap();
+    kept(&root, &format!("worktree `{external}` is outside"), false);
+}
+
+#[test]
+fn keeps_bare_with_no_local_branches() {
+    let (_guard, root) = dropped_repo();
+    let tree = root.join(".ivar/repos/api/main");
+    // An in-progress repo add can have a store but no local branches yet.
+    git(&tree, &["switch", "--detach"]);
+    git(
+        &root.join(".ivar/repos/api/.bare"),
+        &["update-ref", "-d", "refs/heads/main"],
+    );
+    kept(&root, "bare clone has no local branches", false);
+}
+
+#[test]
+fn removes_empty_store_and_ignores_loose_files_and_symlinks() {
+    let (_guard, root) = hall_with(&[]);
+    let dir = root.join(".ivar/repos");
+    fs::ensure_dir(&dir.join("api")).unwrap();
+    std::fs::write(dir.join(".DS_Store"), "").unwrap();
+    let target = root.join("external");
+    fs::ensure_dir(&target).unwrap();
+    fs::create_symlink(&target, &dir.join("linked")).unwrap();
+
+    let report = run_sync(&root);
+    assert!(report.is_clean(), "{:?}", report.warnings);
+    assert_eq!(
+        entry(&report.value, "repo api", ".ivar/repos/api/").change,
+        Change::Removed
+    );
+    assert!(!dir.join("api").exists());
+    assert!(dir.join(".DS_Store").is_file());
+    assert!(dir.join("linked").is_symlink());
+    assert!(target.is_dir());
+}
+
+#[test]
+fn ignores_git_ignored_files_when_retiring_a_clone() {
+    let (_guard, root) = dropped_repo();
+    let repo = root.join(".ivar/repos/api");
+    // Like old-default retirement, ignored build artifacts are disposable.
+    std::fs::write(repo.join(".bare/info/exclude"), "build.out\n").unwrap();
+    std::fs::write(repo.join("main/build.out"), "scratch").unwrap();
+    let report = run_sync(&root);
+    assert!(report.is_clean(), "{:?}", report.warnings);
+    assert!(!repo.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn keeps_clone_with_a_branch_name_git_cannot_decode() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let (_guard, root) = dropped_repo();
+    let bare = root.join(".ivar/repos/api/.bare");
+    let head = crate::git::System
+        .revision_commit(&bare, "refs/heads/main")
+        .unwrap();
+    let odd = std::ffi::OsString::from_vec(b"local-\xff".to_vec());
+    std::fs::write(
+        bare.join("refs/heads").as_std_path().join(odd),
+        format!("{head}\n"),
+    )
+    .unwrap();
+
+    kept(&root, "cannot check local branches", false);
+}

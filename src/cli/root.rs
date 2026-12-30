@@ -86,7 +86,10 @@ pub enum Command {
     /// With `--global`, set up the global skills of this machine instead.
     Init(InitArgs),
     /// Bring the local hall in line with `ivar.json`: clone missing repos,
-    /// materialise harness config, run setup scripts.
+    /// remove safe undeclared clones, materialise harness config, run setup scripts.
+    ///
+    /// Sync checks each undeclared clone against its origin and keeps it when
+    /// local work is at risk or the origin cannot confirm it is safe to remove.
     Sync(SyncArgs),
     /// Report hall health.
     Status,
@@ -96,7 +99,8 @@ pub enum Command {
     /// unpushed, its work already on the default branch) or needing a look.
     /// A hall whose sync is stuck (diverged from its upstream, a merge, rebase
     /// or cherry-pick stopped, commits not pushed) is reported too, from git,
-    /// with no network.
+    /// with no network. Doctor also lists clones absent from ivar.json and
+    /// their local blockers.
     ///
     /// Every finding has a severity: error, warning or info. Exit 1 when
     /// there is any error (with `--strict`, any warning too); exit 0 when
@@ -104,7 +108,9 @@ pub enum Command {
     /// schema and keeps every finding whatever the exit code. Each code, its
     /// severity and how to suppress it: https://ivar.run/docs/reference/context#doctor-codes-context
     Doctor(DoctorArgs),
-    /// Reconcile stale state (interactive; asks before deleting).
+    /// Review safety facts and confirm removal of undeclared clones.
+    ///
+    /// Cleanup asks before deleting and keeps everything on a non-interactive run.
     Cleanup,
     /// Advance `ivar.json`'s schema version (interactive; shows the change,
     /// then asks).

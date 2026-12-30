@@ -178,8 +178,9 @@ pub(crate) fn list_worktrees(git_dir: &Utf8Path) -> Result<Vec<WorktreeEntry>, E
         .arg(git_dir.as_str())
         .arg("worktree")
         .arg("list")
-        .arg("--porcelain"))?;
-    Ok(parse_worktree_list(&out))
+        .arg("--porcelain")
+        .arg("-z"))?;
+    Ok(parse_worktree_records(&out, "\0\0", '\0'))
 }
 
 /// `git --git-dir <git_dir> worktree prune` — drop registrations whose
@@ -195,21 +196,33 @@ pub(crate) fn prune_worktrees(git_dir: &Utf8Path) -> Result<(), Error> {
 
 /// Parse `git worktree list --porcelain` records; bare and detached entries
 /// carry no branch.
+#[cfg(test)]
 pub(crate) fn parse_worktree_list(porcelain: &str) -> Vec<WorktreeEntry> {
+    parse_worktree_records(porcelain.trim_end_matches('\n'), "\n\n", '\n')
+}
+
+fn parse_worktree_records(
+    porcelain: &str,
+    separator: &str,
+    field_separator: char,
+) -> Vec<WorktreeEntry> {
     porcelain
-        .split("\n\n")
+        .split(separator)
         .filter_map(|record| {
-            let mut lines = record.lines();
+            let mut lines = record.split(field_separator);
             let path = lines.next()?.strip_prefix("worktree ")?;
             let mut entry = WorktreeEntry {
                 path: Utf8PathBuf::from(path),
                 branch: None,
                 detached: false,
+                head: None,
                 prunable: false,
             };
             for line in lines {
                 if let Some(branch) = line.strip_prefix("branch refs/heads/") {
                     entry.branch = Some(branch.to_owned());
+                } else if let Some(head) = line.strip_prefix("HEAD ") {
+                    entry.head = Some(head.to_owned());
                 } else if line == "detached" {
                     entry.detached = true;
                 } else if line == "prunable" || line.starts_with("prunable ") {
