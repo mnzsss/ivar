@@ -29,6 +29,7 @@ pub(super) fn dispatch_feature(
     stdout: &mut impl io::Write,
     stderr: &mut impl io::Write,
 ) -> ExitCode {
+    let ctx = &ctx.clone().with_linear_skip(cmd.skip_linear_check());
     match cmd {
         FeatureCommand::Create(mut args) => {
             let created = match args.issue.take() {

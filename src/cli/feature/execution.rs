@@ -3,6 +3,8 @@ use clap::{Args, Subcommand};
 use crate::action::execute::{accept_revision, finish, start, status as execute_status};
 use crate::error::Failure;
 
+use super::LinearCheckArgs;
+
 /// The `ivar feature execute` Run Receipt lifecycle.
 #[derive(Debug, Subcommand)]
 pub enum ExecuteCommand {
@@ -40,6 +42,8 @@ pub struct ExecuteStartArgs {
     /// otherwise, a new run is `default`.
     #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(["default", "goal"]))]
     pub mode: Option<String>,
+    #[command(flatten)]
+    pub linear: LinearCheckArgs,
 }
 
 /// Arguments for `ivar feature execute finish`.
@@ -94,6 +98,8 @@ pub struct ExecuteCheckpointArgs {
     /// Completed tasks, satisfied exit criteria, and deferred validation failures.
     #[arg(long)]
     pub summary: String,
+    #[command(flatten)]
+    pub linear: LinearCheckArgs,
 }
 
 /// Arguments for `ivar feature execute pause`.
@@ -119,6 +125,7 @@ impl From<ExecuteStartArgs> for start::StartInput {
             resume,
             restart,
             mode,
+            linear: _,
         } = args;
         Self {
             feature: feature.unwrap_or_default(),

@@ -137,6 +137,7 @@ Start a new run, resume a blocked run, or restart a non-terminal run
 | `--resume` |  |  |  |
 | `--restart` |  |  |  |
 | `--mode` | `<MODE>` |  | Execution mode: `default` keeps every human gate; `goal` runs to the delivery gate without stopping. Omitted on `--resume`, the run keeps its recorded mode; omitted otherwise, a new run is `default` |
+| `--skip-linear-check` | `<REASON>` |  | Go on when Linear cannot be read, recording REASON. A human decision: never pass it on your own. A text that changed still refuses |
 
 
 ### `ivar feature execute finish`
@@ -195,6 +196,7 @@ Record an approved wave on the active run without editing the plan
 | --- | --- | --- | --- |
 | `--wave` | `<WAVE>` |  | The wave number exactly as `plan.md` numbers it (a plan may start at Wave 0 or Wave 1) |
 | `--summary` | `<SUMMARY>` |  | Completed tasks, satisfied exit criteria, and deferred validation failures |
+| `--skip-linear-check` | `<REASON>` |  | Go on when Linear cannot be read, recording REASON. A human decision: never pass it on your own. A text that changed still refuses |
 
 
 ### `ivar feature execute pause`
