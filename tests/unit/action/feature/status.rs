@@ -141,6 +141,7 @@ fn status_is_rejected_for_a_missing_feature() {
 #[test]
 fn the_human_surface_lists_repos_and_their_states() {
     let outcome = StatusOutcome {
+        linear: None,
         root: Utf8PathBuf::from("/hall"),
         name: FeatureName::new("checkout").unwrap(),
         branch: "checkout".to_owned(),
@@ -177,6 +178,7 @@ fn the_human_surface_lists_repos_and_their_states() {
 #[test]
 fn the_human_surface_marks_a_diverged_base() {
     let outcome = StatusOutcome {
+        linear: None,
         root: Utf8PathBuf::from("/hall"),
         name: FeatureName::new("checkout").unwrap(),
         branch: "checkout".to_owned(),
@@ -409,6 +411,7 @@ fn feature_status_json_surfaces_subfeature_plan_approval_and_pr_url() {
 #[test]
 fn feature_status_json_omits_none_parent_and_none_pr_url() {
     let outcome = StatusOutcome {
+        linear: None,
         root: Utf8PathBuf::from("/hall"),
         name: FeatureName::new("root-feat").unwrap(),
         branch: "root-feat".to_owned(),
@@ -544,6 +547,7 @@ fn status_subtree_human_output_renders_tree_glyphs() {
     ];
 
     let outcome = StatusOutcome {
+        linear: None,
         root: Utf8PathBuf::from("/hall"),
         name: FeatureName::new("root-feature").unwrap(),
         branch: "root-feature".to_owned(),

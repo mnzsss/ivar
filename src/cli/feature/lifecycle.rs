@@ -6,6 +6,8 @@ use crate::action::feature::{
     workspace,
 };
 
+use super::LinearCheckArgs;
+
 /// Arguments for `ivar feature create`.
 #[derive(Debug, Args)]
 pub struct FeatureCreateArgs {
@@ -110,6 +112,8 @@ pub struct FeatureIntegrateArgs {
     /// and merge subject. Defaults to `feat: integrate <child>`.
     #[arg(long)]
     pub name: Option<String>,
+    #[command(flatten)]
+    pub linear: LinearCheckArgs,
 }
 
 /// Arguments for `ivar feature reparent`.
@@ -306,6 +310,7 @@ impl From<FeatureIntegrateArgs> for integrate::IntegrateInput {
             via,
             strategy,
             name,
+            linear: _,
         } = args;
         Self {
             feature: feature.unwrap_or_default(),

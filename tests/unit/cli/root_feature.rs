@@ -94,6 +94,7 @@ fn feature_reparent_args_convert_into_reparent_input() {
 #[test]
 fn feature_integrate_args_convert_into_integrate_input() {
     let args = FeatureIntegrateArgs {
+        linear: LinearCheckArgs::default(),
         feature: Some("child".to_owned()),
         via: Some("pr".to_owned()),
         strategy: Some("merge".to_owned()),

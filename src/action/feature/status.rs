@@ -12,6 +12,7 @@ use super::base;
 use super::pull_requests::{MERGED, pull_request_state};
 use super::relations::TreeEntry;
 use crate::action::Ctx;
+use crate::action::linear::{self, LinearSource};
 #[cfg(test)]
 use crate::domain::feature::Feature;
 use crate::domain::feature::{ApprovalState, Gate, GateState, WorktreeState, effective_base};
@@ -88,6 +89,9 @@ pub struct StatusOutcome {
     /// `--attention` was passed. Omitted otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attention: Option<Attention>,
+    /// The Linear issue the feature is planned from; absent on disk.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linear: Option<LinearSource>,
 }
 impl WriteHuman for StatusOutcome {
     fn write_human(&self, w: &mut impl io::Write) -> io::Result<()> {
@@ -96,6 +100,9 @@ impl WriteHuman for StatusOutcome {
             "Feature `{}` (branch: {}) in {}:",
             self.name, self.branch, self.root
         )?;
+        if let Some(linear) = &self.linear {
+            linear.write_human(w)?;
+        }
         if self.repos.is_empty() {
             writeln!(w, "  no repos promoted")?;
         } else {
@@ -348,16 +355,15 @@ pub fn status(ctx: &Ctx, input: StatusInput) -> Outcome<StatusOutcome> {
         None
     };
 
-    let plan_approved = plan_approved(&layout, &name)?;
-
     Ok(Report::with_warnings(
         StatusOutcome {
+            linear: linear::source(&layout, &name)?,
+            plan_approved: plan_approved(&layout, &name)?,
             root: layout.root().to_path_buf(),
             name,
             branch: feature.branch.to_string(),
             is_subfeature: feature.parent.is_some(),
             parent: feature.parent,
-            plan_approved,
             repos,
             tree,
             attention,

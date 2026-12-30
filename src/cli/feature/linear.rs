@@ -19,6 +19,7 @@ impl FeatureCommand {
     #[must_use]
     pub fn skip_linear_check(&self) -> Option<String> {
         let args = match self {
+            Self::Integrate(args) => &args.linear,
             Self::Deliver(args) => &args.linear,
             Self::Execute(ExecuteCommand::Start(args)) => &args.linear,
             Self::Execute(ExecuteCommand::Checkpoint(args)) => &args.linear,
