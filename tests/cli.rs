@@ -165,6 +165,8 @@ mod script_list;
 
 #[path = "cli/linear_create.rs"]
 mod linear_create;
+#[path = "cli/linear_refresh.rs"]
+mod linear_refresh;
 #[path = "cli/linear_support.rs"]
 mod linear_support;
 

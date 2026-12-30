@@ -8,6 +8,10 @@ use serde_json::{Value, json};
 use crate::common::fake_linear::{FakeLinear, issue, task};
 use crate::common::{hall_root, ivar};
 
+/// What a packet needs around its contract to pass the packet lint.
+const PACKET: &str = "### Task 1: Write the CSV\n\n<!-- linear:ABC-2 -->\n<!-- /linear -->\n\n**Readers:**\n\n```text\nno readers outside the declared files\n```\n\n- [ ] Write it\n";
+const PLAN: &str = "# Export\n\n### Wave 1 — Export\n";
+
 pub(super) struct Hall {
     _guard: tempfile::TempDir,
     pub(super) root: Utf8PathBuf,
@@ -33,6 +37,25 @@ impl Hall {
         hall.run(&["init"], 0);
         hall.linear.declare(&hall.root);
         hall.run(&["sync"], 0);
+        hall
+    }
+
+    /// The feature `export`, created from ABC-1.
+    pub(super) fn linked() -> Self {
+        let hall = Self::new();
+        hall.run(&["feature", "create", "export", "--issue", "ABC-1"], 0);
+        hall
+    }
+
+    /// `linked`, with a session, and every gate approved.
+    pub(super) fn approved() -> Self {
+        let hall = Self::linked();
+        hall.run(&["session", "start", "export", "--detached"], 0);
+        hall.write("plan.md", PLAN);
+        hall.write("tasks/01-csv.md", PACKET);
+        hall.run(&["plan", "refresh", "export"], 0);
+        hall.run(&["plan", "approve", "export", "requirements"], 0);
+        hall.run(&["plan", "approve", "export", "plan"], 0);
         hall
     }
 

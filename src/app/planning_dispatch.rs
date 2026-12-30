@@ -13,10 +13,10 @@ use crate::action::discovery::show as discovery_show;
 use crate::action::feature::select::resolve_single_feature;
 use crate::action::plan::approve::{self as plan_approve};
 use crate::action::plan::{
-    create as plan_create, lint as plan_lint, list as plan_list, show as plan_show,
-    status as plan_status,
+    create as plan_create, lint as plan_lint, list as plan_list, refresh as plan_refresh,
+    show as plan_show, status as plan_status,
 };
-use crate::cli::root::{DiscoveryCommand, PlanCommand};
+use crate::cli::root::{DiscoveryCommand, PlanCommand, PlanRefreshArgs};
 use crate::domain::discovery::DiscoveryStatus;
 
 pub(super) fn dispatch_discovery(
@@ -163,6 +163,7 @@ pub(super) fn dispatch_plan(
                 Err(failure) => respond_failure(&failure, json, stdout, stderr),
             }
         }
+        PlanCommand::Refresh(args) => dispatch_refresh(args, ctx, json, stdout, stderr),
         PlanCommand::Invalidate(args) => {
             match resolve_single_feature(ctx, args.feature, "Select a feature to invalidate gate") {
                 Ok(feature) => respond(
@@ -208,5 +209,24 @@ pub(super) fn dispatch_plan(
                 Err(failure) => respond_failure(&failure, json, stdout, stderr),
             }
         }
+    }
+}
+
+fn dispatch_refresh(
+    args: PlanRefreshArgs,
+    ctx: &Ctx,
+    json: bool,
+    stdout: &mut impl io::Write,
+    stderr: &mut impl io::Write,
+) -> ExitCode {
+    match resolve_single_feature(ctx, args.feature.clone(), "Select a feature to refresh") {
+        Ok(feature) => {
+            let input = plan_refresh::RefreshInput {
+                feature,
+                ..args.into()
+            };
+            respond(plan_refresh::refresh(ctx, input), json, stdout, stderr)
+        }
+        Err(failure) => respond_failure(&failure, json, stdout, stderr),
     }
 }

@@ -41,6 +41,20 @@ Approve one of a feature's SPDD gates: requirements, analysis, plan. Requires ev
 | `gate` | yes | The gate: `requirements`, `analysis`, or `plan` |
 
 
+## `ivar plan refresh`
+
+Copy a feature planned in Linear again: `requirements.md`, `analysis.md` and the contract inside each `tasks/*.md`. Prints what changed; a gate whose file changed needs a new approval. ivar only reads Linear
+
+| argument | required | description |
+| --- | --- | --- |
+| `feature` | no | The feature whose copy to refresh |
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--check` |  |  | Show the difference and write nothing. Exits `1` when there is one |
+| `--analysis` | `<LINK>` |  | The link of the document that holds the analysis. It must be attached to the issue. Needed once: later refreshes find the same document |
+
+
 ## `ivar plan invalidate`
 
 Declare a revision of an approved gate, marking it — and every gate downstream — as needing revision
