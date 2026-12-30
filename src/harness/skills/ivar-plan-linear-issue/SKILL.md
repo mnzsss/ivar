@@ -29,7 +29,7 @@ Never edit a copied file. Change the text in Linear, then run `ivar plan refresh
 2. Pick the right unit:
    - "The next issue" is the first one with no open blocker, in the order of the project's milestones and blockers.
    - An epic is an issue whose sub-issues each deliver something a person uses. The feature belongs to one sub-issue, never to the epic.
-3. Stop and ask when the issue is closed, delegated, or has an open blocker: someone else may be on it, or nobody wants it anymore. A command that warns `linear.issue_closed`, `linear.delegated` or `linear.blocked` later on asks for the same. An issue in progress may be the person's own feature, so run the command of section 2: it creates nothing, and answers `linear.issue_taken` with the feature to continue, or `linear.issue_in_use`, and then you ask.
+3. Stop and ask when the issue is closed, delegated, or has an open blocker: someone else may be on it, or nobody wants it anymore. A command that warns `linear.issue_closed`, `linear.delegated` or `linear.blocked` later on asks for the same, unless the person already answered for that issue. An issue in progress may be the person's own feature, so run the command of section 2: it creates nothing, and answers `linear.issue_taken` with the feature to continue, or `linear.issue_in_use`, and then you ask.
 4. Query the person's preferences for the repo (`memory_query` with `kind: ["preference"]`) and read the repo's `CLAUDE.md` or `AGENTS.md` and `CONTRIBUTING.md`.
 
 Investigate the code only after this. Findings from before it are lost to the session and to the analysis.
@@ -98,7 +98,7 @@ Follow `/ivar-execute-approved-plan`, and also:
 
 1. Show the difference to the person and ask whether they accept it.
 2. On yes, `ivar plan refresh <feature>`. It only copies text. Write the packet of a new sub-issue yourself, remove the packet of a canceled one, or name the analysis document with `--analysis <link>`, and refresh again.
-3. `ivar plan lint <feature>`, then approve again, in order, every gate a refresh named.
+3. `ivar plan lint <feature>`, then approve again, in order, every gate that `ivar plan status <feature>` shows as `needs-revision`. Before the plan gate, show the person each packet you wrote or removed.
 4. With a run open, `ivar feature execute start <feature> --resume`. When it refuses with `execute.plan_diverged`, the refusal says how to accept the revision. Accept it and resume again.
 5. Repeat the refused command, if there was one.
 
@@ -108,6 +108,6 @@ A status, a comment, an assignee, a label or a ticked criterion is progress and 
 
 The refusal says why, and never that the text changed. Try again, or fix what it names.
 
-Five commands take `--skip-linear-check "<reason>"`: `ivar plan approve`, `ivar feature execute start`, `ivar feature execute checkpoint`, `ivar feature integrate` and `ivar feature deliver`. The flag goes on without comparing and records the reason in the feature. It is the person's decision, given now and for this command: never pass it on your own.
+Five commands take `--skip-linear-check "<reason>"`: `ivar plan approve`, `ivar feature execute start`, `ivar feature execute checkpoint`, `ivar feature integrate` and `ivar feature deliver`, which takes it on the apply, not with `--preview`. The flag goes on without comparing and records the reason in the feature. It is the person's decision, given now and for this command: never pass it on your own.
 
 `ivar plan refresh` and `ivar feature create --issue` do not take it: without the text they have nothing to do.

@@ -169,7 +169,8 @@ struct Batch<'a> {
 }
 
 impl Batch<'_> {
-    /// Nothing refuses from here on. The first call records, the next ones have
+    /// Called before the first push is tried. A later repo can still refuse
+    /// when no push succeeded. The first call records, the next ones have
     /// nothing left.
     fn record_linear(&mut self, layout: &Layout, feature: &FeatureName) -> Result<(), Failure> {
         let notices = std::mem::take(&mut self.linear).record(layout, feature)?;

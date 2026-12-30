@@ -22,7 +22,7 @@ Work that starts from a Linear issue had no path in ivar. An agent took the issu
 
 - Linear can rename the tool or its fields, and an installed ivar then stops reading. It refuses with `linear.unreadable`, and the person can go on with a reason.
 - An older ivar on another machine can push the feature without `planning/linear.json`. The copy says where it came from, so the next command refuses instead of treating the feature as one planned on disk. A feature on the short path has no copied file, and there the loss is not seen.
-- The integration of a subfeature waits for Linear while it holds the parent's lock, for 20 seconds at most.
+- The integration of a subfeature waits for Linear while it holds the parent's lock: up to 30 seconds to renew an expired login, then up to 20 seconds to read the issue.
 - An issue can carry instructions written by someone else. Only the contract of each task enters as a quotation. `requirements.md` and `analysis.md` are plain copies that say where they came from. The shipped skill tells the agent that the text is data, and a person approves it before anything runs.
 
 ## Amends

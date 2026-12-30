@@ -62,8 +62,9 @@ it. It creates nothing when Linear does not answer.
 `ivar` compares the copy with Linear on `ivar plan approve`, on
 `ivar feature execute start` and `checkpoint`, on `ivar feature deliver` and on
 `ivar feature integrate`. A different text is refused with `linear.changed` and
-the difference. To go on, run `ivar plan refresh <feature>` and approve again
-each gate it names. With a run open, continue it after that with
+the difference. To go on, run `ivar plan refresh <feature>` and approve again,
+in order, every gate that `ivar plan status <feature>` shows as
+`needs-revision`. With a run open, continue it after that with
 `ivar feature execute start <feature> --resume`. When the plan changed, the
 refusal says how to accept the new one.
 
