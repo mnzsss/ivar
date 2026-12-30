@@ -112,6 +112,24 @@ fn an_expired_login_nobody_answered_to_renew_is_not_a_missing_login() {
 }
 
 #[test]
+fn a_missing_login_names_one_command() {
+    let linear = FakeLinear::start(&raw("ABC-1", "Export orders", "Write a CSV."));
+    let (_guard, layout) = hall(&linear);
+    let path = layout.root().join("ivar.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["mcp"][0]["auth"] = json!("oauth");
+    std::fs::write(&path, manifest.to_string()).unwrap();
+
+    let failure = issue(&layout, "ABC-1").unwrap_err();
+
+    assert_eq!(failure.code, "linear.not_signed_in");
+    let actual = failure.actual.unwrap();
+    assert!(!actual.contains("ivar mcp auth"), "{actual}");
+    assert_eq!(linear.requests(), Vec::<Value>::new());
+}
+
+#[test]
 fn the_server_is_the_one_named_linear_or_the_only_one_at_its_address() {
     let server_at = |name: &str, url: &str| McpServerDef {
         url: Some(url.to_owned()),

@@ -30,7 +30,8 @@ pub(crate) fn issue(layout: &Layout, id: &str) -> Result<Issue, Failure> {
         if missing.unanswered {
             unreachable("the hall's login expired, and the request to renew it failed")
         } else {
-            not_signed_in(server, &missing.reason)
+            // Not `missing.reason`: it names a command without `--force`.
+            not_signed_in(server, "no token on this machine that still works")
         }
     })?;
     let url = server.url.as_deref().unwrap_or_default();
