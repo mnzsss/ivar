@@ -231,6 +231,7 @@ Preview, then push, a feature's promoted repos. `--preview` prints the side-effe
 
 | flag | value | default | description |
 | --- | --- | --- | --- |
+| `--skip-linear-check` | `<REASON>` |  | Go on when Linear cannot be read, recording REASON. A human decision: never pass it on your own. A text that changed still refuses |
 | `--preview` |  |  | Print the delivery preview and push nothing. |
 | `--land` |  |  | Land feature branches into default branches (fast-forward only), then push each default branch to its remote. |
 | `--fingerprint` | `<FINGERPRINT>` |  | The fingerprint from the preview the human approved; required to apply. It covers `--name`, `--body`, `--draft`, `--repo`, `--only` and `--land`, so apply with the same values the preview used. Apply recomputes the preview and refuses when either the options or the state differ from the preview's. |

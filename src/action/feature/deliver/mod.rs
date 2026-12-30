@@ -28,13 +28,14 @@ use crate::action::feature::relations;
 #[cfg(test)]
 use crate::action::feature::relations::read_feature;
 use crate::action::feature::verification;
+use crate::action::linear;
 use crate::action::memory::delivery::Emitter;
 use crate::action::plan::identity::PlanIdentity;
 use crate::action::read_manifest;
 use crate::domain::delivery_event::DeliveryScope;
 use crate::domain::feature::{
-    DeliveryAction, DeliveryMode, DeliveryPreview, DeliveryTreeBlocker, Feature, MemoryReviewGate,
-    RunGate,
+    DeliveryAction, DeliveryMode, DeliveryPreview, DeliveryTreeBlocker, Feature, Gate,
+    MemoryReviewGate, RunGate,
 };
 use crate::domain::name::FeatureName;
 use crate::error::{Failure, FixAction, Outcome, Report, Warning};
@@ -272,19 +273,21 @@ fn run(
     let git = git::System;
     let skipping = memory_gate::check_skip(&input)?;
     let no_plan = plan_skip::check(&input)?;
-    let (feature_name, feature, preview, memory_warnings) =
+    let (feature_name, feature, preview, mut memory_warnings) =
         preflight_and_resolve(ctx, layout, &manifest, &git, &input)?;
     // Read live, so a plan written after the preview voids `--no-plan`.
     let plan_artifacts = plan_skip::any_artifact(layout, &feature_name);
 
     if input.preview {
-        return Ok(preview_report(
-            layout,
-            &input,
-            preview,
-            plan_artifacts,
-            memory_warnings,
-        ));
+        let mut report = preview_report(layout, &input, preview, plan_artifacts, memory_warnings);
+        match unchanged_in_linear(ctx, layout, &feature_name) {
+            Ok(notices) => report.warnings.extend(notices),
+            Err(failure) => report
+                .value
+                .blockers
+                .push(format!("{} (`{}`)", failure.what, failure.code)),
+        }
+        return Ok(report);
     }
 
     refuse_descendants(&feature_name, &preview)?;
@@ -300,6 +303,7 @@ fn run(
     }
 
     check_fingerprint(&feature_name, input.fingerprint, &preview.fingerprint)?;
+    memory_warnings.extend(unchanged_in_linear(ctx, layout, &feature_name)?);
     let skipped = input
         .skip_memory_review
         .filter(|_| preview.memory_review == MemoryReviewGate::Missing);
@@ -366,6 +370,15 @@ fn run(
         memory_gate::record_skip(layout, &feature_name, reason);
     }
     result
+}
+
+/// Refuse a feature planned in Linear whose text moved since its approval.
+fn unchanged_in_linear(
+    ctx: &Ctx,
+    layout: &Layout,
+    feature: &FeatureName,
+) -> Result<Vec<Warning>, Failure> {
+    linear::require_unchanged(ctx, layout, feature, Gate::Plan, "feature deliver")
 }
 
 fn preview_report(
