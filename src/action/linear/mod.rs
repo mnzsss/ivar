@@ -85,7 +85,8 @@ pub(crate) fn link(layout: &Layout, feature: &FeatureName) -> Result<Option<Line
         format!("`{feature}` was copied from Linear, but its link to the issue is gone"),
     )
     .expected(format!("`{}`", layout.linear_link(feature)))
-    .actual(format!("a copy of {url} with no link"))
+    // Escaped: the address comes from a file that travels between machines.
+    .actual(format!("a copy of {} with no link", url.escape_debug()))
     .fix(
         FixAction::safe(
             "linear.restore_link",

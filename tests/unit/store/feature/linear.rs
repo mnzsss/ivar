@@ -31,3 +31,32 @@ fn the_link_travels_in_the_snapshot() {
     let inside = path.strip_prefix(layout.feature_dir(&feature)).unwrap();
     assert!(PORTABLE_PATHS.contains(&inside.as_str()), "{inside}");
 }
+
+#[test]
+fn a_field_that_can_break_its_line_is_neither_read_nor_written() {
+    let (_guard, root) = utf8_temp_dir();
+    let layout = Layout::at(root);
+    let feature = FeatureName::new("checkout").unwrap();
+    let path = layout.linear_link(&feature);
+    for (field, issue, url) in [
+        ("`url`", "ABC-1", "https://linear.app/x\ntouch x"),
+        ("`issue`", "ABC-1\ntouch x", "https://linear.app/x"),
+    ] {
+        let link = LinearLink::new(issue.to_owned(), url.to_owned(), false);
+        assert_eq!(
+            link.write(&layout, &feature).unwrap_err().code,
+            "linear.link_invalid"
+        );
+        assert!(!path.exists());
+
+        fs::ensure_dir(&layout.planning_dir(&feature)).unwrap();
+        fs::write_text(&path, &serde_json::to_string(&link).unwrap()).unwrap();
+        let refused = LinearLink::read(&layout, &feature).unwrap_err();
+        assert_eq!(refused.code, "linear.link_invalid");
+        let shown = format!("{refused:?}");
+        assert!(shown.contains(path.as_str()), "{shown}");
+        assert!(shown.contains(field), "{shown}");
+        assert!(!shown.contains("touch"), "{shown}");
+        fs::remove_file(&path).unwrap();
+    }
+}

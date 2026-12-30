@@ -135,19 +135,31 @@ fn link_or_copy(layout: &Layout, feature: &FeatureName) -> Result<LinearLink, Fa
     if let Some(link) = LinearLink::read(layout, feature)? {
         return Ok(link);
     }
-    let url = linear::copied_url(layout, feature)?;
-    if let Some((url, id)) = url.and_then(|url| issue_id(&url).map(|id| (url, id))) {
-        let short = !fs::is_file(&layout.plan_dir(feature).join("requirements.md"))?;
-        return Ok(LinearLink::new(id, url, short));
-    }
-    Err(Failure::blocked(
-        "linear.not_linked",
-        format!("`{feature}` is planned on disk: it has no Linear issue"),
-    )
-    .fix(FixAction::safe(
-        "linear.create_from_issue",
-        "Edit its files here. A feature is planned in Linear from its creation: `ivar feature create <name> --issue <ID>`.",
-    )))
+    let Some(url) = linear::copied_url(layout, feature)? else {
+        return Err(Failure::blocked(
+            "linear.not_linked",
+            format!("`{feature}` is planned on disk: it has no Linear issue"),
+        )
+        .fix(FixAction::safe(
+            "linear.create_from_issue",
+            "Edit its files here. A feature is planned in Linear from its creation: `ivar feature create <name> --issue <ID>`.",
+        )));
+    };
+    let id = issue_id(&url).ok_or_else(|| {
+        Failure::blocked(
+            "linear.link_missing",
+            format!("the copy of `{feature}` does not say which issue it came from"),
+        )
+        .expected("an issue in the `Copied from Linear` line of the copy")
+        .fix(FixAction::unsafe_(
+            "linear.name_issue",
+            format!(
+                "Write the issue's identifier in that line, then run `ivar plan refresh {feature}`."
+            ),
+        ))
+    })?;
+    let short = !fs::is_file(&layout.plan_dir(feature).join("requirements.md"))?;
+    Ok(LinearLink::new(id, url, short))
 }
 
 fn attached(issue: &Issue, link: &str) -> Result<String, Failure> {

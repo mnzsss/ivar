@@ -37,6 +37,10 @@ fn each_way_of_not_reading_the_issue_has_its_own_code() {
     let code = || issue(&layout, "ABC-1").unwrap_err().code;
 
     assert_eq!(code(), "linear.unreadable", "an issue without its fields");
+    let mut broken = raw("ABC-1", "Export orders", "Write a CSV.");
+    broken["url"] = json!("https://linear.app/x\ntouch x");
+    linear.set(&broken);
+    assert_eq!(code(), "linear.unreadable", "an address of two lines");
     linear.answer(json!({ "structuredContent": { "entities": [] } }));
     assert_eq!(code(), "linear.issue_not_found");
     linear.answer(json!({ "isError": true, "content": [{ "text": "no such field" }] }));

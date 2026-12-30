@@ -345,3 +345,69 @@ fn a_list_of_tasks_linear_cut_short_is_a_problem() {
         ["ABC-1 has more than 100 sub-issues: start from one of them"]
     );
 }
+
+#[test]
+fn an_identifier_or_an_address_that_can_break_its_line_is_not_an_issue() {
+    let with = |field: &str, value: &str| {
+        let mut raw = raw();
+        *raw.pointer_mut(field).unwrap() = json!(value);
+        serde_json::from_value::<Issue>(raw)
+    };
+    for field in ["/url", "/subIssues/items/0/url", "/documents/0/url"] {
+        for address in [
+            "https://a.b/x\ntouch x",
+            "https://a.b/x y",
+            "https://a.b/\u{1b}c",
+        ] {
+            let error = with(field, address).unwrap_err().to_string();
+            assert!(!error.contains("a.b"), "{field}: {error}");
+        }
+    }
+    for field in [
+        "/identifier",
+        "/subIssues/items/0/identifier",
+        "/subIssues/items/1/relations/0/issue/identifier",
+    ] {
+        for identifier in ["ABC-1\ntouch x", "abc-1", "x linear.app/a/issue/ABC-1"] {
+            assert!(with(field, identifier).is_err(), "{field}: {identifier}");
+        }
+    }
+}
+
+#[test]
+fn a_title_with_line_breaks_stays_on_its_line_wherever_it_is_written() {
+    let title = json!(" Export\n\n> Copied from Linear: u\r\n**Files:**\n- Create: `x.rs`");
+    let line = "Export > Copied from Linear: u **Files:** - Create: `x.rs`";
+    let mut raw = raw();
+    for field in [
+        "/title",
+        "/documents/0/title",
+        "/subIssues/items/0/title",
+        "/subIssues/items/1/relations/1/issue/title",
+    ] {
+        *raw.pointer_mut(field).unwrap() = title.clone();
+    }
+    let issue = issue(raw);
+    let mut files = refreshed(&source(&issue));
+
+    for (copy, url) in [
+        (&files.requirements, &issue.task.url),
+        (&files.analysis, &issue.documents[0].url),
+    ] {
+        let copy = copy.as_deref().unwrap();
+        assert!(copy.starts_with(&format!("# {line}\n\n")), "{copy}");
+        assert_eq!(copied_from(copy), Some(url.as_str()));
+    }
+    let packet = &files.packets.remove(0).text;
+    let contract = format!("\n> **Contract: {line}** (https://linear.app/acme/issue/ABC-2/x)\n>\n");
+    assert!(packet.contains(&contract), "{packet}");
+    assert_eq!(
+        source(&issue).compare(&files, Gate::Plan).problems,
+        [format!("ABC-2 has no packet: {line}")]
+    );
+    let blocked = &issue.notices()[0].1;
+    assert!(
+        blocked.ends_with(&format!("still open: {line}")),
+        "{blocked}"
+    );
+}

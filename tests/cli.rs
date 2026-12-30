@@ -171,6 +171,8 @@ mod linear_create;
 mod linear_deliver;
 #[path = "cli/linear_integrate.rs"]
 mod linear_integrate;
+#[path = "cli/linear_link.rs"]
+mod linear_link;
 #[path = "cli/linear_refresh.rs"]
 mod linear_refresh;
 #[path = "cli/linear_run.rs"]
