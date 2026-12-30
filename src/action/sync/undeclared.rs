@@ -6,7 +6,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::read_manifest;
 use crate::action::repo::teardown::{
-    features_promoting, forget_repo_in_graph, record_step, remove_repo_dir,
+    features_promoting, forget_graph_rows_locked, record_step, remove_repo_dir,
     repair_view_dir_symlinks, view_dir_references,
 };
 use crate::action::session::prune::{enumerate, is_dead, pending_lock};
@@ -18,7 +18,7 @@ use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
-use super::Entry;
+use super::{Change, Entry};
 
 #[derive(Debug, Default)]
 pub(crate) struct Assessment {
@@ -444,6 +444,44 @@ pub(super) fn reconcile_undeclared(
                 break;
             }
         };
+        let graph_db = match crate::action::graph::graph_db_path(layout) {
+            Ok(path) => path,
+            Err(error) => {
+                record_step(
+                    entries,
+                    warnings,
+                    FAILED,
+                    "graph",
+                    raw_name.to_owned(),
+                    error,
+                );
+                continue;
+            }
+        };
+        // Hold the graph lock through revalidation and teardown so index work
+        // cannot delay removal after we check the worktrees.
+        let _graph = match fs::try_lock_exclusive(&layout.graph_lock()) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => {
+                warnings.push(Warning::new(
+                    "sync.undeclared_repo_kept",
+                    &surface,
+                    "another ivar operation is using the graph index; retry sync",
+                ));
+                continue;
+            }
+            Err(error) => {
+                record_step(
+                    entries,
+                    warnings,
+                    FAILED,
+                    "graph",
+                    raw_name.to_owned(),
+                    error.into(),
+                );
+                continue;
+            }
+        };
         let assessment = assess(git, layout, raw_name);
         if !assessment.blockers.is_empty() {
             let warning = Warning::new(
@@ -484,7 +522,13 @@ pub(super) fn reconcile_undeclared(
         }
         if warnings.len() == before {
             // Keep the directory available for a retry if graph teardown fails.
-            forget_repo_in_graph(layout, &name, entries, warnings, FAILED);
+            match forget_graph_rows_locked(&graph_db, name.as_str(), false) {
+                Ok(true) => entries.push(Entry::new("graph", name.to_string(), Change::Removed)),
+                Ok(false) => {}
+                Err(error) => {
+                    record_step(entries, warnings, FAILED, "graph", name.to_string(), error)
+                }
+            }
         }
         if warnings.len() == before
             && let Err(error) = remove_repo_dir(layout, &name, &surface, entries, warnings, FAILED)

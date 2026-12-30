@@ -105,6 +105,18 @@ pub(crate) fn forget_graph_rows(
         return Ok(false);
     }
     let _lock = crate::action::graph::lock_index(layout)?;
+    forget_graph_rows_locked(&graph_db, name, existing_only)
+}
+
+/// Forget rows while the caller holds the graph index lock.
+pub(crate) fn forget_graph_rows_locked(
+    graph_db: &Utf8Path,
+    name: &str,
+    existing_only: bool,
+) -> Result<bool, Failure> {
+    if !graph_db.is_file() {
+        return Ok(false);
+    }
     let forget = || {
         let db = GraphDb::open(graph_db.as_std_path())?;
         if existing_only && db.get_repo(name)?.is_none() {

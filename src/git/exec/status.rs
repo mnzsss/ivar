@@ -6,7 +6,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::infra::fs;
 
 use super::super::Error;
-use super::{git, run};
+use super::{decode_refs, git, run};
 
 pub(crate) fn has_stash(git_dir: &Utf8Path) -> Result<bool, Error> {
     let refs = read_checked(&git().arg("--git-dir").arg(git_dir.as_str()).args([
@@ -23,7 +23,15 @@ pub(crate) fn local_tags(git_dir: &Utf8Path) -> Result<Vec<(String, String)>, Er
         "--format=%(refname)%09%(objectname)",
         "refs/tags",
     ]);
-    read_checked(&command)?
+    let output = crate::infra::proc::capture_raw(&command)?;
+    if !output.status.success() || !output.stderr.is_empty() {
+        let diagnostic = crate::infra::proc::Output::from(output).diagnostic();
+        return Err(Error::Refused {
+            command: command.display(),
+            detail: diagnostic,
+        });
+    }
+    decode_refs(&command, &output.stdout)?
         .lines()
         .map(|line| {
             line.split_once('\t')

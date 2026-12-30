@@ -6,7 +6,9 @@ use crate::infra::proc;
 
 use super::super::{Error, PushOutcome, Upstream};
 use super::clone::remote_branch_ref;
-use super::{git, run, run_with_deadline, run_with_deadline_group};
+use super::{
+    decode_refs, git, run, run_with_deadline, run_with_deadline_group, run_with_deadline_group_raw,
+};
 
 /// Time limit for network commands that run unattended or hold a lock.
 pub(crate) const NETWORK_DEADLINE: Duration = Duration::from_secs(120);
@@ -168,12 +170,12 @@ pub(crate) fn origin_refs(
         "--tags",
         "origin",
     ]);
-    let stdout = match run_with_deadline_group(&command, NETWORK_DEADLINE) {
+    let stdout = match run_with_deadline_group_raw(&command, NETWORK_DEADLINE) {
         Ok(stdout) => stdout,
         Err(Error::Refused { .. }) => return Ok(None),
         Err(error) => return Err(error),
     };
-    stdout
+    decode_refs(&command, &stdout)?
         .lines()
         .map(|line| {
             let (oid, name) = line

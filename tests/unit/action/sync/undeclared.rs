@@ -273,6 +273,85 @@ fn requires_the_exact_annotated_tag_even_when_its_commit_is_on_origin() {
 
 #[cfg(unix)]
 #[test]
+fn keeps_clone_when_tag_names_cannot_be_decoded_losslessly() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let (_guard, root) = dropped_repo();
+    let repo = root.join(".ivar/repos/api");
+    let bare = repo.join(".bare");
+    let origin = root.parent().unwrap().join("origins/api");
+    let update_tag = |dir: &Utf8Path, name: &[u8]| {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(dir)
+                .args(["update-ref"])
+                .arg(OsStr::from_bytes(name))
+                .arg("refs/heads/main")
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    update_tag(&bare, b"refs/tags/release-\xff");
+    kept(&root, "ref listing is not valid UTF-8", false);
+
+    update_tag(&origin, b"refs/tags/release-\xfe");
+    kept(&root, "ref listing is not valid UTF-8", false);
+
+    // The remote listing alone must also fail closed.
+    assert!(
+        std::process::Command::new("git")
+            .current_dir(&bare)
+            .args(["update-ref", "-d"])
+            .arg(OsStr::from_bytes(b"refs/tags/release-\xff"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    kept(&root, "ref listing is not valid UTF-8", false);
+}
+
+#[test]
+fn keeps_clone_while_graph_index_is_locked() {
+    let (_guard, root) = dropped_repo();
+    let layout = Layout::at(&root);
+    GraphDb::open(layout.graph_db().as_std_path()).unwrap();
+    let lock = crate::action::graph::lock_index(&layout).unwrap();
+
+    let tree = root.join(".ivar/repos/api/main");
+    let warnings = std::thread::scope(|scope| {
+        let (send, receive) = std::sync::mpsc::channel();
+        let layout = &layout;
+        scope.spawn(move || {
+            let manifest = read_manifest(layout).unwrap();
+            let mut warnings = Vec::new();
+            crate::action::sync::undeclared::reconcile_undeclared(
+                &crate::git::System,
+                layout,
+                &manifest,
+                &mut Vec::new(),
+                &mut warnings,
+            );
+            send.send(warnings).unwrap();
+        });
+        let warnings = receive.recv_timeout(std::time::Duration::from_secs(10));
+        let edit = std::fs::write(tree.join("README.md"), "edited while indexing");
+        drop(lock);
+        edit.unwrap();
+        warnings.expect("repo reconciliation should return while the graph index is locked")
+    });
+
+    assert!(warnings.iter().any(|warning| {
+        warning.code == "sync.undeclared_repo_kept"
+            && warning.what.contains("using the graph index")
+    }));
+    assert!(tree.is_dir());
+    kept(&root, "uncommitted or untracked", false);
+}
+
+#[cfg(unix)]
+#[test]
 fn keeps_worktree_edited_during_the_origin_query() {
     let (_guard, root) = dropped_repo();
     let repo = root.join(".ivar/repos/api");
