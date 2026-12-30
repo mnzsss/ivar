@@ -63,8 +63,17 @@ it. It creates nothing when Linear does not answer.
 `ivar feature execute start` and `checkpoint`, on `ivar feature deliver` and on
 `ivar feature integrate`. A different text is refused with `linear.changed` and
 the difference. To go on, run `ivar plan refresh <feature>` and approve again
-each gate it names. With a run open, repeat the refused command after that: it
-says how to accept the new plan.
+each gate it names. With a run open, continue it after that with
+`ivar feature execute start <feature> --resume`. When the plan changed, the
+refusal says how to accept the new one.
+
+A refresh only copies text. Three things are yours to do, and it exits `1` until
+they are done:
+
+- write the packet of a new sub-issue;
+- remove the packet of a canceled one;
+- name the analysis document with `--analysis <link>`, when `analysis.md` has
+  none in Linear.
 
 | Counts as a change | Does not count |
 | --- | --- |
@@ -85,7 +94,7 @@ The refusal has a code of its own, so it never reads as a change:
 | --- | --- |
 | `linear.no_server` | the hall declares no Linear server |
 | `linear.not_signed_in` | there is no login on this machine, or Linear refused it |
-| `linear.unreachable` | no answer in time |
+| `linear.unreachable` | no answer in time, or a failed request |
 | `linear.unreadable` | Linear answered something this version does not understand |
 | `linear.issue_not_found` | the issue is gone, or your login cannot see it |
 
@@ -103,5 +112,13 @@ document's id) and `skipped`, one entry with `at`, `command`, `reason` and
 
 When the file is missing and the copy still says it came from Linear, the
 commands refuse with `linear.link_missing`, and `ivar plan refresh <feature>`
-writes it again. The limits of this mode are in
+writes it again. The new file has neither the analysis document nor the skipped
+checks, so name the document again with `--analysis <link>`.
+
+When `issue` or `url` holds something that cannot be an identifier or an
+address, the commands refuse with `linear.link_invalid`. Delete the file and run
+the same refresh. A feature on the short path has no copy to write it from:
+correct the field in the file by hand.
+
+The limits of this mode are in
 [Limitations](../reference/limitations.md#planning-in-linear).
