@@ -57,8 +57,10 @@ pub fn create(ctx: &Ctx, issue: &str, short: bool, input: CreateInput) -> Outcom
 /// One open feature per issue: two would approve two copies of one text.
 fn refuse_taken(layout: &Layout, id: &str) -> Result<(), Failure> {
     for other in relations::read_all(layout)? {
-        let taken = LinearLink::read(layout, &other.name)?.is_some_and(|link| link.issue == id);
-        if taken && lifecycle::read_close(layout, &other.name)?.is_none() {
+        // The link of a closed feature stops nobody, and a plan ivar cannot
+        // read closes nothing.
+        let closed = matches!(lifecycle::read_close(layout, &other.name), Ok(Some(_)));
+        if !closed && LinearLink::read(layout, &other.name)?.is_some_and(|link| link.issue == id) {
             return Err(taken_by(id, &other.name));
         }
     }

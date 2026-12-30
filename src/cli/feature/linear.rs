@@ -16,6 +16,7 @@ pub struct LinearCheckArgs {
 
 impl FeatureCommand {
     /// The reason given with `--skip-linear-check`, on the commands that take it.
+    /// The others are listed, so that a new command has to decide.
     #[must_use]
     pub fn skip_linear_check(&self) -> Option<String> {
         let args = match self {
@@ -23,7 +24,29 @@ impl FeatureCommand {
             Self::Deliver(args) => &args.linear,
             Self::Execute(ExecuteCommand::Start(args)) => &args.linear,
             Self::Execute(ExecuteCommand::Checkpoint(args)) => &args.linear,
-            _ => return None,
+            Self::Execute(
+                ExecuteCommand::Finish(_)
+                | ExecuteCommand::Status(_)
+                | ExecuteCommand::AcceptRevision(_)
+                | ExecuteCommand::Pause(_)
+                | ExecuteCommand::Interrupt(_),
+            )
+            | Self::Create(_)
+            | Self::List(_)
+            | Self::Promote(_)
+            | Self::Demote(_)
+            | Self::Status(_)
+            | Self::Reparent(_)
+            | Self::Rename(_)
+            | Self::Push(_)
+            | Self::Pull(_)
+            | Self::Close(_)
+            | Self::Delete(_)
+            | Self::Rebase(_)
+            | Self::View(_)
+            | Self::Prune
+            | Self::Cleanup(_)
+            | Self::Workspace(_) => return None,
         };
         args.skip_linear_check.clone()
     }

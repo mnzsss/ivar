@@ -68,3 +68,38 @@ fn a_short_path_has_no_copy_so_its_link_is_corrected_in_place() {
     hall.write(LINK, &link.replace(ADDRESS, "ABC-1"));
     assert_eq!(hall.run(&REFRESH, 0)["linear"]["url"], ADDRESS);
 }
+
+#[test]
+fn a_damaged_link_is_refused_before_a_session_is_created_or_changed() {
+    let hall = Hall::linked();
+    let link = hall.read(LINK);
+    let damaged = link.replace("some-title", "x\\ntouch x");
+    let connect = [&CONNECT[..], &["--create"]].concat();
+    hall.write(LINK, &damaged);
+    assert_eq!(hall.run(&connect, 2)["code"], "linear.link_invalid");
+    assert!(!hall.exists("sessions"), "nothing is left half done");
+
+    // A session that is there already stays as it was, unrepaired.
+    hall.write(LINK, &link);
+    let session = hall.run(&connect, 0);
+    let bootstrap = camino::Utf8Path::new(session["view_dir"].as_str().unwrap()).join("CLAUDE.md");
+    std::fs::remove_file(&bootstrap).unwrap();
+    hall.write(LINK, &damaged);
+    assert_eq!(hall.run(&CONNECT, 2)["code"], "linear.link_invalid");
+    assert!(
+        !bootstrap.exists(),
+        "the view was written before the refusal"
+    );
+}
+
+#[test]
+fn a_closed_feature_with_a_damaged_link_does_not_stop_a_new_one() {
+    let hall = Hall::linked();
+    hall.write(LINK, &hall.read(LINK).replace("some-title", "x\\ntouch x"));
+    hall.run(&["feature", "close", "export", "--outcome", "abandoned"], 0);
+    // A plan ivar cannot read closes nothing and stops nobody else either.
+    hall.run(&["feature", "create", "unrelated"], 0);
+    let plan = hall.root.join(".ivar/features/unrelated/plan.md");
+    std::fs::write(plan, "---\noutcome: [\n---\n").unwrap();
+    hall.run(&["feature", "create", "again", "--issue", "ABC-1"], 0);
+}

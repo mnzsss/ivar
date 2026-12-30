@@ -162,6 +162,12 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
         crate::action::feature::ensure_unrestricted_session_allowed(&layout, feature)?;
     }
 
+    // A bad link refuses here, before the first change below.
+    let linear = match &session.feature {
+        Some(name) => linear::source(&layout, name)?,
+        None => None,
+    };
+
     let (promoted, promote_warnings) = match &feature {
         Some(record) => promote_declared_repos(ctx, &layout, record)?,
         None => (Vec::new(), Vec::new()),
@@ -236,10 +242,7 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
     ));
     Ok(Report::with_warnings(
         ConnectOutcome {
-            linear: match &session.feature {
-                Some(feature) => linear::source(&layout, feature)?,
-                None => None,
-            },
+            linear,
             session_id: session.id.to_string(),
             feature: session.feature.clone(),
             view_dir: session.view_dir,
@@ -344,6 +347,8 @@ fn attach_or_create(
         return Ok(None);
     };
     let name = FeatureName::new(feature)?;
+    // A bad link refuses here, before a session is started for it.
+    linear::source(layout, &name)?;
 
     for session in lookup::by_recency(layout, &name)? {
         let Some(state) = session.state.as_ref() else {
