@@ -8,7 +8,7 @@ Manage features
 
 ## `ivar feature create`
 
-Create a feature: name, branch, no repos promoted yet. A subfeature is created with `--parent <feature>`, which derives its base from the parent's branch; `--via`/`--strategy` persist the feature's own integration-policy override
+Create a feature: name, branch, no repos promoted yet. A subfeature is created with `--parent <feature>`, which derives its base from the parent's branch; `--via`/`--strategy` persist the feature's own integration-policy override. With `--issue`, the feature is planned in Linear and every gate compares its files with the issue
 
 | argument | required | description |
 | --- | --- | --- |
@@ -21,6 +21,8 @@ Create a feature: name, branch, no repos promoted yet. A subfeature is created w
 | `--parent` | `<PARENT>` |  | The parent feature this subfeature integrates into. Conflicts with `--base`: the child's base is derived from the parent's branch |
 | `--via` | `<VIA>` |  | This feature's integration via override: `pr` or `local`. Omitted, the hall default (or the embedded `local`) applies. Persisted at creation; there is no policy-configure command |
 | `--strategy` | `<STRATEGY>` |  | This feature's integration strategy override: `squash`, `merge`, or `rebase`. Omitted, the hall default (or the embedded `squash`) applies. Persisted at creation |
+| `--issue` | `<ISSUE>` |  | Plan this feature in Linear, from this issue: its identifier or link. Copies it to `requirements.md` through the hall's Linear MCP server. Refused for an issue in progress, or one another open feature has |
+| `--short` |  |  | With `--issue`, the short path: `plan.md` alone, with no requirements and no analysis to approve |
 
 
 ## `ivar feature list`

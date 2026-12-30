@@ -23,7 +23,8 @@ pub enum FeatureCommand {
     /// Create a feature: name, branch, no repos promoted yet. A subfeature
     /// is created with `--parent <feature>`, which derives its base from the
     /// parent's branch; `--via`/`--strategy` persist the feature's own
-    /// integration-policy override.
+    /// integration-policy override. With `--issue`, the feature is planned in
+    /// Linear and every gate compares its files with the issue.
     Create(FeatureCreateArgs),
     /// List features and how far each got; `--remote`, the features pushed
     /// to the hall remote.

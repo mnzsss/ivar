@@ -1,0 +1,77 @@
+//! A hall whose Linear server is a fake one on the loopback.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use camino::Utf8PathBuf;
+use serde_json::{Value, json};
+
+use crate::common::fake_linear::{FakeLinear, issue, task};
+use crate::common::{hall_root, ivar};
+
+pub(super) struct Hall {
+    _guard: tempfile::TempDir,
+    pub(super) root: Utf8PathBuf,
+    pub(super) linear: FakeLinear,
+}
+
+/// ABC-1 with one sub-issue, ABC-2.
+pub(super) fn abc(description: &str, contract: &str) -> Value {
+    let mut raw = issue("ABC-1", "Export orders", description);
+    raw["subIssues"]["items"] = json!([task("ABC-2", "Write the CSV", contract)]);
+    raw
+}
+
+impl Hall {
+    /// A hall that declares the fake server, which has [`abc`].
+    pub(super) fn new() -> Self {
+        let (guard, root) = hall_root();
+        let hall = Self {
+            _guard: guard,
+            root,
+            linear: FakeLinear::start(&abc("Write a CSV.", "One line per order.")),
+        };
+        hall.run(&["init"], 0);
+        hall.linear.declare(&hall.root);
+        hall.run(&["sync"], 0);
+        hall
+    }
+
+    /// Run `ivar --json`, expect `code` and return what it printed.
+    pub(super) fn run(&self, args: &[&str], code: i32) -> Value {
+        let assert = ivar()
+            .current_dir(&self.root)
+            .env_remove("IVAR_SESSION_ID")
+            .arg("--json")
+            .args(args)
+            .assert()
+            .code(code);
+        serde_json::from_slice(&assert.get_output().stdout).expect("the command emits JSON")
+    }
+
+    fn path(&self, file: &str) -> Utf8PathBuf {
+        self.root.join(".ivar/features/export").join(file)
+    }
+
+    pub(super) fn write(&self, file: &str, text: &str) {
+        let path = self.path(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    pub(super) fn exists(&self, file: &str) -> bool {
+        self.path(file).exists()
+    }
+
+    pub(super) fn read(&self, file: &str) -> String {
+        std::fs::read_to_string(self.path(file)).unwrap()
+    }
+
+    /// How many times ivar asked Linear for the issue.
+    pub(super) fn calls(&self) -> usize {
+        let requests = self.linear.requests();
+        requests
+            .iter()
+            .filter(|request| request["method"] == "tools/call")
+            .count()
+    }
+}

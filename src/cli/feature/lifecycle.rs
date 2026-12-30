@@ -34,6 +34,15 @@ pub struct FeatureCreateArgs {
     /// applies. Persisted at creation.
     #[arg(long)]
     pub strategy: Option<String>,
+    /// Plan this feature in Linear, from this issue: its identifier or link.
+    /// Copies it to `requirements.md` through the hall's Linear MCP server.
+    /// Refused for an issue in progress, or one another open feature has.
+    #[arg(long)]
+    pub issue: Option<String>,
+    /// With `--issue`, the short path: `plan.md` alone, with no requirements
+    /// and no analysis to approve.
+    #[arg(long, requires = "issue")]
+    pub short: bool,
 }
 
 /// Arguments for `ivar feature promote`.
@@ -230,6 +239,9 @@ impl From<FeatureCreateArgs> for create::CreateInput {
             parent,
             via,
             strategy,
+            // `create_from_issue` takes these two.
+            issue: _,
+            short: _,
         } = args;
         Self {
             name,

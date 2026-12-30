@@ -18,6 +18,7 @@ pub(crate) mod base;
 pub mod cleanup;
 pub mod close;
 pub mod create;
+pub mod create_from_issue;
 pub mod delete;
 pub mod deliver;
 pub mod demote;
