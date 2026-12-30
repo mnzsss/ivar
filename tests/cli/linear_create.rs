@@ -105,3 +105,18 @@ fn a_feature_planned_on_disk_never_asks_linear() {
     assert_eq!(hall.linear.requests().len(), 0);
     assert!(!hall.exists("planning/linear.json"));
 }
+
+#[test]
+fn a_creation_from_an_issue_that_stopped_halfway_does_not_become_a_disk_feature() {
+    let hall = Hall::linked();
+    // What is on disk when the feature record, written last, could not be.
+    std::fs::remove_file(hall.root.join(".ivar/features/export/feature.json")).unwrap();
+
+    let refused = hall.run(&["feature", "create", "export"], 2);
+
+    assert_eq!(refused["code"], "linear.unfinished_create");
+    assert!(!hall.exists("feature.json"));
+    let command = refused["fix_actions"][0]["command"].as_str().unwrap();
+    assert_eq!(command, "ivar feature create export --issue ABC-1");
+    hall.run(&CREATE, 0);
+}

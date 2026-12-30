@@ -25,6 +25,7 @@ use super::super::discover_hall;
 use super::relations;
 use crate::action::Ctx;
 use crate::action::linear::LinearSource;
+use crate::store::feature::linear::LinearLink;
 use crate::store::layout::Layout;
 
 /// What `ivar feature create` needs.
@@ -159,8 +160,33 @@ impl WriteHuman for CreateOutcome {
 pub fn create(ctx: &Ctx, input: CreateInput) -> Outcome<CreateOutcome> {
     let layout = discover_hall(ctx)?;
     let feature = prepare(&layout, input)?;
+    refuse_unfinished(&layout, &feature.name)?;
     feature.write(&layout)?;
     Ok(Report::new(CreateOutcome::new(&layout, feature, None)))
+}
+
+/// A creation from a Linear issue that stopped halfway leaves its link, and
+/// this feature would be planned in Linear with nobody asking for it.
+fn refuse_unfinished(layout: &Layout, name: &FeatureName) -> Result<(), Failure> {
+    let Some(link) = LinearLink::read(layout, name)? else {
+        return Ok(());
+    };
+    let command = format!("ivar feature create {name} --issue {}", link.issue);
+    Err(Failure::blocked(
+        "linear.unfinished_create",
+        format!("creating `{name}` from {} did not finish", link.issue),
+    )
+    .expected("no link to a Linear issue")
+    .actual(format!("`{}`", layout.linear_link(name)))
+    .fix(
+        FixAction::safe(
+            "linear.finish_create",
+            format!(
+                "Finish it with `{command}`. To plan it on disk, delete that file and the copied `requirements.md` first."
+            ),
+        )
+        .command(command),
+    ))
 }
 
 /// The feature `input` describes, checked against the hall and not written yet.

@@ -57,6 +57,10 @@ A feature with a single task needs no sub-issue: its marker names the issue.
 hall has, and one that is in progress in Linear, because someone else may be on
 it. It creates nothing when Linear does not answer.
 
+When a creation stops halfway, for example on a full disk, its link to the issue
+can stay. `ivar feature create <name>` with no `--issue` is then refused with
+`linear.unfinished_create`: run it again with `--issue`.
+
 ## When the text changes
 
 `ivar` compares the copy with Linear on `ivar plan approve`, on

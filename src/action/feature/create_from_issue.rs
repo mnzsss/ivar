@@ -3,7 +3,8 @@
 //!
 //! The feature is the one plain `create` makes, plus the link to its issue and,
 //! unless it takes the short path, `requirements.md` copied from the issue. The
-//! feature record is written last, so a failure leaves no feature behind.
+//! feature record is written last, so a failure leaves no feature behind; plain
+//! `create` refuses the link it can leave.
 
 use super::create::{CreateInput, CreateOutcome, prepare};
 use super::{lifecycle, relations};
