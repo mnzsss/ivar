@@ -133,8 +133,8 @@ fn collect_one(
         }
         Err(error) => {
             let reason = match error {
-                mcp_catalog::Error::Failed => "MCP catalog unavailable",
                 mcp_catalog::Error::Timeout => "MCP catalog request timed out",
+                _ => "MCP catalog unavailable",
             };
             gap(source, evidence, reason)
         }

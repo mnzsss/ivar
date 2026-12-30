@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use super::*;
+use crate::test_support::FakeTelegram;
 
 #[test]
 fn stdio_initializes_and_follows_catalog_cursors() {
@@ -37,6 +38,61 @@ fn event_stream_reads_the_requested_result_and_rpc_errors_are_redacted() {
     assert_eq!(
         read_response(&mut response.as_slice(), &json!(1), false),
         Err(Error::Failed)
+    );
+}
+
+#[test]
+fn one_call_opens_a_session_and_returns_the_tool_result() {
+    let server = FakeTelegram::start(vec![
+        (200, r#"{"id":0,"result":{"protocolVersion":"2025-06-18"}}"#),
+        (202, ""),
+        (
+            200,
+            r#"{"id":1,"result":{"structuredContent":{"ok":true}}}"#,
+        ),
+    ]);
+
+    let result = call(
+        &server.api,
+        Duration::from_secs(10),
+        Some("secret"),
+        "Read",
+        &json!({"id": 7}),
+    );
+
+    assert_eq!(result, Ok(json!({"structuredContent": {"ok": true}})));
+    let requests = server.requests();
+    assert!(requests[0].contains(r#""method":"initialize""#));
+    assert!(requests[1].contains(r#""method":"notifications/initialized""#));
+    let (head, body) = requests[2].split_once("\r\n\r\n").unwrap();
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("authorization: bearer secret")
+    );
+    let body: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["method"], "tools/call");
+    assert_eq!(
+        body["params"],
+        json!({"name": "Read", "arguments": {"id": 7}})
+    );
+}
+
+#[test]
+fn a_missing_login_and_a_refused_request_are_told_apart() {
+    let server = FakeTelegram::start(vec![(401, "")]);
+    let result = call(
+        &server.api,
+        Duration::from_secs(10),
+        None,
+        "Read",
+        &json!({}),
+    );
+    assert_eq!(result, Err(Error::Unauthorized));
+
+    let response = br#"{"id":1,"error":{"code":-32602,"message":"private token"}}"#;
+    assert_eq!(
+        read_response(&mut response.as_slice(), &json!(1), false),
+        Err(Error::Rpc(-32602))
     );
 }
 
