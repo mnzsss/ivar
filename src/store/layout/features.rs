@@ -13,6 +13,7 @@ pub const PORTABLE_PATHS: &[&str] = &[
     "plan.md",
     "tasks",
     "planning/approvals.json",
+    "planning/linear.json",
     "execution",
     "review/comments.json",
 ];
@@ -220,6 +221,13 @@ impl Layout {
     #[must_use]
     pub fn planning_dir(&self, feature: &FeatureName) -> Utf8PathBuf {
         self.feature_dir(feature).join("planning")
+    }
+
+    /// `<hall>/.ivar/features/<feature>/planning/linear.json` — the Linear
+    /// issue the feature is planned from. Absent for one planned on disk.
+    #[must_use]
+    pub fn linear_link(&self, feature: &FeatureName) -> Utf8PathBuf {
+        self.planning_dir(feature).join("linear.json")
     }
 
     /// `<hall>/.ivar/features/<feature>/sessions/<id>/` — a feature-session
