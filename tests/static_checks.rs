@@ -64,6 +64,9 @@ mod execute_guard_preflight_text;
 #[path = "static_checks/execute_writer_recovery_text.rs"]
 mod execute_writer_recovery_text;
 
+#[path = "static_checks/linear_skill_text.rs"]
+mod linear_skill_text;
+
 #[path = "static_checks/mcp_proxied.rs"]
 mod mcp_proxied;
 

@@ -159,6 +159,14 @@ const SKILLS: &[ShippedSkill] = &[
         legacy_sha256: None,
     },
     ShippedSkill {
+        id: "plan-linear-issue",
+        files: &[
+            skill_file!("ivar-plan-linear-issue", "SKILL.md"),
+            skill_file!("ivar-plan-linear-issue", "references/linear.md"),
+        ],
+        legacy_sha256: None,
+    },
+    ShippedSkill {
         id: "coordinate-subfeatures",
         files: &[
             skill_file!("ivar-coordinate-subfeatures", "SKILL.md"),
