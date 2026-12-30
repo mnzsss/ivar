@@ -115,7 +115,7 @@ fn collect_one(
     let env = local_env(layout, server);
     let bearer = match hall_bearer(layout, server) {
         Ok(bearer) => bearer,
-        Err(reason) => return gap(source, evidence, &reason),
+        Err(missing) => return gap(source, evidence, &missing.reason),
     };
     match connect(layout, server, &env, bearer.as_deref(), TIMEOUT)
         .and_then(|tools| summarize(model, &tools, &env))
@@ -160,18 +160,26 @@ fn gap(mut source: ContextSource, evidence: Evidence, reason: &str) -> Catalog {
     }
 }
 
+/// Why the hall has no token to send.
+pub(crate) struct NoBearer {
+    pub(crate) reason: String,
+    /// The request to renew the token got no answer, or an error of the token
+    /// endpoint: the login may still be good.
+    pub(crate) unanswered: bool,
+}
+
 /// The hall token of an HTTP server, or `None` for one that declares no login;
 /// `Err` carries the reason it is unusable.
 pub(crate) fn hall_bearer(
     layout: &Layout,
     server: &McpServerDef,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, NoBearer> {
     let Some(url) = server.url.as_deref() else {
         return Ok(None);
     };
     let login = server.declares_login();
     let now_s = crate::infra::clock::now_epoch_secs() as f64;
-    match crate::store::mcp_tokens::usable_access_token(
+    let (reason, unanswered) = match crate::store::mcp_tokens::usable_access_token(
         layout,
         &server.name,
         url,
@@ -179,21 +187,31 @@ pub(crate) fn hall_bearer(
         now_s,
         &crate::action::mcp::proxy::refresh,
     ) {
-        Ok(Some(token)) => Ok(Some(token)),
-        Ok(None) if !login => Ok(None),
-        Ok(None) => Err(format!(
-            "no hall token; run `ivar mcp auth {}`",
-            server.name
-        )),
-        Err(failure) if failure.code == "mcp_oauth.endpoint_refused" => Err(format!(
-            "hall token unusable; run `ivar mcp auth {} --force`",
-            server.name
-        )),
-        Err(_) => Err(format!(
-            "hall token unusable; run `ivar mcp auth {}` if it persists",
-            server.name
-        )),
-    }
+        Ok(Some(token)) => return Ok(Some(token)),
+        Ok(None) if !login => return Ok(None),
+        Ok(None) => (
+            format!("no hall token; run `ivar mcp auth {}`", server.name),
+            false,
+        ),
+        Err(failure) if failure.code == "mcp_oauth.endpoint_refused" => (
+            format!(
+                "hall token unusable; run `ivar mcp auth {} --force`",
+                server.name
+            ),
+            false,
+        ),
+        Err(failure) => (
+            format!(
+                "hall token unusable; run `ivar mcp auth {}` if it persists",
+                server.name
+            ),
+            matches!(
+                failure.code,
+                "oauth.refresh_tokens" | "oauth.refresh_tokens_http"
+            ),
+        ),
+    };
+    Err(NoBearer { reason, unanswered })
 }
 
 /// Count compact JSON tool definitions, as returned in the catalog. The

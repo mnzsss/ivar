@@ -26,7 +26,13 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 pub(crate) fn issue(layout: &Layout, id: &str) -> Result<Issue, Failure> {
     let manifest = read_manifest(layout)?;
     let server = server(manifest.mcp_servers())?;
-    let bearer = hall_bearer(layout, server).map_err(|why| not_signed_in(server, &why))?;
+    let bearer = hall_bearer(layout, server).map_err(|missing| {
+        if missing.unanswered {
+            unreachable("the hall's login expired, and the request to renew it failed")
+        } else {
+            not_signed_in(server, &missing.reason)
+        }
+    })?;
     let url = server.url.as_deref().unwrap_or_default();
     let answer = mcp_catalog::call(url, TIMEOUT, bearer.as_deref(), TOOL, &question(id)).map_err(
         |error| match error {

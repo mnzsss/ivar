@@ -3,6 +3,9 @@
 use super::*;
 use crate::action::linear::fake_linear::{FakeLinear, issue as raw};
 use crate::action::linear::tests::hall;
+use crate::infra::oauth::AuthMode;
+use crate::store::mcp_tokens::{self, McpToken};
+use crate::test_support::FakeTelegram;
 
 #[test]
 fn one_tool_call_reads_the_issue_with_its_documents_and_sub_issues() {
@@ -51,6 +54,44 @@ fn each_way_of_not_reading_the_issue_has_its_own_code() {
     assert_eq!(code(), "linear.not_signed_in");
     linear.fail(Some(500));
     assert_eq!(code(), "linear.unreachable");
+}
+
+#[test]
+fn an_expired_login_nobody_answered_to_renew_is_not_a_missing_login() {
+    let linear = FakeLinear::start(&raw("ABC-1", "Export orders", "Write a CSV."));
+    let (_guard, layout) = hall(&linear);
+    let manifest = read_manifest(&layout).unwrap();
+    let url = manifest.mcp_servers()[0].url.clone().unwrap();
+    let code_with = |token_endpoint: String| {
+        let token = McpToken {
+            server_url: url.clone(),
+            token_endpoint,
+            resource: None,
+            client_id: "cid".to_owned(),
+            client_secret: None,
+            auth_mode: AuthMode::None,
+            access_token: "old".to_owned(),
+            refresh_token: Some("again".to_owned()),
+            expires_at: Some(0.0),
+            account_label: None,
+            login_id: None,
+        };
+        mcp_tokens::write(&layout, "linear", &token).unwrap();
+        issue(&layout, "ABC-1").unwrap_err().code
+    };
+    // Bound and dropped, so nothing listens there.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/token", closed.local_addr().unwrap());
+    drop(closed);
+    assert_eq!(code_with(address), "linear.unreachable");
+    let busy = FakeTelegram::start(vec![(503, "{}")]);
+    assert_eq!(code_with(busy.api), "linear.unreachable");
+    assert_eq!(linear.requests(), Vec::<Value>::new());
+
+    // Refused, and only a new login helps.
+    linear.fail(Some(401));
+    let refused = FakeTelegram::start(vec![(400, "{}")]);
+    assert_eq!(code_with(refused.api), "linear.not_signed_in");
 }
 
 #[test]
