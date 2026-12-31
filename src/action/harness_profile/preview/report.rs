@@ -1,6 +1,9 @@
 //! The sanitized projection of a plan: paths, actions and redacted managed
-//! values, never a whole native file.
+//! values, never a whole native file. The one exception is an instruction file
+//! whose whole text the block takes over or gives back: its element shows that
+//! file, redacted, as `before` or `after`.
 
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -121,6 +124,20 @@ fn shown_before<'a>(
         .map_or(&element.before, |change| &change.before)
 }
 
+/// The value to show as written by an element. A removal that puts back the
+/// replaced text shows the file it writes, while the element stays `Missing`
+/// for the same reason as in [`shown_before`].
+fn shown_after<'a>(
+    restores: &BTreeSet<Utf8PathBuf>,
+    element: &'a ManagedElement,
+    changes: &'a [PlannedTarget],
+) -> &'a TargetValue {
+    changes
+        .iter()
+        .find(|change| change.path == element.path && restores.contains(&change.path))
+        .map_or(&element.after, |change| &change.after)
+}
+
 fn show(home: &Utf8Path, report: Report<ProfilePlan>) -> Outcome<Shown> {
     let Report {
         value: plan,
@@ -169,14 +186,15 @@ fn show(home: &Utf8Path, report: Report<ProfilePlan>) -> Outcome<Shown> {
             .into_iter()
             .map(|element| {
                 let before = shown_before(plan.operation, &element, &plan.changes);
+                let after = shown_after(&plan.restores, &element, &plan.changes);
                 Element {
                     action: if plan.conflicts.contains(&element.path) {
                         "conflict"
                     } else {
-                        action(before, &element.after)
+                        action(before, after)
                     },
                     before: describe(before, &sanitize),
-                    after: describe(&element.after, &sanitize),
+                    after: describe(after, &sanitize),
                     provider: element.provider.as_str(),
                     kind: element.kind.as_str(),
                     skill_id: element.skill_id,

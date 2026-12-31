@@ -85,7 +85,9 @@ When an apply installs the block in a file whose whole text is what the block
 would hold, trailing line breaks aside, the block takes the place of that text,
 so the instructions are not loaded twice. The preview reports the instructions
 as `update`, with the old text in `before`. A file with any other text keeps it,
-and the block goes after it.
+and the block goes after it. A rollback, or an apply that no longer selects
+instructions, puts the replaced text back. Its preview reports the instructions
+as `update`, with the whole file it writes in `after`.
 
 The repository is identified as `origin-sha256:<digest>`, the SHA-256 of its
 only local `remote.origin.url` without credentials.

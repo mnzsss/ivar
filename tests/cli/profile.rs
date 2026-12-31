@@ -1475,6 +1475,23 @@ fn profile_preview_shows_the_instructions_the_block_replaces() {
         shown.contains("+ <!-- ivar:profile:start -->\n+ Rule\n"),
         "{shown}"
     );
+
+    f.activate();
+    f.native(
+        ".claude/CLAUDE.md",
+        format!("Intro\n{}More\n", block_of("Rule")),
+    );
+    let restores = |plan: Value| {
+        assert_eq!(plan["targets"][0]["action"], "update");
+        let element = &plan["elements"][0];
+        assert_eq!(element["action"], "update");
+        assert_eq!(element["after"]["sanitized"], "Intro\nRule\nMore\n");
+        assert_eq!(element["after"]["size"], 16);
+    };
+    restores(f.profile(&["rollback"], 0));
+    f.tracked("profile/manifest.json", r#"{"version":1}"#);
+    f.save(&["profile/manifest.json"]);
+    restores(f.profile(&["preview", "HEAD"], 0));
 }
 
 #[test]

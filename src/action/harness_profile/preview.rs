@@ -80,6 +80,9 @@ pub struct ProfilePlan {
     pub changes: Vec<PlannedTarget>,
     pub conflicts: Vec<Utf8PathBuf>,
     pub unsupported: Vec<String>,
+    /// Instruction files where removing the block puts back the text it
+    /// replaced.
+    pub restores: BTreeSet<Utf8PathBuf>,
 }
 
 /// Whether installing `wanted` over `current` would lose something the profile
@@ -851,6 +854,23 @@ fn finish(
         ))
     });
 
+    let restores = projection
+        .elements
+        .iter()
+        .filter(|element| {
+            element.kind == Kind::Instructions
+                && element.before != TargetValue::Missing
+                && element.after == TargetValue::Missing
+        })
+        .filter(|element| {
+            let key = (element.provider, element.kind, None);
+            request
+                .first_install(&key, &element.path)
+                .is_ok_and(|first| first.replaced.is_some())
+        })
+        .map(|element| element.path.clone())
+        .collect();
+
     let layout = &request.destinations.layout;
     let mut warnings: Vec<_> = projection
         .conflicts
@@ -882,6 +902,7 @@ fn finish(
         changes,
         conflicts: projection.conflicts.into_keys().collect(),
         unsupported: projection.unsupported.into_iter().collect(),
+        restores,
     };
     if warnings.is_empty() {
         let scripts: Vec<_> = request
