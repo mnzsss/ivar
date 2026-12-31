@@ -7,7 +7,7 @@ This page is part of the [on-disk format](on-disk-format.md) contract. Global sk
   repo/skills/<id>/SKILL.md     shared    a skill you wrote, with its other files, or a pointer to GitHub
   downloads/<id>/<commit>/      local     the content a pointer names
   downloads/<id>/<commit>.hash  local     the hash it had when it was downloaded, and its folder in the repository
-  config.json                   local     the agents and the skills you turned off
+  settings/config.json          local     the agents and the skills you turned off
   staging/                      local     work in progress, emptied by the next command that changes anything here
   lock                          local     held by a command that changes anything here
 ```
@@ -18,7 +18,9 @@ With no command running, all local files can be deleted except a downloaded vers
 
 An agent reads skills through links in its folder, such as `~/.claude/skills/<id>`. A link belongs to ivar when it points inside `~/.ivar/global/`; ivar leaves the rest of each folder alone.
 
-## `config.json`
+## `settings/config.json`
+
+If this file is absent, ivar reads the older `~/.ivar/global/config.json` location. The next config change writes to `settings/config.json`.
 
 This is the exact shape when one skill is disabled. `disabled` is absent while every skill is enabled. A key ivar does not know is an error, so a typo is never ignored.
 

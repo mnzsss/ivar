@@ -1,6 +1,7 @@
 //! The local, never versioned state of the profile under
 //! `~/.ivar/global/profile/`.
 
+use std::collections::BTreeSet;
 use std::io;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -160,9 +161,31 @@ pub(crate) fn restricted(layout: &GlobalLayout) -> bool {
     journal_pending(layout) || enrolled(layout)
 }
 
-pub(crate) fn enrolled(layout: &GlobalLayout) -> bool {
+fn enrolled(layout: &GlobalLayout) -> bool {
     match super::receipt::read_active(layout) {
         Ok(pointer) => pointer.is_some_and(|pointer| pointer.active.is_some()),
         Err(_) => true,
     }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Pause {
+    ManagedSkills(BTreeSet<String>),
+    Unverified,
+}
+
+pub(crate) fn skills_paused(layout: &GlobalLayout) -> Option<Pause> {
+    let installed = match super::receipt::read_installed(layout) {
+        Ok(installed) => installed?,
+        Err(_) => return Some(Pause::Unverified),
+    };
+    // Include removed skills: rollback can restore the link recorded in before.
+    let ids: BTreeSet<_> = installed
+        .receipt
+        .targets
+        .into_iter()
+        .filter(|target| target.kind == super::receipt::Kind::Skill)
+        .filter_map(|target| target.skill_id)
+        .collect();
+    (!ids.is_empty()).then_some(Pause::ManagedSkills(ids))
 }

@@ -26,6 +26,7 @@ use crate::domain::global::GlobalConfig;
 use crate::error::{Failure, FixAction};
 use crate::infra::fs;
 use crate::store::global::{self as store, GlobalSkills};
+use crate::store::harness_profile::state::{self, Pause};
 use crate::store::layout::GlobalLayout;
 
 use super::Ctx;
@@ -191,21 +192,26 @@ impl Global {
         };
         // Only with the lock: it is what an interrupted command left, and
         // nobody else is putting something together now.
-        if crate::store::harness_profile::state::journal_pending(&layout) {
+        if state::journal_pending(&layout) {
             return Err(crate::action::harness_profile::recovery());
         }
-        if crate::store::harness_profile::state::enrolled(&layout) {
-            return Err(Failure::blocked(
-                "skill.global.profile_active",
-                "a harness profile is active",
-            )
-            .fix(
-                FixAction::safe(
-                    "profile.rollback",
-                    "Review rolling back the active profile.",
-                )
-                .command("ivar profile rollback"),
-            ));
+        if let Some(pause) = state::skills_paused(&layout) {
+            let message = match pause {
+                Pause::ManagedSkills(ids) => format!(
+                    "a harness profile manages these global skills: {}",
+                    ids.into_iter().collect::<Vec<_>>().join(", ")
+                ),
+                Pause::Unverified => "the active harness profile could not be verified".to_owned(),
+            };
+            return Err(
+                Failure::blocked("skill.global.profile_active", message).fix(
+                    FixAction::safe(
+                        "profile.rollback",
+                        "Review rolling back the active profile.",
+                    )
+                    .command("ivar profile rollback"),
+                ),
+            );
         }
         recover_staging(&layout)?;
         fs::ensure_dir(&layout.skills())?;
@@ -249,21 +255,16 @@ fn recover_staging(layout: &GlobalLayout) -> Result<(), Failure> {
         }
         fs::SymlinkTarget::NotASymlink => {}
     }
-    let mut pending = false;
     for entry in fs::read_dir(&staging)? {
         let keep = entry
             .file_name()
             .is_some_and(|name| name.starts_with("removed-"))
             && fs::is_real_dir(&entry).unwrap_or(false);
-        if keep {
-            pending = true;
-        } else {
+        if !keep {
             fs::remove_path(&entry)?;
         }
     }
-    if !pending {
-        fs::remove_empty_dir(&staging)?;
-    }
+    // Keep the directory inode stable for sessions that already have a grant.
     Ok(())
 }
 

@@ -51,7 +51,7 @@ fn the_choices_of_a_machine_survive_a_round_trip() {
 fn a_choice_a_newer_ivar_wrote_is_not_replaced() {
     let (_guard, home) = utf8_temp_dir();
     let layout = GlobalLayout::at(&home);
-    fs::ensure_dir(layout.root()).unwrap();
+    fs::ensure_dir(&layout.settings()).unwrap();
     let newer = "{\"version\": 9, \"providers\": [\"claude-code\"]}";
     fs::write_text(&layout.config(), newer).unwrap();
 
@@ -64,7 +64,7 @@ fn a_choice_a_newer_ivar_wrote_is_not_replaced() {
 fn a_key_nobody_reads_in_the_choices_is_an_error() {
     let (_guard, home) = utf8_temp_dir();
     let layout = GlobalLayout::at(&home);
-    fs::ensure_dir(layout.root()).unwrap();
+    fs::ensure_dir(&layout.settings()).unwrap();
     let typo = "{\"version\": 1, \"providers\": [\"claude-code\"], \"disable\": [\"notes\"]}";
     fs::write_text(&layout.config(), typo).unwrap();
 
