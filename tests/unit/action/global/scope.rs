@@ -69,7 +69,7 @@ fn a_name_nobody_has_is_answered_as_before() {
     let machine = Machine::new();
     let (_hall, ctx) = machine.hall();
     let layout = Layout::at(ctx.cwd.clone());
-    fs::ensure_dir(machine.layout().root()).unwrap();
+    fs::ensure_dir(&machine.layout().settings()).unwrap();
     fs::write_text(&machine.layout().config(), "{").unwrap();
 
     for ctx in [Ctx::new(ctx.cwd.clone()), ctx] {

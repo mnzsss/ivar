@@ -6,7 +6,7 @@
 //!                                 `repo/` is what `ivar skill sync -g` synchronises.
 //!   downloads/<id>/<commit>/      the content a pointer names
 //!   downloads/<id>/<commit>.hash  the content hash and repository path when downloaded
-//!   config.json                   the agents and the disabled skills of this machine
+//!   settings/config.json          the agents and the disabled skills of this machine
 //!   staging/                      what is not finished yet
 //!   lock                          held by a command that changes anything here
 //! ```
@@ -80,7 +80,13 @@ impl GlobalLayout {
 
     #[must_use]
     pub fn config(&self) -> Utf8PathBuf {
-        self.root.join("config.json")
+        self.settings().join("config.json")
+    }
+
+    /// Stable parent for atomic config replacement inside a session.
+    #[must_use]
+    pub fn settings(&self) -> Utf8PathBuf {
+        self.root.join("settings")
     }
 
     /// Where a skill is put together before it moves into place.

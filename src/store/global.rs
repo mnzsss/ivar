@@ -1,7 +1,7 @@
 //! What the global skills keep on disk: the choices of this machine, and the
 //! skills of the global repository. [`GlobalLayout`] says where.
 
-use camino::{Utf8Component, Utf8Path};
+use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 
 use crate::domain::global::{CONFIG_VERSION, GlobalConfig, GlobalSkill, is_github_repo};
 use crate::domain::name::RepoName;
@@ -85,8 +85,8 @@ pub fn repin(
     )
 }
 
-fn config(layout: &GlobalLayout) -> Store<GlobalConfig> {
-    Store::new(layout.config(), Vec::new(), CONFIG_VERSION, Policy::Local)
+fn config(path: Utf8PathBuf) -> Store<GlobalConfig> {
+    Store::new(path, Vec::new(), CONFIG_VERSION, Policy::Local)
 }
 
 /// The choices of this machine; `None` when global skills were never used on it.
@@ -96,7 +96,10 @@ fn config(layout: &GlobalLayout) -> Store<GlobalConfig> {
 /// Returns [`versioned::Error`] if the file cannot be read or a newer ivar
 /// wrote it.
 pub fn read_config(layout: &GlobalLayout) -> Result<Option<GlobalConfig>, versioned::Error> {
-    config(layout).read()
+    match config(layout.config()).read()? {
+        Some(value) => Ok(Some(value)),
+        None => config(layout.root().join("config.json")).read_only(),
+    }
 }
 
 /// Record the choices of this machine.
@@ -106,7 +109,11 @@ pub fn read_config(layout: &GlobalLayout) -> Result<Option<GlobalConfig>, versio
 /// Returns [`versioned::Error`] if the file cannot be written or a newer ivar
 /// wrote the one that is there.
 pub fn write_config(layout: &GlobalLayout, value: &GlobalConfig) -> Result<(), versioned::Error> {
-    config(layout).write(value)
+    let current = config(layout.config());
+    if current.inspect()?.is_none() {
+        config(layout.root().join("config.json")).read_only()?;
+    }
+    current.write(value)
 }
 
 /// What `skills/` of the global repository holds.

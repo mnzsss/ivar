@@ -24,7 +24,7 @@ fn it_works_without_a_repository_and_starts_with_claude_code() {
         report.value.providers,
         BTreeSet::from([Provider::ClaudeCode])
     );
-    assert!(root.join("config.json").is_file());
+    assert!(root.join("settings/config.json").is_file());
     assert!(root.join("repo/skills").is_dir());
 }
 

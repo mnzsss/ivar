@@ -104,7 +104,7 @@ fn current_versions_table_matches_the_code() {
         (".ivar/agents/runs/<agent>/<run-id>.json", RECEIPT_VERSION),
         ("cleanup record", CLEANUP_RECORD_SCHEMA_VERSION),
         (
-            "~/.ivar/global/config.json",
+            "~/.ivar/global/settings/config.json",
             crate::domain::global::CONFIG_VERSION,
         ),
     ]

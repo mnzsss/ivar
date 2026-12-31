@@ -53,7 +53,7 @@ fn a_file_tool_writes_the_user_s_skills_and_nothing_else() {
         (".claude/skills/notes/SKILL.md", true),
         (".claude/skills/lint/SKILL.md", false),
         (".claude/skills/by-hand/SKILL.md", false),
-        (".ivar/global/config.json", false),
+        (".ivar/global/settings/config.json", false),
         (".ivar/global/repo/.git/hooks/pre-commit", false),
         (".claude/settings.json", false),
         (".ivar/global/repo/skills/../../config.json", false),

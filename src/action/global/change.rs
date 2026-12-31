@@ -251,7 +251,6 @@ impl Global {
                 let _ = fs::remove_path(&entry);
             }
         }
-        let _ = fs::remove_empty_dir(&staging);
     }
 }
 

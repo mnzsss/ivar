@@ -54,17 +54,17 @@ fn a_sandboxed_process_changes_the_global_skills_and_nothing_else_at_home() {
 }
 
 #[test]
-fn an_active_profile_without_skills_grants_agent_folders_but_excludes_profile_state() {
+fn a_skill_free_profile_allows_global_mutations_under_landlock() {
     use serde_json::json;
 
     let (_guard, home) = canonical_temp_dir();
     let ctx = crate::action::Ctx::new(home.clone()).with_home(Some(home.clone()));
-    let mut global = Global::write(&ctx).unwrap();
-    global.config.providers = BTreeSet::from([Provider::ClaudeCode, Provider::Codex]);
-    crate::store::global::write_config(&global.layout, &global.config).unwrap();
-    let profile = global.layout.root().join("profile");
-    let repo = global.layout.repo();
-    drop(global);
+    let layout = crate::store::layout::GlobalLayout::at(&home);
+    let profile = layout.root().join("profile");
+    let config = crate::domain::global::GlobalConfig::new(
+        BTreeSet::from([Provider::ClaudeCode, Provider::Codex]),
+        BTreeSet::new(),
+    );
 
     let id = "0b0f6a3e-2f0a-4c1d-9a55-4f6f1f0a7c11";
     let oid = "a".repeat(40);
@@ -86,13 +86,20 @@ fn an_active_profile_without_skills_grants_agent_folders_but_excludes_profile_st
     )
     .unwrap();
 
-    let layout = crate::store::layout::GlobalLayout::at(&home);
+    fs::write_text(
+        &layout.root().join("config.json"),
+        &serde_json::to_string(&config).unwrap(),
+    )
+    .unwrap();
+
     assert!(crate::store::harness_profile::state::restricted(&layout));
     let mut roots = Vec::new();
     for dir in folders_to_write(&ctx).unwrap() {
         split_around_profile(&dir, &profile, &mut roots);
     }
-    assert!(roots.contains(&repo));
+    assert!(roots.contains(&layout.repo()));
+    assert!(roots.contains(&layout.staging()));
+    assert!(roots.contains(&layout.settings()));
     assert!(roots.contains(&home.join(".claude/skills")));
     assert!(roots.contains(&home.join(".agents/skills")));
     assert!(
@@ -100,4 +107,48 @@ fn an_active_profile_without_skills_grants_agent_folders_but_excludes_profile_st
             .iter()
             .all(|root| !profile.starts_with(root) && !root.starts_with(&profile))
     );
+    let confined = landlock_available();
+    roots.push(Utf8PathBuf::from("/dev/null"));
+    let sandbox = Sandbox::from_roots(roots);
+    std::thread::spawn(move || {
+        if confined {
+            assert!(!matches!(
+                sandbox.apply().unwrap(),
+                SandboxStatus::Unavailable { .. }
+            ));
+        }
+        // The second create recovers staging left by the first one.
+        for id in ["notes", "review"] {
+            crate::action::global::create(
+                &ctx,
+                &CreateInput {
+                    id: id.to_owned(),
+                    description: "Take notes".to_owned(),
+                    hall: false,
+                },
+            )
+            .unwrap();
+        }
+        crate::action::global::disable(
+            &ctx,
+            &crate::action::skill::toggle::ToggleInput {
+                skill: "review".to_owned(),
+            },
+        )
+        .unwrap();
+        if confined {
+            assert!(std::fs::write(profile.join("active.json"), "blocked").is_err());
+        }
+    })
+    .join()
+    .unwrap();
+
+    assert!(home.join(".claude/skills/notes/SKILL.md").exists());
+    assert!(home.join(".agents/skills/notes/SKILL.md").exists());
+    assert!(layout.skill("review").join("SKILL.md").exists());
+    assert!(!home.join(".claude/skills/review").exists());
+    assert!(layout.config().is_file());
+    let updated = crate::store::global::read_config(&layout).unwrap().unwrap();
+    assert_eq!(updated.providers, config.providers);
+    assert_eq!(updated.disabled, BTreeSet::from(["review".to_owned()]));
 }

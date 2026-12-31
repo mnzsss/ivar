@@ -31,7 +31,17 @@ pub fn folders_to_write(ctx: &crate::action::Ctx) -> Result<Vec<Utf8PathBuf>, Fa
     {
         return Ok(vec![layout.repo()]);
     }
-    let global = Global::read(ctx)?;
+    let global = if state::restricted(&layout) {
+        // Landlock can grant existing siblings of the protected profile.
+        // Prepare the stable directories and lock before applying its rules.
+        let global = Global::write(ctx)?;
+        for dir in [layout.staging(), layout.settings(), layout.all_downloads()] {
+            fs::ensure_dir(&dir)?;
+        }
+        global
+    } else {
+        Global::read(ctx)?
+    };
     let root = global.layout.root();
     fs::ensure_dir(root).map_err(Failure::from)?;
     let root = fs::canonicalize(root).map_err(Failure::from)?;

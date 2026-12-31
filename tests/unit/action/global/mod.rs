@@ -47,7 +47,7 @@ fn what_an_interrupted_command_was_putting_together_is_thrown_away() {
 
     let _global = Global::write(&ctx(&home)).unwrap();
 
-    assert!(!layout.staging().exists());
+    assert!(fs::read_dir(&layout.staging()).unwrap().is_empty());
 }
 
 #[test]

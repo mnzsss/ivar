@@ -255,21 +255,16 @@ fn recover_staging(layout: &GlobalLayout) -> Result<(), Failure> {
         }
         fs::SymlinkTarget::NotASymlink => {}
     }
-    let mut pending = false;
     for entry in fs::read_dir(&staging)? {
         let keep = entry
             .file_name()
             .is_some_and(|name| name.starts_with("removed-"))
             && fs::is_real_dir(&entry).unwrap_or(false);
-        if keep {
-            pending = true;
-        } else {
+        if !keep {
             fs::remove_path(&entry)?;
         }
     }
-    if !pending {
-        fs::remove_empty_dir(&staging)?;
-    }
+    // Keep the directory inode stable for sessions that already have a grant.
     Ok(())
 }
 

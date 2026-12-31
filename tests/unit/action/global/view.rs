@@ -175,7 +175,7 @@ fn a_skill_of_github_is_described_by_what_the_agents_read() {
 fn a_hall_is_shown_even_when_the_global_skills_cannot_be_read() {
     let machine = Machine::new();
     let (_hall, ctx) = machine.hall();
-    fs::ensure_dir(machine.layout().root()).unwrap();
+    fs::ensure_dir(&machine.layout().settings()).unwrap();
     fs::write_text(&machine.layout().config(), "{").unwrap();
 
     let report = crate::action::skill::list::list(&ctx).unwrap();
