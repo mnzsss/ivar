@@ -122,3 +122,62 @@ fn cleanup_leaves_repos_still_in_the_manifest_alone() {
     assert!(report.value.kept.is_empty());
     assert!(root.join(".ivar/repos/api/.bare/HEAD").is_file());
 }
+
+#[test]
+fn cleanup_shows_blockers_before_confirming_and_removes_view_links() {
+    use crate::action::confirm::{Confirm, SelectOption, fixed};
+
+    #[derive(Debug)]
+    struct InspectQuestion;
+
+    impl Confirm for InspectQuestion {
+        fn is_interactive(&self) -> bool {
+            true
+        }
+        fn confirm(
+            &self,
+            question: &str,
+            caveat: Option<&str>,
+        ) -> Result<bool, crate::error::Failure> {
+            assert!(
+                question.contains("missing real .bare directory"),
+                "{question}"
+            );
+            fixed(true).confirm(question, caveat)
+        }
+
+        fn select_many(
+            &self,
+            prompt: &str,
+            options: &[SelectOption],
+        ) -> Result<Vec<usize>, crate::error::Failure> {
+            fixed(true).select_many(prompt, options)
+        }
+
+        fn select_one(
+            &self,
+            prompt: &str,
+            options: &[SelectOption],
+        ) -> Result<Option<usize>, crate::error::Failure> {
+            fixed(true).select_one(prompt, options)
+        }
+    }
+
+    let (_guard, root) = utf8_temp_dir();
+    let ctx = Ctx::new(root.clone()).with_confirm(std::sync::Arc::new(InspectQuestion));
+    init(&ctx, &fresh_input()).unwrap();
+    let stale = root.join(".ivar/repos/stale");
+    fs::ensure_dir(&stale).unwrap();
+    std::fs::write(stale.join("local"), "work").unwrap();
+    let view = root.join(".ivar/sessions/old");
+    fs::ensure_dir(&view.join("repos")).unwrap();
+    for link in [view.join("stale"), view.join("repos/stale")] {
+        fs::create_symlink(&stale, &link).unwrap();
+    }
+
+    let report = cleanup(&ctx).unwrap();
+
+    assert_eq!(report.value.removed, vec![stale.to_string()]);
+    assert!(std::fs::symlink_metadata(view.join("stale")).is_err());
+    assert!(std::fs::symlink_metadata(view.join("repos/stale")).is_err());
+}

@@ -6,10 +6,12 @@ use std::io;
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
+use crate::action::repo::teardown::{forget_graph_rows, remove_repo_dir, repair_view_dir_symlinks};
+use crate::action::sync::undeclared::assess;
+use crate::domain::name::RepoName;
 use crate::error::{Failure, Outcome, Report, Warning, WriteHuman};
+use crate::git;
 use crate::infra::fs;
-use crate::store::graph::db::GraphDb;
-use crate::store::layout::Layout;
 
 use super::super::Ctx;
 use super::{discover_hall, read_manifest};
@@ -49,15 +51,10 @@ impl WriteHuman for CleanupOutcome {
 
 /// Remove stale state, asking before anything is deleted.
 ///
-/// This is the one verb that can destroy work, so it is **interactive by
-/// design** (`cleanup` is where removal lives, and it will
-/// ask) and deliberately has no `--force` / `--dry-run` automation flags.
-/// On a non-tty run it lists what *would* be removed and keeps everything —
-/// a script can never delete through `ivar cleanup`.
-///
-/// What it removes today: bare clones of repos no longer in the manifest.
-/// (Worktree removal is where uncommitted work lives; that stays a manual
-/// `git worktree remove` until a later slice.)
+/// Cleanup is interactive. It presents the safety assessment before asking to
+/// remove each undeclared clone, including worktrees, view links and graph
+/// data. A user can confirm removal even when the assessment found blockers.
+/// A non-tty run lists candidates and keeps them all.
 pub fn cleanup(ctx: &Ctx) -> Outcome<CleanupOutcome> {
     let layout = discover_hall(ctx)?;
     let manifest = read_manifest(&layout)?;
@@ -82,16 +79,65 @@ pub fn cleanup(ctx: &Ctx) -> Outcome<CleanupOutcome> {
                 continue;
             }
             let repo_dir = repos_dir.join(name);
-            if ask_remove(ctx, &repo_dir)? {
-                fs::remove_path(&repo_dir)?;
+            if !ctx.confirm.is_interactive() {
+                kept.push(repo_dir.to_string());
+                continue;
+            }
+            let real_dir = fs::is_real_dir(&repo_dir)?;
+            let valid_name = RepoName::new(name).ok();
+            if real_dir && valid_name.is_none() {
+                kept.push(repo_dir.to_string());
+                warnings.push(Warning::new(
+                    "cleanup.invalid_repo_name",
+                    name,
+                    "invalid repo directory name",
+                ));
+                continue;
+            }
+            let facts = if real_dir {
+                let assessment = assess(&git::System, &layout, name);
+                if assessment.blockers.is_empty() {
+                    "safe to remove".to_owned()
+                } else {
+                    assessment.facts()
+                }
+            } else {
+                "loose file or symlink".to_owned()
+            };
+            if ask_remove(ctx, &repo_dir, &facts)? {
+                if let Some(repo) = valid_name.filter(|_| real_dir) {
+                    let mut steps = Vec::new();
+                    let before = warnings.len();
+                    const CODE: &str = "cleanup.repo_teardown_failed";
+                    repair_view_dir_symlinks(&layout, &repo, &mut steps, &mut warnings, CODE)?;
+                    if warnings.len() == before {
+                        remove_repo_dir(
+                            &layout,
+                            &repo,
+                            repo.as_str(),
+                            &mut steps,
+                            &mut warnings,
+                            CODE,
+                        )?;
+                    }
+                    if warnings.len() != before {
+                        kept.push(repo_dir.to_string());
+                        continue;
+                    }
+                } else {
+                    fs::remove_path(&repo_dir)?;
+                }
                 removed.push(repo_dir.to_string());
-                match forget_in_graph(&layout, name) {
+                match forget_graph_rows(&layout, name, true) {
                     Ok(true) => graph_forgotten.push(name.to_owned()),
                     Ok(false) => {}
                     Err(reason) => warnings.push(Warning::new(
                         "graph.repo_not_forgotten",
                         name,
-                        format!("graph data was not forgotten: {reason}; run `ivar graph index`"),
+                        format!(
+                            "graph data was not forgotten: {}; run `ivar graph index`",
+                            reason.what
+                        ),
                     )),
                 }
             } else {
@@ -111,29 +157,11 @@ pub fn cleanup(ctx: &Ctx) -> Outcome<CleanupOutcome> {
     ))
 }
 
-fn forget_in_graph(layout: &Layout, name: &str) -> Result<bool, String> {
-    let db_path = crate::action::graph::graph_db_path(layout).map_err(|failure| failure.what)?;
-    if !db_path.is_file() {
-        return Ok(false);
-    }
-    let _lock = crate::action::graph::lock_index(layout).map_err(|failure| failure.what)?;
-    let db = GraphDb::open(db_path.as_std_path()).map_err(|error| error.to_string())?;
-    if db
-        .get_repo(name)
-        .map_err(|error| error.to_string())?
-        .is_none()
-    {
-        return Ok(false);
-    }
-    db.forget_repo(name).map_err(|error| error.to_string())?;
-    Ok(true)
-}
-
 /// Ask before removing `path`. Returns `true` to remove, `false` to keep.
 ///
 /// The seam answers `false` whenever this run may not prompt — non-tty, `$CI`,
 /// or `--json` — so cleanup never deletes without a human looking at the
 /// question.
-fn ask_remove(ctx: &Ctx, path: &Utf8Path) -> Result<bool, Failure> {
-    ctx.confirm(&format!("Remove `{path}`?"), None)
+fn ask_remove(ctx: &Ctx, path: &Utf8Path, facts: &str) -> Result<bool, Failure> {
+    ctx.confirm(&format!("Remove `{path}` ({facts})?"), None)
 }

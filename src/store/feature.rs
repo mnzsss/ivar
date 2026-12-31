@@ -96,6 +96,11 @@ impl Feature {
         store_at(path.to_owned()).read().map_err(Failure::from)
     }
 
+    /// Read the promotion record without persisting any migration.
+    pub(crate) fn read_only(layout: &Layout, name: &FeatureName) -> Result<Option<Self>, Failure> {
+        store(layout, name).read_only().map_err(Failure::from)
+    }
+
     /// Read `features/<name>/feature.json`, or a hard `feature.not_found` —
     /// the refusal shared by every action that needs the feature to exist.
     ///

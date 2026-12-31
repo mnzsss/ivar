@@ -156,6 +156,7 @@ impl PullOutcome {
 /// docs/architecture/seams.md, applied the way `sync` applies it.
 pub fn pull(ctx: &Ctx, input: &PullInput) -> Outcome<PullOutcome> {
     let layout = discover_hall(ctx)?;
+    let _repo_store = crate::action::repo::lock_store(&layout)?;
     let manifest = read_manifest(&layout)?;
     let git = git::System;
 

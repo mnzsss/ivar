@@ -25,17 +25,24 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
 use crate::domain::feature::Feature;
-use crate::domain::name::{FeatureName, RepoName};
+#[cfg(test)]
+use crate::domain::name::FeatureName;
+use crate::domain::name::RepoName;
 use crate::error::{Failure, FixAction, Outcome, Report, Warning, WriteHuman};
 use crate::git::{self, Git};
 use crate::infra::fs;
-use crate::store::graph::db::GraphDb;
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
 use super::super::sync::{self, Change, Entry};
 use super::super::{discover_hall, read_manifest};
+use super::teardown::{
+    features_promoting, forget_repo_in_graph, live_view_dirs, record_step, remove_repo_dir,
+    repair_view_dir_symlinks, view_dir_references,
+};
 use crate::action::Ctx;
+
+const STEP_FAILED: &str = "repo.remove_step_failed";
 
 /// What `ivar repo remove` needs.
 #[derive(Debug, Clone)]
@@ -84,6 +91,7 @@ impl WriteHuman for RemoveOutcome {
 /// blocker, unless `input.force` lifts the gate (S-DEREGISTER-SAFETY).
 pub fn remove(ctx: &Ctx, input: RemoveInput) -> Outcome<RemoveOutcome> {
     let layout = discover_hall(ctx)?;
+    let _repo_store = crate::action::repo::lock_store(&layout)?;
     let manifest = read_manifest(&layout)?;
     let git = git::System;
 
@@ -105,7 +113,7 @@ pub fn remove(ctx: &Ctx, input: RemoveInput) -> Outcome<RemoveOutcome> {
     let mut steps = Vec::new();
     let mut warnings = Vec::new();
 
-    let features = features_promoting(&layout, &name)?;
+    let features = features_promoting(&layout, &name, Feature::read)?;
     let bare = layout.repo_bare(&name);
 
     remove_feature_worktrees(
@@ -118,9 +126,16 @@ pub fn remove(ctx: &Ctx, input: RemoveInput) -> Outcome<RemoveOutcome> {
         &mut warnings,
     )?;
     scrub_feature_promotions(&layout, &name, features, &mut steps, &mut warnings);
-    repair_view_dir_symlinks(&layout, &name, &mut steps, &mut warnings)?;
-    remove_repo_dir(&layout, &name, &mut steps, &mut warnings)?;
-    forget_repo_in_graph(&layout, &name, &mut steps, &mut warnings);
+    repair_view_dir_symlinks(&layout, &name, &mut steps, &mut warnings, STEP_FAILED)?;
+    remove_repo_dir(
+        &layout,
+        &name,
+        name.as_str(),
+        &mut steps,
+        &mut warnings,
+        STEP_FAILED,
+    )?;
+    forget_repo_in_graph(&layout, &name, &mut steps, &mut warnings, STEP_FAILED);
 
     // 6. The authoritative final steps. The manifest write failing aborts the
     //    verb — the repo is still declared, so a retry is safe — while provider
@@ -169,6 +184,7 @@ fn remove_feature_worktrees(
             Err(error) => record_step(
                 steps,
                 warnings,
+                STEP_FAILED,
                 &surface,
                 format!("worktree {}", feature.branch),
                 error.into(),
@@ -198,6 +214,7 @@ fn scrub_feature_promotions(
             Err(error) => record_step(
                 steps,
                 warnings,
+                STEP_FAILED,
                 &surface,
                 format!("promotion of `{name}`"),
                 error,
@@ -206,105 +223,12 @@ fn scrub_feature_promotions(
     }
 }
 
-// 3. Repair every live view dir: the `repos/<name>` symlink is now dangling,
-//    and with the repo gone the repair is to unlink it.
-fn repair_view_dir_symlinks(
-    layout: &Layout,
-    name: &RepoName,
-    steps: &mut Vec<Entry>,
-    warnings: &mut Vec<Warning>,
-) -> Result<(), Failure> {
-    for view_dir in live_view_dirs(layout)? {
-        for candidate in [
-            view_dir.join(name.as_str()),
-            view_dir.join("repos").join(name.as_str()),
-        ] {
-            if matches!(fs::read_symlink(&candidate)?, fs::SymlinkTarget::Target(_)) {
-                match fs::remove_file(&candidate) {
-                    Ok(()) => steps.push(Entry::new(
-                        "view dir",
-                        candidate.to_string(),
-                        Change::Removed,
-                    )),
-                    Err(error) => record_step(
-                        steps,
-                        warnings,
-                        "view dir",
-                        candidate.to_string(),
-                        error.into(),
-                    ),
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-// 4. The repo's whole store dir: the bare clone, the default worktree, and
-//    any worktree step 1 could not remove. Idempotent — absent is fine.
-fn remove_repo_dir(
-    layout: &Layout,
-    name: &RepoName,
-    steps: &mut Vec<Entry>,
-    warnings: &mut Vec<Warning>,
-) -> Result<(), Failure> {
-    let repo_dir = layout.repo_dir(name);
-    if fs::exists(&repo_dir)? {
-        match fs::remove_path(&repo_dir) {
-            Ok(()) => steps.push(Entry::new(
-                name.to_string(),
-                format!(".ivar/repos/{name}/"),
-                Change::Removed,
-            )),
-            Err(error) => record_step(
-                steps,
-                warnings,
-                name.as_str(),
-                format!(".ivar/repos/{name}/"),
-                error.into(),
-            ),
-        }
-    } else {
-        steps.push(Entry::new(
-            name.to_string(),
-            format!(".ivar/repos/{name}/"),
-            Change::Unchanged,
-        ));
-    }
-    Ok(())
-}
-
-// 5. The repo's rows in the code graph.
-fn forget_repo_in_graph(
-    layout: &Layout,
-    name: &RepoName,
-    steps: &mut Vec<Entry>,
-    warnings: &mut Vec<Warning>,
-) {
-    let graph_db = match crate::action::graph::graph_db_path(layout) {
-        Ok(path) if path.is_file() => path,
-        Ok(_) => return,
-        Err(failure) => {
-            return record_step(steps, warnings, "graph", name.to_string(), failure);
-        }
-    };
-    let forgotten = crate::action::graph::lock_index(layout).and_then(|_lock| {
-        GraphDb::open(graph_db.as_std_path())
-            .and_then(|db| db.forget_repo(name.as_str()))
-            .map_err(|error| Failure::failed("graph.forget_failed", error.to_string()))
-    });
-    match forgotten {
-        Ok(()) => steps.push(Entry::new("graph", name.to_string(), Change::Removed)),
-        Err(failure) => record_step(steps, warnings, "graph", name.to_string(), failure),
-    }
-}
-
 /// Every reason `name` cannot be removed yet: features promoting it, and live
 /// session view dirs referencing it. Collected before any mutation.
 fn collect_blockers(layout: &Layout, name: &RepoName) -> Result<Vec<String>, Failure> {
     let mut blockers = Vec::new();
 
-    for feature in features_promoting(layout, name)? {
+    for feature in features_promoting(layout, name, Feature::read)? {
         blockers.push(format!("promoted into feature `{}`", feature.name));
     }
 
@@ -334,92 +258,6 @@ fn gate_failure(name: &RepoName, blockers: &[String]) -> Failure {
             "Run `ivar repo remove --force {name}` to tear it down — worktrees, promotion records, and all — anyway."
         ),
     ))
-}
-
-/// Every feature that promotes `name`, read from disk.
-fn features_promoting(layout: &Layout, name: &RepoName) -> Result<Vec<Feature>, Failure> {
-    let mut features = Vec::new();
-    for feature_name in feature_names(layout)? {
-        if let Some(feature) = Feature::read(layout, &feature_name)?
-            && feature.is_promoted(name)
-        {
-            features.push(feature);
-        }
-    }
-    Ok(features)
-}
-
-/// Every feature directory name in the hall, sorted.
-fn feature_names(layout: &Layout) -> Result<Vec<FeatureName>, Failure> {
-    let dir = layout.features_dir();
-    if !fs::is_dir(&dir)? {
-        return Ok(Vec::new());
-    }
-    let mut names = Vec::new();
-    for entry in fs::read_dir(&dir)? {
-        let Some(file_name) = entry.file_name() else {
-            continue;
-        };
-        if let Ok(name) = FeatureName::new(file_name) {
-            names.push(name);
-        }
-    }
-    names.sort();
-    Ok(names)
-}
-
-/// Every live session view dir: feature sessions under each feature, plus
-/// discovery sessions. "Live" means the view dir exists — liveness does not
-/// depend on any running process.
-fn live_view_dirs(layout: &Layout) -> Result<Vec<Utf8PathBuf>, Failure> {
-    let mut dirs = Vec::new();
-
-    for feature in feature_names(layout)? {
-        let sessions = layout.feature_dir(&feature).join("sessions");
-        if fs::is_dir(&sessions)? {
-            dirs.extend(fs::read_dir(&sessions)?);
-        }
-    }
-
-    let sessions = layout.discovery_sessions_dir();
-    if fs::is_dir(&sessions)? {
-        dirs.extend(fs::read_dir(&sessions)?);
-    }
-
-    dirs.sort();
-    Ok(dirs)
-}
-
-/// Whether `view_dir` references `name`: a symlink named after the repo — or
-/// under a `repos/` subdir, the valhalla view-dir shape — pointing somewhere.
-fn view_dir_references(view_dir: &Utf8Path, name: &RepoName) -> Result<bool, Failure> {
-    for candidate in [
-        view_dir.join(name.as_str()),
-        view_dir.join("repos").join(name.as_str()),
-    ] {
-        if matches!(fs::read_symlink(&candidate)?, fs::SymlinkTarget::Target(_)) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Turn a best-effort teardown step's [`Failure`] into a report entry plus a
-/// warning, and keep going — the warning is what makes the process exit `1`
-/// instead of pretending the teardown was clean.
-fn record_step(
-    steps: &mut Vec<Entry>,
-    warnings: &mut Vec<Warning>,
-    surface: &str,
-    label: String,
-    failure: Failure,
-) {
-    steps.push(Entry::new(surface, label, Change::Failed).detail(failure.what.clone()));
-    warnings.push(Warning::new(
-        "repo.remove_step_failed",
-        surface,
-        failure.what,
-    ));
 }
 
 #[cfg(test)]

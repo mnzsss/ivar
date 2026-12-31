@@ -48,13 +48,14 @@ pub(crate) use self::conflict::{blob_text, commit_info, conflicts, take_side};
 #[cfg(test)]
 pub(crate) use self::remote::publish_remote_branch;
 pub(crate) use self::remote::{
-    delete_remote_branch, fetch, fetch_commit, pull_rebase, push, push_upstream, push_with_lease,
-    remote_branch_tip,
+    delete_remote_branch, fetch, fetch_commit, origin_refs, pull_rebase, push, push_upstream,
+    push_with_lease, remote_branch_tip,
 };
 pub(crate) use self::snapshot::FeatureRefs;
 pub(crate) use self::status::{
-    changed_paths, commit_patch_id, diff_patch_id, head_commit, paths_changed_since_fork,
-    paths_committed_since, respelled, worktree_dirty,
+    changed_paths, commit_patch_id, diff_patch_id, has_hidden_index_entries, has_stash,
+    head_commit, local_tags, paths_changed_since_fork, paths_committed_since, respelled,
+    worktree_dirty,
 };
 pub(crate) use self::worktree::{
     add_detached_worktree, add_worktree, add_worktree_tracking_origin, create_branch_and_worktree,
@@ -131,13 +132,20 @@ pub(super) fn run_with_deadline(
     let path = camino::Utf8Path::from_path(log.path())
         .ok_or_else(|| refused(command, "the scratch log's path is not valid UTF-8"))?;
     let finished = proc::to_log_with_deadline(command, path, deadline, &|_| false)?;
-    finish_deadline(command, deadline, finished, log.path())
+    finish_deadline(command, deadline, finished, log.path()).map(|bytes| decode_diagnostic(&bytes))
 }
 
 pub(super) fn run_with_deadline_group(
     command: &proc::Command,
     deadline: std::time::Duration,
 ) -> Result<String, Error> {
+    run_with_deadline_group_raw(command, deadline).map(|bytes| decode_diagnostic(&bytes))
+}
+
+fn run_with_deadline_group_raw(
+    command: &proc::Command,
+    deadline: std::time::Duration,
+) -> Result<Vec<u8>, Error> {
     let log = tempfile::NamedTempFile::new().map_err(|source| {
         refused(
             command,
@@ -156,12 +164,16 @@ fn finish_deadline(
     deadline: std::time::Duration,
     finished: proc::Finished,
     log_path: &std::path::Path,
-) -> Result<String, Error> {
-    let text = std::fs::read(log_path)
-        .map(|bytes| String::from_utf8_lossy(&bytes).trim_end().to_owned())
+) -> Result<Vec<u8>, Error> {
+    let bytes = std::fs::read(log_path);
+    if finished == proc::Finished::Exited(Some(0)) {
+        return bytes
+            .map_err(|error| refused(command, &format!("could not read scratch log: {error}")));
+    }
+    let text = bytes
+        .map(|bytes| decode_diagnostic(&bytes))
         .unwrap_or_default();
     let detail = match finished {
-        proc::Finished::Exited(Some(0)) => return Ok(text),
         proc::Finished::Exited(_) if !text.is_empty() => text,
         proc::Finished::Exited(code) => code.map_or_else(
             || "killed by a signal".to_owned(),
@@ -178,6 +190,14 @@ fn finish_deadline(
         ),
     };
     Err(refused(command, &detail))
+}
+
+fn decode_diagnostic(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).trim_end().to_owned()
+}
+
+fn decode_refs<'a>(command: &proc::Command, bytes: &'a [u8]) -> Result<&'a str, Error> {
+    std::str::from_utf8(bytes).map_err(|_| refused(command, "ref listing is not valid UTF-8"))
 }
 
 /// The refusal of `command`. `detail` is often git's own words, which may repeat

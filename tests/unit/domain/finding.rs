@@ -96,6 +96,7 @@ const TABLE: &[(&str, Severity)] = &[
     ("provider.skills_inspect_failed", Severity::Error),
     ("repo.bare_missing", Severity::Error),
     ("repo.bare_occupied", Severity::Error),
+    ("repo.undeclared_clone", Severity::Warning),
     ("repo.worktree_list_failed", Severity::Error),
     ("repo.worktree_missing", Severity::Error),
     ("repo.worktree_occupied", Severity::Error),

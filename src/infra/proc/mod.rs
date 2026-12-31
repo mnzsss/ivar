@@ -83,6 +83,16 @@ pub struct Output {
     pub stderr: String,
 }
 
+impl From<std::process::Output> for Output {
+    fn from(output: std::process::Output) -> Self {
+        Self {
+            code: output.status.code(),
+            stdout: decode(&output.stdout),
+            stderr: decode(&output.stderr),
+        }
+    }
+}
+
 impl Output {
     /// Whether the program exited zero. A signal death is not success.
     #[must_use]
@@ -123,8 +133,13 @@ impl Output {
 /// Returns [`Error::Spawn`] if `command` cannot be spawned or waited
 /// on.
 pub fn capture(command: &Command) -> Result<Output, Error> {
+    capture_raw(command).map(Output::from)
+}
+
+/// Capture both streams without decoding or trimming their bytes.
+pub(crate) fn capture_raw(command: &Command) -> Result<std::process::Output, Error> {
     let mut std_command = command.to_std();
-    let output = match command.stdin_text() {
+    match command.stdin_text() {
         Some(text) => {
             std_command
                 .stdin(Stdio::piped())
@@ -145,21 +160,15 @@ pub fn capture(command: &Command) -> Result<Output, Error> {
                 });
                 child.wait_with_output()
             })
-            .map_err(|source| spawn_error(command, source))?
+            .map_err(|source| spawn_error(command, source))
         }
         None => std_command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .output()
-            .map_err(|source| spawn_error(command, source))?,
-    };
-
-    Ok(Output {
-        code: output.status.code(),
-        stdout: decode(&output.stdout),
-        stderr: decode(&output.stderr),
-    })
+            .map_err(|source| spawn_error(command, source)),
+    }
 }
 
 /// [`capture`] with a deadline: a child still running after `timeout` is

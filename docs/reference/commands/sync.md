@@ -3,7 +3,7 @@
 
 # `ivar sync`
 
-Bring the local hall in line with `ivar.json`: clone missing repos, materialise harness config, run setup scripts
+Bring the local hall in line with `ivar.json`: clone missing repos, remove safe undeclared clones, materialise harness config, run setup scripts. Sync checks each undeclared clone against its origin and keeps it when local work is at risk or the origin cannot confirm it is safe to remove.
 
 | flag | value | default | description |
 | --- | --- | --- | --- |

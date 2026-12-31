@@ -16,7 +16,13 @@ use super::{open, resolve};
 /// has no ref for `list_branches` to find. Sorted because git2 iterates in
 /// an unspecified order and every caller renders a list.
 pub(crate) fn list_branches(git_dir: &Utf8Path) -> Result<Vec<String>, Error> {
-    let mut branches = branch_names(git_dir, git2::BranchType::Local)?;
+    let mut branches = branch_names(git_dir, git2::BranchType::Local, false)?;
+    branches.sort();
+    Ok(branches)
+}
+
+pub(crate) fn list_branches_strict(git_dir: &Utf8Path) -> Result<Vec<String>, Error> {
+    let mut branches = branch_names(git_dir, git2::BranchType::Local, true)?;
     branches.sort();
     Ok(branches)
 }
@@ -25,7 +31,7 @@ pub(crate) fn list_branches(git_dir: &Utf8Path) -> Result<Vec<String>, Error> {
 /// without the `refs/remotes/origin/` prefix, sorted lexically. The symbolic
 /// `origin/HEAD` is not a branch and is skipped.
 pub(crate) fn list_origin_branches(git_dir: &Utf8Path) -> Result<Vec<String>, Error> {
-    let mut branches: Vec<String> = branch_names(git_dir, git2::BranchType::Remote)?
+    let mut branches: Vec<String> = branch_names(git_dir, git2::BranchType::Remote, false)?
         .into_iter()
         .filter_map(|name| name.strip_prefix("origin/").map(str::to_owned))
         .filter(|name| name != "HEAD")
@@ -39,7 +45,11 @@ pub(crate) fn list_origin_branches(git_dir: &Utf8Path) -> Result<Vec<String>, Er
 /// A name that is not valid UTF-8 is skipped: no `BranchName` can hold it, so
 /// it can never be the feature's branch, and one odd ref must not hide every
 /// other branch in the repository.
-fn branch_names(git_dir: &Utf8Path, kind: git2::BranchType) -> Result<Vec<String>, Error> {
+fn branch_names(
+    git_dir: &Utf8Path,
+    kind: git2::BranchType,
+    strict: bool,
+) -> Result<Vec<String>, Error> {
     let repository = open(git_dir)?;
     let refused = |source: git2::Error| Error::Refused {
         command: format!("list branches in {git_dir}"),
@@ -49,8 +59,16 @@ fn branch_names(git_dir: &Utf8Path, kind: git2::BranchType) -> Result<Vec<String
     let mut names = Vec::new();
     for branch in repository.branches(Some(kind)).map_err(refused)? {
         let (branch, _) = branch.map_err(refused)?;
-        if let Ok(Some(name)) = branch.name() {
-            names.push(name.to_owned());
+        match branch.name() {
+            Ok(Some(name)) => names.push(name.to_owned()),
+            Ok(None) if strict => {
+                return Err(Error::NotUtf8 {
+                    display: String::from_utf8_lossy(branch.name_bytes().map_err(refused)?)
+                        .into_owned(),
+                });
+            }
+            Err(error) if strict => return Err(refused(error)),
+            Ok(None) | Err(_) => {}
         }
     }
     Ok(names)

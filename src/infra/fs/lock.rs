@@ -49,6 +49,21 @@ pub fn lock_exclusive(path: &Utf8Path) -> Result<Lock, Error> {
     Ok(Lock(file))
 }
 
+/// Block until the file can be locked for shared access.
+///
+/// # Errors
+///
+/// Returns [`Error::Write`] if the file cannot be created or locked.
+pub fn lock_shared(path: &Utf8Path) -> Result<Lock, Error> {
+    let write_error = |source| Error::Write {
+        path: path.to_path_buf(),
+        source,
+    };
+    let file = open_lock(path).map_err(write_error)?;
+    file.lock_shared().map_err(write_error)?;
+    Ok(Lock(file))
+}
+
 /// Take an exclusive advisory lock on `path` without waiting, creating the
 /// file and its parent directories if needed. `None` when another handle
 /// still holds it after [`TRY_LOCK_GRACE`].

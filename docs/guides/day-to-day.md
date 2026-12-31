@@ -396,6 +396,15 @@ After both gates, `/ivar-feature-cleanup` runs `ivar automation scan --feature <
 
 `ivar feature delete` is direct low-level teardown — worktrees, state, working documents. It preflights write access across the whole cleanup tree and collects every blocker before touching anything, so a run that cannot finish does not start. It also refuses while the feature has a live session or a promoted worktree with uncommitted or untracked changes; `--force` discards them. A feature with subfeatures is deleted together with its whole subtree, leaves first: a terminal asks once, and a non-interactive run needs `--yes`.
 
+After a repo leaves `ivar.json`, run `ivar sync` to remove its local clone when
+all worktrees are clean, all checked refs are backed up by origin, and no stash,
+feature, or live session needs it. Sync queries the
+clone's origin without fetching and reports why it keeps any clone. It exits 1
+for blockers. If the origin is unreachable and that is the sole blocker, the
+warning leaves the exit code unchanged.
+`ivar doctor` lists the remaining undeclared clones without contacting origin.
+`ivar cleanup` presents the safety facts and asks before deleting each clone.
+
 Housekeeping, when features pile up:
 
 ```sh

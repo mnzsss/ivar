@@ -17,12 +17,21 @@ pub mod list;
 pub mod pull;
 pub mod remove;
 pub mod setup;
+pub(crate) mod teardown;
 pub mod upstream;
 pub mod view;
 
 use crate::domain::name::RepoName;
 use crate::error::{Failure, FixAction};
 use crate::store::manifest::Manifest;
+
+/// Keep undeclared repo teardown from overlapping repo or session acquisition.
+pub(crate) fn lock_store(
+    layout: &crate::store::layout::Layout,
+) -> Result<crate::infra::fs::Lock, Failure> {
+    crate::infra::fs::ensure_dir(&layout.ivar_dir())?;
+    Ok(crate::infra::fs::lock_shared(&layout.repo_store_lock())?)
+}
 
 /// Blocks when `name` is already declared in the manifest — the collision
 /// `repo add` and `repo create` both refuse before writing anything.

@@ -133,6 +133,7 @@ fn new_state(
 )]
 pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     let layout = discover_hall(ctx)?;
+    let repo_store = crate::action::repo::lock_store(&layout)?;
     let manifest = read_manifest(&layout)?;
 
     let feature = match input.feature {
@@ -254,6 +255,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         input.capture,
     );
     state.write(&view_dir)?;
+    drop(repo_store);
 
     warnings.extend(crate::action::context::snapshot::on_session_start(
         &view_dir,

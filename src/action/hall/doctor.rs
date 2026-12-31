@@ -52,6 +52,7 @@ mod repos;
 mod scripts;
 mod semantic;
 mod semantic_sources;
+mod undeclared;
 
 pub(crate) use features::feature_worktrees;
 use features::{
@@ -347,6 +348,7 @@ pub(crate) fn doctor_on(
     let hall_is_git = git::inside_work_tree(layout.root());
 
     let mut findings = diagnose_repos(&manifest, &layout, &git)?;
+    findings.extend(undeclared::diagnose(&git, &layout, &manifest));
     findings.extend(diagnose_provider_commands(&manifest, &layout));
     findings.extend(diagnose_provider_skills(&manifest, &layout));
     match crate::action::skill::doctor::doctor(ctx) {

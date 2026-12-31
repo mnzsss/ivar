@@ -24,6 +24,8 @@ exit code depends on severity. A hall that cannot be found at all exits 2, as fo
   * Stale state that a sync or a later run fixes: `provider.skill_stale`, `provider.command_stale`,
     `mcp.provider_config_stale`, `instructions.managed_block_stale`, `integrate.staging_stale`,
     `graph.repo_stale`, `graph.repo_incomplete`, `graph.watch_catchup_pending`.
+  * `repo.undeclared_clone`: a local clone is absent from `ivar.json`. Doctor reports local
+    blockers. Run `ivar sync` to remove it if safe or `ivar cleanup` to review it interactively.
   * Agents: `agent.unsupported_platform` (agent files on a system that cannot run them) and
     `agent.docker_rootful`.
   * `skill.root_link_unmanaged` (a hand-made hall-root skill link) and `skill.root_link_missing` (with

@@ -840,3 +840,23 @@ fn doctor_does_not_name_an_owner_when_folder_and_branch_agree() {
             .contains("the folder was feature")
     );
 }
+
+#[test]
+fn doctor_warns_about_undeclared_clone_with_cleanup_fix() {
+    let (_guard, root, _) = synced_hall_with_bare();
+    let layout = Layout::at(&root);
+    let manifest = crate::action::read_manifest(&layout).unwrap();
+    let manifest = manifest
+        .with_repo_removed(&crate::domain::name::RepoName::new("api").unwrap())
+        .unwrap();
+    crate::store::manifest::Manifest::write(&layout, &manifest).unwrap();
+    std::fs::write(root.join(".ivar/repos/api/main/untracked"), "local work").unwrap();
+
+    let report = doctor(&Ctx::new(root)).unwrap();
+
+    let finding = finding(&report.value, "repo.undeclared_clone");
+    assert_eq!(finding.severity, crate::domain::finding::Severity::Warning);
+    assert!(finding.message.contains("api"));
+    assert!(finding.message.contains("untracked"));
+    assert!(finding.fix.action.contains("ivar cleanup"));
+}

@@ -6,7 +6,69 @@ use unicode_normalization::UnicodeNormalization;
 use crate::infra::fs;
 
 use super::super::Error;
-use super::{git, run};
+use super::{decode_refs, git, run};
+
+pub(crate) fn has_stash(git_dir: &Utf8Path) -> Result<bool, Error> {
+    let refs = read_checked(&git().arg("--git-dir").arg(git_dir.as_str()).args([
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/stash",
+    ]))?;
+    Ok(refs.lines().any(|name| name == "refs/stash"))
+}
+
+pub(crate) fn local_tags(git_dir: &Utf8Path) -> Result<Vec<(String, String)>, Error> {
+    let command = git().arg("--git-dir").arg(git_dir.as_str()).args([
+        "for-each-ref",
+        "--format=%(refname)%09%(objectname)",
+        "refs/tags",
+    ]);
+    let output = crate::infra::proc::capture_raw(&command)?;
+    if !output.status.success() || !output.stderr.is_empty() {
+        let diagnostic = crate::infra::proc::Output::from(output).diagnostic();
+        return Err(Error::Refused {
+            command: command.display(),
+            detail: diagnostic,
+        });
+    }
+    decode_refs(&command, &output.stdout)?
+        .lines()
+        .map(|line| {
+            line.split_once('\t')
+                .map(|(name, oid)| (name.to_owned(), oid.to_owned()))
+                .ok_or_else(|| Error::Refused {
+                    command: command.display(),
+                    detail: format!("invalid tag record: {line}"),
+                })
+        })
+        .collect()
+}
+
+// Git can report broken refs or unreadable paths on stderr with a successful exit.
+fn read_checked(command: &crate::infra::proc::Command) -> Result<String, Error> {
+    let output = crate::infra::proc::capture(command)?;
+    if output.success() && output.stderr.is_empty() {
+        Ok(output.stdout)
+    } else {
+        Err(Error::Refused {
+            command: command.display(),
+            detail: output.diagnostic(),
+        })
+    }
+}
+
+pub(crate) fn has_hidden_index_entries(path: &Utf8Path) -> Result<bool, Error> {
+    let entries =
+        read_checked(
+            &git()
+                .cwd(path)
+                .args(["ls-files", "-v", "-z", "--recurse-submodules"]),
+        )?;
+    // -v lowercases assume-unchanged entries. Skip-worktree entries use S.
+    Ok(entries.split_terminator('\0').any(|entry| {
+        entry.starts_with('S') || entry.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+    }))
+}
 
 /// `git -C <worktree> status --porcelain` — whether the worktree holds
 /// uncommitted changes.
@@ -16,11 +78,15 @@ use super::{git, run};
 /// as dirty — a push does not carry them, and the preview saying "clean" while
 /// `git status` disagrees would be a lie the human acts on.
 pub(crate) fn worktree_dirty(path: &Utf8Path) -> Result<bool, Error> {
-    let stdout = run(&git()
-        .cwd(path)
-        .arg("--no-optional-locks")
-        .arg("status")
-        .arg("--porcelain"))?;
+    let stdout = read_checked(
+        &git()
+            .cwd(path)
+            .arg("--no-optional-locks")
+            .arg("status")
+            .arg("--porcelain")
+            .arg("--untracked-files=normal")
+            .arg("--ignore-submodules=none"),
+    )?;
     Ok(!stdout.is_empty())
 }
 

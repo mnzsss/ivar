@@ -79,6 +79,7 @@ impl WriteHuman for SetupOutcome {
 /// explained no-op, not an error.
 pub fn setup(ctx: &Ctx, input: SetupInput) -> Outcome<SetupOutcome> {
     let layout = discover_hall(ctx)?;
+    let _repo_store = crate::action::repo::lock_store(&layout)?;
     let manifest = read_manifest(&layout)?;
     let git = git::System;
 

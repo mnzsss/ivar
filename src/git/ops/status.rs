@@ -59,6 +59,40 @@ macro_rules! git_status_methods {
         /// Returns [`Error`] if `git_dir` is not a git repository or its refs cannot be read.
         fn list_branches(&self, git_dir: &Utf8Path) -> Result<Vec<String>, Error>;
 
+        /// List branches for a destructive safety check, including a refusal
+        /// when a branch name cannot be read as UTF-8.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`Error`] when the complete branch list cannot be read.
+        fn list_branches_strict(&self, git_dir: &Utf8Path) -> Result<Vec<String>, Error> {
+            read::list_branches_strict(git_dir)
+        }
+
+        /// Whether the bare clone has a stash.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`Error`] if the clone’s refs cannot be inspected.
+        fn has_stash(&self, git_dir: &Utf8Path) -> Result<bool, Error> {
+            Err(Error::Refused {
+                command: format!("inspect stash in {git_dir}"),
+                detail: "stash inspection is unavailable".to_owned(),
+            })
+        }
+
+        /// Local tag ref names and their raw object IDs.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`Error`] if the clone’s tags cannot be inspected.
+        fn local_tags(&self, git_dir: &Utf8Path) -> Result<Vec<(String, String)>, Error> {
+            Err(Error::Refused {
+                command: format!("inspect tags in {git_dir}"),
+                detail: "tag inspection is unavailable".to_owned(),
+            })
+        }
+
         /// Every remote-tracking branch of `origin` in `git_dir`, without the
         /// `refs/remotes/origin/` prefix, sorted lexically.
         ///
@@ -85,6 +119,15 @@ macro_rules! git_status_methods {
         ///
         /// Returns [`Error`] if `git status` cannot be run at `path`.
         fn worktree_dirty(&self, path: &Utf8Path) -> Result<bool, Error>;
+
+        /// Whether the index contains paths that Git status can hide.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`Error`] if the index cannot be inspected.
+        fn has_hidden_index_entries(&self, path: &Utf8Path) -> Result<bool, Error> {
+            exec::has_hidden_index_entries(path)
+        }
 
         /// Whether a rebase is in progress in the worktree at `path`.
         ///
@@ -192,6 +235,14 @@ macro_rules! system_status_methods {
 
         fn list_branches(&self, git_dir: &Utf8Path) -> Result<Vec<String>, Error> {
             read::list_branches(git_dir)
+        }
+
+        fn has_stash(&self, git_dir: &Utf8Path) -> Result<bool, Error> {
+            exec::has_stash(git_dir)
+        }
+
+        fn local_tags(&self, git_dir: &Utf8Path) -> Result<Vec<(String, String)>, Error> {
+            exec::local_tags(git_dir)
         }
 
         fn worktree_dirty(&self, path: &Utf8Path) -> Result<bool, Error> {
