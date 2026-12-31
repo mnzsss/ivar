@@ -80,6 +80,7 @@ fn prepared_activation_recovery_uses_native_values_and_commit_pointer() -> Test 
         changes: Vec::new(),
         conflicts: Vec::new(),
         unsupported: Vec::new(),
+        restores: BTreeSet::new(),
     };
     for (provider, path) in targets {
         let path = home.join(path);

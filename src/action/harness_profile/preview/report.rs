@@ -1,18 +1,24 @@
 //! The sanitized projection of a plan: paths, actions and redacted managed
-//! values, never a whole native file.
+//! values, never a whole native file. The one exception is an instruction file
+//! whose whole text the block takes over or gives back: its element shows that
+//! file, redacted, as `before` or `after`.
 
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
-use super::{ProfileOperation, ProfilePlan, TargetValue, preview_revision, preview_rollback};
+use super::{
+    ManagedElement, PlannedTarget, ProfileOperation, ProfilePlan, TargetValue, preview_revision,
+    preview_rollback, took_over,
+};
 use crate::action::Ctx;
 use crate::action::harness_profile::home;
 use crate::domain::sanitize::{SanitizeContext, redact_text};
 use crate::error::{Outcome, Report, WriteHuman};
 use crate::infra::hash;
-use crate::store::harness_profile::{receipt, state};
+use crate::store::harness_profile::{receipt, receipt::Kind, state};
 use crate::store::layout::GlobalLayout;
 
 #[derive(Debug, Serialize)]
@@ -90,6 +96,48 @@ fn describe(value: &TargetValue, sanitize: &SanitizeContext) -> Option<Value> {
     }
 }
 
+/// The value to show as replaced by an element. An installation that takes over
+/// the whole instruction file shows that file, while the element stays
+/// `Missing`: a receipt holding the old text would make a rollback install it as
+/// the block.
+fn shown_before<'a>(
+    operation: ProfileOperation,
+    element: &'a ManagedElement,
+    changes: &'a [PlannedTarget],
+) -> &'a TargetValue {
+    if operation != ProfileOperation::Apply
+        || element.kind != Kind::Instructions
+        || element.before != TargetValue::Missing
+    {
+        return &element.before;
+    }
+    changes
+        .iter()
+        .find(|change| {
+            change.path == element.path
+                && matches!(
+                    (&change.before, &change.after),
+                    (TargetValue::File(before), TargetValue::File(after))
+                        if took_over(element.provider, before, after)
+                )
+        })
+        .map_or(&element.before, |change| &change.before)
+}
+
+/// The value to show as written by an element. A removal that puts back the
+/// replaced text shows the file it writes, while the element stays `Missing`
+/// for the same reason as in [`shown_before`].
+fn shown_after<'a>(
+    restores: &BTreeSet<Utf8PathBuf>,
+    element: &'a ManagedElement,
+    changes: &'a [PlannedTarget],
+) -> &'a TargetValue {
+    changes
+        .iter()
+        .find(|change| change.path == element.path && restores.contains(&change.path))
+        .map_or(&element.after, |change| &change.after)
+}
+
 fn show(home: &Utf8Path, report: Report<ProfilePlan>) -> Outcome<Shown> {
     let Report {
         value: plan,
@@ -136,18 +184,22 @@ fn show(home: &Utf8Path, report: Report<ProfilePlan>) -> Outcome<Shown> {
         elements: plan
             .managed_elements
             .into_iter()
-            .map(|element| Element {
-                action: if plan.conflicts.contains(&element.path) {
-                    "conflict"
-                } else {
-                    action(&element.before, &element.after)
-                },
-                before: describe(&element.before, &sanitize),
-                after: describe(&element.after, &sanitize),
-                provider: element.provider.as_str(),
-                kind: element.kind.as_str(),
-                skill_id: element.skill_id,
-                path: element.path,
+            .map(|element| {
+                let before = shown_before(plan.operation, &element, &plan.changes);
+                let after = shown_after(&plan.restores, &element, &plan.changes);
+                Element {
+                    action: if plan.conflicts.contains(&element.path) {
+                        "conflict"
+                    } else {
+                        action(before, after)
+                    },
+                    before: describe(before, &sanitize),
+                    after: describe(after, &sanitize),
+                    provider: element.provider.as_str(),
+                    kind: element.kind.as_str(),
+                    skill_id: element.skill_id,
+                    path: element.path,
+                }
             })
             .collect(),
         conflicts: plan.conflicts,

@@ -69,14 +69,34 @@ pub(crate) fn find(kind: Instructions, text: &str) -> Result<Option<Range<usize>
     Ok(Some(*start..end + END.len()))
 }
 
+/// Whether the whole text is what the block holds, trailing line breaks aside,
+/// so that keeping it next to the block would load it twice.
+pub(crate) fn repeats(text: &str, block: &str) -> bool {
+    let body = block
+        .strip_prefix(START)
+        .and_then(|rest| rest.strip_suffix(END))
+        .and_then(|rest| rest.strip_prefix('\n'))
+        .and_then(|rest| rest.strip_suffix('\n'));
+    body.is_some_and(|body| !body.is_empty() && text.trim_end_matches(['\n', '\r']) == body)
+}
+
+/// What the first installation of the block did to the text around it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Added<'a> {
+    /// It put this ahead of the block.
+    Separator(&'a str),
+    /// It put the block in place of this text.
+    Replacement(&'a str),
+}
+
 /// Install, replace or remove the block, keeping every other byte and the
-/// meaning of every import outside it. `separator` is what the first
-/// installation put ahead of the block, when that is known.
+/// meaning of every import outside it. A removal undoes `added`, when that is
+/// known.
 pub(crate) fn place(
     kind: Instructions,
     document: &str,
     block: Option<&str>,
-    separator: Option<&str>,
+    added: Option<Added<'_>>,
 ) -> Result<String, &'static str> {
     let current = find(kind, document)?;
     let (replaced, inserted) = match (current, block) {
@@ -94,7 +114,7 @@ pub(crate) fn place(
         (Some(region), Some(block)) => (region, block.to_owned()),
         (Some(region), None) => {
             let mut start = region.start;
-            if let Some(separator) = separator
+            if let Some(Added::Separator(separator)) = added
                 && document
                     .get(..start)
                     .is_some_and(|before| before.ends_with(separator))
@@ -106,7 +126,15 @@ pub(crate) fn place(
                 .into_iter()
                 .find(|newline| after.starts_with(newline))
                 .map_or(0, str::len);
-            (start..region.end + newline, String::new())
+            let mut restored = String::new();
+            if let Some(Added::Replacement(text)) = added {
+                restored.push_str(text);
+                // Text without a final line break must not join what follows.
+                if !text.ends_with('\n') && after.len() > newline {
+                    restored.push_str(after.get(..newline).unwrap_or_default());
+                }
+            }
+            (start..region.end + newline, restored)
         }
     };
     let prefix = document.get(..replaced.start).unwrap_or_default();

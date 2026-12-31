@@ -35,7 +35,7 @@ fn inserts_and_removes_without_touching_other_bytes() {
             let installed = place(kind, document, Some(&block), None).unwrap_or_default();
             assert_eq!(installed, format!("{document}{separator}{block}\n"));
             assert_eq!(
-                place(kind, &installed, None, Some(separator)).as_deref(),
+                place(kind, &installed, None, Some(Added::Separator(separator))).as_deref(),
                 Ok(document)
             );
         }
@@ -45,6 +45,53 @@ fn inserts_and_removes_without_touching_other_bytes() {
             place(kind, &edited, Some(&replaced), None),
             Ok(format!("before\n\n{replaced}\nafter\n"))
         );
+    }
+}
+
+#[test]
+fn repeats_only_the_whole_text_of_the_block() {
+    for kind in PROVIDERS {
+        let block = compose(kind, &["Common\n", "Own\n"]).unwrap_or_default();
+        for text in ["Common\n\nOwn", "Common\n\nOwn\n", "Common\n\nOwn\r\n\n"] {
+            assert!(repeats(text, &block), "{text:?}");
+        }
+        for text in [
+            "",
+            "Common",
+            "Common\n\nOwn\nMore\n",
+            "Intro\nCommon\n\nOwn\n",
+            "\nCommon\n\nOwn\n",
+            "Common\n\nOwn \n",
+        ] {
+            assert!(!repeats(text, &block), "{text:?}");
+        }
+        let empty = compose(kind, &["\n"]).unwrap_or_default();
+        for text in ["", "\n", "\r\n"] {
+            assert!(!repeats(text, &empty), "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn a_removal_puts_the_replaced_text_back_in_place_of_the_block() {
+    for kind in PROVIDERS {
+        let block = compose(kind, &["Shared"]).unwrap_or_default();
+        for original in ["Shared", "Shared\n", "Shared\r\n"] {
+            let added = Some(Added::Replacement(original));
+            assert_eq!(
+                place(kind, &format!("{block}\n"), None, added).as_deref(),
+                Ok(original)
+            );
+            let line = if original.ends_with('\n') {
+                original.to_owned()
+            } else {
+                format!("{original}\n")
+            };
+            assert_eq!(
+                place(kind, &format!("Before\n{block}\nAfter\n"), None, added),
+                Ok(format!("Before\n{line}After\n"))
+            );
+        }
     }
 }
 

@@ -41,6 +41,10 @@ inside itself. Run `ivar profile rollback`, which keeps the text outside the
 block, then import, preview and apply again. You can also edit
 `profile/*.md` in the global clone, commit, and apply that revision.
 
+Activating again does not duplicate the instructions. When the whole file is
+what the profile installs, as on the machine it was imported from, the block
+takes the place of the text and rollback brings the text back.
+
 ## Interrupted operations
 
 Run `ivar profile recover` and request a fresh preview afterward. When
