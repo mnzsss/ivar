@@ -164,6 +164,40 @@ mod rollback {
     }
 
     #[test]
+    fn puts_back_the_text_the_block_replaced_in_an_edited_file() -> Test {
+        let temp = tempfile::tempdir()?;
+        let home = Utf8Path::from_path(temp.path())
+            .ok_or("utf-8")?
+            .canonicalize_utf8()?;
+        std::fs::create_dir_all(home.join(".claude"))?;
+        let path = home.join(".claude/CLAUDE.md");
+        let block = block::compose(Instructions::Claude, &["Shared"])?;
+        let installed_document = format!("{block}\n");
+        for (original, restored) in [
+            ("Shared", "Edited\nShared\nMore\n"),
+            ("Shared\r\n", "Edited\nShared\r\nMore\n"),
+            // An empty file had no text to replace.
+            ("", "Edited\nMore\n"),
+        ] {
+            let installed = installed(
+                path.clone(),
+                Kind::Instructions,
+                [
+                    None,
+                    Some(&block),
+                    Some(original),
+                    Some(&installed_document),
+                ],
+            );
+            std::fs::write(&path, format!("Edited\n{block}\nMore\n"))?;
+            let projection = restore(&home, &installed);
+            assert!(projection.conflicts.is_empty());
+            assert_eq!(after(&projection).as_deref(), Some(restored));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_later_activation_still_knows_what_the_first_one_added() -> Test {
         use std::os::unix::fs::PermissionsExt;
 
@@ -177,9 +211,13 @@ mod rollback {
         let old = block::compose(Instructions::Claude, &["Old"])?;
         let new = block::compose(Instructions::Claude, &["New"])?;
 
-        for before in [None, Some("Local\n")] {
-            let gap = before.map_or("", |_| "\n");
-            let first = format!("{}{gap}{old}\n", before.unwrap_or_default());
+        for (before, kept) in [
+            (None, ""),
+            (Some("Local\n"), "Local\n\n"),
+            // The block took the place of this text.
+            (Some("Old\n"), ""),
+        ] {
+            let first = format!("{kept}{old}\n");
             let second = first.replace(&old, &new);
 
             let folder = GlobalLayout::at(&home)
@@ -233,6 +271,12 @@ mod rollback {
             let key = (Provider::Claude, Kind::Instructions, None);
             let removed = request.placed_block(&key, &path, &second, None)?;
             assert_eq!(removed.as_deref(), before.map(str::as_bytes));
+
+            // The same removal keeps what was written around the block since.
+            let edited = format!("{second}More\n");
+            let removed = request.placed_block(&key, &path, &edited, None)?;
+            let restored = format!("{}More\n", before.unwrap_or_default());
+            assert_eq!(removed.as_deref(), Some(restored.as_bytes()));
         }
         Ok(())
     }

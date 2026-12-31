@@ -81,6 +81,12 @@ linked destination, a second handler running the profile script and a Codex
 `AGENTS.override.md`. A matching value, or none, can be adopted. A skill link
 made by the global skills is adopted when its content matches the revision.
 
+When an apply installs the block in a file whose whole text is what the block
+would hold, trailing line breaks aside, the block takes the place of that text,
+so the instructions are not loaded twice. The preview reports the instructions
+as `update`, with the old text in `before`. A file with any other text keeps it,
+and the block goes after it.
+
 The repository is identified as `origin-sha256:<digest>`, the SHA-256 of its
 only local `remote.origin.url` without credentials.
 
@@ -143,8 +149,11 @@ path have the same file images. Paths compare one component at a time, so
 `.claude/skills/one` comes before `.claude-work/settings.json`.
 
 Removing an instruction block follows `prior_receipt_id` back to the receipt
-that first added it, to take out the blank line or the file it created. Those
-receipts must be kept.
+that first added it, to take out the blank line or the file it created, or to
+put back the text it replaced. Those receipts must be kept.
+
+In the receipt of a replacement, `before` is `missing` and `file_before` holds
+the replaced text.
 
 A present pointer, receipt or image that cannot be verified is a conflict, never
 a first adoption. While `journal/current.json` exists, no plan is applicable.

@@ -1381,6 +1381,102 @@ fn profile_import_exports_a_file_again_after_each_edit() {
     assert!(f.repo.statuses(None).unwrap().is_empty());
 }
 
+const PROMPTS: [&str; 2] = [".claude/CLAUDE.md", ".codex/AGENTS.md"];
+
+impl Fixture {
+    fn prompts(&self) -> [String; 2] {
+        PROMPTS.map(|path| fs::read_to_string(self.machine.home.join(path)).unwrap())
+    }
+}
+
+fn block_of(text: &str) -> String {
+    format!("<!-- ivar:profile:start -->\n{text}\n<!-- ivar:profile:end -->\n")
+}
+
+#[test]
+fn profile_apply_keeps_one_copy_of_the_imported_instructions() {
+    for (texts, versioned) in [
+        (["Same rule\n", "Same rule\n"], &["common"][..]),
+        (["Claude rule", "Codex rule\r\n"], &["claude", "codex"][..]),
+    ] {
+        let f = Fixture::new();
+        for (path, text) in PROMPTS.into_iter().zip(texts) {
+            f.native(path, text);
+        }
+        f.export("instructions");
+        for name in versioned {
+            f.committed(&format!("profile/{name}.md"));
+        }
+        f.activate();
+        let installed = texts.map(|text| block_of(text.trim_end()));
+        assert_eq!(f.prompts(), installed);
+
+        f.roll_back();
+        assert_eq!(f.prompts(), texts);
+
+        for (path, text) in PROMPTS.into_iter().zip(texts) {
+            f.native(path, format!("New rule\n{text}"));
+        }
+        f.export("instructions");
+        f.activate();
+        let installed = texts.map(|text| block_of(&format!("New rule\n{}", text.trim_end())));
+        assert_eq!(f.prompts(), installed);
+    }
+}
+
+#[test]
+fn profile_apply_keeps_instructions_that_differ_from_the_profile() {
+    let f = Fixture::new();
+    f.native(".claude/CLAUDE.md", "Rule\n");
+    f.export("instructions");
+    for text in ["Other\n", "Rule\nExtra\n"] {
+        f.native(".claude/CLAUDE.md", text);
+        let plan = f.profile(&["preview", "HEAD"], 0);
+        let element = &plan["elements"][0];
+        assert_eq!(element["action"], "create");
+        assert_eq!(element.get("before"), None);
+        f.profile(&["apply", fingerprint(&plan)], 0);
+        assert_eq!(
+            fs::read_to_string(f.machine.home.join(".claude/CLAUDE.md")).unwrap(),
+            format!("{text}\n{}", block_of("Rule"))
+        );
+        f.roll_back();
+    }
+}
+
+#[test]
+fn profile_preview_shows_the_instructions_the_block_replaces() {
+    let f = Fixture::new();
+    f.native(".claude/CLAUDE.md", "Rule\n");
+    f.export("instructions");
+
+    let plan = f.profile(&["preview", "HEAD"], 0);
+    assert_eq!(plan["targets"][0]["action"], "update");
+    let element = &plan["elements"][0];
+    assert_eq!(element["action"], "update");
+    assert_eq!(element["before"]["sanitized"], "Rule\n");
+    assert_eq!(element["before"]["size"], 5);
+    assert_eq!(
+        element["after"]["sanitized"],
+        block_of("Rule").trim_end_matches('\n')
+    );
+
+    let shown = f
+        .machine
+        .ivar(&["profile", "preview", "HEAD"])
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .assert()
+        .success();
+    let shown = String::from_utf8(shown.get_output().stdout.clone()).unwrap();
+    assert!(shown.contains("update claude instructions"), "{shown}");
+    assert!(shown.contains("- Rule\n"), "{shown}");
+    assert!(
+        shown.contains("+ <!-- ivar:profile:start -->\n+ Rule\n"),
+        "{shown}"
+    );
+}
+
 #[test]
 fn profile_import_refuses_instructions_that_hold_the_installed_block() {
     let f = Fixture::new();

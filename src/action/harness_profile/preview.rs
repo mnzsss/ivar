@@ -283,11 +283,26 @@ struct Projection {
     unsupported: BTreeSet<String>,
 }
 
+/// Whether installing the block left nothing of the file's earlier text: the
+/// file now holds the block and its line break alone.
+fn took_over(provider: Provider, before: &[u8], after: &[u8]) -> bool {
+    let Ok(after) = std::str::from_utf8(after) else {
+        return false;
+    };
+    !before.is_empty()
+        && matches!(
+            block::find(markdown(provider), after),
+            Ok(Some(region)) if region.start == 0 && after.get(region.end..) == Some("\n")
+        )
+}
+
 /// What the first installation of a block added to its file.
 #[derive(Default)]
 struct FirstInstall {
     /// What it put ahead of the block.
     separator: Option<String>,
+    /// The whole text the block took the place of.
+    replaced: Option<String>,
     /// Whether it created the file.
     created: bool,
 }
@@ -307,9 +322,23 @@ impl FirstInstall {
             let added = after.get(..region.start)?.as_bytes().strip_prefix(before)?;
             String::from_utf8(added.to_vec()).ok()
         };
+        let replaced = match (&target.file_before, &target.file_after) {
+            (Stored::File(before), Stored::File(after)) if took_over(provider, before, after) => {
+                String::from_utf8(before.clone()).ok()
+            }
+            _ => None,
+        };
         Self {
             separator: separator(),
+            replaced,
             created: target.file_before == Stored::Missing,
+        }
+    }
+
+    fn added(&self) -> Option<block::Added<'_>> {
+        match &self.replaced {
+            Some(text) => Some(block::Added::Replacement(text)),
+            None => self.separator.as_deref().map(block::Added::Separator),
         }
     }
 }
@@ -500,11 +529,18 @@ impl Request<'_> {
             .map(std::str::from_utf8)
             .transpose()
             .map_err(|_| "the profile block is not UTF-8")?;
+        // Only an apply writes a receipt that keeps the text it replaces.
+        if let Some(block) = block
+            && self.revision.is_some()
+            && block::repeats(text, block)
+        {
+            return Ok(Some(format!("{block}\n").into_bytes()));
+        }
         let first = match block {
             Some(_) => FirstInstall::default(),
             None => self.first_install(key, path)?,
         };
-        let after = block::place(markdown(key.0), text, block, first.separator.as_deref())?;
+        let after = block::place(markdown(key.0), text, block, first.added())?;
         // A file the profile created goes away with its block.
         Ok((!(after.is_empty() && block.is_none() && first.created)).then(|| after.into_bytes()))
     }
