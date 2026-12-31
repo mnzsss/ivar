@@ -9,6 +9,7 @@ use crate::domain::provider::Provider;
 use crate::error::Failure;
 use crate::infra::fs;
 use crate::store::global::GlobalSkills;
+use crate::store::harness_profile::state;
 
 use super::downloads::Scan;
 use super::{Global, Issue};
@@ -25,7 +26,9 @@ pub struct AgentFolder {
 /// Landlock rules are created.
 pub fn folders_to_write(ctx: &crate::action::Ctx) -> Result<Vec<Utf8PathBuf>, Failure> {
     let layout = crate::store::layout::GlobalLayout::at(&super::real_home(ctx)?);
-    if layout.root().is_dir() && crate::store::harness_profile::state::restricted(&layout) {
+    if layout.root().is_dir()
+        && (state::journal_pending(&layout) || state::skills_paused(&layout).is_some())
+    {
         return Ok(vec![layout.repo()]);
     }
     let global = Global::read(ctx)?;

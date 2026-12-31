@@ -1290,24 +1290,16 @@ fn profile_apply_stale_native_hook_config_and_noninteractive_approval() {
 }
 
 #[test]
-fn profile_rollback_preserves_later_unmanaged_edits_and_guards_global_mutators() {
+fn profile_rollback_preserves_later_unmanaged_edits_and_global_skills() {
     let f = profile_model_fixture();
     let native = ".claude/settings.json";
     f.native(native, r#"{"unrelated":"before"}"#);
-    let plan = f.profile(&["preview", "HEAD"], 0);
-    f.profile(&["apply", fingerprint(&plan)], 0);
-    f.machine
-        .ivar(&[
-            "skill",
-            "create",
-            "-g",
-            "guarded",
-            "--description",
-            "Fixture skill",
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicates::str::contains("ivar profile rollback"));
+    f.activate();
+    let path = f.machine.home.join(native);
+    let installed = fs::read(&path).unwrap();
+    f.machine.create("notes").assert().success();
+    assert_eq!(fs::read(&path).unwrap(), installed);
+
     f.repo.remote_set_url("origin", "foreign.git").unwrap();
     assert_eq!(
         f.profile(&["preview", "HEAD"], 2)["code"],
@@ -1316,12 +1308,184 @@ fn profile_rollback_preserves_later_unmanaged_edits_and_guards_global_mutators()
     f.repo.remote_set_url("origin", "private.git").unwrap();
 
     f.native(native, r#"{"unrelated":"after","model":"opus"}"#);
-    let plan = f.profile(&["rollback"], 0);
-    f.profile(&["rollback", fingerprint(&plan)], 0);
-    let after: Value =
-        serde_json::from_slice(&fs::read(f.machine.home.join(native)).unwrap()).unwrap();
+    f.roll_back();
+    let after: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(after, json!({"unrelated": "after"}));
-    f.machine.create("guarded").assert().success();
+    assert!(f.path.join("skills/notes/SKILL.md").is_file());
+}
+
+#[test]
+fn profile_instruction_installation_survives_global_sync_and_skill_changes() {
+    let source = Fixture::new();
+    let documents = [".claude/CLAUDE.md", ".codex/AGENTS.md"];
+    for document in documents {
+        source.native(document, "Shared rules\n");
+    }
+    let revision = source.export("instructions");
+    let f = Fixture::new();
+    fs::remove_dir_all(f.machine.home.join(".ivar")).unwrap();
+    let origin = source.path.to_str().unwrap();
+    f.machine
+        .ivar(&["init", "-g", "--origin", origin])
+        .assert()
+        .success();
+    let sync = ["skill", "sync", "-g"];
+    f.machine.ivar(&sync).assert().success();
+    f.activate();
+
+    let paths = documents.map(|path| f.machine.home.join(path));
+    let installed = paths.each_ref().map(|path| fs::read(path).unwrap());
+    let pointer = f.machine.home.join(".ivar/global/profile/active.json");
+    let active_bytes = fs::read(&pointer).unwrap();
+    let active: Value = serde_json::from_slice(&active_bytes).unwrap();
+    assert_eq!(active["active"]["oid"], revision);
+
+    source.tracked("profile/manifest.json", r#"{"version":1,"skills":["one"]}"#);
+    source.tracked(
+        "skills/one/SKILL.md",
+        "---\nname: one\ndescription: A skill\n---\n",
+    );
+    source.save(&["profile/manifest.json", "skills/one/SKILL.md"]);
+    f.machine.ivar(&sync).assert().success();
+    assert!(f.path.join("skills/one/SKILL.md").is_file());
+    assert_eq!(
+        fs::read(f.path.join("profile/manifest.json")).unwrap(),
+        source.committed("profile/manifest.json")
+    );
+    assert_eq!(fs::read(&pointer).unwrap(), active_bytes);
+
+    f.machine.create("notes").assert().success();
+    for args in [
+        &["skill", "disable", "-g", "notes"][..],
+        &["skill", "enable", "-g", "notes"],
+        &["skill", "update", "-g"],
+        &["skill", "detach", "-g", "notes"],
+        &["skill", "remove", "-g", "notes"],
+        &["init", "-g", "--provider", "codex"],
+    ] {
+        f.machine.ivar(args).assert().success();
+    }
+    assert_eq!(
+        paths.each_ref().map(|path| fs::read(path).unwrap()),
+        installed
+    );
+    f.roll_back();
+    assert!(paths.iter().all(|path| !path.exists()));
+}
+
+#[test]
+fn profile_skill_targets_pause_global_writes_and_recovery_takes_priority() {
+    let f = Fixture::new();
+    f.tracked(
+        "profile/manifest.json",
+        r#"{"version":1,"skills":["alpha","zebra"]}"#,
+    );
+    for id in ["alpha", "zebra"] {
+        f.tracked(
+            &format!("skills/{id}/SKILL.md"),
+            format!("---\nname: {id}\ndescription: A skill\n---\n"),
+        );
+    }
+    f.save(&[
+        "profile/manifest.json",
+        "skills/alpha/SKILL.md",
+        "skills/zebra/SKILL.md",
+    ]);
+    let plan = f.profile(&["preview", "HEAD"], 0);
+    let id = "0b0f6a3e-2f0a-4c1d-9a55-4f6f1f0a7c11";
+    let identity = &plan["repo_identity"];
+    let missing = json!({"kind":"missing"});
+    // Record installed links without requiring interactive executable approval.
+    let mut targets = Vec::new();
+    for (provider, folder) in [("codex", ".agents/skills"), ("claude", ".claude/skills")] {
+        for skill in ["alpha", "zebra"] {
+            let path = f.machine.home.join(folder).join(skill);
+            let target = f.path.join("skills").join(skill);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&target, &path).unwrap();
+            targets.push(json!({
+                "kind":"skill", "provider":provider, "skill_id":skill, "path":path,
+                "before":missing, "after":{"kind":"link","target":target},
+                "file_before":missing, "file_after":missing
+            }));
+        }
+    }
+    f.native(
+        &format!(".ivar/global/profile/receipts/{id}/receipt.json"),
+        json!({"schema":1,"receipt_id":id,"repo_identity":identity,"oid":f.head(),
+            "prior_receipt_id":null,"operation":"apply","targets":targets})
+        .to_string(),
+    );
+    f.native(
+        ".ivar/global/profile/active.json",
+        json!({"schema":1,"transaction_id":"t1",
+            "active":{"repo_identity":identity,"oid":f.head(),"receipt_id":id}})
+        .to_string(),
+    );
+
+    for args in [
+        &[
+            "skill",
+            "create",
+            "-g",
+            "notes",
+            "--description",
+            "Take notes",
+        ][..],
+        &["skill", "disable", "-g", "alpha"],
+        &["skill", "enable", "-g", "alpha"],
+        &["skill", "update", "-g"],
+        &["skill", "detach", "-g", "alpha"],
+        &["skill", "remove", "-g", "alpha"],
+        &["skill", "sync", "-g"],
+        &["init", "-g", "--provider", "codex"],
+    ] {
+        let refusal = global_profile_refusal(&f, args);
+        assert_eq!(refusal["code"], "skill.global.profile_active");
+        assert_eq!(
+            refusal["what"],
+            "a harness profile manages these global skills: alpha, zebra"
+        );
+        assert!(refusal.to_string().contains("ivar profile rollback"));
+    }
+
+    f.native(".ivar/global/profile/journal/current.json", "pending");
+    let refusal = global_profile_refusal(&f, &["skill", "sync", "-g"]);
+    assert_eq!(refusal["code"], "profile.recovery_pending");
+    assert!(refusal.to_string().contains("ivar profile recover"));
+}
+
+#[test]
+fn profile_unverified_state_pauses_global_writes() {
+    let f = profile_model_fixture();
+    f.activate();
+    let pointer = ".ivar/global/profile/active.json";
+    let active: Value =
+        serde_json::from_slice(&fs::read(f.machine.home.join(pointer)).unwrap()).unwrap();
+    let id = active["active"]["receipt_id"].as_str().unwrap();
+    let receipt = format!(".ivar/global/profile/receipts/{id}/receipt.json");
+    let assert_paused = || {
+        let refusal = global_profile_refusal(&f, &["skill", "sync", "-g"]);
+        assert_eq!(refusal["code"], "skill.global.profile_active");
+        assert_eq!(
+            refusal["what"],
+            "the active harness profile could not be verified"
+        );
+        assert!(refusal.to_string().contains("ivar profile rollback"));
+    };
+
+    // Unverifiable state pauses writes, even when it cannot identify a skill.
+    f.native(&receipt, "{");
+    assert_paused();
+    fs::remove_file(f.machine.home.join(receipt)).unwrap();
+    assert_paused();
+    f.native(pointer, "{");
+    assert_paused();
+}
+
+fn global_profile_refusal(f: &Fixture, args: &[&str]) -> Value {
+    let result = f.machine.ivar(args).arg("--json").assert().code(2);
+    serde_json::from_slice(&result.get_output().stdout).unwrap()
 }
 
 #[test]

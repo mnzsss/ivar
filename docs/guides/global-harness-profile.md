@@ -50,12 +50,14 @@ matches neither recorded value is reported with its path. Restore it to either
 recorded value and repeat recovery. Recovery of an activation requires a
 terminal outside an Ivar agent session.
 
-Legacy global skill mutators pause while a profile is active. On Linux,
-sessions started with an active profile or pending journal can write to the
-global clone through the sandbox, while profile state and global skill
-projections remain protected. Use an ordinary terminal for profile import in
-this state. Sessions already open keep the write access they received at start
-until they close.
+Global skill commands that write pause when the active profile manages skills,
+when its state cannot be verified, or when profile recovery is pending. On
+Linux, sessions started in those conditions can write to the global clone
+through the sandbox. With a verified profile that manages no skills, sessions
+also get write access to the chosen agents' skill folders. Profile state and
+managed non-skill settings stay protected. Use an ordinary terminal for profile
+import while a profile is active or recovery is pending. Sessions already open
+keep the write access they received at start until they close.
 
 ## Verify with the native harnesses
 

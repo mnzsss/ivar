@@ -52,3 +52,52 @@ fn a_sandboxed_process_changes_the_global_skills_and_nothing_else_at_home() {
     assert!(home.join(".claude/skills/notes/SKILL.md").exists());
     assert!(!outside.exists());
 }
+
+#[test]
+fn an_active_profile_without_skills_grants_agent_folders_but_excludes_profile_state() {
+    use serde_json::json;
+
+    let (_guard, home) = canonical_temp_dir();
+    let ctx = crate::action::Ctx::new(home.clone()).with_home(Some(home.clone()));
+    let mut global = Global::write(&ctx).unwrap();
+    global.config.providers = BTreeSet::from([Provider::ClaudeCode, Provider::Codex]);
+    crate::store::global::write_config(&global.layout, &global.config).unwrap();
+    let profile = global.layout.root().join("profile");
+    let repo = global.layout.repo();
+    drop(global);
+
+    let id = "0b0f6a3e-2f0a-4c1d-9a55-4f6f1f0a7c11";
+    let oid = "a".repeat(40);
+    let identity = format!("origin-sha256:{}", "b".repeat(64));
+    let folder = profile.join(format!("receipts/{id}"));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("receipt.json"),
+        json!({"schema":1,"receipt_id":id,"repo_identity":identity,"oid":oid,
+            "prior_receipt_id":null,"operation":"apply","targets":[]})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        profile.join("active.json"),
+        json!({"schema":1,"transaction_id":"t1",
+            "active":{"repo_identity":identity,"oid":oid,"receipt_id":id}})
+        .to_string(),
+    )
+    .unwrap();
+
+    let layout = crate::store::layout::GlobalLayout::at(&home);
+    assert!(crate::store::harness_profile::state::restricted(&layout));
+    let mut roots = Vec::new();
+    for dir in folders_to_write(&ctx).unwrap() {
+        split_around_profile(&dir, &profile, &mut roots);
+    }
+    assert!(roots.contains(&repo));
+    assert!(roots.contains(&home.join(".claude/skills")));
+    assert!(roots.contains(&home.join(".agents/skills")));
+    assert!(
+        roots
+            .iter()
+            .all(|root| !profile.starts_with(root) && !root.starts_with(&profile))
+    );
+}
