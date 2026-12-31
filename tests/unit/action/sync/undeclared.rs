@@ -53,6 +53,20 @@ fn linked_view(root: &Utf8Path, feature: Option<&FeatureName>) -> Utf8PathBuf {
     view
 }
 
+/// Point the ref `name` at `main`'s commit, in `packed-refs`: a loose ref is a
+/// file with the ref's name, and macOS refuses a file name that is not UTF-8.
+fn pack_ref(git_dir: &Utf8Path, name: &[u8]) {
+    let head = crate::git::System
+        .revision_commit(git_dir, "refs/heads/main")
+        .unwrap();
+    git(git_dir, &["pack-refs", "--all"]);
+    let path = git_dir.join("packed-refs");
+    let packed = std::fs::read(&path).unwrap();
+    // The first line claims that the refs are sorted, which the new one is not.
+    let refs = packed.splitn(2, |byte| *byte == b'\n').nth(1).unwrap();
+    std::fs::write(&path, [refs, head.as_bytes(), b" ", name, b"\n"].concat()).unwrap();
+}
+
 #[test]
 fn removes_clean_pushed_clone_dead_view_links_and_graph_rows_once() {
     let (_guard, root) = dropped_repo();
@@ -271,45 +285,14 @@ fn requires_the_exact_annotated_tag_even_when_its_commit_is_on_origin() {
     assert!(!tree.exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn keeps_clone_when_tag_names_cannot_be_decoded_losslessly() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
-
-    let (_guard, root) = dropped_repo();
-    let repo = root.join(".ivar/repos/api");
-    let bare = repo.join(".bare");
-    let origin = root.parent().unwrap().join("origins/api");
-    let update_tag = |dir: &Utf8Path, name: &[u8]| {
-        assert!(
-            std::process::Command::new("git")
-                .current_dir(dir)
-                .args(["update-ref"])
-                .arg(OsStr::from_bytes(name))
-                .arg("refs/heads/main")
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    update_tag(&bare, b"refs/tags/release-\xff");
-    kept(&root, "ref listing is not valid UTF-8", false);
-
-    update_tag(&origin, b"refs/tags/release-\xfe");
-    kept(&root, "ref listing is not valid UTF-8", false);
-
-    // The remote listing alone must also fail closed.
-    assert!(
-        std::process::Command::new("git")
-            .current_dir(&bare)
-            .args(["update-ref", "-d"])
-            .arg(OsStr::from_bytes(b"refs/tags/release-\xff"))
-            .status()
-            .unwrap()
-            .success()
-    );
-    kept(&root, "ref listing is not valid UTF-8", false);
+    // Either listing alone must fail closed.
+    for git_dir in [".ivar/repos/api/.bare", "../origins/api/.git"] {
+        let (_guard, root) = dropped_repo();
+        pack_ref(&root.join(git_dir), b"refs/tags/release-\xff");
+        kept(&root, "ref listing is not valid UTF-8", false);
+    }
 }
 
 #[test]
@@ -475,22 +458,13 @@ fn ignores_git_ignored_files_when_retiring_a_clone() {
     assert!(!repo.exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn keeps_clone_with_a_branch_name_git_cannot_decode() {
-    use std::os::unix::ffi::OsStringExt;
-
     let (_guard, root) = dropped_repo();
-    let bare = root.join(".ivar/repos/api/.bare");
-    let head = crate::git::System
-        .revision_commit(&bare, "refs/heads/main")
-        .unwrap();
-    let odd = std::ffi::OsString::from_vec(b"local-\xff".to_vec());
-    std::fs::write(
-        bare.join("refs/heads").as_std_path().join(odd),
-        format!("{head}\n"),
-    )
-    .unwrap();
+    pack_ref(
+        &root.join(".ivar/repos/api/.bare"),
+        b"refs/heads/local-\xff",
+    );
 
     kept(&root, "cannot check local branches", false);
 }
