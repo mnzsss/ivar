@@ -38,9 +38,13 @@ When `CLAUDE_CONFIG_DIR` or `CODEX_HOME` holds an absolute path, ivar also puts 
 
 Codex reads `AGENTS.override.md` instead of `AGENTS.md` when both are in its folder. ivar still links `AGENTS.md`, warns and exits with 1 until you move or remove the override.
 
-Once a repository is linked ([sharing](#sharing-them-between-your-machines)), `ivar skill sync -g` sends and receives the file with your skills, its deletion included, with no commit of yours. Nothing else in `instructions/` travels. A `.gitignore` that names the file, before it was ever sent, keeps it on this machine.
+Once a repository is linked ([sharing](#sharing-them-between-your-machines)), `ivar skill sync -g` sends and receives the file with your skills, its deletion included, with no commit of yours. Nothing else in `instructions/` travels. A `.gitignore` that names the file, before it was ever sent, keeps it on this machine, as does making it a link, which is never sent.
+
+That holds only while no other machine sends instructions. Once one does, a sync here stops, and no skill is received or sent, when the file is ignored and its text differs, or when it is a link. To have rules of its own on one machine and go on syncing its skills, move the file out of `instructions/` and put the rules in a file of your own where the agent reads them, such as `~/.claude/CLAUDE.md`, in place of any link ivar made there. If the file was synced before, moving it out removes it from every machine: copy your text, then run `git -C ~/.ivar/global/repo checkout -- instructions/AGENTS.md` instead. The shared instructions then arrive, your file [stays in place of the link](#a-file-of-your-own), and the command warns and exits with 1.
 
 Without the file nothing happens. An `AGENTS.md` at the root of `~/.ivar/global/repo/` documents that repository and does not count.
+
+### A file of your own
 
 A file of your own already at one of these places stays, as does a link of yours to somewhere outside `~/.ivar/global/`: the command links the other agents, warns and exits with 1. To adopt the file, copy its text into `instructions/AGENTS.md`, move or remove it, then run `ivar skill sync -g`. A link into `~/.ivar/global/` is replaced by the link to the instructions. Without the instructions it stays as it is. A file installed by an active [harness profile](global-harness-profile.md) also stays. If the instructions or the active profile cannot be read, every link stays as it is and the command says why. `ivar skill doctor -g` names what is missing or in the way.
 
@@ -98,7 +102,7 @@ The same goes for the global instructions, with the same two commands: changes t
 
 ### When the repository refuses what you send
 
-A repository can refuse what a machine sends, for example when a file holds a token or is too large. Sync then stops and shows what the repository said. Take that content out of the skill, run the command in the message, and sync again. The command changes no file: it joins what was not sent into one commit, without that content. What you took out of git stays out, and so does a file git ignores that was new there: add that one again. Commits you made by hand outside `skills/` and did not send are undone too, and their files stay. When it refuses the commits themselves, for a private e-mail or a missing signature, correct your git settings and run the same command. For any other reason, such as a protected branch, fix the repository and sync again without running it.
+A repository can refuse what a machine sends, for example when a file holds a token or is too large. Sync then stops and shows what the repository said. Take that content out of the skill or the global instructions, run the command in the message, and sync again. The command changes no file: it joins what was not sent into one commit, without that content. What you took out of git stays out, and so does a file git ignores that was new there: add that one again. Commits you made by hand and did not send are undone too, and their files stay: of those, the next sync commits again only what is in `skills/` and `instructions/AGENTS.md`. When it refuses the commits themselves, for a private e-mail or a missing signature, correct your git settings and run the same command. For any other reason, such as a protected branch, fix the repository and sync again without running it.
 
 ## In a session
 

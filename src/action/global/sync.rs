@@ -314,12 +314,12 @@ fn push_refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
         "skill.global.push_refused",
         "the repository refused what this machine sent",
     )
-    .expected("skills the repository accepts")
+    .expected("skills and global instructions the repository accepts")
     .actual(detail)
     .fix(
         FixAction::unsafe_(
             "skill.global.send_again",
-            "When it refuses something a skill has, take it out. When it refuses the commits, for a private e-mail or a missing signature, correct your git settings. Then run this, so that the commits that were not sent become a new one, and sync again. When it refuses for another reason, such as a protected branch or a quota, fix that in the repository and sync again, without running this.",
+            "When it refuses something a skill or the global instructions have, take it out. When it refuses the commits, for a private e-mail or a missing signature, correct your git settings. Then run this, so that the commits that were not sent become a new one, and sync again. When it refuses for another reason, such as a protected branch or a quota, fix that in the repository and sync again, without running this.",
         )
         .command(command),
     )

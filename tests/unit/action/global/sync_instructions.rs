@@ -225,3 +225,65 @@ fn what_git_ignores_and_what_is_not_a_plain_file_is_not_sent() {
         assert_eq!(claude(&p.a).symlink_metadata().is_ok(), ignored);
     }
 }
+
+/// The opt-outs of one machine hold only while no other sends instructions.
+#[test]
+fn instructions_from_another_machine_stop_one_that_keeps_its_own_file_back() {
+    for (kept, code) in [
+        ("ignored", "skill.global.ignored_file"),
+        ("a link", "skill.global.unsent_file"),
+        ("a link after a sync", "skill.global.unsent_file"),
+    ] {
+        let p = if kept == "a link after a sync" {
+            shared("base\n")
+        } else {
+            pair()
+        };
+        let source = p.b.layout().instructions();
+        if kept == "ignored" {
+            put(&p.b, ".gitignore", "/instructions/\n");
+            put(&p.b, SOURCE, "mine\n");
+        } else {
+            let elsewhere = p.b.home.join("elsewhere.md");
+            fs::write_text(&elsewhere, "mine\n").unwrap();
+            fs::ensure_dir(source.parent().unwrap()).unwrap();
+            if source.symlink_metadata().is_ok() {
+                fs::remove_path(&source).unwrap();
+            }
+            fs::create_symlink(&elsewhere, &source).unwrap();
+        }
+        run(&p.b);
+        put(&p.a, SOURCE, "theirs\n");
+        p.a.author("review");
+        run(&p.a);
+
+        let failure = sync(&p.b.ctx).unwrap_err();
+
+        assert_eq!(failure.code, code, "{kept}");
+        assert_eq!(text(&p.b, SOURCE).as_deref(), Some("mine\n"), "{kept}");
+        assert_eq!(p.b.keeps("review"), None, "{kept}");
+
+        // The way the guide gives: the rules go where the agent reads them.
+        if kept == "a link after a sync" {
+            p.b.repo_git(&["checkout", "--quiet", "--", SOURCE]);
+        } else {
+            fs::remove_path(&source).unwrap();
+        }
+        if claude(&p.b).symlink_metadata().is_ok() {
+            fs::remove_path(&claude(&p.b)).unwrap();
+        }
+        fs::ensure_dir(claude(&p.b).parent().unwrap()).unwrap();
+        fs::write_text(&claude(&p.b), "mine\n").unwrap();
+
+        let synced = sync(&p.b.ctx).unwrap();
+
+        assert!(p.b.keeps("review").is_some(), "{kept}");
+        assert_eq!(text(&p.b, SOURCE).as_deref(), Some("theirs\n"), "{kept}");
+        assert_eq!(
+            std::fs::read_to_string(claude(&p.b)).unwrap(),
+            "mine\n",
+            "{kept}"
+        );
+        assert!(!synced.warnings.is_empty(), "{kept}");
+    }
+}
