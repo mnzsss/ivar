@@ -738,6 +738,20 @@ fn a_file_a_stopped_sync_took_away_is_restored_before_the_next_commit() {
 }
 
 #[test]
+fn a_file_taken_away_is_restored_under_the_spelling_head_has() {
+    let p = pair();
+    let name = format!("chave-{DECOMPOSED}.md");
+    send_note(&p.remote, &name, "one");
+    run(&p.b);
+    let file = format!("skills/notes/{name}");
+    taken_away(&p.b, &[&file]);
+
+    run(&p.b);
+
+    assert_eq!(text(&p.b, &file).as_deref(), Some("one"));
+}
+
+#[test]
 fn files_that_cannot_be_restored_are_all_named_and_wait_for_the_next_sync() {
     let p = shared("notes", &["a.txt", "b.txt"]);
     let files = ["skills/notes/a.txt", "skills/notes/b.txt"];
