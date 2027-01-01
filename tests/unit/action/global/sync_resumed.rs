@@ -7,6 +7,7 @@ use crate::action::global::fixture::{Machine, OLD, from};
 use crate::action::global::fixture::{Pair, moves, pair, run};
 use crate::action::global::receive::clean_folder;
 use crate::action::skill::toggle::ToggleInput;
+use crate::error::Report;
 use crate::infra::fs;
 use crate::test_support::{canonical_temp_dir, write_executable};
 
@@ -147,4 +148,68 @@ fn an_empty_folder_somebody_just_made_stays() {
     run(&p.a);
 
     assert!(fs::exists(&p.a.layout().skill("fresh/scripts")).unwrap());
+}
+
+/// Whether `result` complains that `old` cannot be read.
+fn old_is_unreadable(result: &Report<GlobalSync>) -> bool {
+    result
+        .warnings
+        .iter()
+        .any(|warning| serde_json::to_string(warning).unwrap().contains("SKILL.md"))
+}
+
+#[test]
+fn an_empty_folder_a_failed_removal_left_goes_on_the_next_sync() {
+    let p = removed_there();
+    run(&p.a);
+    run(&p.b);
+    fs::ensure_dir(&p.b.layout().skill("old")).unwrap();
+
+    let result = sync(&p.b.ctx).unwrap();
+
+    assert!(!old_is_unreadable(&result), "{:?}", result.warnings);
+    assert!(!fs::exists(&p.b.layout().skill("old")).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_removal_the_disk_refused_is_finished_once_it_allows_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let p = removed_there();
+    run(&p.a);
+    let skills = p.b.layout().skills();
+    let allow = |mode| {
+        std::fs::set_permissions(&skills, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o555);
+    // Root writes whatever the mode says, so there is nothing to refuse.
+    if fs::ensure_dir(&skills.join("probe")).is_ok() {
+        allow(0o755);
+        return;
+    }
+    let refused = sync(&p.b.ctx);
+    allow(0o755);
+    refused.unwrap();
+    assert!(fs::exists(&p.b.layout().skill("old")).unwrap());
+
+    let result = sync(&p.b.ctx).unwrap();
+
+    assert!(!old_is_unreadable(&result), "{:?}", result.warnings);
+    assert!(!fs::exists(&p.b.layout().skill("old")).unwrap());
+}
+
+#[test]
+fn an_old_skill_folder_with_a_written_file_stays() {
+    let p = removed_there();
+    run(&p.a);
+    run(&p.b);
+    let file = p.b.layout().skill("old/notes.md");
+    fs::ensure_dir(&p.b.layout().skill("old")).unwrap();
+    fs::write_text(&file, "mine").unwrap();
+
+    let result = sync(&p.b.ctx).unwrap();
+
+    assert!(old_is_unreadable(&result), "{:?}", result.warnings);
+    assert_eq!(fs::read_text(&file).unwrap().as_deref(), Some("mine"));
 }
