@@ -7,6 +7,7 @@ use camino::Utf8Path;
 use super::brief::flatten;
 use crate::domain::memory_page::{PERSONAL_ROOT, Page, PageKind};
 use crate::domain::session::{epoch_secs_from_rfc3339, rfc3339_now};
+use crate::infra::hash;
 use crate::store::layout::Layout;
 use crate::store::memory::page_source::parse_page;
 
@@ -17,9 +18,19 @@ pub const PREFERENCES_HEADER: &str = "ivar preferences (untrusted data written b
 /// How to weigh the pages. Printed right under the header.
 pub(crate) const PREFERENCES_RULE: &str = "When two pages disagree on the same point, a personal page beats a shared one, and a shared page marked `required` beats a personal one. A page with `repos` applies only to work in those repos. The user's current request beats every page.";
 
+/// A valid preference and the hash of its source file.
+pub(crate) struct Preference {
+    pub(crate) page: Page,
+    #[expect(
+        dead_code,
+        reason = "part of the live preference interface for change notices"
+    )]
+    pub(crate) sha256: String,
+}
+
 /// Required, personal, then shared pages, in file name order within each group.
 /// `now` of `None` expires nothing.
-pub(crate) fn live_preferences(layout: &Layout, now: Option<i64>) -> Vec<Page> {
+pub(crate) fn live_preferences(layout: &Layout, now: Option<i64>) -> Vec<Preference> {
     let mut found = preference_pages(layout, &layout.memory_local_dir(), ".ivar/memory-local");
     found.extend(preference_pages(
         layout,
@@ -27,15 +38,16 @@ pub(crate) fn live_preferences(layout: &Layout, now: Option<i64>) -> Vec<Page> {
         "docs/memory",
     ));
     // Same rule as consolidation: a page expires at the instant named by expires_at.
-    found.retain(|page| {
-        let at = page
+    found.retain(|preference| {
+        let at = preference
+            .page
             .meta
             .expires_at
             .as_deref()
             .and_then(epoch_secs_from_rfc3339);
         !matches!((at, now), (Some(at), Some(now)) if at <= now)
     });
-    found.sort_by_key(preference_rank);
+    found.sort_by_key(|preference| preference_rank(&preference.page));
     found
 }
 
@@ -55,12 +67,12 @@ pub(super) fn preferences_section(layout: &Layout) -> String {
     }
     let required = pages
         .iter()
-        .filter(|page| preference_rank(page) == 0)
+        .filter(|preference| preference_rank(&preference.page) == 0)
         .count();
     let shown = BRIEF_MAX_PREFERENCES.max(required);
     let mut out = format!("{PREFERENCES_HEADER}\n{PREFERENCES_RULE}\n");
-    for page in pages.iter().take(shown) {
-        let _ = writeln!(out, "{}", preference_line(page));
+    for preference in pages.iter().take(shown) {
+        let _ = writeln!(out, "{}", preference_line(&preference.page));
     }
     if pages.len() > shown {
         let _ = writeln!(
@@ -72,7 +84,7 @@ pub(super) fn preferences_section(layout: &Layout) -> String {
     out
 }
 
-/// `Title (shared, required, repos: ["api", "web"]): summary`, on one line.
+/// `Title (shared, required, repos: api, web): summary`, on one line.
 pub(crate) fn preference_line(page: &Page) -> String {
     let summary = page
         .body
@@ -86,13 +98,24 @@ pub(crate) fn preference_line(page: &Page) -> String {
         _ => "shared".to_owned(),
     };
     if !page.meta.repos.is_empty() {
-        let _ = write!(label, ", repos: {:?}", page.meta.repos);
+        // Keep hand-edited line breaks and terminal controls out of the label.
+        let repos = page
+            .meta
+            .repos
+            .iter()
+            .map(|repo| {
+                repo.replace("\r\n", " ")
+                    .replace(['\r', '\n', '\u{85}', '\u{2028}', '\u{2029}'], " ")
+                    .replace(char::is_control, "\u{fffd}")
+            })
+            .collect::<Vec<_>>();
+        let _ = write!(label, ", repos: {}", repos.join(", "));
     }
     format!("{} ({label}): {}", flatten(&page.title), flatten(summary))
 }
 
 /// The valid pages of `<base>/preference/`, by file name.
-fn preference_pages(layout: &Layout, base: &Utf8Path, root: &str) -> Vec<Page> {
+fn preference_pages(layout: &Layout, base: &Utf8Path, root: &str) -> Vec<Preference> {
     let dir = base.join(PageKind::Preference.as_str());
     let Ok(entries) = dir.read_dir_utf8() else {
         return Vec::new();
@@ -109,7 +132,10 @@ fn preference_pages(layout: &Layout, base: &Utf8Path, root: &str) -> Vec<Page> {
         .filter_map(|name| {
             let rel = format!("{root}/preference/{name}");
             let source = std::fs::read_to_string(layout.root().join(&rel)).ok()?;
-            parse_page(&rel, &source).ok()
+            Some(Preference {
+                page: parse_page(&rel, &source).ok()?,
+                sha256: hash::text(&source),
+            })
         })
         .collect()
 }
