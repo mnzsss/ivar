@@ -596,6 +596,17 @@ fn bringing_back_a_removal_deletes_no_env_whose_text_git_does_not_have() {
         envs(&p.b),
         ["TOKEN", "A=1"].map(|text| Some(text.to_owned()))
     );
+    let told = &failure.fix_actions[1].what;
+    assert!(told.contains("move your `.env` somewhere else"), "{told}");
+
+    // What the message says to do then.
+    let moved = p.b.home.join("moved.env");
+    fs::write_text(&moved, "TOKEN").unwrap();
+    fs::remove_path(&p.b.layout().skill("notes").join(".env")).unwrap();
+    paste(&command_of(&failure, 1));
+
+    assert_eq!(p.b.keeps("notes"), None);
+    assert_eq!(envs(&p.b), [None, None]);
 }
 
 /// Change only the case of a name, on any disk: through a name of its own.

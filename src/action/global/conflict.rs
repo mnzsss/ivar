@@ -101,9 +101,14 @@ impl Global {
                 )
             };
             let again = "If you changed any of these after this message, sync again first and use the new commands.";
+            let deletes = if env.removed_here.is_empty() {
+                ""
+            } else {
+                " It deletes the repository's `.env` of each skill this machine removed. If git refuses to, move your `.env` somewhere else and run the command again: do not force it."
+            };
             failure = failure
                 .fix(FixAction::unsafe_("skill.global.keep_theirs", format!("To keep the repository's version, run this and sync again. Yours stays in git's history. {again}")).command(restore("origin/HEAD", &removed_there, "")))
-                .fix(FixAction::unsafe_("skill.global.keep_ours", format!("To keep yours, do that first, then bring it back with this and sync once more. {again}")).command(format!("{removed_here}{}", restore(ours, &kept, &missing))));
+                .fix(FixAction::unsafe_("skill.global.keep_ours", format!("To keep yours, do that first, then bring it back with this and sync once more.{deletes} {again}")).command(format!("{removed_here}{}", restore(ours, &kept, &missing))));
         } else {
             failure = failure.fix(FixAction::unsafe_("skill.global.merge_by_hand", format!("Merge `origin/HEAD` with git in `{}`, with `--allow-unrelated-histories` if git asks for it: ivar does not choose for a `.env`, or for a file outside `skills/`. Then sync again.", self.layout.repo())));
         }
