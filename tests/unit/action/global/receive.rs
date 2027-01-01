@@ -404,6 +404,105 @@ fn an_ignored_link_is_not_replaced() {
     );
 }
 
+/// Both machines have `gmail`, and the second ignores its `data`.
+fn gmail_ignoring_data() -> Pair {
+    let p = shared_gmail("other\n");
+    let exclude = p.b.layout().repo().join(".git/info/exclude");
+    let known = fs::read_text(&exclude).unwrap().unwrap_or_default();
+    fs::write_text(&exclude, &format!("{known}skills/gmail/data\n")).unwrap();
+    p
+}
+
+/// The second machine, where `data` of `gmail` links to `target`, refuses what
+/// the first one has under `data`, and names the link once.
+fn assert_link_refused(p: &Pair, target: &Utf8Path, arrives: &[&str]) {
+    let link = p.b.layout().skill("gmail/data");
+    fs::create_symlink(target, &link).unwrap();
+    for name in arrives {
+        put(&p.a, &format!("skills/gmail/data/{name}"), "same");
+    }
+    run(&p.a);
+    let head = p.b.head();
+
+    let failure = refusal(&p.b);
+
+    assert_eq!(failure.code, IGNORED);
+    assert_eq!(
+        failure.what,
+        "the repository now has files that git ignores on this machine: `skills/gmail/data`"
+    );
+    assert_eq!(failure.actual.as_deref(), Some(UNTOUCHED));
+    assert_eq!(p.b.head(), head);
+    assert_eq!(
+        fs::read_symlink(&link).unwrap(),
+        fs::SymlinkTarget::Target(target.to_owned())
+    );
+}
+
+#[test]
+fn an_ignored_link_to_a_folder_is_not_replaced_by_a_folder() {
+    let p = gmail_ignoring_data();
+    let elsewhere = p.b.home.join("data");
+    fs::ensure_dir(&elsewhere).unwrap();
+
+    assert_link_refused(&p, &elsewhere, &["x.md", "y.md"]);
+
+    assert!(!fs::exists(&elsewhere.join("x.md")).unwrap());
+}
+
+#[test]
+fn an_ignored_link_is_not_replaced_when_its_target_has_what_arrives() {
+    let p = gmail_ignoring_data();
+    let elsewhere = p.b.home.join("data");
+    fs::ensure_dir(&elsewhere).unwrap();
+    fs::write_text(&elsewhere.join("x.md"), "same").unwrap();
+
+    assert_link_refused(&p, &elsewhere, &["x.md"]);
+}
+
+#[test]
+fn an_ignored_link_to_a_file_is_not_replaced_by_a_folder() {
+    let p = gmail_ignoring_data();
+    let elsewhere = p.b.home.join("data");
+    fs::write_text(&elsewhere, "mine").unwrap();
+
+    assert_link_refused(&p, &elsewhere, &["x.md"]);
+
+    assert_eq!(fs::read_text(&elsewhere).unwrap().as_deref(), Some("mine"));
+}
+
+#[test]
+fn an_ignored_link_is_not_replaced_for_what_a_program_left() {
+    let p = gmail_ignoring_data();
+    let elsewhere = p.b.home.join("data");
+    fs::ensure_dir(&elsewhere).unwrap();
+    // The first machine sends it only when told to.
+    put(&p.a, "skills/gmail/data/.DS_Store", "theirs");
+    p.a.repo_git(&["add", "-f", "skills/gmail/data/.DS_Store"]);
+    p.a.repo_git(&["commit", "-qm", "x"]);
+
+    assert_link_refused(&p, &elsewhere, &[]);
+}
+
+#[test]
+fn an_ignored_folder_takes_a_file_it_does_not_have() {
+    let p = gmail_ignoring_data();
+    put(&p.b, "skills/gmail/data/y.md", "mine");
+    put(&p.a, "skills/gmail/data/x.md", "theirs");
+    run(&p.a);
+
+    run(&p.b);
+
+    assert_eq!(
+        text(&p.b, "skills/gmail/data/x.md").as_deref(),
+        Some("theirs")
+    );
+    assert_eq!(
+        text(&p.b, "skills/gmail/data/y.md").as_deref(),
+        Some("mine")
+    );
+}
+
 #[test]
 fn an_ignored_file_beside_the_skills_is_not_replaced() {
     let p = pair();
