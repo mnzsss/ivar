@@ -686,6 +686,16 @@ pub fn fast_forward(dir: &Utf8Path, revision: &str) -> Result<(), Error> {
     exec::fast_forward_as(dir, revision, Some(MARK))
 }
 
+/// The reflog of `name`, one `format` line for each entry.
+fn reflog(dir: &Utf8Path, format: &str, name: &str) -> proc::Command {
+    git_in(dir)
+        // With `log.showSignature` set, git writes what the verifier says
+        // between the lines.
+        .args(["log", "-g", "--no-show-signature"])
+        .arg(format!("--format={format}"))
+        .args([name, "--"])
+}
+
 /// The commits `HEAD` was moved to, newest first, each with whether a sync
 /// moved it there. `HEAD` has to name a commit.
 ///
@@ -693,7 +703,7 @@ pub fn fast_forward(dir: &Utf8Path, revision: &str) -> Result<(), Error> {
 ///
 /// Returns [`Error`] if git cannot read the reflog.
 pub fn head_moves(dir: &Utf8Path) -> Result<Vec<(String, bool)>, Error> {
-    let output = exec::run(&git_in(dir).args(["log", "-g", "--format=%H%x09%gs", "HEAD", "--"]))?;
+    let output = exec::run(&reflog(dir, "%H%x09%gs", "HEAD"))?;
     let mark = format!("{MARK}:");
     Ok(output
         .lines()
@@ -738,7 +748,7 @@ pub fn unsent(dir: &Utf8Path) -> Result<Vec<String>, Error> {
     if commit(dir, UNSENT)?.is_none() {
         return Ok(Vec::new());
     }
-    let output = exec::run(&git_in(dir).args(["log", "-g", "--format=%H", UNSENT, "--"]))?;
+    let output = exec::run(&reflog(dir, "%H", UNSENT))?;
     Ok(output.lines().map(str::to_owned).collect())
 }
 

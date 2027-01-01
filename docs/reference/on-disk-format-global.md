@@ -17,6 +17,8 @@ This page is part of the [on-disk format](on-disk-format.md) contract. Global sk
 
 With no command running, all local files can be deleted except a downloaded version someone edited. The next `ivar skill sync -g` downloads content again and rebuilds links, even without a connected repository. Without `config.json`, Claude Code is the only agent and every skill is enabled. A downloaded version and its `.hash` must be deleted together: without the `.hash`, the content counts as edited.
 
+A sync notes where it started in `repo/.git/ivar-sync-start` and `repo/.git/ivar-sync-index`, which the next sync reads if this one never ends. The commits a stopped sync takes off the branch stay in `refs/ivar/global/unsent` and its reflog, which ivar never sends.
+
 An agent reads skills through links in its folder, such as `~/.claude/skills/<id>`. A link belongs to ivar when it points inside `~/.ivar/global/`; ivar leaves the rest of each folder alone.
 
 Each chosen agent reads the global instructions through a link to `repo/instructions/AGENTS.md`, at `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md` or `~/.omp/agent/AGENTS.md`. ivar looks only at that name, and replacing and removing differ:
