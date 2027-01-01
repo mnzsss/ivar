@@ -19,6 +19,7 @@ fn run(id: &str, start: u32) -> RunReceipt {
         RunBaseline::default(),
         SessionId::new("00000000-0000-0000-0000-00000000000a").unwrap(),
         Provider::ClaudeCode,
+        None,
         at(start),
     )
 }

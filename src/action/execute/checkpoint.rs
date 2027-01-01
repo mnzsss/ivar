@@ -118,6 +118,11 @@ pub fn checkpoint(ctx: &Ctx, input: CheckpointInput) -> Outcome<CheckpointOutcom
     let mut receipt =
         RunReceipt::read(&layout, &feature)?.ok_or_else(|| super::run_missing(&feature))?;
     let (session, provider) = super::resolve_coordinator(&layout, &feature, &receipt)?;
+    super::require_coordinating_thread(
+        &receipt,
+        ctx.t3_thread(),
+        "execute.run_coordinated_elsewhere",
+    )?;
     let plan = ctx.resolve(&receipt.plan_path);
     // Preserve state errors for a run that cannot accept a wave at all.
     if receipt.status == RunStatus::Active {

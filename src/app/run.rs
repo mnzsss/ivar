@@ -23,6 +23,7 @@ use crate::app::capture::{capture_event, is_capture_invocation, lenient_provider
 use crate::app::respond::{current_dir, respond, respond_failure};
 use crate::cli::MemoryCommand;
 use crate::cli::root::{Cli, Command, CommentCommand, HallCommand, ReviewCommand};
+use crate::domain::provider::T3ThreadId;
 use crate::infra::progress;
 use crate::infra::term;
 
@@ -93,6 +94,12 @@ pub fn run(cli: Cli) -> ExitCode {
     let ctx = Ctx::new(current_dir())
         .with_user_home()
         .with_session_feature(feature_from_env())
+        // A value that is not a thread id reads as no thread at all.
+        .with_t3_thread(
+            std::env::var("T3CODE_THREAD_ID")
+                .ok()
+                .and_then(|id| T3ThreadId::new(id).ok()),
+        )
         .with_progress(progress::reporter(!json))
         .with_confirm(confirm::reporter(
             !json

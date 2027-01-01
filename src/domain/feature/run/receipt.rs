@@ -10,7 +10,7 @@ use super::legacy::LegacyEvidence;
 use super::mode::RunMode;
 use super::status::{RunOutcome, RunProvenance, RunStatus};
 use crate::domain::name::{FeatureName, SessionId};
-use crate::domain::provider::Provider;
+use crate::domain::provider::{Provider, T3ThreadId};
 use crate::error::{Failure, FixAction};
 
 mod pause;
@@ -90,6 +90,7 @@ impl RunReceipt {
         baseline: RunBaseline,
         session: SessionId,
         provider: Provider,
+        t3_thread: Option<T3ThreadId>,
         at: impl Into<String>,
     ) -> Self {
         let at = at.into();
@@ -110,6 +111,7 @@ impl RunReceipt {
                 session: session.clone(),
                 provider,
                 attached_at: at.clone(),
+                t3_thread,
             }],
             baseline,
             checkpoints: vec![RunCheckpoint {
@@ -143,6 +145,23 @@ impl RunReceipt {
     #[must_use]
     pub fn current_coordinator(&self) -> Option<&CoordinatorEntry> {
         self.coordinators.last()
+    }
+
+    /// The recorded thread, when `caller` is a different one and so may not
+    /// drive this active run.
+    ///
+    /// A missing id on either side proves no conflict: a plain terminal, a
+    /// harness outside T3 or one that does not get the variable, and a run
+    /// recorded before this field all pass.
+    #[must_use]
+    pub fn coordinated_elsewhere(&self, caller: Option<&T3ThreadId>) -> Option<&T3ThreadId> {
+        if self.status != RunStatus::Active {
+            return None;
+        }
+        let recorded = self.current_coordinator()?.t3_thread.as_ref()?;
+        caller
+            .is_some_and(|caller| caller != recorded)
+            .then_some(recorded)
     }
 
     /// Set the initial mode of the run builder.
@@ -212,6 +231,7 @@ impl RunReceipt {
         &mut self,
         session: SessionId,
         provider: Provider,
+        t3_thread: Option<T3ThreadId>,
         at: impl Into<String>,
     ) -> Result<(), RunTransition> {
         self.require(&[RunStatus::Active, RunStatus::Blocked], "resume")?;
@@ -220,6 +240,7 @@ impl RunReceipt {
             session: session.clone(),
             provider,
             attached_at: at.clone(),
+            t3_thread,
         });
         self.status = RunStatus::Active;
         self.push(RunCheckpoint {

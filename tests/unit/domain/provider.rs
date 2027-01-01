@@ -236,3 +236,27 @@ fn all_is_exhaustive() {
         covers_every_variant(provider);
     }
 }
+
+// -- T3 thread id -----------------------------------------------------------
+
+#[test]
+fn a_t3_thread_id_accepts_a_uuid_and_other_ids_of_its_alphabet() {
+    let uuid = "6f1d9e64-0d1a-4f2b-9a5c-2b7e1d4c8a33";
+    assert_eq!(T3ThreadId::new(uuid).unwrap().to_string(), uuid);
+    assert!(T3ThreadId::new("thread:Ab_1.2").is_ok());
+    assert!(T3ThreadId::new("a".repeat(128)).is_ok());
+}
+
+#[test]
+fn a_t3_thread_id_refuses_what_is_outside_its_rule() {
+    let too_long = "a".repeat(129);
+    for value in ["", "a b", "a/b", "é", too_long.as_str()] {
+        assert!(T3ThreadId::new(value).is_err(), "{value:?}");
+    }
+}
+
+#[test]
+fn a_t3_thread_id_is_checked_when_deserialized() {
+    assert!(serde_json::from_str::<T3ThreadId>(r#""abc""#).is_ok());
+    assert!(serde_json::from_str::<T3ThreadId>(r#""a/b""#).is_err());
+}

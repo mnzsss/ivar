@@ -54,6 +54,8 @@ impl WriteHuman for PauseOutcome {
 /// `execute.run_wrong_state` / `execute.run_terminal` when the run is not
 /// active. A push that cannot happen is a warning, never an error.
 pub fn pause(ctx: &Ctx, input: PauseInput) -> Outcome<PauseOutcome> {
+    // Deliberately no T3 thread check (ADR-0022): pausing is how a person takes
+    // over the run of a thread that died.
     let layout = discover_hall(ctx)?;
     let feature = FeatureName::new(input.feature)?;
     let run_lock = super::lock_run(&layout, &feature)?;

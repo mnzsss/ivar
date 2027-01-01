@@ -20,6 +20,7 @@ pub(crate) fn isolated_ivar(home: &Utf8Path) -> assert_cmd::Command {
             cmd.env_remove(key);
         }
     }
+    cmd.env_remove("T3CODE_THREAD_ID");
     // The isolated HOME hides the user's global git identity, which ivar's own
     // integrate commits rely on, so the identity is provided here instead.
     cmd.env("IVAR_NO_UPDATE_CHECK", "1")

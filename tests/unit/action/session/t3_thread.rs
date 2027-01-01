@@ -22,7 +22,7 @@ fn a_feature_session_thread_is_titled_with_the_feature() {
         format!(
             "This thread works in ivar session {ID} (feature `checkout`).\n\
              Session path: {view}\n\
-             Read {view}/CLAUDE.md first and follow it. Write only with absolute paths under the session path; the write guard resolves the session from the target path. Do not run `ivar session connect` or `ivar session start`."
+             Read {view}/CLAUDE.md first and follow it. Write only with absolute paths under the session path; the write guard resolves the session from the target path. Do not run `ivar session connect` or `ivar session start`. Another thread may already coordinate the run of this feature. Before you resume the run or dispatch a packet, run `ivar feature execute status checkout` and `ivar workflow writers checkout`. If there is an active run that this thread did not start, stop and ask the person who continues."
         )
     );
 }
@@ -39,6 +39,7 @@ fn a_discovery_session_thread_is_titled_with_the_short_id() {
         "This thread works in ivar discovery session {ID}.\nSession path: {view}\n"
     )));
     assert!(!spec.message.contains("ivar session connect <"));
+    assert!(spec.message.ends_with("or `ivar session start`."));
 }
 
 #[test]

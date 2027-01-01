@@ -15,7 +15,7 @@ that mention it.
 | `plan_gate` is `approved`, `repos` empty | promote it once every child it depends on is integrated |
 | no `run`, `sessions` empty | `ivar session start <child> --detached --json` |
 | no `run`, `sessions` not empty | `ivar feature execute start <child> --mode goal` |
-| `run.status` is `active` | `ivar feature execute start <child> --resume`, continue at wave `last_wave` + 1 (wave 1 when `last_wave` is absent) |
+| `run.status` is `active` | `ivar feature execute start <child> --resume`, continue at wave `last_wave` + 1 (wave 1 when `last_wave` is absent). Refused with `execute.run_coordinated_elsewhere`: stop and ask the human; only if they say the other thread stopped, run `ivar feature execute pause <child> --summary "<where it stopped>"`, then `--resume` |
 | `run.status` is `blocked` | ask the human with the run's blockers (`ivar feature execute status <child>`); resume with `--resume` only on their answer |
 | `run.status` is `diverged` | stop and ask the human: the approved plan changed under the run |
 | `run.status` is `failed` or `interrupted` | ask the human (step 4) before anything else |

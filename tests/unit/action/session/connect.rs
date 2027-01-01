@@ -14,7 +14,7 @@ use crate::action::plan::create::{self as plan_create, CreateInput as PlanCreate
 use crate::action::session::start::{self as session_start, StartInput};
 use crate::domain::feature::Feature;
 use crate::domain::name::{BranchName, FeatureName, HallName, RepoName, SessionId};
-use crate::domain::provider::Provider;
+use crate::domain::provider::{Provider, T3ThreadId};
 use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::store::manifest::{Manifest, Providers, Repo};
@@ -148,6 +148,7 @@ fn connect_locates_a_session_by_id_prefix() {
             feature: None,
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap();
@@ -171,6 +172,7 @@ fn connect_locates_a_session_by_feature_name() {
             feature: Some("checkout".to_owned()),
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap();
@@ -201,6 +203,7 @@ fn connect_repairs_drifted_symlinks() {
             feature: None,
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap();
@@ -245,6 +248,7 @@ fn connect_repairs_read_only_guards_on_non_promoted_worktrees() {
             feature: None,
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap();
@@ -280,6 +284,7 @@ fn connect_on_an_unchanged_view_dir_is_a_no_op() {
             feature: None,
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap();
@@ -306,6 +311,7 @@ fn connect_emits_the_session_binding_env_vars() {
             feature: None,
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap();
@@ -386,6 +392,7 @@ fn connect_resolves_a_discovery_session() {
             feature: None,
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap();
@@ -408,6 +415,7 @@ fn connect_with_no_filter_is_blocked() {
             feature: None,
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap_err();
@@ -451,6 +459,7 @@ fn connect_repairs_commands_and_instructions() {
             feature: None,
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap();
@@ -490,6 +499,7 @@ fn connect_with_an_unknown_session_is_blocked() {
             feature: None,
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap_err();
@@ -526,6 +536,7 @@ fn connect_with_an_ambiguous_prefix_is_blocked() {
             feature: Some("checkout".to_owned()),
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap_err();
@@ -581,6 +592,7 @@ fn connect_by_feature_names_discovery_sessions_as_convert_candidates() {
             feature: Some("billing".to_owned()),
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap_err();
@@ -620,6 +632,7 @@ fn connect_with_create_starts_a_session_then_reattaches_to_it() {
             feature: Some("checkout".to_owned()),
             create: true,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap()
@@ -637,6 +650,7 @@ fn connect_with_create_starts_a_session_then_reattaches_to_it() {
             feature: Some("checkout".to_owned()),
             create: true,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap()
@@ -732,6 +746,7 @@ fn connect_to_checkout(root: &Utf8PathBuf) -> Report<ConnectOutcome> {
             feature: Some("checkout".to_owned()),
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap()
@@ -774,6 +789,7 @@ fn connect_with_create_also_promotes_the_declared_repos() {
             feature: Some("checkout".to_owned()),
             create: true,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap();
@@ -921,6 +937,7 @@ fn connect_create_release(ctx: &Ctx) -> Report<ConnectOutcome> {
             feature: Some("release".to_owned()),
             create: true,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap()
@@ -1012,6 +1029,7 @@ fn connecting_to_a_t3_session_starts_a_new_thread_in_the_hall_project() {
         feature: None,
         create: false,
         profile: None,
+        no_open: false,
     };
 
     let first = connect(&Ctx::new(root.clone()), &input).unwrap().value;
@@ -1043,6 +1061,7 @@ fn connect_create_never_opens_t3_even_when_t3_is_the_default_provider() {
             feature: Some("checkout".to_owned()),
             create: true,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap();
@@ -1065,6 +1084,7 @@ fn a_failing_reopen_is_a_warning_and_leaves_the_binding_intact() {
             feature: None,
             create: false,
             profile: None,
+            no_open: false,
         },
     )
     .unwrap();
@@ -1076,4 +1096,65 @@ fn a_failing_reopen_is_a_warning_and_leaves_the_binding_intact() {
             .iter()
             .any(|warning| warning.code == "session.t3_open_failed")
     );
+}
+
+/// Connect to a fresh `t3` session from `thread`, returning the report and
+/// what `t3` was asked to do.
+fn connect_t3(thread: Option<&str>, no_open: bool) -> (Report<ConnectOutcome>, String) {
+    let (_guard, root) = hall_with_detached_session();
+    enable_t3_host(&root, Provider::ClaudeCode);
+    let session_id = detached_t3_session(&root);
+    let fake = FakeT3::install(&root);
+    let _t3 = fake_t3_on_this_thread(&fake);
+    let ctx = Ctx::new(root.clone()).with_t3_thread(thread.map(|id| T3ThreadId::new(id).unwrap()));
+
+    let report = connect(
+        &ctx,
+        &ConnectInput {
+            session_id: Some(session_id.clone()),
+            feature: None,
+            create: false,
+            profile: None,
+            no_open,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(report.value.session_id, session_id);
+    unguard_worktrees(&root);
+    (report, fake.log())
+}
+
+#[test]
+fn connecting_from_a_t3_thread_opens_no_thread_and_says_how_to() {
+    let (report, log) = connect_t3(Some("a"), false);
+
+    assert_eq!(log, "");
+    let skipped = report
+        .warnings
+        .iter()
+        .find(|warning| warning.code == "session.t3_open_skipped")
+        .expect("the skip is reported");
+    assert!(
+        skipped.what.contains("thread start --title 'checkout'"),
+        "{}",
+        skipped.what
+    );
+}
+
+#[test]
+fn connect_with_no_open_opens_no_thread_and_says_nothing() {
+    for thread in [None, Some("a")] {
+        let (report, log) = connect_t3(thread, true);
+
+        assert_eq!(log, "");
+        assert!(
+            !report
+                .warnings
+                .iter()
+                .any(|warning| warning.code.starts_with("session.t3_")),
+            "{:?}",
+            report.warnings
+        );
+    }
 }

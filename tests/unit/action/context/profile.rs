@@ -224,6 +224,7 @@ fn only_a_reconnect_with_a_profile_switches_it() {
                 feature: None,
                 create: false,
                 profile: profile.map(str::to_owned),
+                no_open: false,
             },
         )
     };

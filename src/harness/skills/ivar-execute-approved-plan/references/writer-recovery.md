@@ -21,7 +21,8 @@ Never reconcile while a dispatch may be in flight, and never from a second coord
 
 **Another machine.** The routing state and `workflow-writers.json` are local: they do not travel
 with `ivar feature pull`. The Run Receipt records each coordinator's session and provider but not
-its machine, so ivar cannot tell you where the last coordinator ran. When the run (paused or
+its machine, so ivar cannot tell you where the last coordinator ran (it also records, as
+`t3_thread`, the T3 thread of a coordinator that ran in one). When the run (paused or
 active) came from `ivar feature pull`, or you cannot say the last coordinator ran on this
 machine, `ivar workflow writers` is empty even if a writer is still running there. Ask the human
 to confirm that the previous machine's writers have stopped (or stop them) before you dispatch
@@ -34,7 +35,7 @@ When `child_thread_id` is null, the dispatch may have died before it was saved, 
 belongs to the coordinator that dispatched it, not to you. Search for the `attempt:<token>`
 marker there first: the child threads of the previous coordinator (the session in `coordinators`
 of that run's receipt, from `ivar feature execute status <feature> --run <run_id> --json`, and
-the thread its session recorded, when it has one). Then search every thread you can reach:
+the `t3_thread` of that coordinator's entry, when it has one). Then search every thread you can reach:
 `t3_thread_list` with `includeSubagents: true`, `allProjects: true` and
 `titleContains: "attempt:<token>"`, and `t3_thread_search` with the marker as the query (it skips
 subagent threads, so it complements the list). Ask the human only when none of these finds a child.

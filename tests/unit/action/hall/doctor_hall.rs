@@ -137,6 +137,7 @@ fn doctor_names_an_active_run_whose_coordinating_session_is_gone() {
         RunBaseline::default(),
         SessionId::new("00000000-0000-0000-0000-000000000002").unwrap(),
         Provider::ClaudeCode,
+        None,
         "2026-01-01T00:00:00Z",
     )
     .write(&layout)
@@ -196,6 +197,7 @@ fn doctor_says_nothing_about_an_active_run_with_a_live_session() {
         RunBaseline::default(),
         session.clone(),
         Provider::ClaudeCode,
+        None,
         "2026-01-01T00:00:00Z",
     )
     .write(&layout)

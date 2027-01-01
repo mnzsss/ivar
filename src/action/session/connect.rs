@@ -52,6 +52,8 @@ pub struct ConnectInput {
     /// Switch the session to this context profile. Without it the session
     /// keeps the profile it has.
     pub profile: Option<String>,
+    /// Do not open a T3 Code thread for a session on the `t3` provider.
+    pub no_open: bool,
 }
 
 /// The session binding `connect` emits — the env-var contract of
@@ -218,24 +220,8 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
     )?;
 
     warnings.extend(materialise_report.warnings);
-    // Every connect deliberately starts a fresh thread in the hall project:
-    // `t3` offers no way to find an earlier thread, so a repeated or retried
-    // connect adds another thread with the same title and bootstrap message.
-    if provider == Provider::T3 && !input.create {
-        let spec =
-            super::t3_thread::thread_spec(&session.id, session.feature.as_ref(), &session.view_dir);
-        if let Err(reason) =
-            providers::t3::host::open_thread(layout.root(), &spec.title, &spec.message)
-        {
-            warnings.push(Warning::new(
-                "session.t3_open_failed",
-                session.id.as_str(),
-                format!(
-                    "{reason}; the binding is intact, retry with `ivar session connect {}`",
-                    session.id
-                ),
-            ));
-        }
+    if provider == Provider::T3 && !input.create && !input.no_open {
+        warnings.extend(open_t3_thread(ctx, &layout, &session));
     }
     if let Some(profile) = &switch {
         warnings.extend(switch_profile(&session, provider, profile)?);
@@ -252,6 +238,39 @@ pub fn connect(ctx: &Ctx, input: &ConnectInput) -> Outcome<ConnectOutcome> {
             promoted,
         },
         warnings,
+    ))
+}
+
+/// Open a new thread for `session` in the hall's T3 project. `t3` offers no way
+/// to find an earlier thread, so each call from outside T3 adds one with the
+/// same title and bootstrap message. A caller that is already in a T3 thread
+/// continues there: a second one would coordinate the same work.
+fn open_t3_thread(ctx: &Ctx, layout: &Layout, session: &SessionRef) -> Option<Warning> {
+    let spec =
+        super::t3_thread::thread_spec(&session.id, session.feature.as_ref(), &session.view_dir);
+    if ctx.t3_thread().is_some() {
+        let hint = super::t3_thread::detached_hint(&start::t3_program(), layout.root(), &spec);
+        return Some(
+            Warning::new(
+                "session.t3_open_skipped",
+                session.id.as_str(),
+                format!(
+                    "this ran inside a T3 Code thread, so no thread was opened and the work \
+                     continues in the current one; to open another on purpose, run: {hint}"
+                ),
+            )
+            .advisory(),
+        );
+    }
+    let reason =
+        providers::t3::host::open_thread(layout.root(), &spec.title, &spec.message).err()?;
+    Some(Warning::new(
+        "session.t3_open_failed",
+        session.id.as_str(),
+        format!(
+            "{reason}; the binding is intact, retry with `ivar session connect {}`",
+            session.id
+        ),
     ))
 }
 
