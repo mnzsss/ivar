@@ -287,3 +287,21 @@ fn instructions_from_another_machine_stop_one_that_keeps_its_own_file_back() {
         assert!(!synced.warnings.is_empty(), "{kept}");
     }
 }
+
+#[test]
+fn new_instructions_staged_and_then_deleted_do_not_stop_the_ones_that_arrive() {
+    let p = shared("one\n");
+    fs::remove_path(&p.a.layout().instructions()).unwrap();
+    run(&p.a);
+    run(&p.b);
+    put(&p.a, SOURCE, "from a\n");
+    run(&p.a);
+    put(&p.b, SOURCE, "from b\n");
+    p.b.repo_git(&["add", SOURCE]);
+    fs::remove_path(&p.b.layout().instructions()).unwrap();
+
+    let result = run(&p.b);
+
+    assert_eq!(result.instructions, received(Change::Added));
+    assert_eq!(text(&p.b, SOURCE).as_deref(), Some("from a\n"));
+}

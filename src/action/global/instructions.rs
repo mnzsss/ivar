@@ -95,12 +95,15 @@ impl Global {
     }
 
     /// The path a sync commits for the instructions: there to send, or gone
-    /// and still in git.
-    pub(super) fn instructions_to_commit(&self, tracked: &[Utf8PathBuf]) -> Option<Utf8PathBuf> {
+    /// and still in git, as `known` to the last commit or to the index.
+    pub(super) fn instructions_to_commit<'a>(
+        &self,
+        mut known: impl Iterator<Item = &'a Utf8PathBuf>,
+    ) -> Option<Utf8PathBuf> {
         let path = Utf8PathBuf::from(PATH);
         match self.instructions_source() {
             Source::Plain => Some(path),
-            Source::Absent => tracked.contains(&path).then_some(path),
+            Source::Absent => known.any(|known| *known == path).then_some(path),
             Source::Unsafe(_) | Source::Unreadable(_) => None,
         }
     }

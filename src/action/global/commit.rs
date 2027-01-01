@@ -26,8 +26,11 @@ fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
     let tracked = tracked_at_head(&repo)?;
     let kept = global.kept_here(&tracked)?;
     refuse_nested(&repo, &kept)?;
+    // Also what only the index has: left there, it stops what arrives.
+    let pending = git::System.changed_paths(&repo)?;
     // Before `skills/`: a repository there holds back only the skills.
-    let mut paths = Vec::from_iter(global.instructions_to_commit(&tracked));
+    let known = || tracked.iter().chain(&pending);
+    let mut paths = Vec::from_iter(global.instructions_to_commit(known()));
     let skills = global.layout.skills();
     if has_git(&skills)? {
         return Ok(git::System.commit_paths(&repo, &paths, "chore(skills): Sync global skills")?);
@@ -40,8 +43,10 @@ fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
             }
         }
     }
-    for path in tracked.iter().filter(|path| path.starts_with("skills/")) {
-        if let Some(name) = skill_of(path) {
+    for path in known() {
+        if let Some(name) = skill_of(path)
+            && !kept.contains_key(name)
+        {
             let relative = Utf8PathBuf::from("skills").join(name);
             if !paths.contains(&relative) {
                 paths.push(relative);
