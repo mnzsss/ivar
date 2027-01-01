@@ -73,6 +73,11 @@ pub fn finish(ctx: &Ctx, input: FinishInput) -> Outcome<FinishOutcome> {
     let mut receipt =
         RunReceipt::read(&layout, &feature)?.ok_or_else(|| super::run_missing(&feature))?;
     let (session_id, provider) = super::resolve_coordinator(&layout, &feature, &receipt)?;
+    super::require_coordinating_thread(
+        &receipt,
+        ctx.t3_thread(),
+        "execute.run_coordinated_elsewhere",
+    )?;
     let report: CoordinatorReport = serde_json::from_str(
         &fs::read_text(&ctx.resolve(Utf8Path::new(&input.report_json)))?.ok_or_else(|| {
             Failure::blocked("execute.report_missing", "report JSON does not exist")

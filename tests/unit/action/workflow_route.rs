@@ -158,7 +158,7 @@ fn a_writer_is_rechecked_against_the_feature_under_its_name_when_the_state_is_he
     let (_guard, root) = crate::test_support::seeded_hall();
     let layout = Layout::at(root);
     let writer = live_writer("moved-away");
-    let err = recheck_writer_run(&layout, &writer).unwrap_err();
+    let err = recheck_writer_run(&layout, &writer, None).unwrap_err();
     assert_eq!(err.code, "workflow.writer_run_superseded");
 }
 
@@ -189,7 +189,7 @@ fn the_recheck_accepts_the_same_active_run_under_the_same_plan() {
         plan_fingerprint: "v1".to_owned(),
         ..live_writer("checkout")
     };
-    recheck_writer_run(&layout, &writer).unwrap();
+    recheck_writer_run(&layout, &writer, None).unwrap();
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn the_recheck_refuses_a_run_that_changed_since_it_was_read() {
         ),
     ] {
         write_receipt(&layout, "checkout", id, status, fingerprint);
-        let err = recheck_writer_run(&layout, &writer).unwrap_err();
+        let err = recheck_writer_run(&layout, &writer, None).unwrap_err();
         assert_eq!(err.code, code, "{id} {status} {fingerprint}");
     }
 }
@@ -233,10 +233,10 @@ fn the_recheck_refuses_a_writer_while_a_rename_of_the_feature_is_pending() {
         plan_fingerprint: "v1".to_owned(),
         ..live_writer("checkout")
     };
-    recheck_writer_run(&layout, &writer).unwrap();
+    recheck_writer_run(&layout, &writer, None).unwrap();
     std::fs::write(root.join(".ivar/features/checkout/.renaming"), "{}").unwrap();
-    let err = recheck_writer_run(&layout, &writer).unwrap_err();
+    let err = recheck_writer_run(&layout, &writer, None).unwrap_err();
     assert_eq!(err.code, "workflow.writer_rename_pending");
     std::fs::remove_file(root.join(".ivar/features/checkout/.renaming")).unwrap();
-    recheck_writer_run(&layout, &writer).unwrap();
+    recheck_writer_run(&layout, &writer, None).unwrap();
 }

@@ -185,3 +185,70 @@ fn omp_init_and_sync_never_write_the_omp_profile() {
         "ivar must not write into the omp profile commands dir"
     );
 }
+
+/// A hall skill may be named `ivar-*`: sync links it once, doctor has nothing
+/// to say about it, and a second sync leaves it alone.
+#[test]
+fn a_hall_skill_named_ivar_is_linked_once_and_is_not_obsolete() {
+    let (_guard, root) = hall_root();
+    ivar()
+        .current_dir(&root)
+        .args(["init", "--name", "acme", "--provider", "claude-code"])
+        .assert()
+        .success();
+    ivar()
+        .current_dir(&root)
+        .args(["provider", "add", "codex"])
+        .assert()
+        .success();
+    let manifest = root.join("ivar.json");
+    let mut raw: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    raw["skills"] = serde_json::json!({ "expose_at_root": true });
+    std::fs::write(&manifest, raw.to_string()).unwrap();
+    let skill = root.join(".ivar/skills/ivar-foo");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: ivar-foo\ndescription: d\n---\n\nBody.\n",
+    )
+    .unwrap();
+
+    ivar().current_dir(&root).arg("sync").assert().success();
+
+    let doctor = ivar()
+        .current_dir(&root)
+        .args(["doctor", "--json"])
+        .output()
+        .unwrap();
+    let report = String::from_utf8(doctor.stdout).unwrap();
+    serde_json::from_str::<serde_json::Value>(&report).expect("valid json");
+    assert!(!report.contains("provider.skill_obsolete"), "{report}");
+    for dir in [".claude/skills", ".agents/skills"] {
+        assert!(root.join(dir).join("ivar-foo/SKILL.md").is_file());
+    }
+
+    let state = root.join(".ivar/skills/state.json");
+    let before = std::fs::read(&state).unwrap();
+    let second = ivar()
+        .current_dir(&root)
+        .args(["sync", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let value: serde_json::Value = serde_json::from_slice(&second).expect("valid json");
+    let entries = value["entries"].as_array().expect("entries is an array");
+    assert!(
+        entries
+            .iter()
+            .any(|e| e["label"] == "hall skills" && e["change"] == "unchanged"),
+        "{entries:?}"
+    );
+    assert!(
+        entries.iter().all(|e| e["label"] != "skill ivar-foo"),
+        "{entries:?}"
+    );
+    assert_eq!(std::fs::read(&state).unwrap(), before);
+}

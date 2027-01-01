@@ -449,6 +449,7 @@ fn subtree_status_populates_plan_gate_run_and_sessions() {
         crate::domain::feature::RunBaseline::empty(),
         crate::domain::name::SessionId::new("00000000-0000-4000-8000-000000000002").unwrap(),
         crate::domain::provider::Provider::ClaudeCode,
+        None,
         crate::domain::session::rfc3339_now(),
     );
     receipt

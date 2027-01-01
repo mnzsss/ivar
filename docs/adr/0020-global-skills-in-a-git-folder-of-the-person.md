@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-22
-- **Amended by:** [ADR-0022](0022-global-instructions-live-beside-the-global-skills.md)
+- **Amended by:** [ADR-0023](0023-global-instructions-live-beside-the-global-skills.md)
 
 ## Context
 

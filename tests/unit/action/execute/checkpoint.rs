@@ -115,6 +115,7 @@ fn execute_checkpoint_refuses_a_run_that_is_over() {
         RunBaseline::empty(),
         SessionId::new("00000000-0000-4000-8000-000000000002").unwrap(),
         Provider::ClaudeCode,
+        None,
         rfc3339_now(),
     );
     receipt.interrupt(rfc3339_now()).unwrap();
@@ -158,6 +159,7 @@ fn start_run_with_plan(root: &Utf8PathBuf, plan: &str) -> (Ctx, FeatureName) {
         RunBaseline::empty(),
         SessionId::new("00000000-0000-4000-8000-000000000002").unwrap(),
         Provider::ClaudeCode,
+        None,
         rfc3339_now(),
     )
     .write(&layout)

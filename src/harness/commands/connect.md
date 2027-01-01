@@ -81,7 +81,8 @@ refuses.
    thread. Write with absolute paths under `$IVAR_SESSION_PATH`: the write guard
    resolves the session from the target path. A path relative to the hall's
    working directory is denied. Never create a project or open a new thread from
-   `/ivar-connect`.
+   `/ivar-connect`. `ivar session connect` run inside a T3 thread opens no other
+   thread, and `--no-open` does the same from anywhere.
 
 ## Continuing the feature's work
 

@@ -50,7 +50,8 @@ pub(crate) fn ivar() -> Command {
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CODEX_HOME")
-        .env_remove("IVAR_FEATURE");
+        .env_remove("IVAR_FEATURE")
+        .env_remove("T3CODE_THREAD_ID");
     command
 }
 

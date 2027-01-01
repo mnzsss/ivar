@@ -9,6 +9,11 @@ use crate::error::Failure;
 use crate::infra::proc::Command;
 use crate::providers;
 
+/// The `t3` program named in a hint for the human to run.
+pub(in crate::action::session) fn t3_program() -> String {
+    providers::t3::host::program()
+}
+
 /// What a detached session prints for the human to run.
 pub(super) fn detached_command(
     provider: Provider,
@@ -22,11 +27,7 @@ pub(super) fn detached_command(
     match provider {
         Provider::T3 => {
             let spec = super::super::t3_thread::thread_spec(session_id, feature, view_dir);
-            super::super::t3_thread::detached_hint(
-                &providers::t3::host::program(),
-                hall_root,
-                &spec,
-            )
+            super::super::t3_thread::detached_hint(&t3_program(), hall_root, &spec)
         }
         Provider::ClaudeCode | Provider::OpenCode | Provider::Omp | Provider::Codex => {
             launch_command(

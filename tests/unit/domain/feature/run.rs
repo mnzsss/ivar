@@ -43,6 +43,7 @@ fn started() -> RunReceipt {
         RunBaseline::empty(),
         session("01"),
         Provider::ClaudeCode,
+        None,
         "2026-08-14T00:00:00Z",
     )
 }
@@ -447,6 +448,9 @@ mod coordinator_progress;
 
 #[path = "run/pause.rs"]
 mod pause;
+
+#[path = "run/threads.rs"]
+mod threads;
 
 // -- handoff ----------------------------------------------------------------
 

@@ -289,6 +289,18 @@ fn run_v1_to_v2(mut value: serde_json::Value) -> Result<serde_json::Value, Strin
     Ok(value)
 }
 
+/// Migrate a run receipt from v2 → v3, which adds the optional `t3_thread` of
+/// a coordinator, so no content changes. The version still moves because
+/// `CoordinatorEntry` denies unknown fields: an older ivar would fail on the new
+/// field, and at v3 it refuses with the clear "newer than this binary" message.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the signature a Migration step takes"
+)]
+fn run_v2_to_v3(value: serde_json::Value) -> Result<serde_json::Value, String> {
+    Ok(value)
+}
+
 /// The versioned store over a feature's current receipt.
 ///
 /// `run.json` has never had an unversioned predecessor, so — exactly as with
@@ -298,7 +310,10 @@ fn run_v1_to_v2(mut value: serde_json::Value) -> Result<serde_json::Value, Strin
 fn current_store(layout: &Layout, feature: &FeatureName) -> Store<RunReceipt> {
     Store::new(
         layout.run_receipt(feature),
-        vec![Migration::new(1, 2, run_v1_to_v2)],
+        vec![
+            Migration::new(1, 2, run_v1_to_v2),
+            Migration::new(2, 3, run_v2_to_v3),
+        ],
         RUN_CURRENT_VERSION,
         Policy::Local,
     )
@@ -309,7 +324,10 @@ fn current_store(layout: &Layout, feature: &FeatureName) -> Store<RunReceipt> {
 fn archive_store(layout: &Layout, feature: &FeatureName, id: &RunId) -> Store<RunReceipt> {
     Store::new(
         layout.archived_run(feature, id),
-        vec![Migration::new(1, 2, run_v1_to_v2)],
+        vec![
+            Migration::new(1, 2, run_v1_to_v2),
+            Migration::new(2, 3, run_v2_to_v3),
+        ],
         RUN_CURRENT_VERSION,
         Policy::Local,
     )

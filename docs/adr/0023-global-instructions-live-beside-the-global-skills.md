@@ -1,4 +1,4 @@
-# ADR-0022 — Global instructions live beside the global skills
+# ADR-0023 — Global instructions live beside the global skills
 
 - **Status:** accepted
 - **Date:** 2027-01-01

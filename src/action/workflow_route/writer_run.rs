@@ -3,6 +3,7 @@
 
 use crate::domain::feature::{RunReceipt, RunStatus};
 use crate::domain::name::FeatureName;
+use crate::domain::provider::T3ThreadId;
 use crate::error::{Failure, FixAction};
 use crate::infra::fs;
 use crate::store::layout::Layout;
@@ -23,13 +24,23 @@ use super::request_error;
 /// so a fallback chosen then would start work nobody is watching; only
 /// `Active` takes new writers. A reservation the run already holds is not
 /// touched by either check.
-fn judge_writer_run(receipt: Option<&RunReceipt>, writer: &Writer) -> Result<(), Failure> {
+fn judge_writer_run(
+    receipt: Option<&RunReceipt>,
+    writer: &Writer,
+    caller: Option<&T3ThreadId>,
+) -> Result<(), Failure> {
     let current = receipt
         .filter(|r| r.status.holds_lock())
-        .map(|r| (r.id.to_string(), r.status));
+        .map(|r| (r.id.to_string(), r));
     match current {
-        Some((id, RunStatus::Active)) if id == writer.run_id => Ok(()),
-        Some((id, status)) if id == writer.run_id => Err(Failure::blocked(
+        Some((id, run)) if id == writer.run_id && run.status == RunStatus::Active => {
+            execute::require_coordinating_thread(
+                run,
+                caller,
+                "workflow.writer_run_coordinated_elsewhere",
+            )
+        }
+        Some((id, RunReceipt { status, .. })) if id == writer.run_id => Err(Failure::blocked(
             "workflow.writer_run_not_active",
             format!("the run is {status}, so it takes no new writer"),
         )
@@ -62,11 +73,15 @@ fn judge_writer_run(receipt: Option<&RunReceipt>, writer: &Writer) -> Result<(),
 /// writer. The lock is held by the caller across the reservation, so the run
 /// cannot be replaced between this check and the write to the state. The order
 /// is always run lock, then state lock.
-pub(super) fn hold_writer_run(layout: &Layout, writer: &Writer) -> Result<LiveRun, Failure> {
+pub(super) fn hold_writer_run(
+    layout: &Layout,
+    writer: &Writer,
+    caller: Option<&T3ThreadId>,
+) -> Result<LiveRun, Failure> {
     let feature = FeatureName::new(writer.feature.as_str())
         .map_err(|e| request_error("`writer.feature` is not a feature name", e.to_string()))?;
     let live = execute::lock_live_run(layout, &feature)?;
-    judge_writer_run(live.as_ref().map(|live| &live.receipt), writer)?;
+    judge_writer_run(live.as_ref().map(|live| &live.receipt), writer, caller)?;
     let live = live.ok_or_else(|| request_error("no live run", writer.feature.clone()))?;
     judge_pinned_plan(&live.receipt, writer)?;
     Ok(live)
@@ -129,7 +144,11 @@ fn judge_no_rename(layout: &Layout, feature: &FeatureName) -> Result<(), Failure
 /// still be the same run under the plan the dispatcher pinned, or the
 /// reservation would sit under a name no run answers to, or under a plan the
 /// packet was not prepared for.
-pub(super) fn recheck_writer_run(layout: &Layout, writer: &Writer) -> Result<(), Failure> {
+pub(super) fn recheck_writer_run(
+    layout: &Layout,
+    writer: &Writer,
+    caller: Option<&T3ThreadId>,
+) -> Result<(), Failure> {
     let feature = FeatureName::new(writer.feature.as_str())
         .map_err(|e| request_error("`writer.feature` is not a feature name", e.to_string()))?;
     judge_no_rename(layout, &feature)?;
@@ -138,7 +157,7 @@ pub(super) fn recheck_writer_run(layout: &Layout, writer: &Writer) -> Result<(),
     } else {
         None
     };
-    judge_writer_run(receipt.as_ref(), writer)?;
+    judge_writer_run(receipt.as_ref(), writer, caller)?;
     match receipt {
         Some(r) => judge_pinned_plan(&r, writer),
         None => Err(request_error("no live run", writer.feature.clone())),

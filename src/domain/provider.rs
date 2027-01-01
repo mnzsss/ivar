@@ -106,8 +106,10 @@ use schemars::JsonSchema;
 use schemars::Schema;
 use schemars::json_schema;
 
+mod thread;
 mod wire;
 
+pub use thread::{InvalidT3ThreadId, T3ThreadId};
 pub use wire::InvalidProvider;
 
 /// A harness `ivar` can open a session in.

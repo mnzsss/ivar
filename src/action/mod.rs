@@ -51,7 +51,7 @@ use std::sync::Arc;
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::domain::global::is_github_repo;
-use crate::domain::provider::Provider;
+use crate::domain::provider::{Provider, T3ThreadId};
 use crate::domain::skill::is_commit;
 use crate::error::{Failure, FixAction};
 use crate::infra::git_url::hide_credentials;
@@ -120,6 +120,8 @@ pub struct Ctx {
     /// The feature of the session this run belongs to, which a
     /// single-feature verb falls back to when its argument is omitted.
     session_feature: Option<String>,
+    /// The T3 Code thread this run was started from.
+    t3_thread: Option<T3ThreadId>,
     delivery_events: Arc<dyn DeliverySink>,
     /// Why the person chose to go on when Linear cannot be read, from
     /// `--skip-linear-check`. It rides here because every verb that compares a
@@ -141,6 +143,7 @@ impl Ctx {
             home: None,
             config_roots: BTreeMap::new(),
             session_feature: None,
+            t3_thread: None,
             delivery_events: Arc::new(delivery::Silent),
             linear_skip: None,
         }
@@ -151,6 +154,17 @@ impl Ctx {
     pub fn with_session_feature(mut self, feature: Option<String>) -> Self {
         self.session_feature = feature;
         self
+    }
+
+    /// The same context, called from the T3 Code thread `thread`.
+    #[must_use]
+    pub fn with_t3_thread(mut self, thread: Option<T3ThreadId>) -> Self {
+        self.t3_thread = thread;
+        self
+    }
+
+    pub(crate) fn t3_thread(&self) -> Option<&T3ThreadId> {
+        self.t3_thread.as_ref()
     }
 
     /// The same context, going on when Linear cannot be read, for `reason`.

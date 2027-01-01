@@ -23,6 +23,7 @@ fn human_output_includes_receipt_recovery_plan_evidence_and_provenance() {
         RunBaseline::empty(),
         SessionId::new("00000000-0000-0000-0000-000000000002").unwrap(),
         Provider::ClaudeCode,
+        None,
         "2026-01-01T00:00:00Z",
     );
     receipt.status = RunStatus::Blocked;
@@ -51,6 +52,7 @@ fn human_output_includes_mode() {
         RunBaseline::empty(),
         SessionId::new("00000000-0000-0000-0000-000000000002").unwrap(),
         Provider::ClaudeCode,
+        None,
         "2026-01-01T00:00:00Z",
     )
     .with_mode(crate::domain::feature::RunMode::Goal);
@@ -120,6 +122,7 @@ fn status_without_flags_shows_the_finished_run() {
         RunBaseline::empty(),
         SessionId::new("00000000-0000-4000-8000-000000000002").unwrap(),
         Provider::ClaudeCode,
+        None,
         "2026-01-01T00:00:00Z",
     );
     receipt.status = RunStatus::Succeeded;
@@ -160,6 +163,7 @@ fn status_without_flags_prefers_the_newest_receipt() {
             RunBaseline::empty(),
             SessionId::new("00000000-0000-4000-8000-000000000002").unwrap(),
             Provider::ClaudeCode,
+            None,
             at,
         )
     };

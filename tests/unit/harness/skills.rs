@@ -199,11 +199,11 @@ fn materialise_writes_shipped_skill_and_removes_when_disabled() {
     let temp = tempfile::tempdir().unwrap();
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
 
-    let changes = materialise(dir).expect("materialise succeeds");
+    let changes = materialise(dir, &HallEntries::default()).expect("materialise succeeds");
     assert!(!changes.is_empty());
     assert!(dir.join("ivar-execute-approved-plan/SKILL.md").is_file());
 
-    let removed = remove(dir).expect("remove succeeds");
+    let removed = remove(dir, &HallEntries::default()).expect("remove succeeds");
     assert!(!removed.is_empty());
     assert!(!dir.join("ivar-execute-approved-plan/SKILL.md").exists());
 }
@@ -213,10 +213,10 @@ fn materialise_is_idempotent() {
     let temp = tempfile::tempdir().unwrap();
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
 
-    let first = materialise(dir).expect("first materialise succeeds");
+    let first = materialise(dir, &HallEntries::default()).expect("first materialise succeeds");
     assert_eq!(first[0].change, Change::Created);
 
-    let second = materialise(dir).expect("second materialise succeeds");
+    let second = materialise(dir, &HallEntries::default()).expect("second materialise succeeds");
     assert_eq!(second[0].change, Change::Unchanged);
 }
 
@@ -226,18 +226,18 @@ fn inspect_reports_correct_integrity() {
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
 
     // Before materialise, enabled inspection reports Missing
-    let before = inspect(dir, true).expect("inspect succeeds");
+    let before = inspect(dir, true, &HallEntries::default()).expect("inspect succeeds");
     assert_eq!(before.len(), catalog().len());
     assert!(before.iter().all(|i| i.integrity == Integrity::Missing));
 
     // After materialise, enabled inspection reports Current
-    materialise(dir).expect("materialise succeeds");
-    let after = inspect(dir, true).expect("inspect succeeds");
+    materialise(dir, &HallEntries::default()).expect("materialise succeeds");
+    let after = inspect(dir, true, &HallEntries::default()).expect("inspect succeeds");
     assert_eq!(after.len(), catalog().len());
     assert!(after.iter().all(|i| i.integrity == Integrity::Current));
 
     // Disabled inspection reports Stale
-    let disabled = inspect(dir, false).expect("inspect succeeds");
+    let disabled = inspect(dir, false, &HallEntries::default()).expect("inspect succeeds");
     assert_eq!(disabled.len(), catalog().len());
     assert!(disabled.iter().all(|i| i.integrity == Integrity::Stale));
 }
@@ -280,7 +280,7 @@ fn materialise_writes_every_declared_file() {
     let temp = tempfile::tempdir().unwrap();
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
 
-    materialise(dir).expect("materialise succeeds");
+    materialise(dir, &HallEntries::default()).expect("materialise succeeds");
 
     for skill in catalog() {
         assert!(skill.files.iter().any(|file| file.path == "SKILL.md"));
@@ -299,7 +299,7 @@ fn materialise_writes_every_declared_file() {
 fn materialise_prunes_undeclared_files_inside_a_shipped_skill() {
     let temp = tempfile::tempdir().unwrap();
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
-    materialise(dir).expect("first materialise succeeds");
+    materialise(dir, &HallEntries::default()).expect("first materialise succeeds");
 
     let stray = dir.join("ivar-execute-approved-plan/references/retired.md");
     std::fs::create_dir_all(stray.parent().unwrap()).unwrap();
@@ -309,7 +309,7 @@ fn materialise_prunes_undeclared_files_inside_a_shipped_skill() {
     std::fs::create_dir_all(deep.parent().unwrap()).unwrap();
     std::fs::write(&deep, "stray").unwrap();
 
-    let changes = materialise(dir).expect("second materialise succeeds");
+    let changes = materialise(dir, &HallEntries::default()).expect("second materialise succeeds");
 
     assert!(!stray.exists());
     assert!(!deep.exists());
@@ -330,12 +330,12 @@ fn materialise_unlinks_a_symlink_inside_a_skill_without_touching_its_target() {
     let outside = tempfile::tempdir().unwrap();
     let outside_file = outside.path().join("keep.md");
     std::fs::write(&outside_file, "keep").unwrap();
-    materialise(dir).unwrap();
+    materialise(dir, &HallEntries::default()).unwrap();
 
     let link = dir.join("ivar-execute-approved-plan/linked");
     std::os::unix::fs::symlink(outside.path(), &link).unwrap();
 
-    materialise(dir).unwrap();
+    materialise(dir, &HallEntries::default()).unwrap();
 
     assert!(outside_file.exists());
     assert!(std::fs::symlink_metadata(&link).is_err());
@@ -346,14 +346,14 @@ fn materialise_restores_a_modified_declared_file() {
     let temp = tempfile::tempdir().unwrap();
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
     let plan_change = |dir: &camino::Utf8Path| {
-        materialise(dir)
+        materialise(dir, &HallEntries::default())
             .unwrap()
             .into_iter()
             .find(|change| change.id == "plan-feature")
             .unwrap()
             .change
     };
-    materialise(dir).unwrap();
+    materialise(dir, &HallEntries::default()).unwrap();
     let template = dir.join("ivar-plan-feature/references/task-template.md");
     std::fs::write(&template, "edited").unwrap();
 
@@ -375,10 +375,10 @@ fn materialise_restores_a_modified_declared_file() {
 fn inspect_reports_the_skill_directory_for_a_modified_skill() {
     let temp = tempfile::tempdir().unwrap();
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
-    materialise(dir).unwrap();
+    materialise(dir, &HallEntries::default()).unwrap();
     std::fs::write(dir.join("ivar-execute-approved-plan/SKILL.md"), "edited").unwrap();
 
-    let execute = inspect(dir, true)
+    let execute = inspect(dir, true, &HallEntries::default())
         .unwrap()
         .into_iter()
         .find(|inspection| inspection.id == "execute-approved-plan")
@@ -393,7 +393,7 @@ fn inspect_reports_modified_for_a_missing_declared_file_or_an_undeclared_one() {
     let temp = tempfile::tempdir().unwrap();
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
     let integrity = |dir: &camino::Utf8Path| {
-        inspect(dir, true)
+        inspect(dir, true, &HallEntries::default())
             .unwrap()
             .into_iter()
             .find(|inspection| inspection.id == "execute-approved-plan")
@@ -401,17 +401,17 @@ fn inspect_reports_modified_for_a_missing_declared_file_or_an_undeclared_one() {
             .integrity
     };
 
-    materialise(dir).unwrap();
+    materialise(dir, &HallEntries::default()).unwrap();
     std::fs::remove_file(dir.join("ivar-execute-approved-plan/SKILL.md")).unwrap();
     assert_eq!(integrity(dir), Integrity::Modified);
 
-    materialise(dir).unwrap();
+    materialise(dir, &HallEntries::default()).unwrap();
     let stray = dir.join("ivar-execute-approved-plan/references/retired.md");
     std::fs::create_dir_all(stray.parent().unwrap()).unwrap();
     std::fs::write(&stray, "retired").unwrap();
     assert_eq!(integrity(dir), Integrity::Modified);
 
-    materialise(dir).unwrap();
+    materialise(dir, &HallEntries::default()).unwrap();
     assert_eq!(integrity(dir), Integrity::Current);
 }
 
@@ -445,7 +445,7 @@ fn ivar_execute_ships_a_subagent_template_with_absolute_context() {
 }
 
 fn change_for(dir: &camino::Utf8Path, id: &str) -> Change {
-    materialise(dir)
+    materialise(dir, &HallEntries::default())
         .unwrap()
         .into_iter()
         .find(|change| change.id == id)
@@ -469,7 +469,7 @@ fn catalog_content(id: &str, path: &str) -> &'static str {
 fn materialise_reports_updated_when_only_empty_subdirs_are_removed() {
     let temp = tempfile::tempdir().unwrap();
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
-    materialise(dir).unwrap();
+    materialise(dir, &HallEntries::default()).unwrap();
     let empty = dir.join("ivar-plan-feature/extra/empty");
     std::fs::create_dir_all(&empty).unwrap();
 
@@ -505,12 +505,12 @@ fn materialise_replaces_a_symlinked_declared_parent_without_touching_its_target(
     let temp = tempfile::tempdir().unwrap();
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
     let outside = tempfile::tempdir().unwrap();
-    materialise(dir).unwrap();
+    materialise(dir, &HallEntries::default()).unwrap();
     let references = dir.join("ivar-execute-approved-plan/references");
     std::fs::remove_dir_all(&references).unwrap();
     std::os::unix::fs::symlink(outside.path(), &references).unwrap();
 
-    materialise(dir).unwrap();
+    materialise(dir, &HallEntries::default()).unwrap();
 
     assert!(!outside.path().join("subagent.md").exists());
     assert!(std::fs::symlink_metadata(&references).unwrap().is_dir());
@@ -527,13 +527,13 @@ fn inspect_reports_a_symlinked_skill_dir_as_modified() {
     let dir = camino::Utf8Path::from_path(temp.path()).unwrap();
     let intact = tempfile::tempdir().unwrap();
     let intact_dir = camino::Utf8Path::from_path(intact.path()).unwrap();
-    materialise(intact_dir).unwrap();
-    materialise(dir).unwrap();
+    materialise(intact_dir, &HallEntries::default()).unwrap();
+    materialise(dir, &HallEntries::default()).unwrap();
     let skill_dir = dir.join("ivar-execute-approved-plan");
     std::fs::remove_dir_all(&skill_dir).unwrap();
     std::os::unix::fs::symlink(intact_dir.join("ivar-execute-approved-plan"), &skill_dir).unwrap();
 
-    let execute = inspect(dir, true)
+    let execute = inspect(dir, true, &HallEntries::default())
         .unwrap()
         .into_iter()
         .find(|inspection| inspection.id == "execute-approved-plan")

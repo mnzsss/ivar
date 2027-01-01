@@ -101,6 +101,7 @@ fn receipt(id: &str) -> crate::domain::feature::RunReceipt {
         crate::domain::feature::RunBaseline::empty(),
         crate::domain::name::SessionId::new("00000000-0000-4000-8000-0000000000aa").unwrap(),
         crate::domain::provider::Provider::ClaudeCode,
+        None,
         "2026-01-01T00:00:00Z",
     )
 }
