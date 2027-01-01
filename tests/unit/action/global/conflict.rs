@@ -458,6 +458,187 @@ fn keeping_yours_leaves_a_env_that_only_the_repository_has() {
     }
 }
 
+const ENVS: [&str; 2] = [".env", "deep/.env"];
+
+/// Commit `text` as each `.env` of `notes`, by hand.
+fn commit_envs(machine: &Machine, text: &str) {
+    for file in ENVS {
+        write_env(machine, file, text);
+        machine.repo_git(&["add", "-f", &format!("skills/notes/{file}")]);
+    }
+    machine.repo_git(&["commit", "-qm", "by hand"]);
+}
+
+fn write_env(machine: &Machine, file: &str, text: &str) {
+    let path = machine.layout().skill("notes").join(file);
+    fs::ensure_dir(path.parent().unwrap()).unwrap();
+    fs::write_text(&path, text).unwrap();
+}
+
+fn envs(machine: &Machine) -> [Option<String>; 2] {
+    ENVS.map(|file| fs::read_text(&machine.layout().skill("notes").join(file)).unwrap())
+}
+
+#[test]
+fn keeping_theirs_writes_only_the_env_that_is_missing_when_it_runs() {
+    for filled in [false, true] {
+        let p = pair();
+        p.a.write("notes", "one");
+        run(&p.a);
+        run(&p.b);
+        p.a.write("notes", "there");
+        // A file only this side has, which keeping theirs deletes.
+        let extra = p.b.layout().skill("notes").join("extra.md");
+        commit_envs(&p.a, "A=1");
+        run(&p.a);
+        p.b.write("notes", "here");
+        fs::write_text(&extra, "extra").unwrap();
+        let failure = refused(&p.b);
+        assert_eq!(failure.code, "skill.global.conflict");
+        if filled {
+            for file in ENVS {
+                write_env(&p.b, file, "TOKEN");
+            }
+        }
+
+        paste(&command_of(&failure, 0));
+
+        let text = if filled { "TOKEN" } else { "A=1" };
+        assert_eq!(envs(&p.b), [text; 2].map(|text| Some(text.to_owned())));
+        assert!(!fs::exists(&extra).unwrap(), "{filled}");
+        run(&p.b);
+        run(&p.a);
+        assert_eq!(p.a.keeps("notes"), Some(skill_text("notes", "there")));
+        assert_eq!(envs(&p.a), [Some("A=1".to_owned()), Some("A=1".to_owned())]);
+    }
+}
+
+#[test]
+fn keeping_yours_writes_only_the_env_that_is_missing_when_it_runs() {
+    // Whether this machine had its `.env` when the conflict was told, and
+    // whether it has one when the command runs.
+    for (there, filled) in [(true, true), (false, true), (false, false)] {
+        let case = format!("{there} {filled}");
+        let p = pair();
+        p.a.write("notes", "one");
+        commit_envs(&p.a, "A=1");
+        run(&p.a);
+        run(&p.b);
+        p.a.write("notes", "there");
+        commit_envs(&p.a, "A=2");
+        run(&p.a);
+        p.b.write("notes", "here");
+        let remove_envs = || {
+            for file in ENVS {
+                let path = p.b.layout().skill("notes").join(file);
+                if fs::exists(&path).unwrap() {
+                    fs::remove_path(&path).unwrap();
+                }
+            }
+        };
+        let mut failure = refused(&p.b);
+        assert_eq!(failure.code, "skill.global.conflict", "{case}");
+        if !there {
+            // A sync commits that a `.env` is gone before it looks, so the
+            // message for one that is missing is put together here.
+            remove_envs();
+            let repo = p.b.layout().repo();
+            let paths = [Utf8PathBuf::from("skills/notes/SKILL.md")];
+            let ours = p.b.head().unwrap();
+            let env = super::super::clash::env_of(&repo, &ours, "origin/HEAD", &paths).unwrap();
+            assert_eq!(env.missing.len(), ENVS.len());
+            let global = Global::read(&p.b.ctx).unwrap();
+            failure = global.conflict(&ours, &paths, &env);
+            // No subshell, which fish does not take.
+            let command = command_of(&failure, 1);
+            assert!(!command.contains("&& ("), "{command}");
+        }
+        paste(&command_of(&failure, 0));
+        run(&p.b);
+        remove_envs();
+        if filled {
+            for file in ENVS {
+                write_env(&p.b, file, "TOKEN");
+            }
+        }
+
+        paste(&command_of(&failure, 1));
+
+        let text = if filled { "TOKEN" } else { "A=1" };
+        assert_eq!(envs(&p.b), [text; 2].map(|text| Some(text.to_owned())));
+        run(&p.b);
+        run(&p.a);
+        assert_eq!(p.a.keeps("notes"), Some(skill_text("notes", "here")));
+        assert_eq!(envs(&p.a), [Some("A=2".to_owned()), Some("A=2".to_owned())]);
+    }
+}
+
+#[test]
+fn bringing_back_a_removal_deletes_no_env_whose_text_git_does_not_have() {
+    let p = pair();
+    p.a.write("notes", "one");
+    commit_envs(&p.a, "A=1");
+    run(&p.a);
+    run(&p.b);
+    fs::remove_path(&p.b.layout().skill("notes")).unwrap();
+    p.a.write("notes", "there");
+    run(&p.a);
+    let failure = refused(&p.b);
+    paste(&command_of(&failure, 0));
+    run(&p.b);
+    write_env(&p.b, ".env", "TOKEN");
+
+    let out = std::process::Command::new("sh")
+        .args(["-c", &command_of(&failure, 1)])
+        .output()
+        .unwrap();
+
+    assert!(!out.status.success());
+    assert_eq!(p.b.keeps("notes"), Some(skill_text("notes", "there")));
+    assert_eq!(
+        envs(&p.b),
+        ["TOKEN", "A=1"].map(|text| Some(text.to_owned()))
+    );
+    let told = &failure.fix_actions[1].what;
+    assert!(told.contains("move your `.env` somewhere else"), "{told}");
+
+    // What the message says to do then.
+    let moved = p.b.home.join("moved.env");
+    fs::write_text(&moved, "TOKEN").unwrap();
+    fs::remove_path(&p.b.layout().skill("notes").join(".env")).unwrap();
+    paste(&command_of(&failure, 1));
+
+    assert_eq!(p.b.keeps("notes"), None);
+    assert_eq!(envs(&p.b), [None, None]);
+}
+
+#[test]
+fn an_unchanged_env_follows_the_repository_after_keeping_theirs() {
+    for removed in [false, true] {
+        let p = pair();
+        p.a.write("notes", "one");
+        commit_envs(&p.a, "A=1");
+        run(&p.a);
+        run(&p.b);
+        p.a.write("notes", "there");
+        if removed {
+            p.a.repo_git(&["rm", "-rq", "--cached", "skills/notes/.env"]);
+            p.a.repo_git(&["rm", "-rq", "--cached", "skills/notes/deep/.env"]);
+            p.a.repo_git(&["commit", "-qm", "by hand"]);
+        } else {
+            commit_envs(&p.a, "A=2");
+        }
+        run(&p.a);
+        p.b.write("notes", "here");
+
+        paste(&command_of(&refused(&p.b), 0));
+        run(&p.b);
+
+        let text = (!removed).then(|| "A=2".to_owned());
+        assert_eq!(envs(&p.b), [text.clone(), text], "{removed}");
+    }
+}
+
 /// Change only the case of a name, on any disk: through a name of its own.
 fn recase(machine: &Machine, from: &str, to: &str) {
     let from = format!("skills/notes/{from}");

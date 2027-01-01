@@ -50,43 +50,72 @@ impl Global {
         .actual(UNTOUCHED);
         if others.is_empty() {
             let repo = word(self.layout.repo().as_str());
+            let env_of_skills = |magic: &str, ids: &[String]| {
+                ids.iter()
+                    .map(|id| {
+                        let id = glob_literal(id);
+                        format!(" {}", word(&format!(":({magic})skills/{id}/**/.env")))
+                    })
+                    .collect::<String>()
+            };
+            let kept = env_of_skills("exclude,glob", &env.kept);
+            // With the repository's removal, the `.env` of this machine stays
+            // in git too, and the next sync says that it was never sent.
+            let removed_there = env_of_skills("exclude,glob", &env.removed_there);
+            // Bringing back a removal takes the `.env` with it. `git rm`
+            // refuses to delete one whose text git does not have.
+            let removed_here = if env.removed_here.is_empty() {
+                String::new()
+            } else {
+                let paths = env_of_skills("glob", &env.removed_here);
+                format!("git -C {repo} rm -q --ignore-unmatch --{paths} && ")
+            };
             let here = env
                 .here
                 .iter()
                 .map(|path| format!(" {}", word(&format!(":(exclude,literal){path}"))))
-                .collect::<String>();
-            let kept = env
-                .kept
-                .iter()
-                .map(|id| {
-                    let id = glob_literal(id);
-                    format!(" {}", word(&format!(":(exclude,glob)skills/{id}/**/.env")))
-                })
                 .collect::<String>();
             let missing = env
                 .missing
                 .iter()
                 .map(|path| format!(" {}", word(&format!(":(literal){path}"))))
                 .collect::<String>();
+            // No `restore` of the disk names a `.env`, and `checkout-index`
+            // writes only those missing when the command runs. The disk goes
+            // first, while git still knows the files that `commit` lacks.
             // Where two names that differ in case are one file, `restore`
-            // writes the new one and then deletes it as the old one. So what
-            // is missing afterwards is written again from the index.
-            let restore = |commit: &str, left: &str, by_name: &str| {
-                let by_name = if by_name.is_empty() {
-                    String::new()
+            // writes the new one and then deletes it as the old one: that
+            // one is missing too.
+            let any_env = word(":(exclude,glob)**/.env");
+            let restore = |commit: &str, left: &str, unstaged: &str, by_name: &str| {
+                let git = format!("git -C {repo}");
+                let from = format!("{git} restore --source={commit}");
+                let list = format!("{git} ls-files -z --deleted --");
+                let write = format!("{git} checkout-index -z --stdin");
+                let (staged, by_name) = if by_name.is_empty() {
+                    (String::new(), String::new())
                 } else {
-                    format!(
-                        " && git -C {repo} restore --source={commit} --staged --worktree --{by_name}"
+                    // Listed apart: what `left` excludes is excluded even
+                    // when it is also named. A second pipe and no `( )`,
+                    // which fish does not take.
+                    (
+                        format!(" && {from} --staged --{by_name}"),
+                        format!(" && {list}{by_name} | {write}"),
                     )
                 };
                 format!(
-                    "git -C {repo} restore --source={commit} --staged --worktree -- {folders}{left}{by_name} && git -C {repo} ls-files -z --deleted -- {folders}{left} | git -C {repo} checkout-index -z --stdin"
+                    "{from} --worktree -- {folders}{left} {any_env} && {from} --staged -- {folders}{left}{unstaged}{staged} && {list} {folders}{left} | {write}{by_name}"
                 )
             };
             let again = "If you changed any of these after this message, sync again first and use the new commands.";
+            let deletes = if env.removed_here.is_empty() {
+                ""
+            } else {
+                " It deletes the repository's `.env` of each skill this machine removed. If git refuses to, move your `.env` somewhere else and run the command again: do not force it."
+            };
             failure = failure
-                .fix(FixAction::unsafe_("skill.global.keep_theirs", format!("To keep the repository's version, run this and sync again. Yours stays in git's history. {again}")).command(restore("origin/HEAD", &here, "")))
-                .fix(FixAction::unsafe_("skill.global.keep_ours", format!("To keep yours, do that first, then bring it back with this and sync once more. {again}")).command(restore(ours, &format!("{here}{kept}"), &missing)));
+                .fix(FixAction::unsafe_("skill.global.keep_theirs", format!("To keep the repository's version, run this and sync again. Yours stays in git's history. {again}")).command(restore("origin/HEAD", &removed_there, &here, "")))
+                .fix(FixAction::unsafe_("skill.global.keep_ours", format!("To keep yours, do that first, then bring it back with this and sync once more.{deletes} {again}")).command(format!("{removed_here}{}", restore(ours, &kept, "", &missing))));
         } else {
             failure = failure.fix(FixAction::unsafe_("skill.global.merge_by_hand", format!("Merge `origin/HEAD` with git in `{}`, with `--allow-unrelated-histories` if git asks for it: ivar does not choose for a `.env`, or for a file outside `skills/`. Then sync again.", self.layout.repo())));
         }

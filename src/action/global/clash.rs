@@ -76,13 +76,19 @@ pub(super) fn is_env(path: &Utf8Path) -> bool {
 /// What the commands of a conflict have to know of the `.env` files.
 #[derive(Debug, Default)]
 pub(super) struct Env {
-    /// Those git knows that are on this disk, which no command may change.
+    /// Those in the commit of this machine that are on this disk. Their entry
+    /// in git stays with the repository's version, so that the sync after it
+    /// still updates or deletes one that nobody changed.
     pub(super) here: Vec<Utf8PathBuf>,
     /// The skills this machine still has. Bringing one back leaves every `.env`
     /// in it: what arrived since is not in the commit of this machine, and
     /// would be removed from the repository by the next sync.
     pub(super) kept: Vec<String>,
-    /// Those of this machine that are not on this disk, to bring back by name.
+    /// The skills this machine removed, and those the repository removed.
+    pub(super) removed_here: Vec<String>,
+    pub(super) removed_there: Vec<String>,
+    /// Those of `kept` in the commit of this machine that are not on this
+    /// disk, to bring back by name.
     pub(super) missing: Vec<Utf8PathBuf>,
 }
 
@@ -101,24 +107,32 @@ pub(super) fn env_of(
         |file: &Utf8PathBuf| is_env(file) && skill_of(file).is_some_and(|id| ids.contains(id));
     // An error means a folder of the path became a file: it is not there.
     let on_disk = |file: &Utf8PathBuf| matches!(fs::entry_id(&repo.join(file)), Ok(Some(_)));
-    let our_files = linked::files(repo, ours)?;
-    let mut known = linked::indexed(repo)?.into_iter().collect::<BTreeSet<_>>();
-    known.extend(linked::files(repo, theirs)?);
-    known.extend(our_files.iter().cloned());
     let our_skills = skills_at(repo, Some(ours))?;
+    let removed = |commit: &str| -> Result<Vec<String>, Failure> {
+        // Hidden folders too: one that is there was not removed.
+        let folders = linked::folders(repo, commit, "skills")?;
+        Ok(ids
+            .iter()
+            .filter(|id| !folders.contains_key(**id))
+            .map(|id| (*id).to_owned())
+            .collect())
+    };
+    let (here, gone): (Vec<_>, Vec<_>) = linked::files(repo, ours)?
+        .into_iter()
+        .filter(of_these)
+        .partition(on_disk);
     Ok(Env {
-        here: known
-            .into_iter()
-            .filter(|file| of_these(file) && on_disk(file))
-            .collect(),
+        here,
+        removed_here: removed(ours)?,
+        removed_there: removed(theirs)?,
         kept: ids
             .iter()
             .filter(|id| our_skills.contains_key(**id))
             .map(|id| (*id).to_owned())
             .collect(),
-        missing: our_files
+        missing: gone
             .into_iter()
-            .filter(|file| of_these(file) && !on_disk(file))
+            .filter(|file| skill_of(file).is_some_and(|id| our_skills.contains_key(id)))
             .collect(),
     })
 }

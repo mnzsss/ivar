@@ -110,6 +110,92 @@ fn an_unreadable_download_leaves_the_other_skills_and_its_agent_link_alone() {
 }
 
 #[test]
+fn an_unchanged_env_follows_the_repository_after_a_conflict() {
+    use camino::Utf8Path;
+
+    let (_guard, root) = hall_root();
+    let remote = root.join("remote.git");
+    std::fs::create_dir_all(&remote).unwrap();
+    git(&remote, &["init", "--bare", "-q", "-b", "main"]);
+    let (a, b) = (root.join("a"), root.join("b"));
+    let ivar = |home: &Utf8Path, args: &[&str]| {
+        std::fs::create_dir_all(home).unwrap();
+        isolated_ivar(home)
+            .current_dir(home)
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap()
+    };
+    let ok = |home: &Utf8Path, args: &[&str]| {
+        let output = ivar(home, args);
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["ok"], true, "{args:?}: {value}");
+    };
+    let sync = ["skill", "sync", "-g"];
+    let skill = |home: &Utf8Path| home.join(".ivar/global/repo/skills/notes");
+    let write = |home: &Utf8Path, file: &str, text: &str| {
+        std::fs::write(skill(home).join(file), text).unwrap();
+    };
+    // A `.env` only goes in by hand.
+    let commit_env = |text: &str| {
+        write(&a, ".env", text);
+        let repo = a.join(".ivar/global/repo");
+        git(&repo, &["add", "-f", "skills/notes/.env"]);
+        git(
+            &repo,
+            &[
+                "-c",
+                "user.name=a",
+                "-c",
+                "user.email=a@ivar.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "by hand",
+            ],
+        );
+    };
+    ok(&a, &["init", "-g", "--origin", remote.as_str()]);
+    ok(
+        &a,
+        &["skill", "create", "notes", "-g", "--description", "Notes"],
+    );
+    commit_env("A=1");
+    ok(&a, &sync);
+    ok(&b, &["init", "-g", "--origin", remote.as_str()]);
+    ok(&b, &sync);
+    write(
+        &a,
+        "SKILL.md",
+        "---\nname: notes\ndescription: There\n---\n",
+    );
+    commit_env("A=2");
+    ok(&a, &sync);
+    write(&b, "SKILL.md", "---\nname: notes\ndescription: Here\n---\n");
+    let refused: serde_json::Value = serde_json::from_slice(&ivar(&b, &sync).stdout).unwrap();
+    let command = refused["fix_actions"][0]["command"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no command: {refused}"));
+
+    let pasted = std::process::Command::new("sh")
+        .args(["-c", command])
+        .envs(crate::common::temp_ceilings())
+        .env("HOME", &b)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(pasted.status.success(), "{pasted:?}");
+    ok(&b, &sync);
+
+    assert_eq!(
+        std::fs::read_to_string(skill(&b).join(".env")).unwrap(),
+        "A=2"
+    );
+}
+
+#[test]
 fn global_sync_does_not_replace_an_ignored_link_with_a_folder_from_another_machine() {
     let (_first_guard, first) = hall_root();
     let (_second_guard, second) = hall_root();
