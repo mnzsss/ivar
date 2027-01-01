@@ -549,6 +549,9 @@ fn keeping_yours_writes_only_the_env_that_is_missing_when_it_runs() {
             assert_eq!(env.missing.len(), ENVS.len());
             let global = Global::read(&p.b.ctx).unwrap();
             failure = global.conflict(&ours, &paths, &env);
+            // No subshell, which fish does not take.
+            let command = command_of(&failure, 1);
+            assert!(!command.contains("&& ("), "{command}");
         }
         paste(&command_of(&failure, 0));
         run(&p.b);

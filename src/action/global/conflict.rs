@@ -91,18 +91,20 @@ impl Global {
                 let git = format!("git -C {repo}");
                 let from = format!("{git} restore --source={commit}");
                 let list = format!("{git} ls-files -z --deleted --");
-                let (staged, listed) = if by_name.is_empty() {
-                    (String::new(), format!("{list} {folders}{left}"))
+                let write = format!("{git} checkout-index -z --stdin");
+                let (staged, by_name) = if by_name.is_empty() {
+                    (String::new(), String::new())
                 } else {
                     // Listed apart: what `left` excludes is excluded even
-                    // when it is also named.
+                    // when it is also named. A second pipe and no `( )`,
+                    // which fish does not take.
                     (
                         format!(" && {from} --staged --{by_name}"),
-                        format!("({list} {folders}{left} && {list}{by_name})"),
+                        format!(" && {list}{by_name} | {write}"),
                     )
                 };
                 format!(
-                    "{from} --worktree -- {folders}{left} {any_env} && {from} --staged -- {folders}{left}{unstaged}{staged} && {listed} | {git} checkout-index -z --stdin"
+                    "{from} --worktree -- {folders}{left} {any_env} && {from} --staged -- {folders}{left}{unstaged}{staged} && {list} {folders}{left} | {write}{by_name}"
                 )
             };
             let again = "If you changed any of these after this message, sync again first and use the new commands.";
