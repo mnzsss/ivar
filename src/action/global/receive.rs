@@ -378,7 +378,9 @@ pub(super) fn clean_removed(global: &Global, before: &Skills, after: &Skills) {
         {
             continue;
         }
-        // A folder git never had, with no leftover: somebody just made it.
+        // A folder git never had, with no leftover: somebody just made it. An
+        // empty folder under a once-removed name is taken for a leftover, even
+        // one just made: a removal left unfinished looks the same.
         // Git is asked last, and when it cannot answer the folder stays.
         if before.contains_key(id)
             || has_leftover(&entry)
