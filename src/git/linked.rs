@@ -506,8 +506,8 @@ pub fn blob(dir: &Utf8Path, revision: &str, path: &str) -> Result<Option<String>
 }
 
 /// Whether `path` is on disk as `revision` has it: no file changed, missing or
-/// new. What git ignores and the text of a `.env`, which no sync sends, do not
-/// count. Neither the index of `dir` nor its objects are written.
+/// new. What git ignores, a new `.env` and the text of one, which no sync sends,
+/// do not count; a `.env` of `revision` that is missing does. Neither the index of `dir` nor its objects are written.
 ///
 /// # Errors
 ///
@@ -516,11 +516,9 @@ pub fn on_disk_as(dir: &Utf8Path, revision: &str, path: &str) -> Result<bool, Er
     let stage = fs::TempDir::new()?;
     let index = stage.path().join("index");
     let apart = || git_in(dir).env("GIT_INDEX_FILE", index.as_str());
-    let paths = [
-        "--".to_owned(),
-        format!(":(literal){path}"),
-        ":(exclude,glob)**/.env".to_owned(),
-    ];
+    let all = ["--".to_owned(), format!(":(literal){path}")];
+    let mut paths = all.to_vec();
+    paths.push(":(exclude,glob)**/.env".to_owned());
     exec::run(&apart().args(["read-tree", revision]))?;
     // Without it every file counts as changed in an index just read.
     exec::run(&apart().args(["update-index", "-q", "--refresh"]))?;
@@ -529,12 +527,13 @@ pub fn on_disk_as(dir: &Utf8Path, revision: &str, path: &str) -> Result<bool, Er
             .args(["diff-files", "--name-only"])
             .args(paths.clone()),
     )?;
+    let missing = exec::run(&apart().args(["ls-files", "--deleted"]).args(all))?;
     let new = exec::run(
         &apart()
             .args(["ls-files", "--others", "--exclude-standard"])
             .args(paths),
     )?;
-    Ok(changed.is_empty() && new.is_empty())
+    Ok(changed.is_empty() && missing.is_empty() && new.is_empty())
 }
 
 /// Every path the index holds.

@@ -320,6 +320,25 @@ fn what_arrived_before_a_push_failed_stays() {
     assert!(p.b.reads("other").is_some() && p.b.reads("mine").is_some());
 }
 
+#[test]
+fn a_removal_that_could_not_be_sent_is_not_left_staged() {
+    for gone in ["notes", "notes/extra.md"] {
+        let p = pair();
+        p.a.write("notes", "one");
+        fs::write_text(&p.a.layout().skill("notes/extra.md"), "extra").unwrap();
+        run(&p.a);
+        let head = p.a.head();
+        fs::remove_path(&p.a.layout().skill(gone)).unwrap();
+        let _mend = cut(&p.a, true);
+
+        sync(&p.a.ctx).unwrap_err();
+
+        assert_eq!(p.a.head(), head, "{gone}");
+        let staged = git_at(&p.a.layout().repo(), &["diff", "--cached", "--name-only"]);
+        assert_eq!(staged, "", "{gone}");
+    }
+}
+
 /// The repository gets what `machine` sent, and `machine` no answer.
 fn lose_the_answer(p: &Pair) {
     let mend = cut(&p.a, true);

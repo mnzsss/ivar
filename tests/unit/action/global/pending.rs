@@ -138,6 +138,33 @@ fn what_both_machines_have_is_not_waiting() {
 }
 
 #[test]
+fn a_removed_env_is_waiting_when_the_rest_already_arrived() {
+    let (_guard, root) = canonical_temp_dir();
+    let remote = bare(&root);
+    let first = Machine::new();
+    let second = Machine::new();
+    first.link(&remote);
+    second.link(&remote);
+    write(&first, "notes", "one");
+    fs::write_text(&first.layout().skill("notes/.env"), "SECRET=").unwrap();
+    git(&first, &["add", "-f", "skills/notes"]);
+    git(&first, &["commit", "-q", "-m", "x"]);
+    sync(&first.ctx).unwrap();
+    sync(&second.ctx).unwrap();
+    write(&second, "notes", "two");
+    sync(&second.ctx).unwrap();
+    linked::fetch(&first.layout().repo()).unwrap();
+    write(&first, "notes", "two");
+
+    // The text of a `.env` is never sent.
+    fs::write_text(&first.layout().skill("notes/.env"), "SECRET=1").unwrap();
+    assert!(waiting(&first).is_empty());
+
+    fs::remove_path(&first.layout().skill("notes/.env")).unwrap();
+    assert_eq!(waiting(&first), expected(&[("notes", Change::Updated)]));
+}
+
+#[test]
 fn a_skill_that_is_only_leftovers_is_waiting_as_removed() {
     let (_guard, root) = canonical_temp_dir();
     let remote = bare(&root);

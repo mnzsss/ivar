@@ -324,9 +324,13 @@ fn clear_index(
     if let Some(target) = target {
         let added = linked::added_to_index(repo)?;
         let brought = linked::brought(repo, target, made)?;
+        // What the undone commits removed left the index with them.
+        let indexed = linked::indexed(repo)?;
+        let restored = linked::brought(repo, made, target)?;
         let paths = brought
             .iter()
             .filter(|path| added.contains(*path))
+            .chain(restored.iter().filter(|path| !indexed.contains(*path)))
             .filter(ours)
             .map(Utf8PathBuf::as_path)
             .collect::<Vec<_>>();
