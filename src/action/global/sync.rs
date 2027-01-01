@@ -4,6 +4,7 @@ use std::io;
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 
+use crate::action::session::start::shell_quote;
 use crate::domain::global::GlobalSkill;
 use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction, Outcome, Report, Warning, WriteHuman};
@@ -292,6 +293,8 @@ fn after_receiving(failure: Failure) -> Failure {
 /// still has. Taking the whole index back would put in it what was taken out of
 /// git, where no rule ignores it, and a command cut short right there would
 /// leave it to be sent.
+///
+/// The script goes through `sh -c`, so that it can be pasted into any shell.
 fn push_refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
     let list = word(repo.join(".git/ivar-unsent").as_str());
     let repo = word(repo.as_str());
@@ -310,6 +313,13 @@ fn push_refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
     } else {
         format!("base=$({base}) && {{ {back}; }}")
     };
+    // fish reads a `\` inside single quotes as an escape, unlike `sh`: each one
+    // is written outside them, where both read it the same.
+    let command = command
+        .split('\\')
+        .map(shell_quote)
+        .collect::<Vec<_>>()
+        .join(r"\\");
     Failure::failed(
         "skill.global.push_refused",
         "the repository refused what this machine sent",
@@ -321,7 +331,7 @@ fn push_refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
             "skill.global.send_again",
             "When it refuses something a skill or the global instructions have, take it out. When it refuses the commits, for a private e-mail or a missing signature, correct your git settings. Then run this, so that the commits that were not sent become a new one, and sync again. When it refuses for another reason, such as a protected branch or a quota, fix that in the repository and sync again, without running this.",
         )
-        .command(command),
+        .command(format!("sh -c {command}")),
     )
 }
 

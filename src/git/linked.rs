@@ -540,6 +540,21 @@ pub fn unlike_index(dir: &Utf8Path, revision: &str) -> Result<HashSet<Utf8PathBu
         .collect())
 }
 
+/// Check out `path` as `HEAD` has it. It goes on the input: on a Mac git
+/// rewrites the accents of its arguments, which then name no file of `HEAD`.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot write the file.
+pub fn restore(dir: &Utf8Path, path: &Utf8Path) -> Result<(), Error> {
+    let command = git_in(dir)
+        .args(["--literal-pathspecs", "checkout", "--quiet", "HEAD"])
+        .args(["--pathspec-from-file=-", "--pathspec-file-nul"])
+        .stdin(format!("{path}\0"));
+    exec::run(&command)?;
+    Ok(())
+}
+
 /// Commit in `worktree` the `paths` as `revision` has them. Nothing is done
 /// without paths.
 ///
