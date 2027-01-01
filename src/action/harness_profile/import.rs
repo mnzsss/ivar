@@ -18,7 +18,7 @@ use crate::store::harness_profile::state::{journal_exists, journal_path, journal
 use crate::store::harness_profile::{Pinned, invalid};
 use crate::store::layout::GlobalLayout;
 
-use super::{configured_root, home};
+use super::{configured_root, home, links_global_instructions};
 
 mod git_edit;
 use git_edit::{checked_branch, commit, unlinked};
@@ -371,7 +371,25 @@ fn installed_block(file: &Utf8Path) -> Failure {
     ))
 }
 
+/// ivar's own link holds the global instructions, which are not a file of
+/// this machine to export.
+fn linked_instructions(file: &Utf8Path) -> Failure {
+    blocked(
+        "profile.instructions_linked",
+        &format!("{file:?} is ivar's link to the global instructions"),
+    )
+    .fix(FixAction::safe(
+        "profile.remove_source",
+        "Delete or rename `~/.ivar/global/repo/instructions/AGENTS.md`, run `ivar skill sync -g`, write the file of each agent, then import again.",
+    ))
+    .fix(FixAction::safe(
+        "profile.leave_agent_out",
+        "Leave the agent out with `ivar init -g --provider <id>`, naming every agent you keep, then write its file and import again.",
+    ))
+}
+
 fn instructions(
+    layout: &GlobalLayout,
     claude: &Utf8Path,
     codex: &Utf8Path,
     manifest: &mut ProfileManifest,
@@ -379,6 +397,11 @@ fn instructions(
 ) -> Result<(), Failure> {
     let claude_file = claude.join("CLAUDE.md");
     let codex_file = codex.join("AGENTS.md");
+    for file in [&claude_file, &codex_file] {
+        if links_global_instructions(layout, file) {
+            return Err(linked_instructions(file));
+        }
+    }
     let c = sources.read(
         claude,
         &claude_file,
@@ -480,7 +503,8 @@ fn gather(
     let claude = configured_root(ctx, home, "CLAUDE_CONFIG_DIR", ".claude");
     let codex = configured_root(ctx, home, "CODEX_HOME", ".codex");
     if selection.include.contains(&Include::Instructions) {
-        instructions(&claude, &codex, manifest, &mut sources)?;
+        let layout = GlobalLayout::at(home);
+        instructions(&layout, &claude, &codex, manifest, &mut sources)?;
     }
     if selection.include.contains(&Include::Skills) {
         let repo = GlobalLayout::at(home).repo();

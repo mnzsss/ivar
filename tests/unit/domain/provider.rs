@@ -236,3 +236,18 @@ fn all_is_exhaustive() {
         covers_every_variant(provider);
     }
 }
+
+#[test]
+fn each_provider_reads_the_user_s_instructions_from_one_file() {
+    let files = Provider::SELECTABLE.map(|provider| (provider, provider.user_instructions_file()));
+    assert_eq!(
+        files,
+        [
+            (Provider::ClaudeCode, ".claude/CLAUDE.md"),
+            (Provider::OpenCode, ".config/opencode/AGENTS.md"),
+            (Provider::Omp, ".omp/agent/AGENTS.md"),
+            (Provider::Codex, ".codex/AGENTS.md"),
+            (Provider::T3, ".claude/CLAUDE.md"),
+        ]
+    );
+}

@@ -23,6 +23,27 @@ Each agent reads one folder in your home. ivar puts a link there for each global
 
 Only Claude Code receives skills until you name every agent you want: `ivar init -g --provider claude-code --provider codex`. This list replaces the previous one; an agent left out loses its links. ivar changes only links it made. If an agent already has a skill you put there by hand with the same name, that agent keeps yours and the command warns.
 
+## Global instructions
+
+Write the rules you want in every project in `~/.ivar/global/repo/instructions/AGENTS.md`, then run `ivar init -g` or `ivar skill sync -g`. Either one puts a link to that file where each chosen agent reads its own instructions, and takes it away from an agent you left out or when you delete the file.
+
+| Provider | Link |
+| -- | -- |
+| `claude-code`, `t3` | `~/.claude/CLAUDE.md` |
+| `codex` | `~/.codex/AGENTS.md` |
+| `opencode` | `~/.config/opencode/AGENTS.md` |
+| `omp` | `~/.omp/agent/AGENTS.md` |
+
+When `CLAUDE_CONFIG_DIR` or `CODEX_HOME` holds an absolute path, ivar also puts the link in that folder (`$CLAUDE_CONFIG_DIR/CLAUDE.md`, `$CODEX_HOME/AGENTS.md`) and keeps the one in the home folder. ivar sees only the variables of the terminal it runs in: run `ivar skill sync -g` once with each folder you use, including after you delete the file or leave an agent out. Skill links do not follow these variables.
+
+Codex reads `AGENTS.override.md` instead of `AGENTS.md` when both are in its folder. ivar still links `AGENTS.md`, warns and exits with 1 until you move or remove the override.
+
+Without the file nothing happens. An `AGENTS.md` at the root of `~/.ivar/global/repo/` documents that repository and does not count.
+
+A file of your own already at one of these places stays, as does a link of yours to somewhere outside `~/.ivar/global/`: the command links the other agents, warns and exits with 1. To adopt the file, copy its text into `instructions/AGENTS.md`, move or remove it, then run `ivar skill sync -g`. A link into `~/.ivar/global/` is replaced by the link to the instructions. Without the instructions it stays as it is. A file installed by an active [harness profile](global-harness-profile.md) also stays. If the instructions or the active profile cannot be read, every link stays as it is and the command says why. `ivar skill doctor -g` names what is missing or in the way.
+
+A harness profile with instructions cannot be previewed, applied or imported over the link to the global instructions. See [global instructions and profiles](global-harness-profile.md#global-instructions-and-profiles).
+
 ## Day to day
 
 | To | Run |

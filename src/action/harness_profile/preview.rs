@@ -16,7 +16,7 @@ use crate::store::harness_profile::receipt::{self, Installed, Kind, Provider, St
 use crate::store::harness_profile::{ProfileAsset, ProfileRevision, read_revision, state};
 use crate::store::layout::GlobalLayout;
 
-use super::{configured_root, home};
+use super::{configured_root, home, links_global_instructions};
 
 pub(super) mod report;
 mod skills;
@@ -440,6 +440,12 @@ impl Request<'_> {
                 .is_some_and(|root| root.join("AGENTS.override.md").exists())
         {
             return Err("AGENTS.override.md hides the instruction destination");
+        }
+        if *kind == Kind::Instructions && links_global_instructions(&self.destinations.layout, path)
+        {
+            return Err(
+                "it is ivar's link to the global instructions. Delete or rename `~/.ivar/global/repo/instructions/AGENTS.md`, or leave this agent out with `ivar init -g --provider <id>`, then run `ivar skill sync -g`",
+            );
         }
         let existing = match projection.documents.get(path) {
             Some(document) => document.after.clone(),

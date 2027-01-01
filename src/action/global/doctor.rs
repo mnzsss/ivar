@@ -84,12 +84,25 @@ fn examine(
             Err(error) => problems.push(super::agents::folder_failed(&dir, error).into()),
         }
     }
+    add_instructions(global, &mut problems);
     add_sync_obstacles(global, &mut problems, warnings);
     let count = problems.len() as u64;
     DoctorOutcome {
         root: global.layout.root().to_path_buf(),
         count,
         problems,
+    }
+}
+/// Add what is wrong with the links to the global instructions.
+fn add_instructions(global: &Global, problems: &mut Vec<Finding>) {
+    let (plans, issues) = global.plan_instructions();
+    problems.extend(issues.into_iter().map(Into::into));
+    for (place, plan) in plans {
+        match plan {
+            Ok(plan) if plan.steps.is_empty() => {}
+            Ok(_) => problems.push(Issue::link_stale(&place.path()).into()),
+            Err(error) => problems.push(Issue::instructions_failed(&place.path(), error).into()),
+        }
     }
 }
 /// Add what the next sync would refuse. A git that cannot answer costs only

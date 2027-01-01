@@ -48,6 +48,8 @@ pub(crate) fn ivar() -> Command {
         .env("HOME", test_home())
         .envs(temp_ceilings())
         .env_remove("XDG_CONFIG_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
         .env_remove("IVAR_FEATURE");
     command
 }
