@@ -63,9 +63,8 @@ pub(super) fn rebase_one_repo(
             "not in ivar.json; nothing to rebase onto",
         ));
     };
-    let target = onto
-        .cloned()
-        .unwrap_or_else(|| base::resolve(feature, promotion, manifest_repo.default_branch()));
+    let old = base::resolve(feature, promotion, manifest_repo.default_branch());
+    let target = onto.cloned().unwrap_or_else(|| old.clone());
     if !fs::is_dir(&worktree)? {
         return Ok(skipped(
             repo_name,
@@ -97,6 +96,9 @@ pub(super) fn rebase_one_repo(
             "worktree has uncommitted changes; commit or stash them first",
         ));
     }
+    let upstream = onto
+        .filter(|&target| *target != old)
+        .and_then(|_| old_base_ref(git, &layout.repo_bare(repo_name), &old));
     let (from, source, fallback) = rebase_from(
         git,
         layout,
@@ -107,7 +109,10 @@ pub(super) fn rebase_one_repo(
         offline,
     );
     let mut warnings: Vec<Warning> = fallback.into_iter().collect();
-    match git.rebase_branch(&worktree, &from) {
+    match upstream.as_deref().map_or_else(
+        || git.rebase_branch(&worktree, &from),
+        |upstream| git.rebase_branch_onto(&worktree, &from, upstream),
+    ) {
         Ok(()) => Ok((
             RepoRebase::bare(repo_name, RebaseStatus::Rebased, Some(target), Some(source)),
             warnings,
@@ -360,6 +365,16 @@ pub(super) fn abort_one_repo(
         }
         Err(other) => Err(other.into()),
     }
+}
+
+/// Resolve the old base from the refs we already have, before fetching the target.
+fn old_base_ref(git: &impl Git, bare: &Utf8Path, old: &BranchName) -> Option<String> {
+    let fresh = base::fresh_base_ref(git, bare, old.as_str());
+    if git.revision_commit(bare, &fresh).is_ok() {
+        return Some(fresh);
+    }
+    let remote = format!("refs/remotes/origin/{old}");
+    git.revision_commit(bare, &remote).ok().map(|_| remote)
 }
 
 /// The revision to rebase onto, where it came from, and the warning a

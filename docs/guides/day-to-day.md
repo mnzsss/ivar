@@ -157,6 +157,10 @@ best-effort per repo: a dirty worktree is skipped rather than autostashed,
 and a conflict aborts that repo and moves on. By default it will not leave you
 half-rebased across five repos.
 
+Use `--onto <branch>` to change the base, for example after a parent feature
+was squash-merged. It replays only the commits beyond the old base if that
+base still resolves, and falls back to a plain rebase onto the target otherwise.
+
 To resolve a conflict instead of retrying later, pass `--keep-conflicts`. A rebase that
 stops is then left in progress in that repo's worktree, the report lists the conflicted
 files and the git output, and the other repos carry on. Resolve the files, `git add`

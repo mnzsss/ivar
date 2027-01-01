@@ -39,13 +39,24 @@ fn rebase_replays_onto_the_declared_base_not_the_default_branch() {
     );
 }
 
-/// `--onto` rewrites every promoted repo's declared base and rebases onto
-/// it — the verb for once a feature's own base has landed.
+/// Record the new base in both cases. Keep the old base's commits only if
+/// its refs are gone and the operation falls back to a plain rebase.
 #[test]
 fn rebase_onto_collapses_the_base_and_rebases_onto_the_new_target() {
+    check_rebase_onto_collapses_the_base(false);
+    check_rebase_onto_collapses_the_base(true);
+}
+
+fn check_rebase_onto_collapses_the_base(old_base_missing: bool) {
     let (_guard, root) = hall_with_promoted_feature_based_on(Some("develop"));
     let ctx = Ctx::new(root.clone());
     advance_main(&root);
+    if old_base_missing {
+        git(&origin_of(&root, "api"), &["branch", "-D", "develop"]);
+        let bare = root.join(".ivar/repos/api/.bare");
+        git(&bare, &["branch", "-D", "develop"]);
+        git(&bare, &["update-ref", "-d", "refs/remotes/origin/develop"]);
+    }
 
     let report = rebase(
         &ctx,
@@ -62,6 +73,10 @@ fn rebase_onto_collapses_the_base_and_rebases_onto_the_new_target() {
     assert!(report.is_clean());
     assert_eq!(report.value.repos[0].status, RebaseStatus::Rebased);
     let feature_wt = root.join(".ivar/repos/api/checkout");
+    assert_eq!(
+        fs::is_file(&feature_wt.join("develop-only.txt")).unwrap(),
+        old_base_missing,
+    );
     let history = std::process::Command::new("git")
         .args(["-C", feature_wt.as_str(), "log", "--format=%s"])
         .output()
@@ -78,6 +93,109 @@ fn rebase_onto_collapses_the_base_and_rebases_onto_the_new_target() {
         feature.promotions[&RepoName::new("api").unwrap()].base,
         Some(BranchName::new("main").unwrap())
     );
+}
+
+#[test]
+fn rebase_onto_replays_only_the_child_after_a_parent_squash_merge() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let ctx = Ctx::new(root.clone());
+    let parent = commit_feature_work(&root);
+    std::fs::write(parent.join("feat.txt"), "updated parent work\n").unwrap();
+    git(&parent, &["commit", "-am", "update parent work"]);
+    let child = create_and_promote(&ctx, &root, "child", Some("checkout"));
+    std::fs::write(child.join("child.txt"), "child work\n").unwrap();
+    git(&child, &["add", "child.txt"]);
+    git(&child, &["commit", "-m", "child work"]);
+
+    let origin = origin_of(&root, "api");
+    git(
+        &origin,
+        &["fetch", parent.as_str(), "checkout:refs/heads/checkout"],
+    );
+    git(&origin, &["merge", "--squash", "checkout"]);
+    git(&origin, &["commit", "-m", "squashed parent work"]);
+    git(&origin, &["branch", "-D", "checkout"]);
+
+    let report = rebase(
+        &ctx,
+        RebaseInput {
+            onto: Some("main".to_owned()),
+            ..rebase_input("child")
+        },
+    )
+    .unwrap();
+
+    assert!(report.is_clean(), "{:?}", report.warnings);
+    assert_eq!(report.value.repos[0].status, RebaseStatus::Rebased);
+    assert_eq!(report.value.repos[0].base_source, Some(BaseSource::Remote));
+    let log = std::process::Command::new("git")
+        .current_dir(&child)
+        .args(["log", "--format=%s", "refs/remotes/origin/main..HEAD"])
+        .output()
+        .unwrap();
+    assert!(log.status.success());
+    assert_eq!(String::from_utf8(log.stdout).unwrap().trim(), "child work");
+    assert!(log_subjects(&child).contains("squashed parent work"));
+}
+
+#[test]
+fn rebase_onto_an_older_release_leaves_main_only_files_behind() {
+    let (_guard, root) = hall_with_promoted_feature();
+    let ctx = Ctx::new(root.clone());
+    let main = root.join(".ivar/repos/api/main");
+    git(&main, &["branch", "release"]);
+    std::fs::write(main.join("main-only.txt"), "main work\n").unwrap();
+    git(&main, &["add", "main-only.txt"]);
+    git(&main, &["commit", "-m", "main work"]);
+    let feature = create_and_promote(&ctx, &root, "backport", None);
+    assert!(fs::is_file(&feature.join("main-only.txt")).unwrap());
+    std::fs::write(feature.join("backport.txt"), "backport work\n").unwrap();
+    git(&feature, &["add", "backport.txt"]);
+    git(&feature, &["commit", "-m", "backport work"]);
+
+    let report = rebase(
+        &ctx,
+        RebaseInput {
+            onto: Some("release".to_owned()),
+            ..offline_input("backport")
+        },
+    )
+    .unwrap();
+
+    assert!(report.is_clean(), "{:?}", report.warnings);
+    assert_eq!(report.value.repos[0].status, RebaseStatus::Rebased);
+    assert!(!fs::is_file(&feature.join("main-only.txt")).unwrap());
+    assert!(fs::is_file(&feature.join("backport.txt")).unwrap());
+}
+
+fn create_and_promote(
+    ctx: &Ctx,
+    root: &Utf8PathBuf,
+    name: &str,
+    parent: Option<&str>,
+) -> Utf8PathBuf {
+    create_action(
+        ctx,
+        CreateInput {
+            name: name.to_owned(),
+            branch: None,
+            base: None,
+            parent: parent.map(str::to_owned),
+            via: None,
+            strategy: None,
+        },
+    )
+    .unwrap();
+    promote::promote(
+        ctx,
+        PromoteInput {
+            feature: name.to_owned(),
+            repo: "api".to_owned(),
+            base: None,
+        },
+    )
+    .unwrap();
+    root.join(".ivar/repos/api").join(name)
 }
 
 /// A repo `--onto` could not actually rebase keeps its old declared base —

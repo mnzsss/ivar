@@ -213,6 +213,21 @@ pub(crate) fn rebase_branch(worktree: &Utf8Path, branch: &str) -> Result<(), Err
     Ok(())
 }
 
+/// Replay the checked-out branch's commits beyond `upstream` onto `onto`.
+pub(crate) fn rebase_branch_onto(
+    worktree: &Utf8Path,
+    onto: &str,
+    upstream: &str,
+) -> Result<(), Error> {
+    run(&git()
+        .cwd(worktree)
+        .arg("rebase")
+        .arg("--onto")
+        .arg(onto)
+        .arg(upstream))?;
+    Ok(())
+}
+
 /// `git -C <worktree> rebase --abort` — abandon an in-progress rebase and
 /// restore the branch to where it was before it started.
 ///

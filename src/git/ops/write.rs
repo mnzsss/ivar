@@ -218,6 +218,20 @@ macro_rules! git_write_methods {
         /// Returns [`Error::Refused`] if the rebase conflicts or otherwise fails.
         fn rebase_branch(&self, worktree: &Utf8Path, branch: &str) -> Result<(), Error>;
 
+        /// Replay the worktree's commits beyond `upstream` onto `onto`.
+        ///
+        /// # Errors
+        ///
+        /// Returns [`Error::Refused`] if the rebase conflicts or otherwise fails.
+        fn rebase_branch_onto(
+            &self,
+            worktree: &Utf8Path,
+            onto: &str,
+            upstream: &str,
+        ) -> Result<(), Error> {
+            exec::rebase_branch_onto(worktree, onto, upstream)
+        }
+
         /// `git -C <worktree> rebase --abort` — abandon an in-progress rebase and
         /// restore the branch to where it was before it started.
         ///
