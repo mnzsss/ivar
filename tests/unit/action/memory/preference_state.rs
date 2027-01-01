@@ -21,7 +21,7 @@ fn page(layout: &Layout, rel: &str, front: &str, body: &str) {
 }
 
 fn call(layout: &Layout, dir: &Utf8Path, agent: &str) -> Option<String> {
-    take_notice(layout, dir, agent, &[], true, NOW)
+    take_notice(layout, dir, agent, true, NOW)
 }
 
 fn lines(notice: Option<String>) -> Vec<String> {
@@ -70,7 +70,7 @@ fn a_deleted_page_and_an_expired_one_are_both_removed() {
     );
     record_baseline(&layout, &dir, "a", NOW);
     std::fs::remove_file(layout.root().join(SHARED)).unwrap();
-    let later = take_notice(&layout, &dir, "a", &[], true, NOW + 10);
+    let later = take_notice(&layout, &dir, "a", true, NOW + 10);
     assert_eq!(
         lines(later),
         [
@@ -97,7 +97,7 @@ fn a_call_that_carries_something_else_leaves_the_notice_for_the_next() {
     let (_guard, layout, dir) = hall();
     record_baseline(&layout, &dir, "a", NOW);
     page(&layout, SHARED, "title: Plan", "Plan first.");
-    assert_eq!(take_notice(&layout, &dir, "a", &[], false, NOW), None);
+    assert_eq!(take_notice(&layout, &dir, "a", false, NOW), None);
     assert_eq!(
         lines(call(&layout, &dir, "a")),
         ["new: Plan (shared): Plan first."]
@@ -105,33 +105,83 @@ fn a_call_that_carries_something_else_leaves_the_notice_for_the_next() {
 }
 
 #[test]
-fn an_agent_is_not_told_of_its_own_change() {
+fn only_the_exact_completed_version_is_suppressed() {
     let (_guard, layout, dir) = hall();
-    record_baseline(&layout, &dir, "writer", NOW);
-    record_baseline(&layout, &dir, "other", NOW);
-    let own = [SHARED.to_owned()];
-    assert_eq!(take_notice(&layout, &dir, "writer", &own, true, NOW), None);
+    for agent in ["writer", "other", "racing"] {
+        record_baseline(&layout, &dir, agent, NOW);
+    }
     page(&layout, SHARED, "title: Plan", "Plan first.");
+    let live = live_preferences(&layout, Some(NOW));
+    let written = live.first().unwrap();
+    let version = || {
+        NoticeMode::Preview(Some(CompletedWrite {
+            path: SHARED,
+            hash: Some(&written.sha256),
+        }))
+    };
+    let pending = preference_notice(&layout, &dir, "writer", version(), NOW).unwrap();
+    assert_eq!(pending.text, None);
+    preference_notice(
+        &layout,
+        &dir,
+        "writer",
+        NoticeMode::Acknowledge(pending.snapshot),
+        NOW,
+    );
     assert_eq!(call(&layout, &dir, "writer"), None);
     assert_eq!(
         lines(call(&layout, &dir, "other")),
         ["new: Plan (shared): Plan first."]
     );
+
     page(&layout, SHARED, "title: Plan", "Plan in issues.");
-    assert_eq!(
-        lines(call(&layout, &dir, "writer")),
-        ["changed: Plan (shared): Plan in issues."]
-    );
+    let pending = preference_notice(&layout, &dir, "racing", version(), NOW).unwrap();
+    assert_eq!(lines(pending.text), ["new: Plan (shared): Plan in issues."]);
 }
 
 #[test]
-fn a_write_that_never_happened_stops_hiding_changes_after_ten_minutes() {
+fn a_preview_is_retried_until_acknowledged_and_newer_edits_stay_pending() {
     let (_guard, layout, dir) = hall();
     record_baseline(&layout, &dir, "a", NOW);
-    take_notice(&layout, &dir, "a", &[SHARED.to_owned()], true, NOW);
+    page(&layout, SHARED, "title: Plan", "Plan first.");
+    let preview = || preference_notice(&layout, &dir, "a", NoticeMode::Preview(None), NOW).unwrap();
+    let first = preview();
+    assert_eq!(
+        lines(first.text.clone()),
+        ["new: Plan (shared): Plan first."]
+    );
+    assert_eq!(preview().text, first.text);
+
+    page(&layout, SHARED, "title: Plan", "Plan in issues.");
+    preference_notice(
+        &layout,
+        &dir,
+        "a",
+        NoticeMode::Acknowledge(first.snapshot),
+        NOW,
+    );
+    assert_eq!(
+        lines(call(&layout, &dir, "a")),
+        ["changed: Plan (shared): Plan in issues."]
+    );
+    assert_eq!(call(&layout, &dir, "a"), None);
+}
+
+#[test]
+fn legacy_path_only_intents_cannot_hide_an_edit() {
+    let (_guard, layout, dir) = hall();
+    record_baseline(&layout, &dir, "a", NOW);
+    std::fs::write(
+        dir.join("agents/a.json"),
+        serde_json::json!({
+            "at": NOW, "pages": {}, "own": { (SHARED): NOW }
+        })
+        .to_string(),
+    )
+    .unwrap();
     page(&layout, SHARED, "title: Plan", "Plan first.");
     assert_eq!(
-        lines(take_notice(&layout, &dir, "a", &[], true, NOW + 600)),
+        lines(call(&layout, &dir, "a")),
         ["new: Plan (shared): Plan first."]
     );
 }
@@ -187,6 +237,6 @@ fn a_quiet_agent_that_still_works_keeps_its_state() {
     let (_guard, layout, dir) = hall();
     record_baseline(&layout, &dir, "quiet", NOW - 6 * DAY);
     assert_eq!(call(&layout, &dir, "quiet"), None);
-    take_notice(&layout, &dir, "new", &[], true, NOW + 2 * DAY);
+    take_notice(&layout, &dir, "new", true, NOW + 2 * DAY);
     assert!(dir.join("agents/quiet.json").exists());
 }

@@ -49,6 +49,24 @@ fn a_preference_is_personal_by_default() {
 }
 
 #[test]
+fn preference_write_receipts_distinguish_edits_from_no_ops() {
+    let (_guard, layout) = hall();
+    let created = write(&layout, json!({}));
+    let repeated = write(&layout, json!({"replace": true}));
+    assert_eq!(created["changed"], true);
+    assert_eq!(repeated["changed"], false);
+    assert_eq!(created["hash"], repeated["hash"]);
+
+    let unchanged = call_json(
+        &layout,
+        "memory_patch_page",
+        json!({"path": created["path"]}),
+    );
+    assert_eq!(unchanged["changed"], false);
+    assert_eq!(created["hash"], unchanged["hash"]);
+}
+
+#[test]
 fn a_shared_preference_goes_to_docs_memory() {
     let (_guard, layout) = hall();
 

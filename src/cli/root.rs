@@ -267,6 +267,8 @@ pub struct GuardArgs {
     /// instructions and no decision. Written into settings.json by ivar.
     #[arg(long, hide = true)]
     pub slice: Option<usize>,
+    #[arg(long, hide = true, conflicts_with = "slice")]
+    pub preference_notice: bool,
 }
 
 impl TryFrom<GuardArgs> for guard_cmd::GuardInput {
@@ -279,7 +281,9 @@ impl TryFrom<GuardArgs> for guard_cmd::GuardInput {
                 format!("unknown provider `{}`: {e}", args.provider),
             )
         })?;
-        guard_cmd::GuardInput::new(provider, args.slice)
+        let mut input = guard_cmd::GuardInput::new(provider, args.slice)?;
+        input.preference_notice = args.preference_notice;
+        Ok(input)
     }
 }
 

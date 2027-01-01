@@ -11,6 +11,7 @@ mod global_skills;
 mod graph_hint;
 mod policy;
 mod preferences;
+pub(crate) use preferences::opencode_notice;
 mod read_only;
 mod set;
 mod shell;
@@ -146,7 +147,10 @@ fn guard_with_session(
     let mut context = with_hint(instructions_for(provider, &evaluation, 0), hint);
     // A full instruction slice leaves no room under Claude Code's limit.
     // The next allowed call can still carry the preference notice.
-    let notice = preferences::claim(&evaluation, context.is_none());
+    let notice = preferences::claim(
+        &evaluation,
+        provider != Provider::OpenCode && context.is_none(),
+    );
     context = context.or(notice);
     if matches!(evaluation.decision, GuardDecision::Allow)
         && let Some(warning) = shell::destructive_warning(&evaluation.request)

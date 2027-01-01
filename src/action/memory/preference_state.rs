@@ -18,8 +18,6 @@ pub(crate) const CHANGED_HEADER: &str = "ivar preferences changed since you last
 const MAX_CHANGES: usize = 5;
 // Bound the whole line because hand-edited repo labels can be arbitrarily long.
 const MAX_LINE_CHARS: usize = 700;
-// Leave time for tool approval without hiding someone else's later change.
-const OWN_TTL_SECS: i64 = 10 * 60;
 const REFRESH_AFTER_SECS: i64 = 24 * 60 * 60;
 const STATE_TTL_SECS: i64 = 7 * REFRESH_AFTER_SECS;
 const REMOVED_RANK: u8 = 3;
@@ -29,8 +27,6 @@ struct AgentState {
     /// Store the time explicitly so expiry never depends on filesystem mtime.
     at: i64,
     pages: BTreeMap<String, String>,
-    #[serde(default)]
-    own: BTreeMap<String, i64>,
 }
 
 /// A sandboxed session can write only its view. Use the session's provider
@@ -56,54 +52,104 @@ pub(crate) fn record_baseline(layout: &Layout, dir: &Utf8Path, key: &str, now: i
     let state = AgentState {
         at: now,
         pages: hashes(&live_preferences(layout, Some(now))),
-        ..AgentState::default()
     };
     if write_state(&file, &state) && first {
         prune(&agents, now);
     }
 }
 
-/// Carry a pending notice when this call has room. An agent without state starts
-/// from the current pages. Observe changes before recording this call's writes
-/// because the guard runs before the tool.
-pub(crate) fn take_notice(
+/// Acknowledge only the snapshot that was rendered, and only while its
+/// starting baseline still matches. Edits made during forwarding remain pending.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct NoticeSnapshot {
+    before: BTreeMap<String, String>,
+    after: BTreeMap<String, String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct PendingNotice {
+    text: Option<String>,
+    snapshot: NoticeSnapshot,
+}
+
+pub(crate) enum NoticeMode<'a> {
+    Observe,
+    Take,
+    Preview(Option<CompletedWrite<'a>>),
+    Acknowledge(NoticeSnapshot),
+}
+
+/// Exact version returned by a successful, content-changing page operation.
+/// A deletion has no hash.
+pub(crate) struct CompletedWrite<'a> {
+    pub path: &'a str,
+    pub hash: Option<&'a str>,
+}
+
+pub(crate) fn preference_notice(
     layout: &Layout,
     dir: &Utf8Path,
     key: &str,
-    own: &[String],
-    deliver: bool,
+    mode: NoticeMode<'_>,
     now: i64,
-) -> Option<String> {
+) -> Option<PendingNotice> {
     let agents = dir.join("agents");
-    // A stable lock covers pruning and updates together. Removing a lock that
-    // a concurrent process still has open would allow overlapping updates.
+    // A stable lock covers pruning and updates together.
     let _lock = fs::try_lock_exclusive(&dir.join("agents.lock")).ok()??;
     fs::ensure_dir(&agents).ok()?;
     let file = agents.join(format!("{key}.json"));
+    let stored = read_state(&file);
+
+    if let NoticeMode::Acknowledge(snapshot) = mode {
+        let mut state = stored?;
+        if state.pages == snapshot.before {
+            state.pages = snapshot.after;
+            state.at = now;
+            write_state(&file, &state);
+        }
+        return None;
+    }
+
     let live = live_preferences(layout, Some(now));
     let current = hashes(&live);
-    let stored = read_state(&file);
     let mut state = stored.clone().unwrap_or_else(|| AgentState {
         at: now,
         pages: current.clone(),
-        ..AgentState::default()
     });
-    state
-        .own
-        .retain(|_, seen| now.saturating_sub(*seen) < OWN_TTL_SECS);
-    absorb_own(&mut state, &current);
-
-    let changes = if deliver {
-        let changes = local_changes(&state.pages, &current, &live);
-        state.pages = current;
-        changes
-    } else {
-        Vec::new()
+    let notice = match mode {
+        NoticeMode::Preview(own) => {
+            let mut before = state.pages.clone();
+            if let Some(own) = own
+                && current.get(own.path).map(String::as_str) == own.hash
+                // An expired or invalid page also disappears from the live set.
+                && (own.hash.is_some() || layout.root().join(own.path).try_exists().is_ok_and(|exists| !exists))
+            {
+                match current.get(own.path) {
+                    Some(hash) => before.insert(own.path.to_owned(), hash.clone()),
+                    None => before.remove(own.path),
+                };
+            }
+            (state.pages != current).then(|| PendingNotice {
+                text: render(local_changes(&before, &current, &live)),
+                snapshot: NoticeSnapshot {
+                    before: state.pages.clone(),
+                    after: current,
+                },
+            })
+        }
+        NoticeMode::Take if state.pages != current => {
+            let text = render(local_changes(&state.pages, &current, &live));
+            let before = std::mem::replace(&mut state.pages, current);
+            Some(PendingNotice {
+                text,
+                snapshot: NoticeSnapshot {
+                    before,
+                    after: state.pages.clone(),
+                },
+            })
+        }
+        _ => None,
     };
-    state.own.extend(own.iter().map(|path| (path.clone(), now)));
-
-    // A quiet agent refreshes at most daily. A notice is safe to send only
-    // once the state records delivery.
     if stored.as_ref() != Some(&state) || now.saturating_sub(state.at) >= REFRESH_AFTER_SECS {
         state.at = now;
         if !write_state(&file, &state) {
@@ -113,7 +159,22 @@ pub(crate) fn take_notice(
     if stored.is_none() {
         prune(&agents, now);
     }
-    render(changes)
+    notice
+}
+
+pub(crate) fn take_notice(
+    layout: &Layout,
+    dir: &Utf8Path,
+    key: &str,
+    deliver: bool,
+    now: i64,
+) -> Option<String> {
+    let mode = if deliver {
+        NoticeMode::Take
+    } else {
+        NoticeMode::Observe
+    };
+    preference_notice(layout, dir, key, mode, now)?.text
 }
 
 fn hashes(live: &[Preference]) -> BTreeMap<String, String> {
@@ -143,17 +204,6 @@ fn prune(agents: &Utf8Path, now: i64) {
             && fs::remove_file(&file).is_ok()
         {
             let _ = fs::remove_file(&file.with_extension("lock"));
-        }
-    }
-}
-
-fn absorb_own(state: &mut AgentState, current: &BTreeMap<String, String>) {
-    for path in moved(&state.pages, current) {
-        if state.own.remove(&path).is_some() {
-            match current.get(&path) {
-                Some(hash) => state.pages.insert(path, hash.clone()),
-                None => state.pages.remove(&path),
-            };
         }
     }
 }

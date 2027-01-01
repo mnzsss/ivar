@@ -75,18 +75,28 @@ pub(super) fn write(
         let messages: Vec<&str> = issues.iter().map(|issue| issue.message.as_str()).collect();
         format!("the page would be invalid: {}", messages.join("; "))
     })?;
+    let changed = kind == PageKind::Preference
+        && (!replace
+            || match std::fs::read(&target.path) {
+                Ok(previous) => previous != content.as_bytes(),
+                Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+            });
     publish(&target.path, &rel, &content, replace)?;
     drop(lock);
     page_written(layout, caller, &rel, kind, "written", &hash::text(&content));
     sync_unattended(layout, caller, personal);
 
     let indexed = reindex::refresh(layout).is_ok();
-    to_text(&json!({
+    let mut result = json!({
         "path": rel,
         "hash": hash::text(&content),
         "indexed": indexed,
         "similar": similar,
-    }))
+    });
+    if kind == PageKind::Preference {
+        result["changed"] = json!(changed);
+    }
+    to_text(&result)
 }
 
 pub(super) fn patch(
@@ -160,7 +170,11 @@ pub(super) fn patch(
     sync_unattended(layout, caller, target.personal);
 
     let indexed = reindex::refresh(layout).is_ok();
-    to_text(&json!({ "path": rel, "hash": hash::text(&content), "indexed": indexed }))
+    let mut result = json!({ "path": rel, "hash": hash::text(&content), "indexed": indexed });
+    if target.kind == PageKind::Preference {
+        result["changed"] = json!(source != content);
+    }
+    to_text(&result)
 }
 
 fn patch_session(layout: &Layout, rel: &str, args: &Value) -> Result<String, String> {

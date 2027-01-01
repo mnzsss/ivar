@@ -119,24 +119,93 @@ fn opencode_plugin_appends_the_guard_stdout_to_the_tool_output() {
     );
     assert!(js.contains("agent: input.sessionID,"), "{js}");
     // `before` keeps the stdout per call; `after` appends it.
-    assert!(js.contains("contexts.set(input.callID, context);"), "{js}");
+    assert!(
+        js.contains("calls.set(input.callID, { payload, context });"),
+        "{js}"
+    );
     assert!(
         js.contains(r#""tool.execute.after": async (input, output) => {"#),
         "{js}"
     );
     assert!(
         js.contains(
-            "output.output += `\\n\\n<system-reminder>\\n${context}\\n</system-reminder>`;"
+            "const forwarded = `\\n\\n<system-reminder>\\n${context}\\n</system-reminder>`;"
         ),
         "{js}"
     );
-    assert!(js.contains("contexts.delete(input.callID);"), "{js}");
+    assert!(js.contains("calls.delete(input.callID);"), "{js}");
     // opencode 1.18 loads a named async plugin function, not a default object.
     assert!(
         js.contains("export const IvarPlugin = async () => ({"),
         "{js}"
     );
     assert!(!js.contains("export default"), "{js}");
+}
+
+#[test]
+fn opencode_acknowledges_only_after_forwarding_the_notice() {
+    if !node_available() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Utf8PathBuf::from_path_buf(tmp.path().join("ivar")).unwrap();
+    crate::test_support::write_executable(
+        &fake,
+        r#"#!/bin/sh
+payload=$(cat)
+case "$payload" in
+  *'"ack"'*) touch "$ACK" ;;
+  *'"result"'*) echo '{"text":"changed preference","snapshot":{}}' ;;
+esac
+"#,
+    );
+    let js = providers::managed_artifacts(Provider::OpenCode)[0].contents;
+    std::fs::write(tmp.path().join("hook.mjs"), js).unwrap();
+    let driver = tmp.path().join("driver.mjs");
+    std::fs::write(
+        &driver,
+        r#"
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { IvarPlugin } from "./hook.mjs";
+
+const hooks = await IvarPlugin();
+const before = (callID) => hooks["tool.execute.before"]({ callID, tool: "read" }, { args: {} });
+const after = (callID, output) => hooks["tool.execute.after"]({ callID }, output);
+
+await before("aborted");
+await before("nonstring");
+await after("nonstring", { output: [] });
+await before("readonly");
+await after("readonly", Object.freeze({ output: "result" }));
+assert.equal(existsSync(process.env.ACK), false);
+await before("success");
+const output = { output: "result" };
+await after("success", output);
+assert.match(output.output, /changed preference/);
+assert.equal(existsSync(process.env.ACK), true);
+
+await hooks["tool.execute.before"](
+  { callID: "mcp", tool: "test-ivar_memory_write_page" }, { args: {} },
+);
+const result = { content: [{ type: "text", text: "{}" }] };
+await after("mcp", result);
+assert.match(result.content[0].text, /changed preference/);
+"#,
+    )
+    .unwrap();
+    let path = format!(
+        "{}:{}",
+        tmp.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let status = std::process::Command::new("node")
+        .arg(driver)
+        .env("PATH", path)
+        .env("ACK", tmp.path().join("ack"))
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
 
 #[test]
