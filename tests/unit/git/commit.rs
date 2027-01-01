@@ -176,7 +176,7 @@ fn a_path_that_changed_kind_does_not_stop_the_others() {
 }
 
 #[test]
-fn a_folder_that_only_holds_an_env_file_is_left_for_later() {
+fn a_file_that_became_a_folder_of_only_an_env_file_is_committed_as_removed() {
     let (_guard, dir) = canonical_temp_dir();
     let repo = repo(&dir);
     write(&repo, "a", "file\n");
@@ -188,11 +188,100 @@ fn a_folder_that_only_holds_an_env_file_is_left_for_later() {
     write(&repo, "b.txt", "two\n");
 
     let outcome = commit_paths(&repo, &paths(&["a", "b.txt"]), "others").unwrap();
-    assert!(matches!(outcome, CommitOutcome::Committed));
+    assert_eq!(outcome, CommitOutcome::Committed);
 
     assert_eq!(out(&repo, &["show", "HEAD:b.txt"]), "two");
-    assert_eq!(tree(&repo), ["README.md", "a", "b.txt"]);
-    assert!(!out(&repo, &["status", "--porcelain", "--", "a"]).is_empty());
+    assert_eq!(tree(&repo), ["README.md", "b.txt"]);
+    // Nothing ignores this `.env`, so git goes on listing it as new.
+    assert_eq!(out(&repo, &["status", "--porcelain", "--", "a"]), "?? a/");
+    assert!(repo.join("a/.env").exists());
+    assert_eq!(commits_with(&repo, "SECRET=1"), "");
+}
+
+#[test]
+fn a_file_that_became_a_folder_of_only_ignored_files_is_committed_as_removed() {
+    for staged in [false, true] {
+        let (_guard, dir) = canonical_temp_dir();
+        let repo = repo(&dir);
+        write(&repo, ".gitignore", "segredo.txt\n");
+        write(&repo, "a", "file\n");
+        save(&repo, "start");
+        remove(&repo.join("a"));
+        write(&repo, "a/segredo.txt", "SECRET\n");
+        if staged {
+            sh(&repo, &["rm", "--quiet", "--cached", "a"]);
+        }
+
+        let outcome = commit_paths(&repo, &paths(&["a"]), "gone").unwrap();
+
+        assert_eq!(outcome, CommitOutcome::Committed, "{staged}");
+        assert_eq!(tree(&repo), [".gitignore", "README.md"], "{staged}");
+        assert_eq!(status(&repo), "", "{staged}");
+        assert!(repo.join("a/segredo.txt").exists());
+        let again = commit_paths(&repo, &paths(&["a"]), "again").unwrap();
+        assert_eq!(again, CommitOutcome::Nothing, "{staged}");
+    }
+}
+
+#[test]
+fn a_file_that_became_a_folder_with_a_listed_file_keeps_the_env_file_out() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    write(&repo, "a", "file\n");
+    save(&repo, "start");
+    remove(&repo.join("a"));
+    write(&repo, "a/notes.md", "notes\n");
+    write(&repo, "a/.env", "SECRET=1\n");
+
+    let outcome = commit_paths(&repo, &paths(&["a"]), "a folder").unwrap();
+
+    assert_eq!(outcome, CommitOutcome::Committed);
+    assert_eq!(tree(&repo), ["README.md", "a/notes.md"]);
+}
+
+#[test]
+fn a_file_only_in_the_index_that_became_a_folder_makes_no_commit() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    write(&repo, ".gitignore", "segredo.txt\n");
+    save(&repo, "rules");
+    write(&repo, "a", "file\n");
+    sh(&repo, &["add", "a"]);
+    remove(&repo.join("a"));
+    write(&repo, "a/segredo.txt", "SECRET\n");
+    let head = out(&repo, &["rev-parse", "HEAD"]);
+
+    let outcome = commit_paths(&repo, &paths(&["a"]), "nothing").unwrap();
+
+    assert_eq!(outcome, CommitOutcome::Nothing);
+    assert_eq!(out(&repo, &["rev-parse", "HEAD"]), head);
+    assert_eq!(status(&repo), "");
+    assert!(repo.join("a/segredo.txt").exists());
+}
+
+#[test]
+fn a_refused_commit_leaves_a_file_that_became_a_folder_as_it_was() {
+    let (_guard, dir) = canonical_temp_dir();
+    let repo = repo(&dir);
+    write(&repo, "a", "file\n");
+    write(&repo, "b.txt", "one\n");
+    save(&repo, "start");
+    remove(&repo.join("a"));
+    write(&repo, "a/.env", "SECRET=1\n");
+    write(&repo, "b.txt", "FORBIDDEN\n");
+    write_executable(
+        &repo.join(".git/hooks/pre-commit"),
+        "#!/bin/sh\n! git diff --cached | grep -q '^+FORBIDDEN'\n",
+    );
+    sh(&repo, &["config", "core.hooksPath", ".git/hooks"]);
+    let head = out(&repo, &["rev-parse", "HEAD"]);
+    let before = status(&repo);
+
+    let refused = commit_paths(&repo, &paths(&["a", "b.txt"]), "others");
+
+    assert!(matches!(refused, Err(Error::Refused { .. })), "{refused:?}");
+    assert_eq!(out(&repo, &["rev-parse", "HEAD"]), head);
+    assert_eq!(status(&repo), before);
 }
 
 #[test]
