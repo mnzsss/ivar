@@ -63,9 +63,8 @@ pub(super) fn rebase_one_repo(
             "not in ivar.json; nothing to rebase onto",
         ));
     };
-    let target = onto
-        .cloned()
-        .unwrap_or_else(|| base::resolve(feature, promotion, manifest_repo.default_branch()));
+    let old = base::resolve(feature, promotion, manifest_repo.default_branch());
+    let target = onto.cloned().unwrap_or_else(|| old.clone());
     if !fs::is_dir(&worktree)? {
         return Ok(skipped(
             repo_name,
@@ -97,6 +96,9 @@ pub(super) fn rebase_one_repo(
             "worktree has uncommitted changes; commit or stash them first",
         ));
     }
+    let upstream = onto
+        .filter(|&target| *target != old)
+        .and_then(|_| old_base_commit(git, &layout.repo_bare(repo_name), &old));
     let (from, source, fallback) = rebase_from(
         git,
         layout,
@@ -107,7 +109,10 @@ pub(super) fn rebase_one_repo(
         offline,
     );
     let mut warnings: Vec<Warning> = fallback.into_iter().collect();
-    match git.rebase_branch(&worktree, &from) {
+    match upstream.as_deref().map_or_else(
+        || git.rebase_branch(&worktree, &from),
+        |upstream| git.rebase_branch_onto(&worktree, &from, upstream),
+    ) {
         Ok(()) => Ok((
             RepoRebase::bare(repo_name, RebaseStatus::Rebased, Some(target), Some(source)),
             warnings,
@@ -359,6 +364,20 @@ pub(super) fn abort_one_repo(
             ))
         }
         Err(other) => Err(other.into()),
+    }
+}
+
+/// Capture the old base's commit from the branch refs before fetching the target.
+fn old_base_commit(git: &impl Git, bare: &Utf8Path, old: &BranchName) -> Option<String> {
+    let local = git.ref_commit(bare, &format!("refs/heads/{old}")).ok();
+    let remote = git
+        .ref_commit(bare, &format!("refs/remotes/origin/{old}"))
+        .ok();
+    match (local, remote) {
+        (Some(local), Some(remote)) if git.is_ancestor(bare, &local, &remote).unwrap_or(false) => {
+            Some(remote)
+        }
+        (local, remote) => local.or(remote),
     }
 }
 

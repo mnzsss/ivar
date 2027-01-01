@@ -122,6 +122,19 @@ pub(crate) fn revision_commit(git_dir: &Utf8Path, revision: &str) -> Result<Stri
     Ok(id.to_string())
 }
 
+/// Resolve an exact reference name without revision shorthand or fallback.
+pub(crate) fn ref_commit(git_dir: &Utf8Path, reference: &str) -> Result<String, Error> {
+    let repository = open(git_dir)?;
+    repository
+        .find_reference(reference)
+        .and_then(|reference| reference.peel_to_commit())
+        .map(|commit| commit.id().to_string())
+        .map_err(|source| Error::Refused {
+            command: format!("git -C {git_dir} show-ref --verify {reference}"),
+            detail: source.message().to_owned(),
+        })
+}
+
 /// The commit both `a` and `b` descend from — `git merge-base <a> <b>`,
 /// through git2.
 ///
