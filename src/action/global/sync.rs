@@ -12,6 +12,7 @@ use crate::git::{self, PushOutcome};
 use crate::infra::git_url::hide_credentials;
 
 use super::commit::require_commit;
+use super::instructions::{PATH, shared_at};
 use super::receive::{clean_removed, receive};
 use super::{Change, Global, Issue, conflict, word};
 
@@ -56,7 +57,19 @@ pub struct GlobalSync {
     pub origin: Option<String>,
     pub received: Moved,
     pub sent: Moved,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<InstructionsMoved>,
     pub providers: BTreeSet<Provider>,
+}
+
+/// What happened to the instructions, apart from the skills: a program that
+/// reads those maps expects ids of skills in them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct InstructionsMoved {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub received: Option<Change>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent: Option<Change>,
 }
 
 impl WriteHuman for GlobalSync {
@@ -67,16 +80,19 @@ impl WriteHuman for GlobalSync {
                 "No repository is linked, so the global skills stay on this machine. To share them, link one: ivar init -g --origin <url>"
             );
         };
-        if self.received.is_empty() && self.sent.is_empty() {
+        let instructions = self.instructions.unwrap_or_default();
+        let received = said(&self.received, instructions.received);
+        let sent = said(&self.sent, instructions.sent);
+        if received.is_empty() && sent.is_empty() {
             return writeln!(w, "The global skills here and in {origin} are the same.");
         }
-        if !self.received.is_empty() {
-            writeln!(w, "Received from {origin}: {}", described(&self.received))?;
+        if !received.is_empty() {
+            writeln!(w, "Received from {origin}: {received}")?;
         }
-        if !self.sent.is_empty() {
-            writeln!(w, "Sent to {origin}: {}", described(&self.sent))?;
+        if !sent.is_empty() {
+            writeln!(w, "Sent to {origin}: {sent}")?;
         }
-        if !self.received.is_empty() {
+        if !received.is_empty() {
             let ids = self
                 .providers
                 .iter()
@@ -134,11 +150,17 @@ pub fn sync(ctx: &super::Ctx) -> Outcome<GlobalSync> {
     } else {
         settle(ctx, &mut global, &mut warnings)?;
     }
+    let mut received = arrived.received();
+    let instructions = InstructionsMoved {
+        received: received.remove(PATH),
+        sent: sent.remove(PATH),
+    };
     let report = GlobalSync {
         root: global.layout.root().to_path_buf(),
         origin: origin.as_deref().map(hide_credentials),
-        received: arrived.received(),
+        received,
         sent,
+        instructions: (instructions != InstructionsMoved::default()).then_some(instructions),
         providers: global.config.providers.clone(),
     };
     Ok(Report::with_warnings(report, warnings))
@@ -202,8 +224,8 @@ fn run_attempt(
         });
         match pushed? {
             PushOutcome::Pushed => sent.extend(moved(
-                &skills_at(&repo, theirs.as_deref())?,
-                &skills_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?,
+                &shared_at(&repo, theirs.as_deref())?,
+                &shared_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?,
             )),
             PushOutcome::NonFastForward(_) if round.attempt + 1 < ATTEMPTS => return Ok(None),
             PushOutcome::NonFastForward(detail) => return Err(sync_busy(detail)),
@@ -214,10 +236,12 @@ fn run_attempt(
 
 /// A repository that keeps its skills somewhere else looks like an empty one.
 fn no_skills_folder(repo: &Utf8Path, theirs: &str) -> Result<Option<Warning>, Failure> {
-    if !skills_at(repo, Some(theirs))?.is_empty()
-        || linked::files(repo, theirs)?
-            .iter()
-            .all(|path| path.starts_with("skills"))
+    if !skills_at(repo, Some(theirs))?.is_empty() {
+        return Ok(None);
+    }
+    let files = linked::files(repo, theirs)?;
+    // A repository with the instructions is one ivar keeps: nothing is amiss.
+    if files.iter().any(|path| path == PATH) || files.iter().all(|path| path.starts_with("skills"))
     {
         return Ok(None);
     }
@@ -290,12 +314,12 @@ fn push_refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
         "skill.global.push_refused",
         "the repository refused what this machine sent",
     )
-    .expected("skills the repository accepts")
+    .expected("skills and global instructions the repository accepts")
     .actual(detail)
     .fix(
         FixAction::unsafe_(
             "skill.global.send_again",
-            "When it refuses something a skill has, take it out. When it refuses the commits, for a private e-mail or a missing signature, correct your git settings. Then run this, so that the commits that were not sent become a new one, and sync again. When it refuses for another reason, such as a protected branch or a quota, fix that in the repository and sync again, without running this.",
+            "When it refuses something a skill or the global instructions have, take it out. When it refuses the commits, for a private e-mail or a missing signature, correct your git settings. Then run this, so that the commits that were not sent become a new one, and sync again. When it refuses for another reason, such as a protected branch or a quota, fix that in the repository and sync again, without running this.",
         )
         .command(command),
     )
@@ -430,6 +454,17 @@ pub(super) fn moved(before: &Skills, after: &Skills) -> Moved {
     }
     result
 }
+/// [`described`], with the instructions at the end. Empty when nothing moved.
+pub(super) fn said(skills: &Moved, instructions: Option<Change>) -> String {
+    let instructions =
+        instructions.map(|change| format!("global instructions ({})", change.verb()));
+    std::iter::once(described(skills))
+        .filter(|text| !text.is_empty())
+        .chain(instructions)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 pub(super) fn described(moved: &Moved) -> String {
     moved
         .iter()
@@ -437,12 +472,6 @@ pub(super) fn described(moved: &Moved) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
-impl Global {
-    pub(super) fn skills_at(&self, commit: Option<&str>) -> Result<Skills, Failure> {
-        skills_at(&self.layout.repo(), commit)
-    }
-}
-
 #[cfg(test)]
 #[path = "../../../tests/unit/action/global/sync.rs"]
 mod tests;
@@ -458,3 +487,7 @@ mod refused_tests;
 #[cfg(test)]
 #[path = "../../../tests/unit/action/global/left_git.rs"]
 mod left_git_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/action/global/sync_instructions.rs"]
+mod instructions_tests;

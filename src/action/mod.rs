@@ -45,12 +45,13 @@ pub mod workflow;
 pub mod workflow_route;
 pub mod workflow_writers;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::domain::global::is_github_repo;
-use crate::domain::provider::T3ThreadId;
+use crate::domain::provider::{Provider, T3ThreadId};
 use crate::domain::skill::is_commit;
 use crate::error::{Failure, FixAction};
 use crate::infra::git_url::hide_credentials;
@@ -113,6 +114,9 @@ pub struct Ctx {
     /// The user's home directory. `None` unless the binary sets it, so nothing
     /// a test builds can reach the real one.
     home: Option<Utf8PathBuf>,
+    /// The settings folders agents were told to use instead of the ones in
+    /// the home directory. Empty unless the binary sets it, like `home`.
+    config_roots: BTreeMap<Provider, Utf8PathBuf>,
     /// The feature of the session this run belongs to, which a
     /// single-feature verb falls back to when its argument is omitted.
     session_feature: Option<String>,
@@ -137,6 +141,7 @@ impl Ctx {
             tarball_fetcher: crate::infra::github::fetch_tarball,
             commit_resolver: crate::infra::github::resolve_commit,
             home: None,
+            config_roots: BTreeMap::new(),
             session_feature: None,
             t3_thread: None,
             delivery_events: Arc::new(delivery::Silent),
@@ -262,10 +267,34 @@ impl Ctx {
         self
     }
 
-    /// The same context, using the user's actual home directory.
+    /// The same context, using the user's actual home directory and the
+    /// settings folders the environment names.
     #[must_use]
     pub fn with_user_home(self) -> Self {
+        let roots = [
+            ("CLAUDE_CONFIG_DIR", Provider::ClaudeCode),
+            ("CLAUDE_CONFIG_DIR", Provider::T3),
+            ("CODEX_HOME", Provider::Codex),
+        ]
+        .into_iter()
+        .filter_map(|(variable, provider)| {
+            let root = Utf8PathBuf::from(std::env::var(variable).ok()?);
+            root.is_absolute().then_some((provider, root))
+        })
+        .collect();
         self.with_home(crate::providers::user_home().ok())
+            .with_config_roots(roots)
+    }
+
+    /// The same context, for agents that keep their settings in `roots`.
+    #[must_use]
+    pub fn with_config_roots(mut self, roots: BTreeMap<Provider, Utf8PathBuf>) -> Self {
+        self.config_roots = roots;
+        self
+    }
+
+    pub(crate) fn config_roots(&self) -> &BTreeMap<Provider, Utf8PathBuf> {
+        &self.config_roots
     }
 
     #[must_use]

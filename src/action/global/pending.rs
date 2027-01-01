@@ -8,11 +8,12 @@ use crate::infra::{fs, hash};
 
 use super::Global;
 use super::commit::has_git;
+use super::instructions::{PATH, Source, shared_at};
 use super::sync::{Moved, moved, skill_of};
 
 type Skills = std::collections::BTreeMap<String, String>;
 
-/// Stands for a skill that changed after the last commit: it is not a git
+/// Stands for a skill, or the instructions, that changed after the last commit: it is not a git
 /// object id, so it equals no id from any commit.
 const UNCOMMITTED: &str = "not committed";
 
@@ -30,9 +31,9 @@ impl Global {
             (Some(head), Some(remote)) => linked::common_ancestor(&repo, head, remote)?,
             _ => None,
         };
-        let there = self.skills_at(common.as_deref())?;
-        let theirs = self.skills_at(remote.as_deref())?;
-        let mut here = self.skills_at(head.as_deref())?;
+        let there = shared_at(&repo, common.as_deref())?;
+        let theirs = shared_at(&repo, remote.as_deref())?;
+        let mut here = shared_at(&repo, head.as_deref())?;
         self.correct(&mut here, &repo, head.as_deref())?;
         let mut waiting = moved(&there, &here);
         waiting.retain(|id, _| here.get(id) != theirs.get(id));
@@ -46,6 +47,19 @@ impl Global {
         repo: &Utf8Path,
         head: Option<&str>,
     ) -> Result<(), Failure> {
+        let changed = git::System.changed_paths(repo)?;
+        if changed.iter().any(|path| path == PATH) {
+            match self.instructions_source() {
+                Source::Plain => {
+                    here.insert(PATH.to_owned(), UNCOMMITTED.to_owned());
+                }
+                Source::Absent => {
+                    here.remove(PATH);
+                }
+                // No sync commits it, so nothing new is waiting.
+                Source::Unsafe(_) | Source::Unreadable(_) => {}
+            }
+        }
         // A `.git` straight in `skills/` makes the sync commit nothing, so
         // nothing without a commit is waiting to be sent.
         if has_git(&self.layout.skills())? {
@@ -57,7 +71,7 @@ impl Global {
             .unwrap_or_default();
         let kept = self.kept_here(&tracked)?;
         let indexed = linked::indexed(repo)?;
-        for path in git::System.changed_paths(repo)? {
+        for path in changed {
             let Some(id) = skill_of(&path) else {
                 continue;
             };

@@ -142,7 +142,7 @@ fn a_filled_in_env_file_stays_whatever_side_of_a_conflict_is_kept() {
 
         assert_eq!(failure.code, CONFLICT);
         for action in &failure.fix_actions {
-            let end = "If you changed these skills after this message, sync again first and use the new commands.";
+            let end = "If you changed any of these after this message, sync again first and use the new commands.";
             assert!(action.what.ends_with(end), "{}", action.what);
         }
         for action in failure.fix_actions.iter().take(picks) {

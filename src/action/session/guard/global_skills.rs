@@ -1,4 +1,4 @@
-//! The global skill paths a file tool may edit.
+//! The global skills and instructions a file tool may edit.
 
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -10,6 +10,8 @@ use crate::store::layout::GlobalLayout;
 pub(super) struct GlobalSkills {
     roots: Vec<Utf8PathBuf>,
     skills: Option<Utf8PathBuf>,
+    /// A link here or in the parent folder would open whatever it points to.
+    instructions: Option<Utf8PathBuf>,
     downloads: Utf8PathBuf,
     guarded_profile: Vec<Utf8PathBuf>,
 }
@@ -22,6 +24,15 @@ impl GlobalSkills {
         let raw_skills = layout.skills();
         let real_skills = canonicalize_lenient(&raw_skills);
         let skills = (!raw_skills.is_symlink()).then(|| canonicalize_lenient(&raw_skills));
+        let raw_instructions = layout.instructions();
+        let linked = raw_instructions
+            .parent()
+            .into_iter()
+            .chain([raw_instructions.as_path()])
+            .any(Utf8Path::is_symlink);
+        let instructions = (!linked)
+            .then(|| canonicalize_lenient(&raw_instructions))
+            .filter(|path| !path.as_str().is_empty());
         let downloads = canonicalize_lenient(&layout.all_downloads());
         let mut guarded_profile = vec![canonicalize_lenient(&layout.root().join("profile"))];
         if crate::store::harness_profile::state::restricted(&layout)
@@ -46,6 +57,7 @@ impl GlobalSkills {
         Self {
             roots,
             skills,
+            instructions,
             downloads,
             guarded_profile,
         }
@@ -56,10 +68,11 @@ impl GlobalSkills {
     }
 
     pub(super) fn can_write(&self, path: &Utf8Path) -> bool {
-        let Some(skills) = &self.skills else {
-            return false;
-        };
-        within(path, skills)
+        let skill = self
+            .skills
+            .as_deref()
+            .is_some_and(|skills| within(path, skills));
+        (skill || self.instructions_file() == Some(path))
             && !self.profile_protected(path)
             && !super::set::is_layered_provider_config(path)
     }
@@ -72,8 +85,12 @@ impl GlobalSkills {
         &self.guarded_profile
     }
 
-    pub(super) fn write_root(&self) -> Option<&Utf8Path> {
+    pub(super) fn skills_root(&self) -> Option<&Utf8Path> {
         self.skills.as_deref()
+    }
+
+    pub(super) fn instructions_file(&self) -> Option<&Utf8Path> {
+        self.instructions.as_deref()
     }
 
     pub(super) fn downloaded_id<'a>(&self, path: &'a Utf8Path) -> Option<&'a str> {

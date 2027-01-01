@@ -23,6 +23,33 @@ Each agent reads one folder in your home. ivar puts a link there for each global
 
 Only Claude Code receives skills until you name every agent you want: `ivar init -g --provider claude-code --provider codex`. This list replaces the previous one; an agent left out loses its links. ivar changes only links it made. If an agent already has a skill you put there by hand with the same name, that agent keeps yours and the command warns.
 
+## Global instructions
+
+Write the rules you want in every project in `~/.ivar/global/repo/instructions/AGENTS.md`, then run `ivar init -g` or `ivar skill sync -g`. Either one puts a link to that file where each chosen agent reads its own instructions, and takes it away from an agent you left out or when you delete the file.
+
+| Provider | Link |
+| -- | -- |
+| `claude-code`, `t3` | `~/.claude/CLAUDE.md` |
+| `codex` | `~/.codex/AGENTS.md` |
+| `opencode` | `~/.config/opencode/AGENTS.md` |
+| `omp` | `~/.omp/agent/AGENTS.md` |
+
+When `CLAUDE_CONFIG_DIR` or `CODEX_HOME` holds an absolute path, ivar also puts the link in that folder (`$CLAUDE_CONFIG_DIR/CLAUDE.md`, `$CODEX_HOME/AGENTS.md`) and keeps the one in the home folder. ivar sees only the variables of the terminal it runs in: run `ivar skill sync -g` once with each folder you use, including after you delete the file or leave an agent out. Skill links do not follow these variables.
+
+Codex reads `AGENTS.override.md` instead of `AGENTS.md` when both are in its folder. ivar still links `AGENTS.md`, warns and exits with 1 until you move or remove the override.
+
+Once a repository is linked ([sharing](#sharing-them-between-your-machines)), `ivar skill sync -g` sends and receives the file with your skills, its deletion included, with no commit of yours. Nothing else in `instructions/` travels. A `.gitignore` that names the file, before it was ever sent, keeps it on this machine, as does making it a link, which is never sent.
+
+That holds only while no other machine sends instructions. Once one does, a sync here stops, and no skill is received or sent, when the file is ignored and its text differs, or when it is a link. To have rules of its own on one machine and go on syncing its skills, move the file out of `instructions/` and put the rules in a file of your own where the agent reads them, such as `~/.claude/CLAUDE.md`, in place of any link ivar made there. If the file was synced before, moving it out removes it from every machine: copy your text, then run `git -C ~/.ivar/global/repo checkout -- instructions/AGENTS.md` instead. The shared instructions then arrive, your file [stays in place of the link](#a-file-of-your-own), and the command warns and exits with 1.
+
+Without the file nothing happens. An `AGENTS.md` at the root of `~/.ivar/global/repo/` documents that repository and does not count.
+
+### A file of your own
+
+A file of your own already at one of these places stays, as does a link of yours to somewhere outside `~/.ivar/global/`: the command links the other agents, warns and exits with 1. To adopt the file, copy its text into `instructions/AGENTS.md`, move or remove it, then run `ivar skill sync -g`. A link into `~/.ivar/global/` is replaced by the link to the instructions. Without the instructions it stays as it is. A file installed by an active [harness profile](global-harness-profile.md) also stays. If the instructions or the active profile cannot be read, every link stays as it is and the command says why. `ivar skill doctor -g` names what is missing or in the way.
+
+A harness profile with instructions cannot be previewed, applied or imported over the link to the global instructions. See [global instructions and profiles](global-harness-profile.md#global-instructions-and-profiles).
+
 ## Day to day
 
 | To | Run |
@@ -55,7 +82,7 @@ ivar init -g --origin git@github.com:me/skills.git
 ivar skill sync -g
 ```
 
-`init` only connects it. `sync` is the only command that exchanges skills with the repository: it receives what other machines sent, downloads missing content, updates agents, and sends your changes. Use the same two commands on each machine. `ivar skill status -g` shows what still needs sending. ivar only reads and writes `skills/` in this repository.
+`init` only connects it. `sync` is the only command that exchanges skills with the repository: it receives what other machines sent, downloads missing content, updates agents, and sends your changes. Use the same two commands on each machine. `ivar skill status -g` shows what still needs sending. ivar only reads and writes `skills/` and `instructions/AGENTS.md` in this repository.
 
 A skill removed on one machine leaves the others at their next sync. A downloaded skill edited on another machine stays until you decide. Chosen agents and disabled skills belong only to this machine.
 
@@ -71,12 +98,16 @@ Git uses access you already have. For GitHub over HTTPS, ivar supplies the `gh` 
 
 Git combines changes to different parts of a skill. If it cannot, sync stops: nothing is received or sent, and agents keep what they have. The message names the skills and gives two commands. Run the first, then sync again, to keep the repository version. To keep yours, do that first, then run the second, which brings yours back, and sync once more. The other version remains in git history. Both commands write over the files of these skills, but for a `.env` that is on this machine: if you changed them after the message, sync again first and use the new commands. The second also leaves a `.env` that came with the repository version, unless you had removed the skill. Sync also stops when two machines that have never synced have different skills with the same name. It also stops when one machine removes or renames a skill that another one changed, or makes it a GitHub skill; deleting files from a skill does not count as a change here, so the removal or the GitHub skill wins without a message.
 
+The same goes for the global instructions, with the same two commands: changes to different parts of the text are combined, and a conflict names `instructions/AGENTS.md`. Two machines that have never synced stop only when their texts differ.
+
 ### When the repository refuses what you send
 
-A repository can refuse what a machine sends, for example when a file holds a token or is too large. Sync then stops and shows what the repository said. Take that content out of the skill, run the command in the message, and sync again. The command changes no file: it joins what was not sent into one commit, without that content. What you took out of git stays out, and so does a file git ignores that was new there: add that one again. Commits you made by hand outside `skills/` and did not send are undone too, and their files stay. When it refuses the commits themselves, for a private e-mail or a missing signature, correct your git settings and run the same command. For any other reason, such as a protected branch, fix the repository and sync again without running it.
+A repository can refuse what a machine sends, for example when a file holds a token or is too large. Sync then stops and shows what the repository said. Take that content out of the skill or the global instructions, run the command in the message, and sync again. The command changes no file: it joins what was not sent into one commit, without that content. What you took out of git stays out, and so does a file git ignores that was new there: add that one again. Commits you made by hand and did not send are undone too, and their files stay: of those, the next sync commits again only what is in `skills/` and `instructions/AGENTS.md`. When it refuses the commits themselves, for a private e-mail or a missing signature, correct your git settings and run the same command. For any other reason, such as a protected branch, fix the repository and sync again without running it.
 
 ## In a session
 
 An agent in a hall session, or at its root, can edit skills you wrote and run every command with `-g`. Those edits do not enter the feature or its pull requests. Its file tools cannot edit a downloaded skill; the refusal gives the `detach` command. Linux sandbox limits are in [session limitations](../reference/limitations-sessions.md).
+
+File tools can edit `~/.ivar/global/repo/instructions/AGENTS.md` directly or through an existing agent link, in or outside a session. If Landlock prevents creating the link in a Linux session, the command reports `skill.global.instructions_failed`. Run `ivar skill sync -g` outside the session to create it.
 
 See the [global skills on-disk format](../reference/on-disk-format-global.md).
