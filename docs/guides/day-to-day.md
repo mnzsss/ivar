@@ -71,6 +71,14 @@ older `ivar`:
 eval "$(ivar session connect --feature checkout)"
 ```
 
+On the `t3` provider, `connect` from a plain terminal also opens a thread in the
+hall's T3 project. From inside a T3 thread it opens none and says so, and the
+work continues in that thread. `--no-open` opens none from anywhere:
+
+```sh
+eval "$(ivar session connect --feature checkout --no-open)"
+```
+
 **When a session ends because the model ran out, not because the work did**, relay
 it to another provider. The work survives; the conversation does not:
 

@@ -23,7 +23,9 @@
 //! 4. **Who coordinated it?** [`RunReceipt::coordinators`], an ordered list of
 //!    ivar session ids and providers. A run may start under Claude Code and
 //!    resume under OpenCode; that is *logical* continuity of this receipt, and
-//!    the provider's own conversation id is deliberately not recorded.
+//!    ivar does not resume the provider's own conversation. The one
+//!    conversation id recorded is the T3 Code thread, so that a second thread
+//!    of the same session cannot drive the run (ADR-0022).
 //!
 //! # Purity
 //!
@@ -32,7 +34,7 @@
 //! transition tests deterministic and what keeps the receipt free of `store`,
 //! `git`, `harness` and `cli`.
 //!
-//! Persisted at `features/<feature>/execution/run.json` (schema v2,
+//! Persisted at `features/<feature>/execution/run.json` (schema v3,
 //! `Policy::Local`) by `store::feature::run`; archived receipts live under
 //! `execution/archive/runs/<run-id>.json`.
 
@@ -46,7 +48,7 @@ mod receipt;
 mod status;
 
 /// The current schema version for [`RunReceipt`].
-pub const RUN_CURRENT_VERSION: u32 = 2;
+pub const RUN_CURRENT_VERSION: u32 = 3;
 
 pub use checkpoint::{CheckpointKind, CoordinatorEntry, RunCheckpoint, WaveProgress};
 pub use coordinator::{

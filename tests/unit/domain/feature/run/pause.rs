@@ -40,7 +40,7 @@ fn a_paused_run_resumes() {
         .unwrap();
 
     receipt
-        .resume(session("02"), Provider::ClaudeCode, "T2")
+        .resume(session("02"), Provider::ClaudeCode, None, "T2")
         .unwrap();
 
     assert_eq!(receipt.status, RunStatus::Active);

@@ -382,11 +382,11 @@ pub fn select(ctx: &Ctx, input: &SelectInput) -> Done<SelectOutcome> {
     let _live = route
         .writer
         .as_ref()
-        .map(|writer| hold_writer_run(&layout, writer))
+        .map(|writer| hold_writer_run(&layout, writer, ctx.t3_thread()))
         .transpose()?;
     let selection = state::transact(&layout, |st, now| {
         if let Some(writer) = &route.writer {
-            recheck_writer_run(&layout, writer)?;
+            recheck_writer_run(&layout, writer, ctx.t3_thread())?;
         }
         Ok(st.select(&route, now))
     })?;

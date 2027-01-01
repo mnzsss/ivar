@@ -275,6 +275,7 @@ fn relay_reports_the_current_receipt_without_progress_counts() {
         RunBaseline::default(),
         crate::domain::name::SessionId::new("00000000-0000-0000-0000-000000000002").unwrap(),
         Provider::ClaudeCode,
+        None,
         "2026-01-01T00:00:00Z",
     );
     receipt.write(&layout).unwrap();

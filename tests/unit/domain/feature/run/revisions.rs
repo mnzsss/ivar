@@ -131,7 +131,7 @@ fn an_accepted_revision_can_then_be_resumed() {
         .unwrap();
 
     receipt
-        .resume(session("03"), Provider::OpenCode, "T3")
+        .resume(session("03"), Provider::OpenCode, None, "T3")
         .unwrap();
 
     assert_eq!(receipt.status, RunStatus::Active);

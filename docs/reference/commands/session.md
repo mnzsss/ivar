@@ -43,6 +43,7 @@ Re-bind to an existing live session: locate it, re-materialise its view dir, and
 | `--feature` | `<FEATURE>` |  | Narrow the search to sessions bound to this feature |
 | `--create` |  |  | Attach or create: take the feature's most recent session that no harness is running in, and start a fresh detached one when every candidate is busy or none exist. Needs `--feature` |
 | `--profile` | `<name>` |  | Switch the session to this context profile. The only way a running session changes profile; `all` returns to the unrestricted default |
+| `--no-open` |  |  | Re-binds to the session without opening a T3 Code thread |
 
 
 ## `ivar session convert`

@@ -124,6 +124,9 @@ pub struct SessionConnectArgs {
     /// session changes profile; `all` returns to the unrestricted default.
     #[arg(long, value_name = "name")]
     pub profile: Option<String>,
+    /// Re-binds to the session without opening a T3 Code thread.
+    #[arg(long)]
+    pub no_open: bool,
 }
 
 /// Arguments for `ivar session convert`.
@@ -208,12 +211,14 @@ impl From<SessionConnectArgs> for session_connect::ConnectInput {
             feature,
             create,
             profile,
+            no_open,
         } = args;
         Self {
             session_id,
             feature,
             create,
             profile,
+            no_open,
         }
     }
 }

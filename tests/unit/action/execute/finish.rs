@@ -104,6 +104,7 @@ fn execute_finish_succeeds_without_live_session_view_dir() {
         RunBaseline::empty(),
         sess_id,
         Provider::ClaudeCode,
+        None,
         rfc3339_now(),
     );
     receipt.write(&layout).unwrap();
@@ -162,6 +163,7 @@ fn execute_finish_tolerates_checked_boxes_without_plan_diverged() {
         RunBaseline::empty(),
         sess_id,
         Provider::ClaudeCode,
+        None,
         rfc3339_now(),
     );
     receipt.write(&layout).unwrap();
@@ -216,6 +218,7 @@ fn execute_finish_detects_semantic_plan_divergence() {
         RunBaseline::empty(),
         sess_id,
         Provider::ClaudeCode,
+        None,
         rfc3339_now(),
     );
     receipt.write(&layout).unwrap();
@@ -303,6 +306,7 @@ fn status_without_flags_shows_a_run_finished_as_failed() {
         RunBaseline::empty(),
         SessionId::new("00000000-0000-4000-8000-000000000002").unwrap(),
         Provider::ClaudeCode,
+        None,
         rfc3339_now(),
     )
     .write(&layout)
@@ -356,6 +360,7 @@ fn start_run(
         RunBaseline::empty(),
         SessionId::new("00000000-0000-4000-8000-000000000002").unwrap(),
         Provider::ClaudeCode,
+        None,
         rfc3339_now(),
     );
     receipt.write(layout).unwrap();

@@ -32,6 +32,10 @@ fn current_plan(root: &Utf8Path) -> String {
 }
 
 fn select_as(root: &Utf8Path, run: &str) -> assert_cmd::assert::Assert {
+    select_from(root, run, None)
+}
+
+fn select_from(root: &Utf8Path, run: &str, thread: Option<&str>) -> assert_cmd::assert::Assert {
     let plan = current_plan(root);
     let hall: Value =
         serde_json::from_slice(&std::fs::read(root.join("ivar.json")).unwrap()).unwrap();
@@ -44,7 +48,11 @@ fn select_as(root: &Utf8Path, run: &str) -> assert_cmd::assert::Assert {
         "writer":{"feature":"checkout","task":"01-item.md","run_id":run,"plan_fingerprint":plan}
     })
     .to_string();
-    ivar()
+    let mut command = ivar();
+    if let Some(thread) = thread {
+        command.env("T3CODE_THREAD_ID", thread);
+    }
+    command
         .current_dir(root)
         .env_remove("IVAR_SESSION_ID")
         .args([
@@ -93,4 +101,30 @@ fn workflow_select_refuses_a_writer_when_the_feature_has_no_live_run() {
     let stranger = "0b6f3a52-7c1e-4a38-9d0f-5a1c2e3f4b60";
     let none = select_as(&a.root, stranger).failure();
     assert_eq!(body(&none)["code"], "workflow.writer_run_superseded");
+}
+
+#[test]
+fn workflow_select_refuses_a_writer_from_another_thread_and_reserves_nothing() {
+    let a = hall_a();
+    start_run(&a.root);
+    // `start_run` ran outside T3: resume so the run records a thread.
+    ivar()
+        .current_dir(&a.root)
+        .env_remove("IVAR_SESSION_ID")
+        .env("T3CODE_THREAD_ID", "thread-a")
+        .args(["feature", "execute", "start", "checkout", "--resume"])
+        .assert()
+        .success();
+    let run = current_run(&a.root);
+
+    let refused = select_from(&a.root, &run, Some("thread-b")).failure();
+
+    assert_eq!(
+        body(&refused)["code"],
+        "workflow.writer_run_coordinated_elsewhere",
+        "{}",
+        body(&refused)
+    );
+    let taken = select_from(&a.root, &run, Some("thread-a")).success();
+    assert_eq!(body(&taken)["status"], "selected");
 }

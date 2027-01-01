@@ -9,7 +9,7 @@ carries today and what changed at each version.
 | --- | --- |
 | `ivar.json` | 8 |
 | `.ivar/features/<feature>/feature.json` | 3 |
-| `.ivar/features/<feature>/execution/run.json` | 2 |
+| `.ivar/features/<feature>/execution/run.json` | 3 |
 | `.ivar/features/<feature>/remote.json` | 1 |
 | `<view dir>/state.json` | 1 |
 | `.ivar/agents/runs/<agent>/<run-id>.json` | 1 |
@@ -30,6 +30,17 @@ enters the snapshot.
 `version` field is not an `ivar.json`, and is rejected rather than adopted. A
 migration chain may begin at its format's earliest supported version — `ivar.json`'s
 chain is `[1→2, 2→3, 3→4, 4→5, 5→6, 6→7, 7→8]` — and v0 stays unreachable.
+
+### `run.json` v3
+
+v3 adds the optional `t3_thread` to an entry of `coordinators`: the T3 Code thread that coordinator attached
+from. It is absent when there was none, so the v2 → v3 step changes only `version`. An `ivar` that only knows
+v2 rejects unknown fields in an entry, so the version is what makes it refuse with a message that says the
+receipt is newer than the binary ([ADR-0022](../adr/0022-the-run-receipt-names-the-coordinating-t3-thread.md)).
+
+```json
+{ "session": "…", "provider": "t3", "attached_at": "2027-01-01T00:00:00Z", "t3_thread": "…" }
+```
 
 ### `ivar.json` v8
 

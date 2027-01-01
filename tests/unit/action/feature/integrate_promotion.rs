@@ -239,6 +239,7 @@ fn an_active_run_receipt_blocks_integration_and_preserves_parent_state() {
         RunBaseline::default(),
         SessionId::new("00000000-0000-0000-0000-000000000002").unwrap(),
         Provider::ClaudeCode,
+        None,
         "2026-01-01T00:00:00Z",
     )
     .write(&layout)

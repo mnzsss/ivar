@@ -28,7 +28,7 @@ pub mod status;
 use crate::action::session::lookup;
 use crate::domain::feature::{CoordinatorReport, RunReceipt};
 use crate::domain::name::SessionId;
-use crate::domain::provider::Provider;
+use crate::domain::provider::{Provider, T3ThreadId};
 
 pub(crate) fn resolve_coordinator(
     layout: &Layout,
@@ -208,6 +208,35 @@ pub(crate) fn plan_not_approved(feature: &FeatureName, what: &str) -> Failure {
             ),
         )
         .command(command),
+    )
+}
+
+/// Refuse, under `code`, a T3 thread other than the one driving the active run.
+///
+/// Call it before [`require_run_plan`], which can write `diverged`: a refused
+/// thread changes nothing.
+pub(crate) fn require_coordinating_thread(
+    receipt: &RunReceipt,
+    caller: Option<&T3ThreadId>,
+    code: &'static str,
+) -> Result<(), Failure> {
+    let (Some(recorded), Some(caller)) = (receipt.coordinated_elsewhere(caller), caller) else {
+        return Ok(());
+    };
+    let feature = &receipt.feature;
+    Err(
+        Failure::blocked(code, "another T3 Code thread coordinates this run")
+            .expected(format!("the coordinating thread {recorded}"))
+            .actual(format!("thread {caller}"))
+            .fix(FixAction::unsafe_(
+                "execute.continue_in_coordinator",
+                format!(
+                    "Continue in thread {recorded}. If it stopped and a person decided to \
+                     continue in this one, run `ivar feature execute pause {feature} --summary \
+                     \"<where it stopped>\"` and then `ivar feature execute start {feature} \
+                     --resume`."
+                ),
+            )),
     )
 }
 

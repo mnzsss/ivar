@@ -7,15 +7,16 @@ use super::evidence::RunDiff;
 use super::mode::RunMode;
 use super::status::RunStatus;
 use crate::domain::name::SessionId;
-use crate::domain::provider::Provider;
+use crate::domain::provider::{Provider, T3ThreadId};
 
 /// One coordinator that attached to this run.
 ///
 /// The pair is an *ivar* session and the provider it opened. Resume appends a
 /// new entry rather than replacing the old one, so a run that began under
 /// Claude Code and continued under OpenCode reads as two entries in order —
-/// which is the honest claim. Nothing here identifies a provider-native
-/// conversation, because ivar does not resume one.
+/// which is the honest claim. The T3 thread is the one conversation id kept
+/// (ADR-0022), only to tell two coordinators of one session apart: ivar does
+/// not resume a provider conversation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CoordinatorEntry {
@@ -25,6 +26,9 @@ pub struct CoordinatorEntry {
     pub provider: Provider,
     /// When it attached.
     pub attached_at: String,
+    /// The T3 Code thread it attached from, when it ran in one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub t3_thread: Option<T3ThreadId>,
 }
 
 /// What a checkpoint records about the lifecycle.

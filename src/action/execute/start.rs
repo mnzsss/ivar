@@ -46,6 +46,10 @@ impl WriteHuman for StartOutcome {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one linear sequence under the run lock: resume, refuse, or start"
+)]
 pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     if input.resume && input.restart {
         return Err(Failure::blocked(
@@ -85,6 +89,11 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
     if input.resume
         && let Some(mut receipt) = current.take()
     {
+        super::require_coordinating_thread(
+            &receipt,
+            ctx.t3_thread(),
+            "execute.run_coordinated_elsewhere",
+        )?;
         let pinned_path = ctx.resolve(&receipt.plan_path);
         super::require_run_plan(
             &layout,
@@ -96,7 +105,12 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         if input.plan.is_some() && plan != pinned_path {
             super::require_plan_approval(&layout, &feature, &PlanIdentity::require(&plan)?)?;
         }
-        receipt.resume(session.id.clone(), state.provider, now.clone())?;
+        receipt.resume(
+            session.id.clone(),
+            state.provider,
+            ctx.t3_thread().cloned(),
+            now.clone(),
+        )?;
         if let Some(mode) = mode {
             receipt.change_mode(mode, session.id, state.provider, now)?;
         }
@@ -143,6 +157,7 @@ pub fn start(ctx: &Ctx, input: StartInput) -> Outcome<StartOutcome> {
         baseline,
         session.id,
         state.provider,
+        ctx.t3_thread().cloned(),
         now,
     )
     .with_mode(mode.unwrap_or_default());

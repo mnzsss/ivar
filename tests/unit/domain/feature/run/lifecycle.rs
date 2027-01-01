@@ -46,7 +46,7 @@ fn resuming_a_blocked_run_makes_it_active_again() {
         .unwrap();
 
     receipt
-        .resume(session("02"), Provider::OpenCode, "T2")
+        .resume(session("02"), Provider::OpenCode, None, "T2")
         .unwrap();
 
     assert_eq!(receipt.status, RunStatus::Active);
@@ -65,7 +65,7 @@ fn resuming_an_active_run_is_allowed() {
 
     assert!(
         receipt
-            .resume(session("02"), Provider::ClaudeCode, "T1")
+            .resume(session("02"), Provider::ClaudeCode, None, "T1")
             .is_ok()
     );
     assert_eq!(receipt.status, RunStatus::Active);
@@ -81,7 +81,7 @@ fn resuming_a_diverged_run_is_refused() {
         .unwrap();
 
     let refusal = receipt
-        .resume(session("02"), Provider::ClaudeCode, "T2")
+        .resume(session("02"), Provider::ClaudeCode, None, "T2")
         .unwrap_err();
 
     assert_eq!(
@@ -101,10 +101,10 @@ fn resuming_a_diverged_run_is_refused() {
 fn cross_provider_lineage_preserves_order() {
     let mut receipt = started();
     receipt
-        .resume(session("02"), Provider::OpenCode, "T1")
+        .resume(session("02"), Provider::OpenCode, None, "T1")
         .unwrap();
     receipt
-        .resume(session("03"), Provider::ClaudeCode, "T2")
+        .resume(session("03"), Provider::ClaudeCode, None, "T2")
         .unwrap();
 
     let lineage: Vec<_> = receipt
@@ -152,7 +152,7 @@ fn re_attaching_the_same_session_still_appends_a_lineage_entry() {
     let mut receipt = started();
 
     receipt
-        .resume(session("01"), Provider::ClaudeCode, "T1")
+        .resume(session("01"), Provider::ClaudeCode, None, "T1")
         .unwrap();
 
     assert_eq!(receipt.coordinators.len(), 2);
@@ -268,7 +268,7 @@ fn a_blocked_run_resumed_cross_provider_can_still_succeed() {
         .block(report(), diff(), session("01"), Provider::ClaudeCode, "T1")
         .unwrap();
     receipt
-        .resume(session("02"), Provider::OpenCode, "T2")
+        .resume(session("02"), Provider::OpenCode, None, "T2")
         .unwrap();
 
     receipt
@@ -316,7 +316,7 @@ fn every_transition_on_a_terminal_run_is_refused_as_already_terminal() {
     let mut receipt = base.clone();
     assert_eq!(
         receipt
-            .resume(session("02"), Provider::ClaudeCode, "T2")
+            .resume(session("02"), Provider::ClaudeCode, None, "T2")
             .unwrap_err(),
         RunTransition::AlreadyTerminal {
             status: RunStatus::Succeeded,
@@ -445,7 +445,7 @@ fn any_non_terminal_run_can_be_interrupted() {
 fn an_interrupted_checkpoint_names_the_coordinator_that_held_the_run() {
     let mut receipt = started();
     receipt
-        .resume(session("02"), Provider::OpenCode, "T1")
+        .resume(session("02"), Provider::OpenCode, None, "T1")
         .unwrap();
 
     receipt.interrupt("T2").unwrap();

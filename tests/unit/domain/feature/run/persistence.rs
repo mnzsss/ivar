@@ -80,7 +80,7 @@ fn an_imported_receipt_cannot_be_resumed() {
 
     assert_eq!(
         receipt
-            .resume(session("01"), Provider::ClaudeCode, "T1")
+            .resume(session("01"), Provider::ClaudeCode, None, "T1")
             .unwrap_err(),
         RunTransition::AlreadyTerminal {
             status: RunStatus::Interrupted,
@@ -100,7 +100,7 @@ fn a_receipt_round_trips_through_json() {
         .block(report(), diff(), session("01"), Provider::ClaudeCode, "T1")
         .unwrap();
     receipt
-        .resume(session("02"), Provider::OpenCode, "T2")
+        .resume(session("02"), Provider::OpenCode, None, "T2")
         .unwrap();
     receipt
         .terminate(

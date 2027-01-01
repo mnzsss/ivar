@@ -8,15 +8,18 @@
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::*;
+use crate::action::execute::checkpoint::{CheckpointInput, checkpoint};
 use crate::action::execute::finish::{FinishInput, finish};
+use crate::action::execute::pause::{PauseInput, pause};
 use crate::action::execute::start as execute_start;
 use crate::action::feature::create::{self as feature_create, CreateInput as FeatureCreateInput};
 use crate::action::hall::{self, InitInput};
 use crate::action::plan::approve::{self, ApproveInput};
 use crate::domain::feature::RunStatus;
 use crate::domain::name::SessionId;
-use crate::domain::provider::Provider;
+use crate::domain::provider::{Provider, T3ThreadId};
 use crate::domain::session::SessionState;
+use crate::error::{Failure, Report};
 use crate::infra::fs;
 use crate::store::layout::Layout;
 use crate::test_support::hall_root;
@@ -449,4 +452,135 @@ fn execute_start_without_a_matching_ambient_session_stays_ambiguous() {
         let failure = execute_start::start(&ctx, start_from(&feature, &plan, ambient)).unwrap_err();
         assert_eq!(failure.code, "session.ambiguous");
     }
+}
+
+fn ctx_in_thread(root: &Utf8Path, thread: &str) -> Ctx {
+    Ctx::new(root.to_owned()).with_t3_thread(Some(T3ThreadId::new(thread).unwrap()))
+}
+
+fn run_command(ctx: &Ctx, resume: bool, restart: bool) -> Outcome<StartOutcome> {
+    execute_start::start(
+        ctx,
+        execute_start::StartInput {
+            feature: "child-feature".to_owned(),
+            plan: None,
+            resume,
+            restart,
+            mode: None,
+            session: None,
+        },
+    )
+}
+
+fn wave_one(ctx: &Ctx) -> Result<(), Failure> {
+    checkpoint(
+        ctx,
+        CheckpointInput {
+            feature: "child-feature".to_owned(),
+            wave: 1,
+            summary: "wave 1 approved".to_owned(),
+        },
+    )
+    .map(|_| ())
+}
+
+fn pause_run(ctx: &Ctx) {
+    pause(
+        ctx,
+        PauseInput {
+            feature: "child-feature".to_owned(),
+            summary: "stopped at wave 1".to_owned(),
+        },
+    )
+    .unwrap();
+}
+
+/// A hall with an approved plan and a feature session, ready to start a run.
+fn threaded_hall() -> (tempfile::TempDir, Utf8PathBuf, Utf8PathBuf) {
+    let (guard, root) = seeded_execution_hall();
+    let ctx = Ctx::new(root.clone());
+    let layout = discover_hall(&ctx).unwrap();
+    let feature = FeatureName::new("child-feature").unwrap();
+    let plan = layout.plan_dir(&feature).join("plan.md");
+    fs::write_text(&plan, "# Plan\n\n### Wave 1\n").unwrap();
+    approve_plan(&ctx);
+    write_feature_session(&layout, &feature);
+    (guard, root, plan)
+}
+
+fn last_thread(outcome: &Report<StartOutcome>) -> Option<String> {
+    let coordinator = outcome.value.receipt.coordinators.last().unwrap();
+    coordinator.t3_thread.as_ref().map(ToString::to_string)
+}
+
+#[test]
+fn execute_start_records_the_calling_thread_on_start_restart_and_resume() {
+    let (_guard, root, _plan) = threaded_hall();
+
+    let started = run_command(&ctx_in_thread(&root, "a"), false, false).unwrap();
+    assert_eq!(last_thread(&started).as_deref(), Some("a"));
+    let restarted = run_command(&ctx_in_thread(&root, "b"), false, true).unwrap();
+    assert_eq!(last_thread(&restarted).as_deref(), Some("b"));
+    let resumed = run_command(&ctx_in_thread(&root, "b"), true, false).unwrap();
+    assert_eq!(last_thread(&resumed).as_deref(), Some("b"));
+    let unthreaded = run_command(&Ctx::new(root), true, false).unwrap();
+    assert_eq!(last_thread(&unthreaded), None);
+}
+
+#[test]
+fn another_thread_is_refused_and_the_receipt_is_not_rewritten() {
+    let (_guard, root, plan) = threaded_hall();
+    run_command(&ctx_in_thread(&root, "thread-a"), false, false).unwrap();
+    // A changed plan would write `diverged` if the thread were checked late.
+    fs::write_text(&plan, "# Plan\n\n### Wave 1\nchanged\n").unwrap();
+    let layout = discover_hall(&Ctx::new(root.clone())).unwrap();
+    let feature = FeatureName::new("child-feature").unwrap();
+    let path = layout.run_receipt(&feature);
+    let before = fs::read_text(&path).unwrap();
+    let other = ctx_in_thread(&root, "thread-b");
+    let report = write_report(&layout, &feature);
+
+    let refusals = [
+        run_command(&other, true, false).map(|_| ()).unwrap_err(),
+        wave_one(&other).unwrap_err(),
+        finish(
+            &other,
+            FinishInput {
+                feature: feature.to_string(),
+                plan: None,
+                report_json: report.to_string(),
+                outcome: "succeeded".to_owned(),
+            },
+        )
+        .map(|_| ())
+        .unwrap_err(),
+    ];
+
+    for failure in refusals {
+        assert_eq!(failure.code, "execute.run_coordinated_elsewhere");
+        assert!(failure.expected.as_deref().unwrap().contains("thread-a"));
+        assert!(failure.actual.as_deref().unwrap().contains("thread-b"));
+        assert_eq!(failure.fix_actions[0].command, None);
+    }
+    assert_eq!(fs::read_text(&path).unwrap(), before);
+}
+
+#[test]
+fn a_paused_run_moves_to_the_thread_that_resumes_it() {
+    let (_guard, root, _plan) = threaded_hall();
+    let first = ctx_in_thread(&root, "a");
+    let second = ctx_in_thread(&root, "b");
+    run_command(&first, false, false).unwrap();
+    wave_one(&first).expect("the recorded thread is not refused");
+    wave_one(&Ctx::new(root)).expect("a caller with no thread is not refused");
+
+    // `pause` does not check the thread: it is how a run changes hands.
+    pause_run(&second);
+    run_command(&second, true, false).expect("a blocked run resumes from any thread");
+
+    assert_eq!(
+        wave_one(&first).unwrap_err().code,
+        "execute.run_coordinated_elsewhere"
+    );
+    wave_one(&second).unwrap();
 }

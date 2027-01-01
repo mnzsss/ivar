@@ -92,3 +92,30 @@ fn t3_detached_start_does_not_try_to_open() {
     assert!(body.get("opened_in_host").is_none(), "{body}");
     assert!(!has_warning(&body, "session.t3_open_failed"), "{body}");
 }
+
+#[test]
+fn t3_connect_from_inside_a_thread_prints_the_binding_and_opens_none() {
+    let (_guard, root) = hall_root();
+    t3_hall(&root);
+    // A `t3` that fails to start a thread, so an attempt would be reported.
+    let t3 = fake_t3(&root, false);
+    let body = start(&root, &t3, &["--detached"]);
+    let id = body["session_id"].as_str().unwrap();
+
+    let output = isolated_ivar(&home(&root))
+        .current_dir(&root)
+        .env("T3CODE_CLI_PATH", &t3)
+        .env("T3CODE_THREAD_ID", "6f1d9e64-0d1a-4f2b-9a5c-2b7e1d4c8a33")
+        .args(["session", "connect", id])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        stdout.contains(&format!("export IVAR_SESSION_ID={id}")),
+        "{stdout}{stderr}"
+    );
+    assert!(stderr.contains("no thread was opened"), "{stderr}");
+    assert!(!stderr.contains("ThreadStartFailedError"), "{stderr}");
+}

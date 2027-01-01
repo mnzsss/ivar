@@ -212,6 +212,17 @@ lineage, but no provider conversation, transcript, or native-subagent identity
 is carried across. The current coordinator must reconstruct its working context
 from the approved plan, receipt, repository state, and its current session.
 
+The receipt also records the T3 Code thread of a coordinator that ran in one.
+While a run is `active`, another T3 thread is refused by `execute start
+--resume`, `execute checkpoint`, `execute finish` and a writer `workflow select`,
+so two threads never coordinate it. Continue in the recorded thread. If it
+stopped and you decide to continue in this one, pause and resume:
+
+```sh
+ivar feature execute pause checkout --summary "<where it stopped>"
+ivar feature execute start checkout --resume
+```
+
 To deliberately end a non-terminal receipt and begin again:
 
 ```sh

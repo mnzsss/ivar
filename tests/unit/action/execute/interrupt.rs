@@ -58,6 +58,7 @@ fn execute_interrupt_archives_active_run_receipt() {
         RunBaseline::empty(),
         sess_id,
         Provider::ClaudeCode,
+        None,
         rfc3339_now(),
     );
     receipt.write(&layout).unwrap();
