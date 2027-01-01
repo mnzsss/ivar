@@ -101,10 +101,18 @@ default is the only guard, and the rest is on you.
 
 1. Research the feature and its context (repos, existing code, user needs).
    When those do not settle a point, research outside the hall too (the web,
-   GitHub, papers, trying tools in the session's `.tmp/`), following the
-   discovery search preference (`discovery-external-search`, or any
-   preference page that governs discovery searches) when one exists.
-   Without one, ask and save the answer as `ivar-investigate-problems-and-scope-changes` step 3 describes.
+   GitHub, papers, trying tools in the session's `.tmp/`). Before searching,
+   resolve the discovery search preference (`discovery-external-search`, or
+   any preference page that governs discovery searches) as
+   `ivar-investigate-problems-and-scope-changes` step 3 describes. Consider
+   only pages that apply to each repo the search would serve. When the repos
+   are unknown, consider only unscoped pages. For each affected repo, prefer
+   required shared pages, then personal pages, then ordinary shared pages.
+   Use the newer page only to break a tie within the same tier. Search a
+   source without asking only if every affected repo allows it in "search
+   and report" mode. Follow step 3 for "ask me each time" and for asking
+   once and saving the answer when no applicable preference is found or
+   the lookup fails.
    Read the confirmed `../../discovery.md` when present. Follow its links to
    decisions relevant to this feature.
 

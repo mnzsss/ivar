@@ -146,8 +146,13 @@ fn explore_looks_up_the_discovery_search_preference_before_searching_outside() {
         "`kind: [\"preference\"]`",
         "`memory_read_page`",
         "ivar memory query \"discovery external search\" --kind preference --json",
-        "a personal page beats a shared one",
-        "follow it without asking",
+        "A page without a repo scope applies to every repo.",
+        "Apply a page with `repos` only to work in the listed repos.",
+        "When the affected repos are unknown, consider only unscoped pages.",
+        "If the search spans multiple repos, resolve the preference for each repo.",
+        "Search a source without asking only if every affected repo allows it",
+        "prefer a required shared page, then a personal page, then an ordinary shared page.",
+        "Use the newer page only to break a tie within the same tier.",
         "\"search and report\"",
         "\"ask me each time\"",
         "that is the turn's question",
@@ -160,7 +165,7 @@ fn explore_looks_up_the_discovery_search_preference_before_searching_outside() {
 fn explore_asks_once_and_saves_the_answer_as_a_preference() {
     let text = flat(EXPLORE);
     for phrase in [
-        "ask once, as the turn's one question",
+        "Without an applicable preference, or when the lookup fails, ask once as the turn's question.",
         "several allowed: web, GitHub, papers, trying tools in `.tmp/`, or none",
         "personal (only this user, outside git)",
         "shared (everyone in the hall, committed)",
@@ -188,6 +193,15 @@ fn plan_research_reaches_outside_the_hall_under_the_discovery_preference() {
     assert!(text.contains("research outside the hall too"));
     assert!(text.contains("`discovery-external-search`"));
     assert!(text.contains("as `ivar-investigate-problems-and-scope-changes` step 3 describes"));
+    for phrase in [
+        "Consider only pages that apply to each repo the search would serve.",
+        "When the repos are unknown, consider only unscoped pages.",
+        "prefer required shared pages, then personal pages, then ordinary shared pages.",
+        "Use the newer page only to break a tie within the same tier.",
+        "Search a source without asking only if every affected repo allows it",
+    ] {
+        assert!(text.contains(phrase), "missing: {phrase}");
+    }
 }
 
 /// The deliver checkpoint sits between preview and apply, and deferring it

@@ -70,6 +70,11 @@ Front matter is optional: a file without it is a valid page. All fields are opti
 | `pinned` | boolean | ranks the page higher in `memory query` |
 | `relations` | list of `{type, target}` | typed links; `target` names a page, in either [form](#relation-targets) |
 | `expires_at` | string | `YYYY-MM-DDTHH:MM:SSZ`, UTC only |
+| `repos` | list of strings | `preference` only. Repo names from `ivar.json`. Omit for all hall repos. |
+| `required` | boolean | Shared `preference` only. When true, the page takes precedence over a personal preference on the same point. |
+
+Earlier versions of `ivar` can read a page with these fields. Their `ivar memory lint`
+reports `lint.field_unknown` and exits with an error.
 
 ```yaml
 ---
