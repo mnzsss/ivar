@@ -47,7 +47,7 @@ pub use manage::{create, disable, enable, remove};
 pub(crate) use scope::global_fix;
 pub use scope::{global_command, hall_to_change, shows_global};
 pub(super) use sync::pinned_skill_folders;
-pub use sync::{GlobalSync, sync};
+pub use sync::{GlobalSync, InstructionsMoved, sync};
 pub use update::update;
 pub use view::{
     GlobalEntry, GlobalList, GlobalStatus, GlobalView, State, list, status, status_beside_hall,

@@ -11,7 +11,8 @@ use crate::git::linked;
 use crate::git::{self, Git};
 use crate::infra::{fs, hash};
 
-use super::sync::{ATTEMPTS, Skills, skills_at};
+use super::instructions::shared_at;
+use super::sync::{ATTEMPTS, Skills};
 use super::{Global, clash, conflict};
 
 pub(super) fn receive(
@@ -55,7 +56,7 @@ pub(super) fn receive(
         }
     }
     clash::repository_in_the_way(global, repo, theirs)?;
-    let old = skills_at(repo, head)?;
+    let old = shared_at(repo, head)?;
     let stage = fs::TempDir::new_in(&global.layout.staging())?;
     let git_dir = repo.join(".git");
     let system = git::System;
@@ -78,7 +79,7 @@ pub(super) fn receive(
         }
         return Ok(None);
     }
-    let new = global.skills_at(Some(&next))?;
+    let new = shared_at(repo, Some(&next))?;
     Ok(Some((old, new)))
 }
 

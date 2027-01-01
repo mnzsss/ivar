@@ -11,6 +11,7 @@ use crate::infra::fs;
 use crate::store::skill::parse_frontmatter;
 
 use super::commit::tracked_at_head;
+use super::instructions::PATH;
 use super::sync::{Skills, skill_of, skills_at};
 use super::{Global, conflict};
 
@@ -151,18 +152,25 @@ pub(super) fn env_to_keep(
 }
 
 /// Between machines that never synced, the skills of both where this one has
-/// what the repository lacks. A first sync that was cut short has no such file.
+/// what the repository lacks, and the instructions when both have them and they
+/// differ. A first sync that was cut short has no such file.
 pub(super) fn never_synced(
     repo: &Utf8Path,
     ours: &str,
     theirs: &str,
 ) -> Result<Vec<Utf8PathBuf>, Failure> {
     let remote = skills_at(repo, Some(theirs))?;
-    Ok(brought(repo, theirs, ours)?
+    let mut paths = brought(repo, theirs, ours)?
         .into_iter()
         .filter(|id| remote.contains_key(id))
         .map(|id| Utf8PathBuf::from("skills").join(id))
-        .collect())
+        .collect::<Vec<_>>();
+    if let Some(mine) = linked::blob(repo, ours, PATH)?
+        && linked::blob(repo, theirs, PATH)?.is_some_and(|other| other != mine)
+    {
+        paths.push(Utf8PathBuf::from(PATH));
+    }
+    Ok(paths)
 }
 
 /// The skills one side left since `common`, by removing them or by making them
@@ -227,7 +235,8 @@ pub(super) fn changed_files(
     Ok(files)
 }
 
-/// The files `commit` has in the skills of `paths`, but for a `.env`.
+/// The files `commit` has in the skills of `paths`, but for a `.env`, and the
+/// instructions when they are among `paths`.
 pub(super) fn files_of(
     repo: &Utf8Path,
     commit: &str,
@@ -239,7 +248,10 @@ pub(super) fn files_of(
         .collect::<BTreeSet<_>>();
     Ok(linked::files(repo, commit)?
         .into_iter()
-        .filter(|file| !is_env(file) && skill_of(file).is_some_and(|id| ids.contains(id)))
+        .filter(|file| {
+            !is_env(file) && skill_of(file).is_some_and(|id| ids.contains(id))
+                || file == PATH && paths.contains(file)
+        })
         .collect())
 }
 

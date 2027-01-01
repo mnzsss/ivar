@@ -247,7 +247,7 @@ Codex loads a project's `.codex/` only from a git repository you have trusted, a
 - [Getting started](docs/getting-started.md) — join or create a Hall.
 - [Day to day](docs/guides/day-to-day.md) — feature → promote → session → deliver.
 - [Planning and execution](docs/guides/planning-and-execution.md) — SPDD and Run Receipts.
-- [Global skills](docs/guides/global-skills.md) — keep your skills in sync across machines.
+- [Global skills](docs/guides/global-skills.md) — keep your skills and instructions in sync across machines.
 - [Command reference](docs/reference/commands.md) — the complete CLI surface.
 - [Documentation index](docs/README.md) — everything else.
 

@@ -482,6 +482,23 @@ pub fn files(dir: &Utf8Path, revision: &str) -> Result<Vec<Utf8PathBuf>, Error> 
         .collect()
 }
 
+/// The id of the file `path` holds in `revision`; `None` when it has no
+/// file there.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the commit tree.
+pub fn blob(dir: &Utf8Path, revision: &str, path: &str) -> Result<Option<String>, Error> {
+    let output = exec::run(&git_in(dir).args(["ls-tree", "-z", "--full-tree", revision, path]))?;
+    Ok(output.split('\0').find_map(|entry| {
+        let (metadata, _) = entry.split_once('\t')?;
+        let mut fields = metadata.split_whitespace().skip(1);
+        (fields.next() == Some("blob"))
+            .then(|| fields.next().map(str::to_owned))
+            .flatten()
+    }))
+}
+
 /// Every path the index holds.
 ///
 /// # Errors

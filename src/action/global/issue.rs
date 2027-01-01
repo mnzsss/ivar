@@ -117,7 +117,7 @@ impl Issue {
         Self {
             code: "skill.global.instructions_unsafe",
             subject: source.to_string(),
-            what: format!("`{source}` is not linked: {why}"),
+            what: format!("`{source}` is not linked or sent: {why}"),
             fix: "Make `instructions/` a plain folder with a plain file `AGENTS.md` in it, then run `ivar skill sync -g`".into(),
         }
     }

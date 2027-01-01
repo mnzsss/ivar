@@ -1,6 +1,6 @@
 //! The global instructions, linked into the file each chosen agent reads.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use predicates::prelude::*;
 
@@ -43,6 +43,89 @@ fn init_and_sync_give_the_instructions_to_the_chosen_agents() {
     std::fs::remove_file(&claude).unwrap();
     machine.ivar(&["skill", "sync", "-g"]).assert().success();
     assert_eq!(read(&claude), "rules\n");
+}
+
+#[test]
+fn the_answers_say_when_the_instructions_moved() {
+    let (a, b) = (Machine::new(), Machine::new());
+    let remote = a.home.join("remote.git");
+    let remote = remote.to_str().unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "--quiet", "--bare", "--initial-branch=main", remote])
+            .status()
+            .unwrap()
+            .success()
+    );
+    for machine in [&a, &b] {
+        machine
+            .ivar(&["init", "-g", "--origin", remote])
+            .assert()
+            .success();
+    }
+    let line = |machine: &Machine, args: &[&str], expected: &str| {
+        let output = machine.ivar(args).assert().success();
+        let text = String::from_utf8_lossy(&output.get_output().stdout).into_owned();
+        assert!(text.lines().any(|line| line == expected), "{text}");
+    };
+    let json = |machine: &Machine, verb: &str| -> serde_json::Value {
+        let output = machine
+            .ivar(&["skill", verb, "-g", "--json"])
+            .assert()
+            .success();
+        serde_json::from_slice(&output.get_output().stdout).unwrap()
+    };
+    let status = &["skill", "status", "-g"];
+    let sync = &["skill", "sync", "-g"];
+    let agents = "Agents: claude-code. One that is running may need a new conversation to notice.";
+
+    a.create("notes").assert().success();
+    write_source(&a, "rules\n");
+    line(
+        &a,
+        status,
+        "Not sent yet: notes (added), global instructions (added). `ivar skill sync -g` sends it.",
+    );
+    line(
+        &a,
+        sync,
+        &format!("Sent to {remote}: notes (added), global instructions (added)"),
+    );
+    let received = json(&b, "sync");
+    assert_eq!(
+        received["received"],
+        serde_json::json!({"notes": "added"}),
+        "{received}"
+    );
+    assert_eq!(
+        received["instructions"],
+        serde_json::json!({"received": "added"}),
+        "{received}"
+    );
+
+    write_source(&a, "new rules\n");
+    let waiting = json(&a, "status");
+    assert_eq!(waiting["pending"], serde_json::json!({}), "{waiting}");
+    assert_eq!(waiting["pending_instructions"], "updated", "{waiting}");
+    line(
+        &a,
+        sync,
+        &format!("Sent to {remote}: global instructions (updated)"),
+    );
+    let output = b.ivar(sync).assert().success();
+    let text = String::from_utf8_lossy(&output.get_output().stdout).into_owned();
+    assert_eq!(
+        text.lines().collect::<Vec<_>>(),
+        [
+            format!("Received from {remote}: global instructions (updated)").as_str(),
+            agents
+        ]
+    );
+
+    let still = json(&a, "status");
+    assert!(still.get("pending_instructions").is_none(), "{still}");
+    let still = json(&a, "sync");
+    assert!(still.get("instructions").is_none(), "{still}");
 }
 
 #[test]

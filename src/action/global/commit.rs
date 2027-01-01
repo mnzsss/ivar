@@ -23,7 +23,8 @@ fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
     let tracked = tracked_at_head(&repo)?;
     let kept = global.kept_here(&tracked)?;
     refuse_nested(&repo, &kept)?;
-    let mut paths = Vec::new();
+    // Before `skills/`: a repository there holds back only the skills.
+    let mut paths = Vec::from_iter(global.instructions_to_commit(&tracked));
     let skills = global.layout.skills();
     if has_git(&skills)? {
         return Ok(git::System.commit_paths(&repo, &paths, "chore(skills): Sync global skills")?);

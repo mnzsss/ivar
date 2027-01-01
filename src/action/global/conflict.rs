@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use camino::{Utf8Path, Utf8PathBuf};
 
 use super::clash::{Env, is_env};
+use super::instructions::PATH;
 use super::sync::skill_of;
 use super::{Global, word};
 use crate::error::{Failure, FixAction};
@@ -20,27 +21,32 @@ impl Global {
             .filter(|path| skill(path))
             .filter_map(|path| skill_of(path))
             .collect::<BTreeSet<_>>();
+        // A whole file, so either side can be taken, as with a skill.
+        let instructions = paths.iter().any(|path| path == PATH).then_some(PATH);
         let others = paths
             .iter()
-            .filter(|path| !skill(path))
+            .filter(|path| !skill(path) && *path != PATH)
             .map(|path| path.as_str())
             .collect::<BTreeSet<_>>();
         let names = ids
             .iter()
+            .chain(&instructions)
             .chain(&others)
             .copied()
             .collect::<Vec<_>>()
             .join(", ");
         let folders = ids
             .iter()
-            .map(|id| word(&format!(":(literal)skills/{id}")))
+            .map(|id| format!("skills/{id}"))
+            .chain(instructions.map(str::to_owned))
+            .map(|path| word(&format!(":(literal){path}")))
             .collect::<Vec<_>>()
             .join(" ");
         let mut failure = Failure::blocked(
             "skill.global.conflict",
             format!("changed on this machine and in the repository: {names}"),
         )
-        .expected("each skill changed on one side only since the last sync")
+        .expected("each one changed on one side only since the last sync")
         .actual(UNTOUCHED);
         if others.is_empty() {
             let repo = word(self.layout.repo().as_str());
@@ -77,7 +83,7 @@ impl Global {
                     "git -C {repo} restore --source={commit} --staged --worktree -- {folders}{left}{by_name} && git -C {repo} ls-files -z --deleted -- {folders}{left} | git -C {repo} checkout-index -z --stdin"
                 )
             };
-            let again = "If you changed these skills after this message, sync again first and use the new commands.";
+            let again = "If you changed any of these after this message, sync again first and use the new commands.";
             failure = failure
                 .fix(FixAction::unsafe_("skill.global.keep_theirs", format!("To keep the repository's version, run this and sync again. Yours stays in git's history. {again}")).command(restore("origin/HEAD", &here, "")))
                 .fix(FixAction::unsafe_("skill.global.keep_ours", format!("To keep yours, do that first, then bring it back with this and sync once more. {again}")).command(restore(ours, &format!("{here}{kept}"), &missing)));
