@@ -4,6 +4,7 @@
 //! ~/.ivar/global/
 //!   repo/skills/<id>/SKILL.md     a skill the person wrote, or a pointer to GitHub.
 //!                                 `repo/` is what `ivar skill sync -g` synchronises.
+//!   repo/instructions/AGENTS.md   the instructions every chosen agent reads
 //!   downloads/<id>/<commit>/      the content a pointer names
 //!   downloads/<id>/<commit>.hash  the content hash and repository path when downloaded
 //!   settings/config.json          the agents and the disabled skills of this machine
@@ -53,6 +54,13 @@ impl GlobalLayout {
     #[must_use]
     pub fn skill(&self, id: &str) -> Utf8PathBuf {
         self.skills().join(id)
+    }
+
+    /// The global instructions. Not at the root of the repository, where an
+    /// `AGENTS.md` documents the repository itself.
+    #[must_use]
+    pub fn instructions(&self) -> Utf8PathBuf {
+        self.repo().join("instructions").join("AGENTS.md")
     }
 
     #[must_use]

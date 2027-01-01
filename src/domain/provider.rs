@@ -232,6 +232,18 @@ impl Provider {
         }
     }
 
+    /// Where this harness reads the user's own instructions in every project,
+    /// relative to the home directory.
+    #[must_use]
+    pub const fn user_instructions_file(&self) -> &'static str {
+        match self {
+            Self::ClaudeCode | Self::T3 => ".claude/CLAUDE.md",
+            Self::OpenCode => ".config/opencode/AGENTS.md",
+            Self::Omp => ".omp/agent/AGENTS.md",
+            Self::Codex => ".codex/AGENTS.md",
+        }
+    }
+
     /// The provider-native directory holding plugins. Only OpenCode uses this
     /// today; Claude Code has no plugin system, so this returns `None`.
     #[must_use]

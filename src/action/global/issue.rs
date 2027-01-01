@@ -2,13 +2,14 @@
 
 use super::command;
 use crate::error::{Failure, Warning};
+use crate::infra::fs;
 use camino::Utf8Path;
 
 /// One thing the links of an agent could not get right.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Issue {
     pub code: &'static str,
-    /// What it is about: a skill, or a folder.
+    /// What it is about: a skill, a folder or a file.
     pub subject: String,
     pub what: String,
     pub fix: String,
@@ -95,6 +96,49 @@ impl Issue {
             subject: path.to_string(),
             what: format!("`{path}` is not what the global skills ask for"),
             fix: "Run `ivar skill sync -g` to put it right".into(),
+        }
+    }
+}
+
+impl Issue {
+    pub(super) fn instructions_taken(path: &Utf8Path, source: &Utf8Path) -> Self {
+        Self {
+            code: "skill.global.instructions_taken",
+            subject: path.to_string(),
+            what: format!(
+                "`{path}` is something ivar did not install, so it stays and this agent does not get the global instructions"
+            ),
+            fix: format!(
+                "To adopt it, copy its text into `{source}`, move or remove it, then run `ivar skill sync -g`"
+            ),
+        }
+    }
+    pub(super) fn instructions_unsafe(source: &Utf8Path, why: &str) -> Self {
+        Self {
+            code: "skill.global.instructions_unsafe",
+            subject: source.to_string(),
+            what: format!("`{source}` is not linked: {why}"),
+            fix: "Make `instructions/` a plain folder with a plain file `AGENTS.md` in it, then run `ivar skill sync -g`".into(),
+        }
+    }
+    pub(super) fn instructions_profile(path: &Utf8Path) -> Self {
+        Self {
+            code: "skill.global.instructions_profile",
+            subject: path.to_string(),
+            what: format!(
+                "`{path}` belongs to the active harness profile, so this agent keeps it and does not get the global instructions"
+            ),
+            fix: "To use the global instructions there, undo the profile with `ivar profile rollback`, then run `ivar skill sync -g`".into(),
+        }
+    }
+    pub(super) fn instructions_failed(path: &Utf8Path, error: fs::Error) -> Self {
+        Self {
+            code: "skill.global.instructions_failed",
+            subject: path.to_string(),
+            what: format!("could not update `{path}`: {}", Failure::from(error).what),
+            fix:
+                "Run `ivar skill sync -g` once it can be written, outside a session if one is open"
+                    .into(),
         }
     }
 }

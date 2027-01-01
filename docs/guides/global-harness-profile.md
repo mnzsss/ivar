@@ -45,6 +45,11 @@ Activating again does not duplicate the instructions. When the whole file is
 what the profile installs, as on the machine it was imported from, the block
 takes the place of the text and rollback brings the text back.
 
+While an active profile has installed instructions in an agent's file, that
+file belongs to the profile until `ivar profile rollback`. The
+[global instructions](global-skills.md#global-instructions) are not linked
+there, and `ivar skill sync -g` says so.
+
 ## Interrupted operations
 
 Run `ivar profile recover` and request a fresh preview afterward. When

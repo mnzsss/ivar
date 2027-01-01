@@ -5,6 +5,7 @@ This page is part of the [on-disk format](on-disk-format.md) contract. Global sk
 ```text
 ~/.ivar/global/
   repo/skills/<id>/SKILL.md     shared    a skill you wrote, with its other files, or a pointer to GitHub
+  repo/instructions/AGENTS.md   yours     the global instructions you write; ivar only links to it
   downloads/<id>/<commit>/      local     the content a pointer names
   downloads/<id>/<commit>.hash  local     the hash it had when it was downloaded, and its folder in the repository
   settings/config.json          local     the agents and the skills you turned off
@@ -17,6 +18,13 @@ This page is part of the [on-disk format](on-disk-format.md) contract. Global sk
 With no command running, all local files can be deleted except a downloaded version someone edited. The next `ivar skill sync -g` downloads content again and rebuilds links, even without a connected repository. Without `config.json`, Claude Code is the only agent and every skill is enabled. A downloaded version and its `.hash` must be deleted together: without the `.hash`, the content counts as edited.
 
 An agent reads skills through links in its folder, such as `~/.claude/skills/<id>`. A link belongs to ivar when it points inside `~/.ivar/global/`; ivar leaves the rest of each folder alone.
+
+Each chosen agent reads the global instructions through a link to `repo/instructions/AGENTS.md`, at `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md` or `~/.omp/agent/AGENTS.md`. ivar looks only at that name, and replacing and removing differ:
+
+- While the instructions can be linked, ivar replaces any link there that points inside `~/.ivar/global/`.
+- ivar removes only a link whose target is exactly `repo/instructions/AGENTS.md`, so a link you made by hand to another file of the repository never leaves an agent without instructions.
+
+The instructions can be linked when they are a plain file, empty or not, in a plain folder that has no `.git` of its own.
 
 ## `settings/config.json`
 

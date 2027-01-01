@@ -11,6 +11,7 @@ mod detach;
 mod doctor;
 mod downloads;
 mod init;
+mod instructions;
 mod issue;
 mod manage;
 mod pending;

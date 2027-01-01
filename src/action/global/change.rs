@@ -174,7 +174,7 @@ impl Global {
     /// interruption stopped between the choice and the links.
     ///
     /// The problems shown are the ones of the skills the command named, and
-    /// of the folders; the others are for `ivar skill doctor`. A problem is a
+    /// of what could not be written; the others are for `ivar skill doctor`. A problem is a
     /// warning and never undoes the change.
     pub(super) fn finish(self, change: Change, done: Done) -> Outcome<GlobalChange> {
         let issues = self.link()?;
@@ -189,7 +189,12 @@ impl Global {
         warnings.extend(
             issues
                 .into_iter()
-                .filter(|issue| issue.code == "skill.global.folder_failed" || named(&issue.subject))
+                .filter(|issue| {
+                    matches!(
+                        issue.code,
+                        "skill.global.folder_failed" | "skill.global.instructions_failed"
+                    ) || named(&issue.subject)
+                })
                 .map(Warning::from),
         );
         if change == Change::Enabled {

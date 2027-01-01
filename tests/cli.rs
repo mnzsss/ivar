@@ -185,6 +185,8 @@ mod shipped_commands;
 
 #[path = "cli/skill_global.rs"]
 mod skill_global;
+#[path = "cli/skill_global_instructions.rs"]
+mod skill_global_instructions;
 #[path = "cli/skill_global_sync.rs"]
 mod skill_global_sync;
 #[path = "cli/skill_toggle.rs"]

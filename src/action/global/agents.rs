@@ -134,8 +134,8 @@ impl Global {
         folders.into_iter().map(|(_, folder)| folder).collect()
     }
 
-    /// Make the folder of each chosen agent equal to the skills on disk, and
-    /// take the links of ivar out of the others. What could not be done comes
+    /// Make the folder of each chosen agent equal to the skills on disk, take
+    /// the links of ivar out of the others, and link the global instructions. What could not be done comes
     /// back as issues; one skill or agent never stops the others.
     ///
     /// Only call this on a `Global` opened with [`Global::write`]: it changes
@@ -149,6 +149,7 @@ impl Global {
     pub fn link(&self) -> Result<Vec<Issue>, Failure> {
         let (plans, mut issues) = self.plan_agents()?;
         issues.extend(self.apply_plans(plans));
+        issues.extend(self.link_instructions());
         Ok(issues)
     }
 
@@ -164,6 +165,7 @@ impl Global {
         let (plans, mut issues) = planned?;
         self.configure(config)?;
         issues.extend(self.apply_plans(plans));
+        issues.extend(self.link_instructions());
         Ok(issues)
     }
 
@@ -431,7 +433,7 @@ fn claim_names<'a>(
 
 /// Do every step, whatever happens to the one before. The first error is the
 /// one that is reported.
-fn apply(dir: &Utf8Path, plan: &LinkPlan) -> Result<(), fs::Error> {
+pub(super) fn apply(dir: &Utf8Path, plan: &LinkPlan) -> Result<(), fs::Error> {
     let mut first = None;
     for step in &plan.steps {
         let done = match step {
