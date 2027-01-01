@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0](https://github.com/mnzsss/ivar/compare/v0.27.1...v0.28.0) - 2026-12-31
+
+### Added
+
+- reconcile undeclared repo clones during sync ([#626](https://github.com/mnzsss/ivar/pull/626))
+- plan a feature from a Linear issue ([#624](https://github.com/mnzsss/ivar/pull/624))
+
+### Fixed
+
+- allow global skill writes with skill-free profiles ([#629](https://github.com/mnzsss/ivar/pull/629))
+- keep one copy of imported instructions on profile apply ([#630](https://github.com/mnzsss/ivar/pull/630))
+
 ## [0.27.0](https://github.com/mnzsss/ivar/compare/v0.26.2...v0.27.0) - 2026-12-28
 
 ### Added
