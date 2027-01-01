@@ -207,6 +207,10 @@ Merging runs the whole `ci` gate on `main`. `release` waits for that run and
 publishes only when it succeeds. A newer commit on `main` cancels the run of
 an older one, but never this run.
 
+A later force-push leaves the release PR ready for review and does not start
+`ci` again. To test the new head, convert the PR back to draft and mark it ready
+once more.
+
 A red run publishes nothing. Fix it in a pull request from a branch named
 `release-plz-<what>`: release-plz publishes only a commit that comes from such
 a branch. Merge nothing else until the version is out.
