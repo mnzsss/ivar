@@ -33,6 +33,8 @@ pub(super) struct HallRoot {
     ivar_dir: Utf8PathBuf,
     protected: Vec<Utf8PathBuf>,
     profile: Vec<Utf8PathBuf>,
+    // The instruction grant is exact even when the path does not exist yet.
+    global_instructions: Option<Utf8PathBuf>,
 }
 
 impl std::fmt::Display for HallRoot {
@@ -49,6 +51,7 @@ impl HallRoot {
     pub(super) fn new(layout: &Layout) -> Self {
         Self {
             profile: Vec::new(),
+            global_instructions: None,
             root: canonicalize_lenient(layout.root()),
             ivar_dir: canonicalize_lenient(&layout.ivar_dir()),
             protected: layout
@@ -220,7 +223,8 @@ pub(super) fn hall_sources(layout: &Layout) -> Vec<Utf8PathBuf> {
 impl WritableSet {
     pub(super) fn with_global_skills(&mut self, skills: &super::global_skills::GlobalSkills) {
         self.hall.profile.extend_from_slice(skills.profile_paths());
-        if let Some(path) = skills.write_root()
+        self.hall.global_instructions = skills.instructions_file().map(Utf8Path::to_owned);
+        if let Some(path) = skills.skills_root()
             && !self.hall_sources.iter().any(|known| known == path)
         {
             self.hall_sources.push(path.to_owned());
@@ -371,10 +375,11 @@ impl WritableSet {
         {
             return true;
         }
-        if self
-            .hall_sources
-            .iter()
-            .any(|root| within(&canonical, root))
+        if self.hall.global_instructions.as_deref() == Some(canonical.as_path())
+            || self
+                .hall_sources
+                .iter()
+                .any(|root| within(&canonical, root))
         {
             return true;
         }
@@ -448,6 +453,7 @@ impl WritableSet {
                 ivar_dir: view_dir.clone(),
                 protected: Vec::new(),
                 profile: Vec::new(),
+                global_instructions: None,
             },
             view_dir,
         }

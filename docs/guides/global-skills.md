@@ -100,4 +100,6 @@ A repository can refuse what a machine sends, for example when a file holds a to
 
 An agent in a hall session, or at its root, can edit skills you wrote and run every command with `-g`. Those edits do not enter the feature or its pull requests. Its file tools cannot edit a downloaded skill; the refusal gives the `detach` command. Linux sandbox limits are in [session limitations](../reference/limitations-sessions.md).
 
+File tools can edit `~/.ivar/global/repo/instructions/AGENTS.md` directly or through an existing agent link, in or outside a session. If Landlock prevents creating the link in a Linux session, the command reports `skill.global.instructions_failed`. Run `ivar skill sync -g` outside the session to create it.
+
 See the [global skills on-disk format](../reference/on-disk-format-global.md).

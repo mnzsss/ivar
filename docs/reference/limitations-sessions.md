@@ -26,10 +26,15 @@ where `ivar skill add` and `ivar skill update` assemble a skill before moving it
 `.ivar/skills/` or `.ivar/skills-local/`; `ivar guard` still refuses a file tool there.
 For commands with `-g`, a sandboxed session also writes throughout
 `~/.ivar/global/` and the skills folder of every chosen agent; `ivar session start`
-creates missing folders. Of these paths, `ivar guard` opens only
-`~/.ivar/global/repo/skills/` to file tools, on every system, directly or through
-an agent link, in a session or at the hall root. Three cases need a command
-outside the session:
+creates missing folders. On every system, `ivar guard` lets file tools edit
+`~/.ivar/global/repo/skills/` and `~/.ivar/global/repo/instructions/AGENTS.md`,
+directly or through an agent link, in or outside a session. In a Linux session
+with Landlock, creating an instructions link fails with
+`skill.global.instructions_failed` in an agent configuration folder that the
+sandbox does not grant to the session's own provider, such as another chosen
+agent's folder. Run `ivar skill sync -g` outside the session to create the link.
+
+These cases also need a command outside the session:
 
 - An agent chosen with `ivar init -g` after the session opened: its links are
   created by `ivar skill sync -g` outside the session.
