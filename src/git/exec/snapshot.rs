@@ -232,9 +232,8 @@ impl<G: Git + ?Sized> FeatureRefs for G {
             .arg("--format=%ct")
             .arg(sha);
         let stdout = run(&command)?;
-        stdout.trim().parse().map_err(|_| Error::Refused {
-            command: command.display(),
-            detail: format!("not a commit time: `{}`", stdout.trim()),
+        stdout.trim().parse().map_err(|_| {
+            Error::refused(&command, format!("not a commit time: `{}`", stdout.trim()))
         })
     }
 
@@ -300,10 +299,8 @@ fn tree_of(hall: &Utf8Path, sha: &str) -> Result<String, Error> {
 /// A fresh, not-yet-existing index path. The directory is returned so the
 /// caller keeps it alive for as long as git uses the index.
 fn temp_index() -> Result<(tempfile::TempDir, Utf8PathBuf), Error> {
-    let refused = |detail: String| Error::Refused {
-        command: "git (temporary index)".to_owned(),
-        detail,
-    };
+    let refused =
+        |detail: String| Error::refused_without_command(None, "git (temporary index)", detail);
     let dir = tempfile::TempDir::new()
         .map_err(|source| refused(format!("could not create a temporary index: {source}")))?;
     let index = Utf8PathBuf::from_path_buf(dir.path().join("index"))

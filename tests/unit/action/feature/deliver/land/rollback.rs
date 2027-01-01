@@ -174,10 +174,11 @@ impl crate::git::Git for FailingRollbackGit {
         self.0.revision_commit(git_dir, revision)
     }
     fn reset_hard(&self, _worktree: &Utf8Path, _revision: &str) -> Result<(), crate::git::Error> {
-        Err(crate::git::Error::Refused {
-            command: "git reset --hard".to_owned(),
-            detail: "simulated reset_hard failure for rollback test".to_owned(),
-        })
+        Err(crate::git::Error::refused_without_command(
+            None,
+            "git reset --hard",
+            "simulated reset_hard failure for rollback test",
+        ))
     }
     fn remote_branch_tip(
         &self,

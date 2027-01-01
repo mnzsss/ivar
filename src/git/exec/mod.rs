@@ -66,10 +66,12 @@ pub(crate) use self::worktree::{
 #[cfg(test)]
 pub(crate) use self::{clone::REF_PREFIX_KEY, worktree::parse_worktree_list};
 
-use crate::infra::git_url::hide_credentials;
-use crate::infra::proc;
+use camino::{Utf8Path, Utf8PathBuf};
+
+use crate::infra::{fs, proc};
 
 use super::Error;
+use super::error::subcommand_at;
 
 /// A `git` invocation with this module's fail-fast environment already applied.
 ///
@@ -99,10 +101,7 @@ pub(super) fn run(command: &proc::Command) -> Result<String, Error> {
     if output.success() {
         return Ok(output.stdout);
     }
-    Err(Error::Refused {
-        command: command.display(),
-        detail: output.diagnostic(),
-    })
+    Err(refused(command, &output.diagnostic()))
 }
 
 /// [`run`] with a deadline, for the calls that reach a remote.
@@ -201,13 +200,64 @@ fn decode_refs<'a>(command: &proc::Command, bytes: &'a [u8]) -> Result<&'a str, 
     std::str::from_utf8(bytes).map_err(|_| refused(command, "ref listing is not valid UTF-8"))
 }
 
-/// The refusal of `command`. `detail` is often git's own words, which may repeat
-/// the credential of an address, so it is hidden here, for every caller.
+/// The refusal of `command`, naming the hook a `commit` or `merge` runs.
 fn refused(command: &proc::Command, detail: &str) -> Error {
-    Error::Refused {
-        command: command.display(),
-        detail: hide_credentials(detail),
+    let mut error = Error::refused(command, detail);
+    if let Error::Refused {
+        hook, hooks_dir, ..
+    } = &mut error
+        && let Some((name, dir)) = hook_of(command)
+    {
+        *hook = Some(name.to_owned());
+        *hooks_dir = Some(dir.into_boxed_path());
     }
+    error
+}
+
+/// The first executable hook `command` runs, and the folder that holds it.
+/// `None` for anything but a `commit` or a `merge` that commits, for one that
+/// stopped on conflicts, and when git cannot say where the hooks are: the
+/// refusal then reads as any other.
+fn hook_of(command: &proc::Command) -> Option<(&'static str, Utf8PathBuf)> {
+    let arguments = command.arguments();
+    let at = subcommand_at(command);
+    let (global, rest) = arguments.split_at_checked(at)?;
+    let (operation, options) = rest.split_first()?;
+    let has = |flag: &str| options.iter().any(|option| option == flag);
+    // `--no-verify` leaves only `prepare-commit-msg` running. `-n` means the
+    // same to `commit`, but `--no-stat` to `merge`.
+    let hooks: &[&'static str] = match operation.as_str() {
+        "commit" if has("--no-verify") || has("-n") => &["prepare-commit-msg"],
+        "commit" => &["pre-commit", "prepare-commit-msg", "commit-msg"],
+        // Neither creates a commit.
+        "merge" if has("--ff-only") || has("--squash") => return None,
+        "merge" if has("--no-verify") => &["prepare-commit-msg"],
+        "merge" => &["pre-merge-commit", "prepare-commit-msg", "commit-msg"],
+        _ => return None,
+    };
+    let folder = command.working_dir()?;
+    // The global options stay, so that `--git-dir` and `-c core.hooksPath`
+    // answer here as they did for the refused command.
+    let probe = |args: &[&str]| {
+        let command = git().cwd(folder).args(global).args(args.iter().copied());
+        proc::capture(&command).ok().filter(proc::Output::success)
+    };
+    // git stops on a conflict before it runs any hook.
+    if !probe(&["ls-files", "--unmerged"])?.stdout.is_empty() {
+        return None;
+    }
+    let output = probe(&["rev-parse", "--git-path", "hooks"])?;
+    let dir = folder.join(output.stdout.trim_end_matches('\n'));
+    let name = hooks
+        .iter()
+        .copied()
+        .find(|name| is_executable(&dir.join(name)))?;
+    Some((name, dir))
+}
+
+fn is_executable(path: &Utf8Path) -> bool {
+    fs::is_file(path).unwrap_or(false)
+        && fs::unix_mode(path).is_ok_and(|mode| mode.is_none_or(|mode| mode & 0o111 != 0))
 }
 
 #[cfg(test)]

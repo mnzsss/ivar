@@ -40,7 +40,7 @@ pub enum Protection {
 /// git branch. The name is therefore valid and still dangerous, and the fix
 /// belongs at the sink that builds shell source, not in a newtype that would
 /// have to reject names git accepts.
-fn shell_single_quoted(value: &str) -> String {
+pub(crate) fn shell_single_quoted(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 

@@ -223,10 +223,11 @@ fn absence_of_preview_evidence_none_err_skips_whole_batch() {
             _remote: &str,
             _branch: &str,
         ) -> Result<Option<String>, crate::git::Error> {
-            Err(crate::git::Error::Refused {
-                command: "git ls-remote".to_owned(),
-                detail: "simulated error".to_owned(),
-            })
+            Err(crate::git::Error::refused_without_command(
+                None,
+                "git ls-remote",
+                "simulated error",
+            ))
         }
         fn push(
             &self,

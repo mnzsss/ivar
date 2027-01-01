@@ -34,7 +34,9 @@ fn a_failing_clone_is_refused_with_the_invocation_and_gits_diagnostic() {
         clone_bare(dir.join("nowhere").as_str(), &dir.join("dest")).expect_err("nothing to clone");
 
     match error {
-        Error::Refused { command, detail } => {
+        Error::Refused {
+            command, detail, ..
+        } => {
             assert!(command.starts_with("git clone --bare"), "was: {command}");
             assert!(!detail.is_empty(), "git said nothing about why");
         }
@@ -744,6 +746,9 @@ fn clone_bare_prefixed_cleans_up_destination_on_failure() {
     assert!(!fs::exists(&bare).unwrap());
     let err = clone_bare_prefixed(invalid_url.as_str(), &bare, "repos/notes/").unwrap_err();
     assert!(matches!(err, Error::Refused { .. }));
+    let failure = crate::error::Failure::from(err);
+    assert_eq!(failure.fix_actions[0].command, None, "its folder is gone");
+    assert!(!failure.what.contains(bare.as_str()), "{}", failure.what);
     assert!(
         !fs::exists(&bare).unwrap(),
         "partial bare repository was cleaned up"
@@ -869,4 +874,91 @@ fn a_group_deadline_stops_fetch_descendants() {
         crate::test_support::process_is_gone(pid.trim()),
         "child {pid} survived"
     );
+}
+
+#[test]
+fn a_commit_a_hook_refuses_names_the_hook_and_says_to_satisfy_it() {
+    let (_guard, dir) = utf8_temp_dir();
+    let repo = seeded_repo(&dir.join("repo"), "main");
+    // git looks for an identity before it runs a hook.
+    crate::test_support::git(&repo, &["config", "user.name", "Test"]);
+    crate::test_support::git(&repo, &["config", "user.email", "test@example.invalid"]);
+    crate::test_support::write_executable(
+        &repo.join(".git/hooks/pre-commit"),
+        "#!/bin/sh\nexit 1\n",
+    );
+    std::fs::write(repo.join("new.txt"), "new\n").unwrap();
+
+    let error = commit_paths(&repo, &[Utf8PathBuf::from("new.txt")], "Add a file")
+        .expect_err("the hook says no");
+
+    match &error {
+        Error::Refused { hook, .. } => assert_eq!(hook.as_deref(), Some("pre-commit")),
+        other => panic!("expected Refused, got {other:?}"),
+    }
+    let failure = crate::error::Failure::from(error);
+    let fix = &failure.fix_actions[0];
+    assert_eq!(fix.code, "git.satisfy_hook");
+    assert!(
+        fix.what.contains(repo.join(".git/hooks").as_str()),
+        "{}",
+        fix.what
+    );
+}
+
+/// A repository with an identity and an executable `hook` that always refuses.
+fn repo_with_a_refusing_hook(dir: &Utf8Path, hook: &str) -> Utf8PathBuf {
+    let repo = seeded_repo(&dir.join("repo"), "main");
+    crate::test_support::git(&repo, &["config", "user.name", "Test"]);
+    crate::test_support::git(&repo, &["config", "user.email", "test@example.invalid"]);
+    crate::test_support::write_executable(
+        &repo.join(".git/hooks").join(hook),
+        "#!/bin/sh\nexit 1\n",
+    );
+    repo
+}
+
+fn hook_named_by(error: &Error) -> Option<&str> {
+    match error {
+        Error::Refused { hook, .. } => hook.as_deref(),
+        other => panic!("expected Refused, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_commit_that_skips_verification_does_not_name_a_skipped_hook() {
+    let (_guard, dir) = utf8_temp_dir();
+    let repo = repo_with_a_refusing_hook(&dir, "pre-commit");
+    crate::test_support::git(&repo, &["branch", "child"]);
+
+    // The child has nothing new, so the squash has nothing to commit.
+    let error = squash_merge(&repo, "child", "Squash").expect_err("nothing to commit");
+
+    assert_eq!(hook_named_by(&error), None);
+}
+
+/// `main` and `child` each add `path`, with different content.
+fn diverge(repo: &Utf8Path, path: &str) {
+    crate::test_support::git(repo, &["switch", "-c", "child"]);
+    std::fs::write(repo.join(path), "child\n").unwrap();
+    crate::test_support::git(repo, &["add", path]);
+    crate::test_support::git(repo, &["commit", "--no-verify", "-m", "child"]);
+    crate::test_support::git(repo, &["switch", "main"]);
+    std::fs::write(repo.join(path), "main\n").unwrap();
+    crate::test_support::git(repo, &["add", path]);
+    crate::test_support::git(repo, &["commit", "--no-verify", "-m", "main"]);
+}
+
+#[rstest::rstest]
+#[case::fast_forward(|repo: &Utf8Path| fast_forward_to(repo, "child"))]
+#[case::squash(|repo: &Utf8Path| squash_merge(repo, "child", "Squash"))]
+#[case::conflict(|repo: &Utf8Path| merge_no_ff(repo, "child", "Merge"))]
+fn a_merge_that_reaches_no_hook_names_none(#[case] merge: fn(&Utf8Path) -> Result<(), Error>) {
+    let (_guard, dir) = utf8_temp_dir();
+    let repo = repo_with_a_refusing_hook(&dir, "commit-msg");
+    diverge(&repo, "both.txt");
+
+    let error = merge(&repo).expect_err("the branches conflict");
+
+    assert_eq!(hook_named_by(&error), None);
 }
