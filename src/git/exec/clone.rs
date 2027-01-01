@@ -81,7 +81,7 @@ pub(crate) fn clone_bare(url: &str, dest: &Utf8Path) -> Result<(), Error> {
 
 pub(crate) fn clone_bare_prefixed(url: &str, dest: &Utf8Path, prefix: &str) -> Result<(), Error> {
     let created = !fs::exists(dest).unwrap_or(false);
-    let result = (|| {
+    let result: Result<(), Error> = (|| {
         run(&git().arg("init").arg("--bare").arg(dest.as_str()))?;
         let config = |key: &str, value: &str| {
             run(&git()
@@ -110,10 +110,13 @@ pub(crate) fn clone_bare_prefixed(url: &str, dest: &Utf8Path, prefix: &str) -> R
         Ok(())
     })();
 
-    if result.is_err() && created {
-        let _ = fs::remove_path(dest);
+    match result {
+        Err(error) if created => {
+            let _ = fs::remove_path(dest);
+            Err(error.without_replay())
+        }
+        result => result,
     }
-    result
 }
 
 /// Point `git_dir`'s origin at the tracking refspec, whatever it was

@@ -6,6 +6,8 @@
 )]
 
 use super::*;
+use rstest::rstest;
+
 use crate::error::{Failure, Status};
 use crate::infra::proc;
 use crate::test_support::{empty_repo, git, seeded_repo, utf8_temp_dir};
@@ -668,10 +670,11 @@ fn head_branch_on_a_plain_directory_is_not_a_repository() {
 /// happened would be a lie the caller acts on.
 #[test]
 fn a_refused_command_is_a_failed_failure_carrying_gits_own_diagnostic() {
-    let failure: Failure = Error::Refused {
-        command: "git clone --bare url dest".to_owned(),
-        detail: "repository 'url' does not exist".to_owned(),
-    }
+    let failure: Failure = Error::refused_without_command(
+        None,
+        "git clone --bare url dest",
+        "repository 'url' does not exist",
+    )
     .into();
 
     assert_eq!(failure.status, Status::Failed);
@@ -693,15 +696,15 @@ fn a_refused_command_is_a_failed_failure_carrying_gits_own_diagnostic() {
 /// carry that user's authorship.
 #[test]
 fn a_missing_git_identity_names_the_config_commands() {
-    let failure: Failure = Error::Refused {
-        command: "git commit -m Squashed child work".to_owned(),
-        detail: "Author identity unknown\n\n*** Please tell me who you are.\n\nRun\n\n  \
+    let failure: Failure = Error::refused_without_command(
+        None,
+        "git commit -m Squashed child work",
+        "Author identity unknown\n\n*** Please tell me who you are.\n\nRun\n\n  \
                  git config --global user.email \"you@example.com\"\n  git config \
                  --global user.name \"Your Name\"\n\nto set your account's default \
                  identity.\nOmit --global to set the identity only in this \
-                 repository.\n\nfatal: empty ident name (for <runner@host>) not allowed"
-            .to_owned(),
-    }
+                 repository.\n\nfatal: empty ident name (for <runner@host>) not allowed",
+    )
     .into();
 
     assert_eq!(failure.code, "git.identity_missing");
@@ -720,10 +723,11 @@ fn a_missing_git_identity_names_the_config_commands() {
 /// the generic conversion still owns everything git says no to.
 #[test]
 fn an_unrelated_refusal_stays_the_generic_command_failure() {
-    let failure: Failure = Error::Refused {
-        command: "git config --get user.email".to_owned(),
-        detail: "error: key does not contain a section: user".to_owned(),
-    }
+    let failure: Failure = Error::refused_without_command(
+        None,
+        "git config --get user.email",
+        "error: key does not contain a section: user",
+    )
     .into();
 
     assert_eq!(failure.code, "git.command_failed");
@@ -1146,4 +1150,67 @@ fn an_empty_repo_is_unborn_on_its_branch_and_reinit_keeps_history() {
     empty_repo(&repo, "develop");
 
     assert_eq!(subjects_on(&repo, "develop"), "kept\n");
+}
+
+#[test]
+fn a_refusal_is_a_shell_line_that_names_its_folder() {
+    let command = proc::Command::new("git").cwd("/hall/it's here").args([
+        "commit",
+        "-m",
+        "chore(skills): Sync global skills",
+    ]);
+    let line = r"git -C '/hall/it'\''s here' commit -m 'chore(skills): Sync global skills'";
+
+    let error = Error::refused(&command, "no");
+
+    assert!(error.to_string().contains(line), "{error}");
+    let failure = Failure::from(error);
+    assert_eq!(failure.fix_actions[0].code, "git.read_the_error");
+    assert_eq!(failure.fix_actions[0].command.as_deref(), Some(line));
+}
+
+#[rstest]
+#[case::input(proc::Command::new("git").cwd("/hall/repo").arg("add").stdin("a.md\0"), "git add")]
+#[case::index(
+    proc::Command::new("git").cwd("/hall/repo").arg("commit").env("GIT_INDEX_FILE", "/tmp/index"),
+    "git commit"
+)]
+#[case::no_folder_set(
+    proc::Command::new("git").args(["--git-dir", "/hall/repo", "update-index"]).stdin("a.md\0"),
+    "git update-index"
+)]
+#[case::hidden_credential(
+    proc::Command::new("git")
+        .cwd("/hall/repo")
+        .args(["remote", "add", "origin", "https://me:s3cr3t@example.invalid/a.git"]),
+    "git remote"
+)]
+fn a_command_that_cannot_be_replayed_is_not_offered_to_run(
+    #[case] command: proc::Command,
+    #[case] operation: &str,
+) {
+    let failure = Failure::from(Error::refused(&command, "no"));
+
+    assert_eq!(failure.code, "git.command_failed");
+    assert_eq!(
+        failure.what,
+        format!("{operation} refused in `/hall/repo`: no")
+    );
+    let fix = &failure.fix_actions[0];
+    assert_eq!(fix.command, None);
+    assert!(fix.what.contains("`/hall/repo`"), "{}", fix.what);
+    assert!(!fix.what.contains("Run "), "{}", fix.what);
+}
+
+#[rstest]
+#[case::bare("https://me:s3cr3t@example.invalid/a.git")]
+#[case::with_a_quote("https://me:s3c'r3t@example.invalid/a.git")]
+fn the_shell_line_never_repeats_a_credential(#[case] url: &str) {
+    let command = proc::Command::new("git").cwd("/hall").args(["fetch", url]);
+
+    let failure = Failure::from(Error::refused(&command, format!("cannot reach {url}")));
+
+    let said = format!("{failure:?}");
+    assert!(said.contains("***@example.invalid"), "{said}");
+    assert!(!said.contains("r3t"), "{said}");
 }

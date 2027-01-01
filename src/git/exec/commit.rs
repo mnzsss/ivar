@@ -193,10 +193,7 @@ pub(crate) fn staged_changes(worktree: &Utf8Path) -> Result<bool, Error> {
     match output.code {
         Some(0) => Ok(false),
         Some(1) => Ok(true),
-        _ => Err(Error::Refused {
-            command: command.display(),
-            detail: output.diagnostic(),
-        }),
+        _ => Err(Error::refused(&command, output.diagnostic())),
     }
 }
 

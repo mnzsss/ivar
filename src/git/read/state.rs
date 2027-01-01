@@ -129,9 +129,8 @@ pub(crate) fn repo_state(path: &Utf8Path) -> Result<RepoState, Error> {
     let Ok(repository) = git2::Repository::open(path) else {
         return Ok(RepoState::not_a_repository());
     };
-    let refused = |source: git2::Error| Error::Refused {
-        command: format!("git -C {path} status"),
-        detail: source.message().to_owned(),
+    let refused = |source: git2::Error| {
+        Error::refused_without_command(Some(path), "git status", source.message())
     };
 
     let head = repository.find_reference("HEAD").map_err(refused)?;

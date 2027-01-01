@@ -26,20 +26,14 @@ pub(crate) fn local_tags(git_dir: &Utf8Path) -> Result<Vec<(String, String)>, Er
     let output = crate::infra::proc::capture_raw(&command)?;
     if !output.status.success() || !output.stderr.is_empty() {
         let diagnostic = crate::infra::proc::Output::from(output).diagnostic();
-        return Err(Error::Refused {
-            command: command.display(),
-            detail: diagnostic,
-        });
+        return Err(Error::refused(&command, diagnostic));
     }
     decode_refs(&command, &output.stdout)?
         .lines()
         .map(|line| {
             line.split_once('\t')
                 .map(|(name, oid)| (name.to_owned(), oid.to_owned()))
-                .ok_or_else(|| Error::Refused {
-                    command: command.display(),
-                    detail: format!("invalid tag record: {line}"),
-                })
+                .ok_or_else(|| Error::refused(&command, format!("invalid tag record: {line}")))
         })
         .collect()
 }
@@ -50,10 +44,7 @@ fn read_checked(command: &crate::infra::proc::Command) -> Result<String, Error> 
     if output.success() && output.stderr.is_empty() {
         Ok(output.stdout)
     } else {
-        Err(Error::Refused {
-            command: command.display(),
-            detail: output.diagnostic(),
-        })
+        Err(Error::refused(command, output.diagnostic()))
     }
 }
 
@@ -171,7 +162,7 @@ pub(crate) fn respelled<'a>(
 }
 
 /// `path` with its accents and its case written one way.
-fn folded(path: &str) -> String {
+pub(crate) fn folded(path: &str) -> String {
     path.nfc().collect::<String>().to_lowercase()
 }
 
@@ -216,10 +207,10 @@ pub(crate) fn head_commit(path: &Utf8Path) -> Result<String, Error> {
     let stdout = run(&command)?;
     let sha = stdout.trim();
     if sha.is_empty() {
-        return Err(Error::Refused {
-            command: format!("git -C {path} rev-parse HEAD"),
-            detail: "expected a commit id, got nothing".to_owned(),
-        });
+        return Err(Error::refused(
+            &command,
+            "expected a commit id, got nothing",
+        ));
     }
     Ok(sha.to_owned())
 }
@@ -306,13 +297,18 @@ pub(crate) fn diff_patch_id(worktree: &Utf8Path, base: &str, tip: &str) -> Resul
 /// `git patch-id --stable`, fed `diff` on stdin — the hash in the first
 /// column of its output.
 fn patch_id_of(worktree: &Utf8Path, diff: &str) -> Result<String, Error> {
-    let stdout = run(&git().arg("patch-id").arg("--stable").stdin(diff))?;
+    let command = git()
+        .cwd(worktree)
+        .arg("patch-id")
+        .arg("--stable")
+        .stdin(diff);
+    let stdout = run(&command)?;
     let id = stdout.split_whitespace().next().unwrap_or_default();
     if id.is_empty() {
-        return Err(Error::Refused {
-            command: format!("git -C {worktree} patch-id --stable"),
-            detail: format!("expected a patch-id, got `{stdout}`"),
-        });
+        return Err(Error::refused(
+            &command,
+            format!("expected a patch-id, got `{stdout}`"),
+        ));
     }
     Ok(id.to_owned())
 }
