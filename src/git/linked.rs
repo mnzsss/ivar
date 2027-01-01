@@ -388,6 +388,25 @@ pub fn commit(dir: &Utf8Path, revision: &str) -> Result<Option<String>, Error> {
     ]))
 }
 
+/// Whether any commit of `revision` changed `path`, which may be gone by now.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the history of `revision`.
+pub fn ever_tracked(dir: &Utf8Path, revision: &str, path: &str) -> Result<bool, Error> {
+    let found = query(&git_in(dir).args([
+        "rev-list",
+        "-1",
+        // Without it git skips a side of a merge that left no trace of `path`.
+        "--full-history",
+        revision,
+        "--",
+        // A folder may be named with what git reads as a pattern.
+        &format!(":(literal){path}"),
+    ]))?;
+    Ok(found.is_some_and(|commit| !commit.is_empty()))
+}
+
 /// Find the latest commit shared by two histories.
 ///
 /// # Errors

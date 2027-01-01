@@ -365,6 +365,7 @@ fn is_plain_file(path: &Utf8Path) -> bool {
 /// Take away what is left of the skills `after` does not have: git keeps a
 /// folder that holds something it does not track.
 pub(super) fn clean_removed(global: &Global, before: &Skills, after: &Skills) {
+    let repo = global.layout.repo();
     let Ok(entries) = fs::read_dir(&global.layout.skills()) else {
         return;
     };
@@ -377,8 +378,15 @@ pub(super) fn clean_removed(global: &Global, before: &Skills, after: &Skills) {
         {
             continue;
         }
-        // Neither a skill before nor holding a leftover: somebody just made it.
-        if before.contains_key(id) || has_leftover(&entry) {
+        // A folder git never had, with no leftover: somebody just made it.
+        // Git is asked last, and when it cannot answer the folder stays.
+        if before.contains_key(id)
+            || has_leftover(&entry)
+            || matches!(
+                linked::ever_tracked(&repo, "HEAD", &format!("skills/{id}")),
+                Ok(true)
+            )
+        {
             clean_folder(&entry);
         }
     }
