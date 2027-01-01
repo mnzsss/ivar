@@ -544,7 +544,9 @@ fn keeping_yours_writes_only_the_env_that_is_missing_when_it_runs() {
             remove_envs();
             let repo = p.b.layout().repo();
             let paths = [Utf8PathBuf::from("skills/notes/SKILL.md")];
-            let ours = p.b.head().unwrap();
+            let ours = crate::git::linked::commit(&repo, crate::git::linked::UNSENT)
+                .unwrap()
+                .unwrap();
             let env = super::super::clash::env_of(&repo, &ours, "origin/HEAD", &paths).unwrap();
             assert_eq!(env.missing.len(), ENVS.len());
             let global = Global::read(&p.b.ctx).unwrap();
@@ -688,4 +690,141 @@ fn a_file_whose_name_only_changed_case_is_kept_whatever_side_is_chosen() {
             }
         }
     }
+}
+
+/// The commits reachable from `revision` in `repo` that add or take away
+/// `text`.
+fn commits_with(repo: &Utf8Path, revision: &str, text: &str) -> String {
+    let found = std::process::Command::new("git")
+        .args(["-C", repo.as_str(), "log", "--oneline", revision])
+        .arg(format!("-S{text}"))
+        .output()
+        .unwrap();
+    assert!(found.status.success(), "{found:?}");
+    String::from_utf8(found.stdout).unwrap()
+}
+
+fn git_says(machine: &Machine, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args(["-C", machine.layout().repo().as_str()])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Both machines have `notes`, which the first one then changes and sends, and
+/// the second one changes too.
+fn diverged() -> crate::action::global::fixture::Pair {
+    let p = pair();
+    p.a.write("notes", "one");
+    run(&p.a);
+    run(&p.b);
+    p.a.write("notes", "there");
+    run(&p.a);
+    p.b.write("notes", "here");
+    p
+}
+
+#[test]
+fn text_deleted_after_a_conflict_never_reaches_the_repository() {
+    let p = diverged();
+    p.b.write("draft", "PRIVATE-TEXT");
+    let head = p.b.head();
+
+    let failure = refused(&p.b);
+
+    assert_eq!(failure.code, "skill.global.conflict");
+    assert_eq!(p.b.head(), head);
+    assert_eq!(p.b.keeps("notes"), Some(skill_text("notes", "here")));
+    assert_eq!(
+        p.b.keeps("draft"),
+        Some(skill_text("draft", "PRIVATE-TEXT"))
+    );
+    assert_eq!(git_says(&p.b, &["diff", "--cached", "--name-only"]), "");
+    let repo = p.b.layout().repo();
+    assert!(!fs::exists(&repo.join(".git/ivar-sync-start")).unwrap());
+
+    fs::remove_path(&p.b.layout().skill("draft")).unwrap();
+    paste(&command_of(&failure, 0));
+    run(&p.b);
+
+    assert_eq!(commits_with(&p.remote, "--all", "PRIVATE-TEXT"), "");
+    let kept = commits_with(&repo, "refs/ivar/global/unsent", "PRIVATE-TEXT");
+    assert_ne!(kept, "");
+
+    // The kept commit is what brings this machine's version back.
+    paste(&command_of(&failure, 1));
+    run(&p.b);
+    run(&p.a);
+    assert_eq!(p.a.keeps("notes"), Some(skill_text("notes", "here")));
+    assert_eq!(commits_with(&p.remote, "--all", "PRIVATE-TEXT"), "");
+}
+
+#[test]
+fn a_file_ignored_after_a_refused_sync_is_not_sent() {
+    let p = diverged();
+    p.b.write("fresh", "one");
+    let secret = p.b.layout().skill("fresh/secret.txt");
+    fs::write_text(&secret, "PRIVATE-TEXT").unwrap();
+    let failure = refused(&p.b);
+    fs::write_text(&p.b.layout().skill("fresh/.gitignore"), "secret.txt\n").unwrap();
+
+    paste(&command_of(&failure, 0));
+    run(&p.b);
+
+    assert_eq!(commits_with(&p.remote, "--all", "PRIVATE-TEXT"), "");
+    run(&p.a);
+    assert!(p.a.keeps("fresh").is_some());
+    assert!(!fs::exists(&p.a.layout().skill("fresh/secret.txt")).unwrap());
+    assert!(fs::exists(&secret).unwrap());
+}
+
+#[test]
+fn what_was_staged_before_a_refused_sync_stays_as_it_was() {
+    let p = diverged();
+    let readme = p.b.layout().repo().join("README.md");
+    for (id, path) in [("draft", "skills/draft/SKILL.md"), ("", "README.md")] {
+        if id.is_empty() {
+            fs::write_text(&readme, "staged\n").unwrap();
+        } else {
+            p.b.write(id, "staged");
+        }
+        p.b.repo_git(&["add", path]);
+    }
+    p.b.write("draft", "later");
+    fs::write_text(&readme, "later\n").unwrap();
+
+    refused(&p.b);
+
+    assert_eq!(
+        git_says(&p.b, &["diff", "--cached", "--name-only"]),
+        "README.md\nskills/draft/SKILL.md\n"
+    );
+    assert_eq!(git_says(&p.b, &["show", ":README.md"]), "staged\n");
+    assert_eq!(
+        git_says(&p.b, &["show", ":skills/draft/SKILL.md"]),
+        skill_text("draft", "staged")
+    );
+    assert_eq!(p.b.keeps("draft"), Some(skill_text("draft", "later")));
+}
+
+#[test]
+fn a_refused_first_sync_leaves_no_commit() {
+    let p = pair();
+    p.a.write("notes", "there");
+    run(&p.a);
+    p.b.write("notes", "here");
+    p.b.write("draft", "one");
+    let readme = p.b.layout().repo().join("README.md");
+    fs::write_text(&readme, "staged\n").unwrap();
+    p.b.repo_git(&["add", "README.md"]);
+
+    let failure = refused(&p.b);
+
+    assert_eq!(failure.code, "skill.global.conflict");
+    assert_eq!(p.b.head(), None);
+    assert_eq!(git_says(&p.b, &["ls-files"]), "README.md\n");
+    assert_eq!(p.b.keeps("draft"), Some(skill_text("draft", "one")));
 }

@@ -237,6 +237,46 @@ fn global_sync_does_not_replace_an_ignored_link_with_a_folder_from_another_machi
     assert!(!elsewhere.join("x.md").exists());
 }
 
+#[test]
+fn text_taken_out_after_a_refused_global_sync_is_never_sent() {
+    let (_guard, root) = hall_root();
+    let home = home(&root);
+    std::fs::create_dir_all(&home).unwrap();
+    let origin = root.parent().unwrap().join("skills.git");
+    std::fs::create_dir_all(&origin).unwrap();
+    git(
+        &origin,
+        &["init", "--quiet", "--bare", "--initial-branch=main"],
+    );
+    run_ok(&root, &["init", "-g", "--origin", origin.as_str()]);
+    run_ok(
+        &root,
+        &["skill", "create", "notes", "-g", "--description", "Notes"],
+    );
+    run_ok(&root, &["skill", "sync", "-g"]);
+    let file = home.join(".ivar/global/repo/skills/notes/token.md");
+    std::fs::write(&file, "TOKEN-123\n").unwrap();
+    let hook = origin.join("hooks/pre-receive");
+    std::fs::create_dir_all(origin.join("hooks")).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let refused = isolated_ivar(&home)
+        .current_dir(&root)
+        .args(["skill", "sync", "-g", "--json"])
+        .output()
+        .unwrap();
+    std::fs::write(&file, "nothing\n").unwrap();
+    std::fs::remove_file(&hook).unwrap();
+    run_ok(&root, &["skill", "sync", "-g"]);
+
+    let said = String::from_utf8_lossy(&refused.stdout);
+    assert!(said.contains("skill.global.push_refused"), "{said}");
+    let sent = git_output(&home, &["-C", origin.as_str(), "log", "-p", "main"]);
+    assert!(sent.contains("nothing"), "{sent}");
+    assert!(!sent.contains("TOKEN-123"), "{sent}");
+}
+
 /// `git <args>` with the config of `home` only, and its output.
 fn git_output(home: &Utf8Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")

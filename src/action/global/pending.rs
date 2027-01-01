@@ -37,6 +37,28 @@ impl Global {
         self.correct(&mut here, &repo, head.as_deref())?;
         let mut waiting = moved(&there, &here);
         waiting.retain(|id, _| here.get(id) != theirs.get(id));
+        // A sync that stopped leaves without a commit what may already be there,
+        // on a branch that lacks the commit of the repository with it.
+        if let Some(remote) = remote.as_deref()
+            && common.as_deref() != Some(remote)
+        {
+            let mut arrived = Vec::new();
+            for id in waiting.keys() {
+                let uncommitted = here.get(id).is_some_and(|tree| tree == UNCOMMITTED);
+                if !uncommitted || !theirs.contains_key(id) {
+                    continue;
+                }
+                let path = if id == PATH {
+                    PATH.to_owned()
+                } else {
+                    format!("skills/{id}")
+                };
+                if linked::on_disk_as(&repo, remote, &path)? {
+                    arrived.push(id.clone());
+                }
+            }
+            waiting.retain(|id, _| !arrived.contains(id));
+        }
         Ok(Some(waiting))
     }
 

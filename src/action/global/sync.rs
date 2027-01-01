@@ -14,8 +14,8 @@ use crate::infra::git_url::hide_credentials;
 
 use super::commit::require_commit;
 use super::instructions::{PATH, shared_at};
-use super::receive::{clean_removed, receive};
-use super::{Change, Global, Issue, conflict, word};
+use super::receive::{clean_removed, put_back, receive};
+use super::{Change, Global, Issue, conflict, undo, word};
 
 pub(super) const ATTEMPTS: usize = 3;
 pub(super) type Moved = BTreeMap<String, Change>;
@@ -117,6 +117,11 @@ pub fn sync(ctx: &super::Ctx) -> Outcome<GlobalSync> {
     let mut sent = Moved::new();
     let mut warnings = Vec::new();
     if let Some(origin) = origin.as_deref() {
+        // It may restore files, which undoing must not take for removed.
+        put_back(&repo)?;
+        // Before anything else reads `HEAD`.
+        undo::recover(&global)?;
+        undo::start(&repo)?;
         // Read before the first commit, which records what was removed here.
         let before = skills_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?;
         for attempt in 0..ATTEMPTS {
@@ -125,21 +130,30 @@ pub fn sync(ctx: &super::Ctx) -> Outcome<GlobalSync> {
                 before: &before,
                 attempt,
             };
-            let outcome =
-                run_attempt(ctx, &mut global, &round, &mut arrived).map_err(|failure| {
-                    if attempt > 0 && !arrived.received().is_empty() {
-                        after_receiving(failure)
-                    } else {
-                        failure
-                    }
-                })?;
-            let Some((gave, new_warnings)) = outcome else {
-                continue;
+            let refusal = match run_attempt(ctx, &mut global, &round, &mut arrived) {
+                Ok(Turn::Again) => continue,
+                Ok(Turn::Done(gave, new_warnings)) => {
+                    sent.extend(gave);
+                    warnings = new_warnings;
+                    break;
+                }
+                Ok(Turn::Refused { empty, detail }) => Err((empty, detail)),
+                Err(failure) => Ok(failure),
             };
-            sent.extend(gave);
-            warnings = new_warnings;
-            break;
+            // The one place a sync stops. The failure is what stopped it, even
+            // if this fails too: the journal stays, for the next sync.
+            let _ = undo::stop(&global);
+            return Err(match refusal {
+                Ok(failure) if attempt > 0 && !arrived.received().is_empty() => {
+                    after_receiving(failure)
+                }
+                Ok(failure) => failure,
+                Err((empty, detail)) => refused(&repo, empty, detail),
+            });
         }
+        // What was sent stays sent. Left behind, the journal finds nothing to
+        // undo.
+        let _ = undo::finish(&repo);
         // Once, after the rounds: each of them commits twice.
         // What was sent stays sent, so a failure here must not hide it.
         match global.own_repositories() {
@@ -175,22 +189,36 @@ struct Round<'a> {
     attempt: usize,
 }
 
-/// One round: take what the repository has and send what it lacks. `None`
-/// asks for another one. What arrives goes into `arrived` at once, as it
+/// How a round ended.
+enum Turn {
+    /// Another machine got there first.
+    Again,
+    Done(Moved, Vec<Warning>),
+    /// The repository refused the push.
+    Refused {
+        empty: bool,
+        detail: String,
+    },
+}
+
+/// One round: take what the repository has and send what it lacks. What arrives goes into `arrived` at once, as it
 /// stays installed whatever happens next.
 fn run_attempt(
     ctx: &super::Ctx,
     global: &mut Global,
     round: &Round<'_>,
     arrived: &mut Arrived,
-) -> Result<Option<(Moved, Vec<Warning>)>, Failure> {
+) -> Result<Turn, Failure> {
     let repo = global.layout.repo();
     // Refuses a `skills/` that is a link, before anything is committed from it.
     global.skills()?;
     require_commit(global)?;
+    undo::advance(&repo)?;
     over_the_network(ctx, round.origin, "fetching the global skills", || {
         linked::fetch(&repo)
     })?;
+    undo::join_arrived(&repo)?;
+    undo::advance(&repo)?;
     let head = linked::commit(&repo, "HEAD")?;
     let theirs = linked::commit(&repo, linked::REMOTE_HEAD)?;
     let Some((old, next)) = receive(
@@ -201,9 +229,10 @@ fn run_attempt(
         round.attempt,
     )?
     else {
-        return Ok(None);
+        return Ok(Turn::Again);
     };
     arrived.record(&old, &next);
+    undo::advance(&repo)?;
     let after = skills_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?;
     clean_removed(global, round.before, &after);
     let mut warnings = Vec::new();
@@ -212,27 +241,31 @@ fn run_attempt(
     }
     settle(ctx, global, &mut warnings)?;
     require_commit(global)?;
+    undo::advance(&repo)?;
     let mut sent = Moved::new();
     if linked::commit(&repo, "HEAD")? != theirs {
         let pushed = over_the_network(ctx, round.origin, "sending the global skills", || {
             linked::push(&repo)
         });
-        let pushed = pushed.map_err(|error| match error {
-            git::Error::Refused { detail, .. } if detail.contains("[remote rejected]") => {
-                push_refused(&repo, theirs.is_none(), detail)
+        let pushed = match pushed {
+            Err(git::Error::Refused { detail, .. }) if detail.contains("[remote rejected]") => {
+                let empty = theirs.is_none();
+                return Ok(Turn::Refused { empty, detail });
             }
-            other => Failure::from(other),
-        });
-        match pushed? {
+            pushed => pushed?,
+        };
+        match pushed {
             PushOutcome::Pushed => sent.extend(moved(
                 &shared_at(&repo, theirs.as_deref())?,
                 &shared_at(&repo, linked::commit(&repo, "HEAD")?.as_deref())?,
             )),
-            PushOutcome::NonFastForward(_) if round.attempt + 1 < ATTEMPTS => return Ok(None),
+            PushOutcome::NonFastForward(_) if round.attempt + 1 < ATTEMPTS => {
+                return Ok(Turn::Again);
+            }
             PushOutcome::NonFastForward(detail) => return Err(sync_busy(detail)),
         }
     }
-    Ok(Some((sent, warnings)))
+    Ok(Turn::Done(sent, warnings))
 }
 
 /// A repository that keeps its skills somewhere else looks like an empty one.
@@ -283,8 +316,43 @@ fn after_receiving(failure: Failure) -> Failure {
     failure.actual("what was received before this is installed, and nothing was sent")
 }
 
-/// The content may be in a commit that was not sent, where taking it out of the
-/// skill does not reach: the way out drops those commits and keeps the files.
+/// The failure of a push the repository refused, said once the commits of the
+/// sync are off the branch.
+fn refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
+    if !has_unsent(repo).unwrap_or(true) {
+        return refusal(detail).fix(
+            FixAction::safe(
+                "skill.global.sync_again",
+                "When it refuses something a skill or the global instructions have, take it out. When it refuses the commits, for a private e-mail or a missing signature, correct your git settings. When it refuses for another reason, such as a protected branch or a quota, fix that in the repository. Then sync again.",
+            )
+            .command("ivar skill sync -g"),
+        );
+    }
+    push_refused(repo, empty, detail)
+}
+
+/// Whether the branch has a commit the repository lacks.
+fn has_unsent(repo: &Utf8Path) -> Result<bool, Failure> {
+    let Some(head) = linked::commit(repo, "HEAD")? else {
+        return Ok(false);
+    };
+    let Some(theirs) = linked::commit(repo, linked::REMOTE_HEAD)? else {
+        return Ok(true);
+    };
+    Ok(linked::common_ancestor(repo, &head, &theirs)? != Some(head))
+}
+
+fn refusal(detail: String) -> Failure {
+    Failure::failed(
+        "skill.global.push_refused",
+        "the repository refused what this machine sent",
+    )
+    .expected("skills and global instructions the repository accepts")
+    .actual(detail)
+}
+
+/// The content may be in a commit made by hand that was not sent, where taking
+/// it out of the skill does not reach: the way out drops those commits and keeps the files.
 /// It goes back to the last commit both sides have, not to the tip of the
 /// repository: that may move past what is in this copy before the command is
 /// pasted, and the next commit would record what is missing as removed.
@@ -320,13 +388,7 @@ fn push_refused(repo: &Utf8Path, empty: bool, detail: String) -> Failure {
         .map(shell_quote)
         .collect::<Vec<_>>()
         .join(r"\\");
-    Failure::failed(
-        "skill.global.push_refused",
-        "the repository refused what this machine sent",
-    )
-    .expected("skills and global instructions the repository accepts")
-    .actual(detail)
-    .fix(
+    refusal(detail).fix(
         FixAction::unsafe_(
             "skill.global.send_again",
             "When it refuses something a skill or the global instructions have, take it out. When it refuses the commits, for a private e-mail or a missing signature, correct your git settings. Then run this, so that the commits that were not sent become a new one, and sync again. When it refuses for another reason, such as a protected branch or a quota, fix that in the repository and sync again, without running this.",

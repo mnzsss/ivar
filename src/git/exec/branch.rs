@@ -1,6 +1,7 @@
 use camino::Utf8Path;
 
 use super::super::Error;
+use super::commit::marked;
 use super::{git, run};
 
 /// `git -C <worktree> merge --ff-only FETCH_HEAD`.
@@ -113,11 +114,22 @@ pub(crate) fn squash_merge(worktree: &Utf8Path, source: &str, message: &str) -> 
 /// [`crate::infra::proc::Command::uninterrupted`]). `ssh` retries such a read
 /// forever, so it is told to ask a program that only fails.
 pub(crate) fn fast_forward_to(worktree: &Utf8Path, revision: &str) -> Result<(), Error> {
-    run(&git()
+    fast_forward_as(worktree, revision, None)
+}
+
+/// [`fast_forward_to`], with the movement of the branch named `reflog` in its
+/// reflog.
+pub(crate) fn fast_forward_as(
+    worktree: &Utf8Path,
+    revision: &str,
+    reflog: Option<&str>,
+) -> Result<(), Error> {
+    let command = git()
         .uninterrupted()
         .env("SSH_ASKPASS", "false")
         .env("SSH_ASKPASS_REQUIRE", "force")
-        .cwd(worktree)
+        .cwd(worktree);
+    run(&marked(command, reflog)
         .arg("merge")
         .arg("--quiet")
         .arg("--ff-only")

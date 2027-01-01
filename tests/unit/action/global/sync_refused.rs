@@ -113,9 +113,40 @@ while read old new ref; do
 done
 "#;
 
+/// The failure says that syncing again is enough, with no command to paste.
+fn assert_sync_again(failure: &Failure, case: &str) {
+    assert_eq!(failure.code, "skill.global.push_refused", "{case}");
+    assert_eq!(failure.fix_actions.len(), 1, "{case}");
+    let action = &failure.fix_actions[0];
+    assert_eq!(action.code, "skill.global.sync_again", "{case}");
+    assert_eq!(
+        action.command.as_deref(),
+        Some("ivar skill sync -g"),
+        "{case}"
+    );
+}
+
+/// The commits of the repository that add or take away `text`.
+fn sent_with(remote: &Utf8Path, text: &str) -> String {
+    let found = std::process::Command::new("git")
+        .args(["-C", remote.as_str(), "log", "--all", "--oneline"])
+        .arg(format!("-S{text}"))
+        .output()
+        .unwrap();
+    assert!(found.status.success());
+    String::from_utf8(found.stdout).unwrap()
+}
+
+/// Commit by hand all that is in `skills/`.
+fn by_hand(machine: &Machine) {
+    machine.repo_git(&["add", "-A", "skills"]);
+    machine.repo_git(&["commit", "-qm", "by hand"]);
+}
+
 #[test]
 fn what_the_repository_refuses_can_be_taken_out() {
     for sent_before in [false, true] {
+        let case = format!("{sent_before}");
         let p = pair();
         if sent_before {
             p.a.write("base", "one");
@@ -128,36 +159,45 @@ fn what_the_repository_refuses_can_be_taken_out() {
 
         let failure = sync(&p.a.ctx).unwrap_err();
 
-        assert_eq!(failure.code, "skill.global.push_refused", "{sent_before}");
+        assert_sync_again(&failure, &case);
         let actual = failure.actual.as_deref().unwrap();
         assert!(actual.contains("that word is not allowed"), "{actual}");
         fs::remove_path(&secret).unwrap();
         p.a.write("audit", "one");
-        let failure = sync(&p.a.ctx).unwrap_err();
-        assert_eq!(failure.code, "skill.global.push_refused", "{sent_before}");
-
-        paste(
-            failure
-                .fix_actions
-                .first()
-                .unwrap()
-                .command
-                .as_deref()
-                .unwrap(),
-        );
 
         assert_eq!(
             run(&p.a).sent,
             moves(&[("audit", Change::Added), ("notes", Change::Added)]),
-            "{sent_before}"
+            "{case}"
         );
+        assert_eq!(sent_with(&p.remote, "FORBIDDEN"), "", "{case}");
         run(&p.b);
         assert!(p.b.reads("notes").is_some() && p.b.reads("audit").is_some());
     }
 }
 
-/// What is done about the refused file before pasting, with nothing else
-/// pending and no sync in between.
+#[test]
+fn nothing_written_while_the_branch_was_protected_is_sent_once_deleted() {
+    let p = pair();
+    p.a.write("base", "one");
+    run(&p.a);
+    let hook = p.remote.join("hooks/pre-receive");
+    write_executable(&hook, "#!/bin/sh\nexit 1\n");
+    p.a.write("notes", "one");
+    let secret = p.a.layout().skill("notes/big.md");
+    fs::write_text(&secret, "PRIVATE-TEXT").unwrap();
+
+    let failure = sync(&p.a.ctx).unwrap_err();
+
+    assert_sync_again(&failure, "protected");
+    fs::remove_path(&secret).unwrap();
+    fs::remove_path(&hook).unwrap();
+    assert_eq!(run(&p.a).sent, moves(&[("notes", Change::Added)]));
+    assert_eq!(sent_with(&p.remote, "PRIVATE-TEXT"), "");
+}
+
+/// What is done about the refused file before syncing again, with nothing else
+/// pending.
 #[derive(Debug, Clone, Copy)]
 enum TakenOut {
     NewFile,
@@ -187,17 +227,16 @@ fn the_way_out_works_when_taking_it_out_is_all_that_changed() {
                 TakenOut::Edit => p.a.write("base", "FORBIDDEN"),
             }
             let failure = sync(&p.a.ctx).unwrap_err();
-            assert_eq!(failure.code, "skill.global.push_refused", "{case}");
+            assert_sync_again(&failure, &case);
             match taken {
                 TakenOut::NewFile => fs::remove_path(&secret).unwrap(),
                 TakenOut::NewSkill => fs::remove_path(&p.a.layout().skill("notes")).unwrap(),
                 TakenOut::Edit => p.a.write("base", "one"),
             }
 
-            let command = failure.fix_actions.first().unwrap().command.as_deref();
-            paste(command.unwrap());
             run(&p.a);
 
+            assert_eq!(sent_with(&p.remote, "FORBIDDEN"), "", "{case}");
             // A name that was taken out is free for another machine to use.
             p.b.write("notes", "two");
             run(&p.b);
@@ -216,7 +255,7 @@ fn the_way_out_works_when_taking_it_out_is_all_that_changed() {
 const PRIVATE: [&str; 2] = ["config.json", ".env"];
 
 /// The first machine sent `base/<file>`, the repository then refused another
-/// skill, and the person took the file out of git, put a token in it and
+/// skill, committed by hand, and the person took the file out of git, put a token in it and
 /// corrected that skill. `synced` runs one more refused sync before the way
 /// out. Returns the command of the last refusal.
 fn taken_out(file: &str, synced: bool) -> (Pair, String) {
@@ -230,6 +269,7 @@ fn taken_out(file: &str, synced: bool) -> (Pair, String) {
     run(&p.a);
     write_executable(&p.remote.join("hooks/pre-receive"), REFUSE);
     p.a.write("notes", "FORBIDDEN");
+    by_hand(&p.a);
     let mut failure = sync(&p.a.ctx).unwrap_err();
     if file != ".env" {
         fs::write_text(&p.a.layout().skill("base/.gitignore"), "config.json\n").unwrap();
@@ -259,19 +299,7 @@ fn assert_stayed_out(p: &Pair, file: &str, case: &str) {
         Some(skill_text("notes", "one")),
         "{case}"
     );
-    let found = std::process::Command::new("git")
-        .args([
-            "-C",
-            p.remote.as_str(),
-            "log",
-            "--all",
-            "--oneline",
-            "-STOKEN",
-        ])
-        .output()
-        .unwrap();
-    assert!(found.status.success(), "{case}");
-    assert_eq!(String::from_utf8_lossy(&found.stdout), "", "{case}");
+    assert_eq!(sent_with(&p.remote, "TOKEN"), "", "{case}");
 }
 
 #[test]
@@ -378,6 +406,7 @@ fn the_way_out_keeps_what_the_refused_commits_did_to_the_names() {
                 p.a.repo_git(&["mv", "skills/base/Notes.md", "skills/base/notes.md"]);
             }
         }
+        by_hand(&p.a);
         let failure = sync(&p.a.ctx).unwrap_err();
         assert_eq!(failure.code, "skill.global.push_refused", "{case}");
         fs::remove_path(&p.remote.join("hooks/pre-receive")).unwrap();
@@ -437,6 +466,7 @@ fn the_way_out_keeps_what_arrived_since_the_refusal() {
             p.a.write("notes", "one");
             let secret = p.a.layout().skill("notes/big.md");
             fs::write_text(&secret, "FORBIDDEN").unwrap();
+            by_hand(&p.a);
             let refusal = sync(&p.a.ctx).unwrap_err();
             let command = refusal.fix_actions.first().unwrap().command.as_deref();
             fs::remove_path(&secret).unwrap();

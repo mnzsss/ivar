@@ -561,3 +561,37 @@ fn a_path_git_had_is_found_after_it_is_gone() {
     assert!(had("skills/old"));
     assert!(ever_tracked(&repo, "missing", "skills/old").is_err());
 }
+
+/// `ls` stands for a verifier: it refuses the options of one, and git puts what
+/// it says about that in the log.
+#[cfg(unix)]
+#[test]
+fn a_reflog_read_takes_nothing_a_signature_verifier_says() {
+    let (_guard, dir) = canonical_temp_dir();
+    repo(&dir);
+    commit_file(&dir, "a", "a");
+    let plain = git(&dir, &["cat-file", "commit", "HEAD"]);
+    let (headers, message) = plain.split_once("\n\n").unwrap();
+    let signed = dir.join(".git/signed");
+    fs::write_text(
+        &signed,
+        &format!(
+            "{headers}\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n \
+             -----END PGP SIGNATURE-----\n\n{message}\n"
+        ),
+    )
+    .unwrap();
+    let id = git(
+        &dir,
+        &["hash-object", "-t", "commit", "-w", signed.as_str()],
+    )
+    .trim()
+    .to_owned();
+    git(&dir, &["config", "gpg.program", "ls"]);
+    git(&dir, &["config", "log.showSignature", "true"]);
+    keep_unsent(&dir, &id).unwrap();
+    move_head(&dir, Some(&id), commit(&dir, "HEAD").unwrap().as_deref()).unwrap();
+
+    assert_eq!(unsent(&dir).unwrap(), std::slice::from_ref(&id));
+    assert_eq!(head_moves(&dir).unwrap().first(), Some(&(id, true)));
+}

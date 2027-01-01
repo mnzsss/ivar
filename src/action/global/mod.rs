@@ -18,6 +18,7 @@ mod pending;
 mod receive;
 mod scope;
 mod sync;
+mod undo;
 mod update;
 mod view;
 

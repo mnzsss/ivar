@@ -11,7 +11,7 @@ use crate::git::linked;
 use crate::git::{self, Git};
 use crate::infra::{fs, hash};
 
-use super::commit::tracked_at_head;
+use super::commit::{MESSAGE, tracked_at_head};
 use super::instructions::shared_at;
 use super::sync::{ATTEMPTS, Skills};
 use super::{Global, clash, conflict};
@@ -113,7 +113,7 @@ fn fast_forward(
         .iter()
         .try_for_each(|path| fs::remove_file(&repo.join(path)))
         .map_err(Failure::from)
-        .map(|()| git::System.fast_forward_to(repo, next));
+        .map(|()| linked::fast_forward(repo, next));
     put_back(repo)?;
     forwarded
 }
@@ -225,9 +225,8 @@ fn assemble(
     system.add_detached_worktree(&repo.join(".git"), worktree, ours.unwrap_or(theirs))?;
     if let Some(ours) = ours {
         let mut paths = halved;
-        let message = "chore(skills): Sync global skills";
-        linked::take(worktree, theirs, env, message)?;
-        if let Err(error) = linked::merge(worktree, theirs, message) {
+        linked::take(worktree, theirs, env, MESSAGE)?;
+        if let Err(error) = linked::merge(worktree, theirs, MESSAGE) {
             let conflicts = system.conflicts(worktree)?;
             if conflicts.is_empty() {
                 return Err(Failure::from(error));
@@ -576,7 +575,7 @@ pub(super) fn clean_folder(dir: &Utf8Path) {
     let _ = fs::remove_empty_dir(dir);
 }
 
-fn conflict_paths(
+pub(super) fn conflict_paths(
     repo: &Utf8Path,
     conflicts: &[git::Conflict],
     head: Option<&str>,
