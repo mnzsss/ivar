@@ -56,7 +56,8 @@ directly and open no session for it.
        `ivar memory query "discovery external search" --kind preference --json`
        when the tool does not exist. Any preference page that governs
        discovery searches counts. When two disagree, a personal page beats a
-       shared one, and the newer page beats the older.
+       shared one unless the shared one is `required`, and the newer page beats
+       the older.
      - With a preference, follow it without asking. In "search and report"
        mode, search the allowed sources and report what you found, with
        links, together with your next question. In "ask me each time" mode,

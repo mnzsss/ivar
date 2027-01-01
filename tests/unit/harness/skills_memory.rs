@@ -147,6 +147,7 @@ fn explore_looks_up_the_discovery_search_preference_before_searching_outside() {
         "`memory_read_page`",
         "ivar memory query \"discovery external search\" --kind preference --json",
         "a personal page beats a shared one",
+        "unless the shared one is `required`",
         "follow it without asking",
         "\"search and report\"",
         "\"ask me each time\"",

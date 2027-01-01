@@ -86,6 +86,8 @@ The tools are in [MCP tools](mcp-tools-memory.md).
 - A `preference` page is memory data like any other, with the same untrusted-content
   warning. Personal ones (`.ivar/memory-local/preference/`) stay on this machine; the
   brief lists them, and OpenCode, which has no brief, is told to `memory_query` for them.
+  When preferences disagree on the same point, the current user request takes
+  precedence, followed by required shared, personal, then other shared pages.
   The sync a shared page starts without a session is best-effort and silent when it
   cannot run.
 - The MCP server runs outside the session write guard. The write tools confine themselves

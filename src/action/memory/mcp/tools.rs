@@ -70,7 +70,7 @@ pub(super) fn definitions() -> Vec<Value> {
         delete_page(),
         read_only(
             "memory_lint",
-            "Check every page under docs/memory against the page rules on disk: unknown kind, invalid frontmatter, misplaced file, unknown field and markdown links to missing pages. Returns issues with path, code, severity and message.",
+            "Check shared and personal memory pages against the page rules on disk: unknown kind, invalid frontmatter, misplaced file, unknown field and markdown links to missing pages. Warns when `repos` names an undeclared repo or a personal preference sets `required`. Returns issues with path, code, severity and message.",
             &json!({}),
             &[],
         ),
@@ -128,6 +128,8 @@ fn write_page() -> Value {
                         "required": ["type", "target"]
                     }
                 },
+                "repos": { "type": "array", "items": { "type": "string" }, "description": "Only for `preference`: the hall repos it applies to, as named in ivar.json. Omit it for every repo; [] removes it" },
+                "required": { "type": "boolean", "description": "Only for a shared `preference`: it beats a personal page on the same point. false removes it" },
                 "expires_at": { "type": "string", "description": "RFC 3339 expiry" },
                 "visibility": { "type": "string", "enum": ["personal", "shared"], "description": "Only for `preference`: `personal` (default) writes .ivar/memory-local/preference/<slug>.md outside git, `shared` writes docs/memory/preference/<slug>.md" },
                 "replace": { "type": "boolean", "description": "Overwrite an existing page of the same path (default false). For product and update pages it overwrites the page with the same slug, whatever its number. An `update` is replaceable only by the feature that wrote it, before that feature is delivered" },
@@ -141,7 +143,7 @@ fn write_page() -> Value {
 fn patch_page() -> Value {
     json!({
         "name": "memory_patch_page",
-        "description": "Edit one durable or session page in place. Replace one exact piece of the body with old/new, and/or change tags, pinned, relations or expires_at. Kind and title cannot change. `new` needs `old`. Refuses `update` pages. On a .ivar/memory/session/<id>.md page only pinned and expires_at may change. Never commits; with no ivar session a shared page starts `ivar hall sync` in the background.",
+        "description": "Edit one durable or session page in place. Replace one exact piece of the body with old/new, and/or change tags, pinned, relations, expires_at, repos or required. Kind and title cannot change. `new` needs `old`. Refuses `update` pages. On a .ivar/memory/session/<id>.md page only pinned and expires_at may change. Never commits; with no ivar session a shared page starts `ivar hall sync` in the background.",
         "annotations": { "readOnlyHint": false },
         "inputSchema": {
             "type": "object",
@@ -159,6 +161,8 @@ fn patch_page() -> Value {
                         "required": ["type", "target"]
                     }
                 },
+                "repos": { "type": ["array", "null"], "items": { "type": "string" }, "description": "Only for `preference`: the hall repos it applies to, as named in ivar.json. Omit it for every repo; [] removes it" },
+                "required": { "type": ["boolean", "null"], "description": "Only for a shared `preference`: it beats a personal page on the same point. false removes it" },
                 "expires_at": { "type": ["string", "null"], "description": "RFC 3339 expiry; null removes it" },
                 "feature": { "type": "string", "description": "The feature this call belongs to. Needed only when the MCP server was started outside a feature session; a bound session keeps its own feature and a different value is an error" }
             },

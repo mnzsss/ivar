@@ -119,6 +119,16 @@ pub struct Relation {
     pub target: String,
 }
 
+/// Whether `rel` lies where `preference` pages live, shared or personal.
+#[must_use]
+pub fn is_preference_path(rel: &str) -> bool {
+    [DURABLE_ROOT, PERSONAL_ROOT].iter().any(|root| {
+        rel.strip_prefix(root)
+            .and_then(|rest| rest.strip_prefix("preference/"))
+            .is_some_and(|file| !file.contains('/') && file.ends_with(".md"))
+    })
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct PageMeta {
     pub title: Option<String>,
@@ -130,6 +140,13 @@ pub struct PageMeta {
     #[serde(default)]
     pub relations: Vec<Relation>,
     pub expires_at: Option<String>,
+    /// The hall repos a `preference` applies to. Empty means every repo.
+    /// Parsed separately so these keys stay unknown on other page kinds.
+    #[serde(skip)]
+    pub repos: Vec<String>,
+    /// Whether a shared `preference` beats a personal one.
+    #[serde(skip)]
+    pub required: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
