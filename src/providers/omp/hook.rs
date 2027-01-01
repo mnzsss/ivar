@@ -30,6 +30,7 @@ export default function ivarGuard(pi) {
       tool: event.toolName,
       args: event.input ?? {},
       cwd: ctx?.cwd ?? process.cwd(),
+      session: ctx?.sessionManager?.getSessionId?.() ?? "",
       agent: ctx?.agent?.id ?? "main",
     });
 
@@ -150,7 +151,11 @@ export default function ivarBrief(pi) {
     let out = "";
     try {
       out = execFileSync("ivar", ["memory", "brief", "--provider", "omp"], {
-        input: JSON.stringify({ cwd: ctx?.cwd ?? process.cwd() }),
+        input: JSON.stringify({
+          cwd: ctx?.cwd ?? process.cwd(),
+          session: ctx?.sessionManager?.getSessionId?.() ?? "",
+          agent: ctx?.agent?.id ?? "main",
+        }),
         encoding: "utf-8",
         stdio: ["pipe", "pipe", "ignore"],
         timeout: 2000,

@@ -10,6 +10,7 @@ mod decide;
 mod global_skills;
 mod graph_hint;
 mod policy;
+mod preferences;
 mod read_only;
 mod set;
 mod shell;
@@ -29,6 +30,14 @@ struct Evaluation {
     session_env: Option<crate::action::session::env::SessionEnv>,
     decision: GuardDecision,
     denied_by: Option<&'static str>,
+}
+
+/// The hall this call belongs to: the session's, or the one containing cwd.
+fn hall_of(evaluation: &Evaluation) -> Option<Layout> {
+    match &evaluation.session_env {
+        Some(env) => Some(Layout::at(env.hall.clone())),
+        None => Layout::discover(evaluation.cwd.as_deref()?).ok().flatten(),
+    }
 }
 
 /// Run the guard: parse stdin JSON, resolve the session, decide, attach the
@@ -135,6 +144,10 @@ fn guard_with_session(
         None
     };
     let mut context = with_hint(instructions_for(provider, &evaluation, 0), hint);
+    // A full instruction slice leaves no room under Claude Code's limit.
+    // The next allowed call can still carry the preference notice.
+    let notice = preferences::claim(&evaluation, context.is_none());
+    context = context.or(notice);
     if matches!(evaluation.decision, GuardDecision::Allow)
         && let Some(warning) = shell::destructive_warning(&evaluation.request)
     {

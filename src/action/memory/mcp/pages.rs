@@ -35,11 +35,7 @@ pub(super) fn write(
         );
     }
     let title = str_arg(args, "title")?;
-    let slug = args
-        .get("slug")
-        .and_then(Value::as_str)
-        .map_or_else(|| kebab(title), str::to_owned);
-    validate_slug(&slug, kind)?;
+    let slug = write_slug(args, title, kind)?;
     let replace = args
         .get("replace")
         .and_then(Value::as_bool)
@@ -240,6 +236,31 @@ fn page_written(
         SourceEvent::MemoryPageWritten,
         &json!({"path": rel, "kind": kind.as_str(), "action": action, "sha256": sha256}),
     );
+}
+
+/// The preference path targeted by this write, if its naming arguments are valid.
+pub(crate) fn written_preference_path(args: &Value) -> Option<String> {
+    let kind = PageKind::parse(args.get("kind")?.as_str()?)?;
+    if kind != PageKind::Preference {
+        return None;
+    }
+    let title = str_arg(args, "title").ok()?;
+    let slug = write_slug(args, title, kind).ok()?;
+    let root = if personal_visibility(args, kind).ok()? {
+        PERSONAL_ROOT
+    } else {
+        DURABLE_ROOT
+    };
+    Some(format!("{root}preference/{slug}.md"))
+}
+
+fn write_slug(args: &Value, title: &str, kind: PageKind) -> Result<String, String> {
+    let slug = args
+        .get("slug")
+        .and_then(Value::as_str)
+        .map_or_else(|| kebab(title), str::to_owned);
+    validate_slug(&slug, kind)?;
+    Ok(slug)
 }
 
 /// Whether `memory_write_page` files the page in `.ivar/memory-local/`:

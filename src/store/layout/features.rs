@@ -52,6 +52,12 @@ impl Layout {
         self.ivar_dir().join("context").join("graph-hint")
     }
 
+    /// Local preference delivery state for agents outside an ivar session.
+    #[must_use]
+    pub fn preference_state_dir(&self) -> Utf8PathBuf {
+        self.ivar_dir().join("context").join("preferences")
+    }
+
     /// `<hall>/.ivar/locks/repos/<repo>.lock` — held while the default
     /// worktree of `repo` is fetched and fast-forwarded. Outside
     /// [`Self::repo_dir`] on purpose: that directory is writable in a

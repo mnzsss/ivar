@@ -359,3 +359,23 @@ fn omp_brief_hook_injects_once_through_before_agent_start() {
             .all(|a| a.relative_path != path)
     );
 }
+
+#[test]
+fn both_omp_hooks_name_the_conversation_and_the_agent() {
+    let artifacts = providers::managed_artifacts(Provider::Omp);
+    for path in [".omp/hooks/pre/ivar.js", ".omp/hooks/pre/ivar-brief.js"] {
+        let js = artifacts
+            .iter()
+            .find(|a| a.relative_path == path)
+            .unwrap()
+            .contents;
+        assert!(
+            js.contains("session: ctx?.sessionManager?.getSessionId?.() ?? \"\""),
+            "{path}: {js}"
+        );
+        assert!(
+            js.contains("agent: ctx?.agent?.id ?? \"main\""),
+            "{path}: {js}"
+        );
+    }
+}
