@@ -37,13 +37,13 @@ mod worktree;
 
 pub(crate) use self::branch::{
     abort_rebase, commit_messages, commits_ahead, continue_rebase, continue_rebase_with_trailer,
-    create_branch, delete_branch, fast_forward, fast_forward_to, first_parent_reaches, merge_no_ff,
-    rebase_branch, rebase_branch_onto, rename_branch, reset_hard, skip_rebase, squash_merge,
-    switch_branch,
+    create_branch, delete_branch, fast_forward, fast_forward_as, fast_forward_to,
+    first_parent_reaches, merge_no_ff, rebase_branch, rebase_branch_onto, rename_branch,
+    reset_hard, skip_rebase, squash_merge, switch_branch,
 };
 pub(crate) use self::clone::{clone_bare, clone_bare_prefixed, ensure_remote_tracking};
 pub(crate) use self::commit::{
-    commit_all, commit_paths, stage_paths, staged_changes, tracked_changes,
+    commit_all, commit_paths, commit_paths_as, stage_paths, staged_changes, tracked_changes,
 };
 pub(crate) use self::conflict::{blob_text, commit_info, conflicts, take_side};
 #[cfg(test)]

@@ -143,3 +143,59 @@ fn a_repository_that_never_stays_still_is_given_up_on_and_nothing_is_lost() {
     assert_eq!(next.received, moves(&[("third", Change::Added)]));
     assert_eq!(next.sent, moves(&[("audit", Change::Added)]));
 }
+
+/// The commits of the repository that add or take away `PRIVATE-TEXT`.
+fn sent_private(remote: &Utf8Path) -> String {
+    let out = std::process::Command::new("git")
+        .args(["-C", remote.as_str(), "log", "--all", "--oneline"])
+        .arg("-SPRIVATE-TEXT")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn text_deleted_after_a_busy_repository_is_never_sent() {
+    let p = pair();
+    p.a.write("audit", "PRIVATE-TEXT");
+    let failure = raced(&p.a.ctx, &p.b, &["first", "second", "third"]).unwrap_err();
+    assert_eq!(failure.code, "skill.global.sync_busy");
+    p.a.write("audit", "one");
+
+    run(&p.a);
+
+    assert_eq!(sent_private(&p.remote), "");
+}
+
+#[test]
+fn an_error_after_receiving_takes_the_commits_off_and_keeps_what_arrived() {
+    let p = pair();
+    p.b.write("theirs", "one");
+    run(&p.b);
+    p.a.write("audit", "PRIVATE-TEXT");
+    let (layout, repo) = (p.a.layout(), p.a.layout().repo());
+    let hook = repo.join(".git/hooks/pre-commit");
+    p.a.repo_git(&["config", "core.hooksPath", ".git/hooks"]);
+    // Gives the second commit something to do, and a hook that refuses it.
+    let installed = hook.clone();
+    let ctx = Hook::ctx(&p.a.ctx, move |step, count| {
+        if step == FETCHING && count == 1 {
+            write_skill(&layout, "late", "one");
+            write_executable(&installed, "#!/bin/sh\nexit 1\n");
+        }
+    });
+
+    sync(&ctx).unwrap_err();
+
+    assert_eq!(
+        p.a.head(),
+        crate::git::linked::commit(&repo, crate::git::linked::REMOTE_HEAD).unwrap()
+    );
+    assert!(p.a.reads("theirs").is_some());
+    assert!(p.a.keeps("late").is_some());
+    fs::remove_path(&hook).unwrap();
+    p.a.write("audit", "one");
+    run(&p.a);
+    assert_eq!(sent_private(&p.remote), "");
+}

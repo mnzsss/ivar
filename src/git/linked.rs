@@ -12,10 +12,15 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::infra::{fs, github, hash, proc};
 
-use super::{Error, PushOutcome, Upstream, exec};
+use super::{CommitOutcome, Error, PushOutcome, Upstream, exec};
 
 const FIRST_BRANCH: &str = "main";
 pub const REMOTE_HEAD: &str = "refs/remotes/origin/HEAD";
+/// The last commit a sync took off the branch, with the earlier ones in its
+/// reflog. [`push`] sends `HEAD` alone, so it never leaves this machine.
+pub const UNSENT: &str = "refs/ivar/global/unsent";
+/// What a sync names itself in the reflog of `HEAD`.
+const MARK: &str = "ivar-sync";
 const FETCH_DEADLINE: Duration = Duration::from_secs(600);
 
 fn git_in(dir: &Utf8Path) -> proc::Command {
@@ -500,6 +505,38 @@ pub fn blob(dir: &Utf8Path, revision: &str, path: &str) -> Result<Option<String>
     }))
 }
 
+/// Whether `path` is on disk as `revision` has it: no file changed, missing or
+/// new. What git ignores and the text of a `.env`, which no sync sends, do not
+/// count. Neither the index of `dir` nor its objects are written.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the commit or the worktree.
+pub fn on_disk_as(dir: &Utf8Path, revision: &str, path: &str) -> Result<bool, Error> {
+    let stage = fs::TempDir::new()?;
+    let index = stage.path().join("index");
+    let apart = || git_in(dir).env("GIT_INDEX_FILE", index.as_str());
+    let paths = [
+        "--".to_owned(),
+        format!(":(literal){path}"),
+        ":(exclude,glob)**/.env".to_owned(),
+    ];
+    exec::run(&apart().args(["read-tree", revision]))?;
+    // Without it every file counts as changed in an index just read.
+    exec::run(&apart().args(["update-index", "-q", "--refresh"]))?;
+    let changed = exec::run(
+        &apart()
+            .args(["diff-files", "--name-only"])
+            .args(paths.clone()),
+    )?;
+    let new = exec::run(
+        &apart()
+            .args(["ls-files", "--others", "--exclude-standard"])
+            .args(paths),
+    )?;
+    Ok(changed.is_empty() && new.is_empty())
+}
+
 /// Every path the index holds.
 ///
 /// # Errors
@@ -625,6 +662,266 @@ pub fn merge(worktree: &Utf8Path, revision: &str, message: &str) -> Result<(), E
         message,
         revision,
     ]))?;
+    Ok(())
+}
+
+/// Commit `paths` as a sync does: see [`exec::commit_paths_as`].
+///
+/// # Errors
+///
+/// Returns [`Error`] if git refuses the commit.
+pub fn commit_paths(
+    dir: &Utf8Path,
+    paths: &[Utf8PathBuf],
+    message: &str,
+) -> Result<CommitOutcome, Error> {
+    exec::commit_paths_as(dir, paths, message, Some(MARK))
+}
+
+/// Fast-forward the branch of `dir` to `revision`, as a sync does.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git refuses to move.
+pub fn fast_forward(dir: &Utf8Path, revision: &str) -> Result<(), Error> {
+    exec::fast_forward_as(dir, revision, Some(MARK))
+}
+
+/// The commits `HEAD` was moved to, newest first, each with whether a sync
+/// moved it there. `HEAD` has to name a commit.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the reflog.
+pub fn head_moves(dir: &Utf8Path) -> Result<Vec<(String, bool)>, Error> {
+    let output = exec::run(&git_in(dir).args(["log", "-g", "--format=%H%x09%gs", "HEAD", "--"]))?;
+    let mark = format!("{MARK}:");
+    Ok(output
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(commit, message)| (commit.to_owned(), message.starts_with(&mark)))
+        .collect())
+}
+
+/// Move the branch of `HEAD` from `from` to `to`, or make it have no commit.
+/// `None` as `from` asks for a branch with none yet. Files and index stay.
+///
+/// # Errors
+///
+/// Returns [`Error`] if the branch is not at `from` any more.
+pub fn move_head(dir: &Utf8Path, to: Option<&str>, from: Option<&str>) -> Result<(), Error> {
+    let command = git_in(dir).args(["-c", "core.logAllRefUpdates=true", "update-ref"]);
+    let command = command.arg("-m").arg(format!("{MARK}: moved"));
+    let command = match to {
+        Some(to) => command.args(["HEAD", to, from.unwrap_or_default()]),
+        None => command.args(["-d", "HEAD", from.unwrap_or_default()]),
+    };
+    exec::run(&command)?;
+    Ok(())
+}
+
+/// Keep `commit` reachable in [`UNSENT`], after what was there.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot write the ref.
+pub fn keep_unsent(dir: &Utf8Path, commit: &str) -> Result<(), Error> {
+    exec::run(&git_in(dir).args(["update-ref", "--create-reflog", "-m", MARK, UNSENT, commit]))?;
+    Ok(())
+}
+
+/// Every commit [`UNSENT`] has held, newest first.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the reflog.
+pub fn unsent(dir: &Utf8Path) -> Result<Vec<String>, Error> {
+    if commit(dir, UNSENT)?.is_none() {
+        return Ok(Vec::new());
+    }
+    let output = exec::run(&git_in(dir).args(["log", "-g", "--format=%H", UNSENT, "--"]))?;
+    Ok(output.lines().map(str::to_owned).collect())
+}
+
+/// A commit with the tree of `tree`, or an empty one, and these `parents`,
+/// signed when the person signs theirs. No ref moves.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot write or sign it.
+pub fn commit_tree(
+    dir: &Utf8Path,
+    tree: Option<&str>,
+    parents: &[&str],
+    message: &str,
+) -> Result<String, Error> {
+    let tree = match tree {
+        Some(commit) => format!("{commit}^{{tree}}"),
+        None => exec::run(&git_in(dir).arg("mktree").stdin(""))?
+            .trim()
+            .to_owned(),
+    };
+    let sign = query(&git_in(dir).args(["config", "--type=bool", "--get", "commit.gpgsign"]))?;
+    let mut command = git_in(dir).arg("commit-tree").arg(tree);
+    if sign.as_deref() == Some("true") {
+        command = command.arg("-S");
+    }
+    for parent in parents {
+        command = command.arg("-p").arg(*parent);
+    }
+    Ok(exec::run(&command.arg("-m").arg(message))?
+        .trim()
+        .to_owned())
+}
+
+/// The paths somebody staged: those in which the index differs from `HEAD`, or
+/// all it holds before the first commit. An intent to add stages nothing.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the index.
+pub fn staged(dir: &Utf8Path) -> Result<HashSet<Utf8PathBuf>, Error> {
+    if commit(dir, "HEAD")?.is_none() {
+        return indexed(dir);
+    }
+    index_against_head(dir, &["--ita-invisible-in-index"])
+}
+
+/// The paths of the index that `HEAD` lacks or has with other content.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read the index or `HEAD`.
+pub fn added_to_index(dir: &Utf8Path) -> Result<HashSet<Utf8PathBuf>, Error> {
+    index_against_head(dir, &["--diff-filter=d"])
+}
+
+fn index_against_head(dir: &Utf8Path, options: &[&str]) -> Result<HashSet<Utf8PathBuf>, Error> {
+    let output = exec::run(
+        &git_in(dir)
+            .args([
+                "diff-index",
+                "--cached",
+                "-z",
+                "--name-only",
+                "--no-renames",
+            ])
+            .args(options.iter().copied())
+            .arg("HEAD"),
+    )?;
+    Ok(output
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(Utf8PathBuf::from)
+        .collect())
+}
+
+/// Put the index entries of `paths` back to what `HEAD` has.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot write the index.
+pub fn unstage(dir: &Utf8Path, paths: &[&Utf8Path]) -> Result<(), Error> {
+    // Without paths `git reset` means all of them.
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let command = git_in(dir)
+        .args(["--literal-pathspecs", "reset", "--quiet"])
+        .args(["--pathspec-from-file=-", "--pathspec-file-nul"])
+        .stdin(listed(paths));
+    exec::run(&command)?;
+    Ok(())
+}
+
+/// Take `paths` out of the index. Their files stay.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot write the index.
+pub fn unindex(dir: &Utf8Path, paths: &[&Utf8Path]) -> Result<(), Error> {
+    let command = git_in(dir)
+        .args(["update-index", "--force-remove", "-z", "--stdin"])
+        .stdin(listed(paths));
+    exec::run(&command)?;
+    Ok(())
+}
+
+/// Make the index hold for each of `paths` what the index file `from` holds,
+/// nothing included.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot read `from` or write the index.
+pub fn restage(dir: &Utf8Path, from: &Utf8Path, paths: &[&Utf8Path]) -> Result<(), Error> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let entries = exec::run(
+        &git_in(dir)
+            .env("GIT_INDEX_FILE", from.as_str())
+            .args(["ls-files", "--stage", "-z"]),
+    )?;
+    let wanted = paths.iter().copied().collect::<HashSet<_>>();
+    let entries = entries
+        .split_terminator('\0')
+        .filter(|entry| {
+            entry
+                .split_once('\t')
+                .is_some_and(|(_, path)| wanted.contains(Utf8Path::new(path)))
+        })
+        .map(|entry| format!("{entry}\0"))
+        .collect::<String>();
+    unindex(dir, paths)?;
+    exec::run(
+        &git_in(dir)
+            .args(["update-index", "-z", "--index-info"])
+            .stdin(entries),
+    )?;
+    Ok(())
+}
+
+fn listed(paths: &[&Utf8Path]) -> String {
+    paths.iter().map(|path| format!("{path}\0")).collect()
+}
+
+/// Finish the merge stopped in `worktree`: each of `removed` leaves, and then
+/// each of `taken` is as `revision` has it.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot check out or commit them.
+pub fn settle_with(
+    worktree: &Utf8Path,
+    revision: &str,
+    removed: &[Utf8PathBuf],
+    taken: &[&Utf8Path],
+    message: &str,
+) -> Result<(), Error> {
+    let git = || exec::git().cwd(worktree).arg("--literal-pathspecs");
+    exec::run(
+        &git()
+            // From the index alone, which is what is committed: on disk a
+            // folder may stand where the file was.
+            .args([
+                "rm",
+                "-r",
+                "-f",
+                "--cached",
+                "--quiet",
+                "--ignore-unmatch",
+                "--",
+            ])
+            .args(removed.iter().map(|path| path.as_str())),
+    )?;
+    if !taken.is_empty() {
+        exec::run(
+            &git()
+                .args(["checkout", "--quiet", revision, "--"])
+                .args(taken.iter().map(|path| path.as_str())),
+        )?;
+    }
+    exec::run(&git().args(["commit", "--quiet", "-m", message]))?;
     Ok(())
 }
 

@@ -51,6 +51,17 @@ pub(crate) fn commit_paths(
     paths: &[Utf8PathBuf],
     message: &str,
 ) -> Result<CommitOutcome, Error> {
+    commit_paths_as(worktree, paths, message, None)
+}
+
+/// [`commit_paths`], with each movement of the branch named `reflog` in its
+/// reflog, which is written whatever the person's settings say.
+pub(crate) fn commit_paths_as(
+    worktree: &Utf8Path,
+    paths: &[Utf8PathBuf],
+    message: &str,
+    reflog: Option<&str>,
+) -> Result<CommitOutcome, Error> {
     if let Some(reason) = read::repo_state(worktree)?.skip_reason() {
         return Ok(CommitOutcome::Skipped(reason));
     }
@@ -59,15 +70,16 @@ pub(crate) fn commit_paths(
         return Ok(CommitOutcome::Nothing);
     }
     let mut removal = None;
-    let outcome = commit_pending(worktree, &inside, message, &mut removal);
+    let outcome = commit_pending(worktree, &inside, message, reflog, &mut removal);
     if outcome.is_err()
         && let Some(removal) = removal
     {
         // Only from the commit made here: a hook may have moved the branch.
-        let _ =
-            run(&git()
-                .cwd(worktree)
-                .args(["update-ref", "HEAD", &removal.before, &removal.made]));
+        let mut command = git().cwd(worktree).arg("update-ref");
+        if let Some(reflog) = reflog {
+            command = command.arg("-m").arg(format!("{reflog}: removal undone"));
+        }
+        let _ = run(&command.args(["HEAD", &removal.before, &removal.made]));
     }
     outcome
 }
@@ -83,11 +95,12 @@ fn commit_pending(
     worktree: &Utf8Path,
     inside: &[&Utf8PathBuf],
     message: &str,
+    reflog: Option<&str>,
     removal: &mut Option<Removal>,
 ) -> Result<CommitOutcome, Error> {
     let mut found = pending(worktree, inside)?;
     let replaced = if found.iter().any(|entry| entry.only_staged) {
-        settle_staged(worktree, inside, message, &mut found, removal)?
+        settle_staged(worktree, inside, message, reflog, &mut found, removal)?
     } else {
         Vec::new()
     };
@@ -112,7 +125,7 @@ fn commit_pending(
         ))?;
     }
     let committed = run(&on_paths(
-        literal(worktree)
+        marked(literal(worktree), reflog)
             .arg("commit")
             .arg("--only")
             .arg("-m")
@@ -129,6 +142,16 @@ fn commit_pending(
     // Last, so that a refused commit leaves the index as it was.
     unindex(worktree, &replaced)?;
     Ok(CommitOutcome::Committed)
+}
+
+/// `command`, before its subcommand, made to name `reflog` as what moves a ref.
+pub(super) fn marked(command: proc::Command, reflog: Option<&str>) -> proc::Command {
+    match reflog {
+        Some(reflog) => command
+            .env("GIT_REFLOG_ACTION", reflog)
+            .args(["-c", "core.logAllRefUpdates=true"]),
+        None => command,
+    }
 }
 
 /// Takes `paths` out of the index, which `git status` would otherwise go on
@@ -269,6 +292,7 @@ fn settle_staged(
     worktree: &Utf8Path,
     paths: &[&Utf8PathBuf],
     message: &str,
+    reflog: Option<&str>,
     found: &mut Vec<Pending>,
     removal: &mut Option<Removal>,
 ) -> Result<Vec<Utf8PathBuf>, Error> {
@@ -312,7 +336,7 @@ fn settle_staged(
             after.trim() != before.trim()
         };
         if changed {
-            run(&apart(git().cwd(worktree))
+            run(&marked(apart(git().cwd(worktree)), reflog)
                 .arg("commit")
                 .arg("-m")
                 .arg(message))?;

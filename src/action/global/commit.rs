@@ -13,6 +13,8 @@ use super::receive::put_back;
 use super::sync::skill_of;
 use super::{Global, conflict};
 
+pub(super) const MESSAGE: &str = "chore(skills): Sync global skills";
+
 pub(super) fn require_commit(global: &Global) -> Result<(), Failure> {
     if let CommitOutcome::Skipped(reason) = commit_here(global)? {
         return Err(repository_busy(reason, &global.layout.repo()));
@@ -33,7 +35,7 @@ fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
     let mut paths = Vec::from_iter(global.instructions_to_commit(known()));
     let skills = global.layout.skills();
     if has_git(&skills)? {
-        return Ok(git::System.commit_paths(&repo, &paths, "chore(skills): Sync global skills")?);
+        return Ok(linked::commit_paths(&repo, &paths, MESSAGE)?);
     }
     if fs::is_real_dir(&skills)? {
         for entry in fs::read_dir(&skills)? {
@@ -53,10 +55,7 @@ fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
             }
         }
     }
-    let system = git::System;
-    system
-        .commit_paths(&repo, &paths, "chore(skills): Sync global skills")
-        .map_err(Failure::from)
+    linked::commit_paths(&repo, &paths, MESSAGE).map_err(Failure::from)
 }
 
 /// The files git follows as of `HEAD`; none before the first commit.
