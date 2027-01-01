@@ -58,3 +58,17 @@ fn models_named_for_one_run_reach_the_planning_and_execution_skills() {
         );
     }
 }
+
+#[test]
+fn configure_models_lists_the_codex_writer_versions_the_matrix_verified() {
+    let skill = shipped(SKILL);
+    assert!(skill.contains("Tested: codex-cli 0.179.0 and 0.180.0."));
+    let routing = shipped(crate::execute_skill_text::ROUTING);
+    let row = routing
+        .lines()
+        .find(|line| line.contains("| `claudeAgent` | `codex` | verified |"))
+        .expect("the Codex writer row");
+    for version in ["codex-cli 0.179.0", "codex-cli 0.180.0"] {
+        assert!(row.contains(version), "the matrix lacks {version}");
+    }
+}
