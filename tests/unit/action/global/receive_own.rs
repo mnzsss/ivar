@@ -6,7 +6,7 @@ use super::tests::{put, refusal, sent, text};
 use crate::action::global::Change;
 use crate::action::global::conflict::UNTOUCHED;
 use crate::action::global::fixture::{
-    Machine, Pair, external, moves, pair, paste, run, skill_text,
+    Machine, Pair, commit_to, external, moves, pair, paste, run, separates_case, skill_text,
 };
 use crate::action::global::sync::sync;
 use crate::infra::fs;
@@ -564,4 +564,110 @@ fn a_removed_skill_left_with_only_a_changed_env_file_is_merged_by_hand() {
         format!("changed on this machine and in the repository: {ENV}")
     );
     assert_eq!(failure.fix_actions[0].code, "skill.global.merge_by_hand");
+}
+
+/// Two ways to write `é`: as one character, and as two.
+const COMPOSED: &str = "\u{e9}";
+const DECOMPOSED: &str = "e\u{301}";
+
+/// The repository has `notes`, with `name` holding `content`.
+fn send_note(remote: &camino::Utf8Path, name: &str, content: &str) {
+    commit_to(
+        remote,
+        &[
+            (
+                "100644",
+                "skills/notes/SKILL.md",
+                &skill_text("notes", "one"),
+            ),
+            ("100644", &format!("skills/notes/{name}"), content),
+        ],
+    );
+}
+
+fn text_of(path: &camino::Utf8Path) -> String {
+    fs::read_text(path).unwrap().unwrap()
+}
+
+#[test]
+fn a_file_never_sent_with_another_case_than_one_that_arrives_is_not_replaced() {
+    let p = shared("notes", &[]);
+    let mine = "skills/notes/Todo.txt";
+    let arrives = "skills/notes/todo.txt";
+    commit_by_hand(&p.a, arrives, "theirs");
+    run(&p.a);
+    put(&p.b, mine, "mine");
+    let head = p.b.head();
+
+    if separates_case(&p.b.layout().repo()) {
+        run(&p.b);
+        assert_eq!(text(&p.b, mine).as_deref(), Some("mine"));
+        assert_eq!(text(&p.b, arrives).as_deref(), Some("theirs"));
+        return;
+    }
+    let failure = refusal(&p.b);
+
+    assert_eq!(failure.code, UNSENT);
+    assert!(
+        failure.what.ends_with(&format!("`{mine}`")),
+        "{}",
+        failure.what
+    );
+    assert_eq!(failure.fix_actions[0].code, "skill.global.move_file");
+    assert_eq!(p.b.head(), head);
+    assert_eq!(text(&p.b, mine).as_deref(), Some("mine"));
+}
+
+#[test]
+fn a_tracked_file_that_only_changed_spelling_arrives_under_the_new_name() {
+    for (old, new) in [
+        (
+            format!("chave-{COMPOSED}.md"),
+            format!("chave-{DECOMPOSED}.md"),
+        ),
+        (
+            format!("chave-{DECOMPOSED}.md"),
+            format!("chave-{COMPOSED}.md"),
+        ),
+        ("Todo.txt".to_owned(), "todo.txt".to_owned()),
+    ] {
+        let p = pair();
+        send_note(&p.remote, &old, "one");
+        run(&p.b);
+        send_note(&p.remote, &new, "two");
+
+        run(&p.b);
+        run(&p.b);
+
+        let skill = p.b.layout().skill("notes");
+        let names = fs::read_dir(&skill).unwrap();
+        let names = names
+            .iter()
+            .filter_map(|path| path.file_name())
+            .collect::<Vec<_>>();
+        assert!(names.contains(&new.as_str()), "{names:?}");
+        assert!(!names.contains(&old.as_str()), "{names:?}");
+        assert_eq!(text_of(&skill.join(&new)), "two", "{new}");
+    }
+}
+
+#[test]
+fn a_respelled_file_changed_here_that_no_sync_commits_is_refused() {
+    let p = pair();
+    // Outside `skills/`: no sync commits what changes there.
+    let old = format!("chave-{COMPOSED}.md");
+    commit_to(&p.remote, &[("100644", &old, "one")]);
+    run(&p.b);
+    commit_to(
+        &p.remote,
+        &[("100644", &format!("chave-{DECOMPOSED}.md"), "two")],
+    );
+    put(&p.b, &old, "mine");
+    let head = p.b.head();
+
+    let failure = refusal(&p.b);
+
+    assert_eq!(failure.code, UNSENT, "{}", failure.what);
+    assert_eq!(p.b.head(), head);
+    assert_eq!(text(&p.b, &old).as_deref(), Some("mine"));
 }

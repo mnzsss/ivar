@@ -67,12 +67,12 @@ pub(super) fn receive(
         }
         _ => assemble(global, repo, stage.path(), diverged, theirs, halved, &env),
     }
-    .map(|next| (system.fast_forward_to(repo, &next), next));
+    .map(|next| (fast_forward(repo, head, &next, stage.path()), next));
     // Whatever happened, git must not go on listing this folder.
     let _ = fs::remove_path(stage.path());
     let _ = system.prune_worktrees(&git_dir);
     let (forwarded, next) = entered?;
-    if let Err(error) = forwarded {
+    if let Err(error) = forwarded? {
         if attempt + 1 == ATTEMPTS {
             clash::unsent_in_the_way(repo, &clash::changed_files(repo, head, &next)?)?;
             return Err(Failure::from(error));
@@ -81,6 +81,81 @@ pub(super) fn receive(
     }
     let new = shared_at(repo, Some(&next))?;
     Ok(Some((old, new)))
+}
+
+/// Move `repo` forward to `next`. Each file of [`only_respelled`] waits in
+/// `aside` meanwhile, and is put back if git does not move. The inner result is
+/// what git answered; the outer one fails when a file could not be moved.
+fn fast_forward(
+    repo: &Utf8Path,
+    head: Option<&str>,
+    next: &str,
+    aside: &Utf8Path,
+) -> Result<Result<(), git::Error>, Failure> {
+    let respelled = match head {
+        Some(head) => only_respelled(repo, head, next)?,
+        None => Vec::new(),
+    };
+    let mut moved = Vec::new();
+    let forwarded = respelled
+        .iter()
+        .enumerate()
+        .try_for_each(|(index, path)| {
+            let (from, to) = (repo.join(path), aside.join(format!("aside-{index}")));
+            fs::rename(&from, &to)?;
+            moved.push((from, to));
+            Ok::<_, fs::Error>(())
+        })
+        .map_err(Failure::from)
+        .map(|()| git::System.fast_forward_to(repo, next));
+    if !matches!(forwarded, Ok(Ok(()))) {
+        for (from, to) in &moved {
+            fs::rename(to, from)?;
+        }
+    }
+    forwarded
+}
+
+/// The files of `head`, clean in `repo`, that `next` has under a name that
+/// differs only in case or accents, on a disk that takes both for one entry.
+/// Git would not write the new name over such a file, which to it is not in the
+/// index.
+fn only_respelled(repo: &Utf8Path, head: &str, next: &str) -> Result<Vec<Utf8PathBuf>, Failure> {
+    let old = linked::files(repo, head)?;
+    let new = linked::files(repo, next)?;
+    let had = old.iter().collect::<HashSet<_>>();
+    let has = new.iter().collect::<HashSet<_>>();
+    let mut arriving = HashMap::<_, Vec<_>>::new();
+    for file in new.iter().filter(|file| !had.contains(file)) {
+        arriving
+            .entry(git::folded(file.as_str()))
+            .or_default()
+            .push(file);
+    }
+    let mut respelled = old
+        .iter()
+        .filter(|file| !has.contains(file))
+        .filter(|file| {
+            arriving
+                .get(&git::folded(file.as_str()))
+                .is_some_and(|names| {
+                    // What cannot be inspected is not there to be in the way.
+                    names.iter().any(|name| {
+                        matches!(
+                            fs::is_same_entry(&repo.join(file), &repo.join(name)),
+                            Ok(true)
+                        )
+                    })
+                })
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if !respelled.is_empty() {
+        // A file changed here stays, for the refusal to name.
+        let changed = git::System.changed_paths(repo)?;
+        respelled.retain(|file| !changed.contains(file));
+    }
+    Ok(respelled)
 }
 
 /// Put together, in a worktree of its own, the commit this machine moves to:
@@ -326,13 +401,9 @@ fn meets_accented(repo: &Utf8Path, file: &Utf8Path, ignored: &[&Utf8Path]) -> bo
     if file.as_str().is_ascii() {
         return false;
     }
-    ignored.iter().any(|path| {
-        let parts = file.components().count().min(path.components().count());
-        let cut =
-            |path: &Utf8Path| repo.join(path.components().take(parts).collect::<Utf8PathBuf>());
-        // A file where a folder of the path would be: nothing is there.
-        matches!(fs::is_same_entry(&cut(file), &cut(path)), Ok(true))
-    })
+    ignored
+        .iter()
+        .any(|path| clash::meet_on_disk(repo, file, path))
 }
 
 /// Whether writing `incoming` at `mine` loses something. An error counts as

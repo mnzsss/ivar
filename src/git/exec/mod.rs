@@ -54,7 +54,7 @@ pub(crate) use self::remote::{
 };
 pub(crate) use self::snapshot::FeatureRefs;
 pub(crate) use self::status::{
-    changed_paths, commit_patch_id, diff_patch_id, has_hidden_index_entries, has_stash,
+    changed_paths, commit_patch_id, diff_patch_id, folded, has_hidden_index_entries, has_stash,
     head_commit, local_tags, paths_changed_since_fork, paths_committed_since, respelled,
     worktree_dirty,
 };
