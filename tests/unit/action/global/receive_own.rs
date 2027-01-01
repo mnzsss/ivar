@@ -2,13 +2,15 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use super::fast_forward;
 use super::tests::{put, refusal, sent, text};
 use crate::action::global::Change;
 use crate::action::global::conflict::UNTOUCHED;
 use crate::action::global::fixture::{
-    Machine, Pair, external, moves, pair, paste, run, skill_text,
+    Machine, Pair, commit_to, external, moves, pair, paste, run, separates_case, skill_text,
 };
 use crate::action::global::sync::sync;
+use crate::git::linked::REMOTE_HEAD;
 use crate::infra::fs;
 use crate::store::global as store;
 use crate::test_support::git;
@@ -564,4 +566,211 @@ fn a_removed_skill_left_with_only_a_changed_env_file_is_merged_by_hand() {
         format!("changed on this machine and in the repository: {ENV}")
     );
     assert_eq!(failure.fix_actions[0].code, "skill.global.merge_by_hand");
+}
+
+/// Two ways to write `é`: as one character, and as two.
+const COMPOSED: &str = "\u{e9}";
+const DECOMPOSED: &str = "e\u{301}";
+
+/// The repository has `notes`, with `name` holding `content`.
+fn send_note(remote: &camino::Utf8Path, name: &str, content: &str) {
+    commit_to(
+        remote,
+        &[
+            (
+                "100644",
+                "skills/notes/SKILL.md",
+                &skill_text("notes", "one"),
+            ),
+            ("100644", &format!("skills/notes/{name}"), content),
+        ],
+    );
+}
+
+fn text_of(path: &camino::Utf8Path) -> String {
+    fs::read_text(path).unwrap().unwrap()
+}
+
+#[test]
+fn a_file_never_sent_with_another_case_than_one_that_arrives_is_not_replaced() {
+    let p = shared("notes", &[]);
+    let mine = "skills/notes/Todo.txt";
+    let arrives = "skills/notes/todo.txt";
+    commit_by_hand(&p.a, arrives, "theirs");
+    run(&p.a);
+    put(&p.b, mine, "mine");
+    let head = p.b.head();
+
+    if separates_case(&p.b.layout().repo()) {
+        run(&p.b);
+        assert_eq!(text(&p.b, mine).as_deref(), Some("mine"));
+        assert_eq!(text(&p.b, arrives).as_deref(), Some("theirs"));
+        return;
+    }
+    let failure = refusal(&p.b);
+
+    assert_eq!(failure.code, UNSENT);
+    assert!(
+        failure.what.ends_with(&format!("`{mine}`")),
+        "{}",
+        failure.what
+    );
+    assert_eq!(failure.fix_actions[0].code, "skill.global.move_file");
+    assert_eq!(p.b.head(), head);
+    assert_eq!(text(&p.b, mine).as_deref(), Some("mine"));
+}
+
+#[test]
+fn a_tracked_file_that_only_changed_spelling_arrives_under_the_new_name() {
+    for (old, new) in [
+        (
+            format!("chave-{COMPOSED}.md"),
+            format!("chave-{DECOMPOSED}.md"),
+        ),
+        (
+            format!("chave-{DECOMPOSED}.md"),
+            format!("chave-{COMPOSED}.md"),
+        ),
+        ("Todo.txt".to_owned(), "todo.txt".to_owned()),
+    ] {
+        let p = pair();
+        send_note(&p.remote, &old, "one");
+        run(&p.b);
+        send_note(&p.remote, &new, "two");
+
+        run(&p.b);
+        run(&p.b);
+
+        let skill = p.b.layout().skill("notes");
+        let names = fs::read_dir(&skill).unwrap();
+        let names = names
+            .iter()
+            .filter_map(|path| path.file_name())
+            .collect::<Vec<_>>();
+        assert!(names.contains(&new.as_str()), "{names:?}");
+        assert!(!names.contains(&old.as_str()), "{names:?}");
+        assert_eq!(text_of(&skill.join(&new)), "two", "{new}");
+    }
+}
+
+#[test]
+fn a_respelled_file_changed_here_that_no_sync_commits_is_refused() {
+    let p = pair();
+    // Outside `skills/`: no sync commits what changes there.
+    let old = format!("chave-{COMPOSED}.md");
+    commit_to(&p.remote, &[("100644", &old, "one")]);
+    run(&p.b);
+    commit_to(
+        &p.remote,
+        &[("100644", &format!("chave-{DECOMPOSED}.md"), "two")],
+    );
+    put(&p.b, &old, "mine");
+    let head = p.b.head();
+
+    let failure = refusal(&p.b);
+
+    assert_eq!(failure.code, UNSENT, "{}", failure.what);
+    assert_eq!(p.b.head(), head);
+    assert_eq!(text(&p.b, &old).as_deref(), Some("mine"));
+}
+
+#[test]
+fn a_respelled_file_taken_away_is_put_back_when_git_does_not_move() {
+    let p = pair();
+    // Outside `skills/`: no sync commits the names added here.
+    let (old, new, other) = ("Todo.txt", "todo.txt", "other.txt");
+    commit_to(&p.remote, &[("100644", old, "one")]);
+    run(&p.b);
+    let repo = p.b.layout().repo();
+    // One entry under both names, as on a disk that takes the two for one.
+    if separates_case(&repo) {
+        std::fs::hard_link(repo.join(old), repo.join(new)).unwrap();
+    }
+    commit_to(
+        &p.remote,
+        &[("100644", new, "two"), ("100644", other, "two")],
+    );
+    put(&p.b, other, "mine");
+    crate::git::linked::fetch(&repo).unwrap();
+    let head = p.b.head().unwrap();
+    let next = crate::git::linked::commit(&repo, REMOTE_HEAD)
+        .unwrap()
+        .unwrap();
+
+    // One call, as a sync restores again before its next commit.
+    let forwarded = fast_forward(&repo, Some(&head), &next).unwrap();
+
+    assert!(forwarded.is_err(), "{forwarded:?}");
+    assert_eq!(p.b.head(), Some(head));
+    let names = fs::read_dir(&repo).unwrap();
+    assert!(
+        names.iter().any(|path| path.file_name() == Some(old)),
+        "{names:?}"
+    );
+    assert_eq!(text(&p.b, old).as_deref(), Some("one"));
+    assert_eq!(text(&p.b, other).as_deref(), Some("mine"));
+}
+
+/// Leave `files` as a sync that stopped after it took them away.
+fn taken_away(machine: &Machine, files: &[&str]) {
+    let repo = machine.layout().repo();
+    let list = files
+        .iter()
+        .map(|file| format!("{file}\0"))
+        .collect::<String>();
+    fs::write_text(&repo.join(".git/ivar-taken"), &list).unwrap();
+    for file in files {
+        fs::remove_file(&repo.join(file)).unwrap();
+    }
+}
+
+#[test]
+fn a_file_a_stopped_sync_took_away_is_restored_before_the_next_commit() {
+    let p = shared("notes", &["todo.txt"]);
+    let file = "skills/notes/todo.txt";
+    taken_away(&p.b, &[file]);
+
+    run(&p.b);
+
+    assert_eq!(text(&p.b, file).as_deref(), Some("todo.txt"));
+    assert!(sent(&p.remote).contains(&file.to_owned()));
+    assert!(!fs::exists(&p.b.layout().repo().join(".git/ivar-taken")).unwrap());
+}
+
+#[test]
+fn a_file_taken_away_is_restored_under_the_spelling_head_has() {
+    let p = pair();
+    let name = format!("chave-{DECOMPOSED}.md");
+    send_note(&p.remote, &name, "one");
+    run(&p.b);
+    let file = format!("skills/notes/{name}");
+    taken_away(&p.b, &[&file]);
+
+    run(&p.b);
+
+    assert_eq!(text(&p.b, &file).as_deref(), Some("one"));
+}
+
+#[test]
+fn files_that_cannot_be_restored_are_all_named_and_wait_for_the_next_sync() {
+    let p = shared("notes", &["a.txt", "b.txt"]);
+    let files = ["skills/notes/a.txt", "skills/notes/b.txt"];
+    taken_away(&p.b, &files);
+    let lock = p.b.layout().repo().join(".git/index.lock");
+    fs::write_text(&lock, "").unwrap();
+    let head = p.b.head();
+
+    let failure = refusal(&p.b);
+
+    assert_eq!(failure.code, "skill.global.not_restored");
+    for file in files {
+        assert!(failure.what.contains(file), "{}", failure.what);
+    }
+    assert_eq!(p.b.head(), head);
+
+    fs::remove_file(&lock).unwrap();
+    run(&p.b);
+
+    assert_eq!(text(&p.b, files[0]).as_deref(), Some("a.txt"));
+    assert_eq!(text(&p.b, files[1]).as_deref(), Some("b.txt"));
 }

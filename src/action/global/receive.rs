@@ -6,11 +6,12 @@ use std::collections::{HashMap, HashSet};
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::domain::global::same_names;
-use crate::error::Failure;
+use crate::error::{Failure, FixAction};
 use crate::git::linked;
 use crate::git::{self, Git};
 use crate::infra::{fs, hash};
 
+use super::commit::tracked_at_head;
 use super::instructions::shared_at;
 use super::sync::{ATTEMPTS, Skills};
 use super::{Global, clash, conflict};
@@ -67,12 +68,12 @@ pub(super) fn receive(
         }
         _ => assemble(global, repo, stage.path(), diverged, theirs, halved, &env),
     }
-    .map(|next| (system.fast_forward_to(repo, &next), next));
+    .map(|next| (fast_forward(repo, head, &next), next));
     // Whatever happened, git must not go on listing this folder.
     let _ = fs::remove_path(stage.path());
     let _ = system.prune_worktrees(&git_dir);
     let (forwarded, next) = entered?;
-    if let Err(error) = forwarded {
+    if let Err(error) = forwarded? {
         if attempt + 1 == ATTEMPTS {
             clash::unsent_in_the_way(repo, &clash::changed_files(repo, head, &next)?)?;
             return Err(Failure::from(error));
@@ -81,6 +82,131 @@ pub(super) fn receive(
     }
     let new = shared_at(repo, Some(&next))?;
     Ok(Some((old, new)))
+}
+
+/// The paths, each ended by a NUL, that [`fast_forward`] took away and may
+/// still owe. It is in `.git`, where it outlives the process and no commit
+/// takes it.
+const TAKEN: &str = ".git/ivar-taken";
+
+/// Move `repo` forward to `next`. Each file of [`only_respelled`] is taken away
+/// first, and [`put_back`] if git does not move. The inner result is what git
+/// answered; the outer one fails when a file could not be taken or put back.
+fn fast_forward(
+    repo: &Utf8Path,
+    head: Option<&str>,
+    next: &str,
+) -> Result<Result<(), git::Error>, Failure> {
+    let respelled = match head {
+        Some(head) => only_respelled(repo, head, next)?,
+        None => Vec::new(),
+    };
+    if !respelled.is_empty() {
+        let list = respelled
+            .iter()
+            .map(|path| format!("{path}\0"))
+            .collect::<String>();
+        // Before the first file goes, for a process that stops halfway.
+        fs::write_atomic(&repo.join(TAKEN), list.as_bytes())?;
+    }
+    let forwarded = respelled
+        .iter()
+        .try_for_each(|path| fs::remove_file(&repo.join(path)))
+        .map_err(Failure::from)
+        .map(|()| git::System.fast_forward_to(repo, next));
+    put_back(repo)?;
+    forwarded
+}
+
+/// Restore from `HEAD` each file of [`TAKEN`] that `HEAD` still has and nothing
+/// stands in place of. Every one is tried, and the list stays until none is
+/// missing, so that no commit records such a file as removed.
+pub(super) fn put_back(repo: &Utf8Path) -> Result<(), Failure> {
+    let list = repo.join(TAKEN);
+    let Some(taken) = fs::read_text(&list)? else {
+        return Ok(());
+    };
+    let tracked = tracked_at_head(repo)?.into_iter().collect::<HashSet<_>>();
+    let mut missing = Vec::new();
+    let mut detail = String::new();
+    for path in taken.split_terminator('\0').map(Utf8Path::new) {
+        if !tracked.contains(path) {
+            continue;
+        }
+        let restored = match fs::read_symlink(&repo.join(path)) {
+            Ok(fs::SymlinkTarget::Absent) => {
+                linked::restore(repo, path).map_err(|error| error.to_string())
+            }
+            Ok(_) => Ok(()),
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = restored {
+            missing.push(format!("`{path}`"));
+            detail = error;
+        }
+    }
+    if missing.is_empty() {
+        fs::remove_file(&list)?;
+        return Ok(());
+    }
+    Err(Failure::failed(
+        "skill.global.not_restored",
+        format!(
+            "could not restore in `{repo}`: {}",
+            missing.join(", ")
+        ),
+    )
+    .expected("the files as the last commit has them")
+    .actual(detail)
+    .fix(
+        FixAction::safe(
+            "skill.global.restore_again",
+            "Their content is in the last commit. Correct what stopped git, then sync again, which restores them first.",
+        )
+        .command("ivar skill sync -g"),
+    ))
+}
+
+/// The files of `head`, clean in `repo`, that `next` has under a name that
+/// differs only in case or accents, on a disk that takes both for one entry.
+/// Git would not write the new name over such a file, which to it is not in the
+/// index.
+fn only_respelled(repo: &Utf8Path, head: &str, next: &str) -> Result<Vec<Utf8PathBuf>, Failure> {
+    let old = linked::files(repo, head)?;
+    let new = linked::files(repo, next)?;
+    let had = old.iter().collect::<HashSet<_>>();
+    let has = new.iter().collect::<HashSet<_>>();
+    let mut arriving = HashMap::<_, Vec<_>>::new();
+    for file in new.iter().filter(|file| !had.contains(file)) {
+        arriving
+            .entry(git::folded(file.as_str()))
+            .or_default()
+            .push(file);
+    }
+    let mut respelled = old
+        .iter()
+        .filter(|file| !has.contains(file))
+        .filter(|file| {
+            arriving
+                .get(&git::folded(file.as_str()))
+                .is_some_and(|names| {
+                    // What cannot be inspected is not there to be in the way.
+                    names.iter().any(|name| {
+                        matches!(
+                            fs::is_same_entry(&repo.join(file), &repo.join(name)),
+                            Ok(true)
+                        )
+                    })
+                })
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if !respelled.is_empty() {
+        // A file changed here stays, for the refusal to name.
+        let changed = git::System.changed_paths(repo)?;
+        respelled.retain(|file| !changed.contains(file));
+    }
+    Ok(respelled)
 }
 
 /// Put together, in a worktree of its own, the commit this machine moves to:
@@ -202,7 +328,11 @@ fn keep_ignored(repo: &Utf8Path, worktree: &Utf8Path, commit: &str) -> Result<()
     let files = linked::files(repo, commit)?;
     let in_the_way = in_the_way(repo, worktree, &files, &ignored);
     if !in_the_way.is_empty() {
-        return Err(conflict::ignored_file(&in_the_way, repo.as_str()));
+        let paths = in_the_way
+            .iter()
+            .map(Utf8PathBuf::as_path)
+            .collect::<Vec<_>>();
+        return Err(conflict::ignored_file(&paths, repo.as_str()));
     }
     // After the look above, which compares what the commit itself has.
     bring_local_rules(repo, worktree)?;
@@ -280,13 +410,14 @@ fn has_room(root: &Utf8Path, path: &Utf8Path) -> bool {
             .all(|parent| absent(parent) || fs::is_real_dir(&root.join(parent)).unwrap_or(false))
 }
 
-/// The files of a commit that would replace something git ignores in `repo`.
-fn in_the_way<'a>(
+/// What a commit would replace of what git ignores in `repo`: its files, or the
+/// link one of them would go through, each once.
+fn in_the_way(
     repo: &Utf8Path,
     worktree: &Utf8Path,
-    files: &'a [Utf8PathBuf],
+    files: &[Utf8PathBuf],
     ignored: &[String],
-) -> Vec<&'a Utf8Path> {
+) -> Vec<Utf8PathBuf> {
     let accented = ignored
         .iter()
         .map(|path| Utf8Path::new(path.trim_end_matches('/')))
@@ -301,9 +432,10 @@ fn in_the_way<'a>(
         .iter()
         .flat_map(|path| path.match_indices('/').map(|(end, _)| path.split_at(end).0))
         .collect::<HashSet<_>>();
+    let mut named = HashSet::new();
     files
         .iter()
-        .filter(|file| {
+        .filter_map(|file| {
             let name = file.as_str().to_lowercase();
             let meets = holding.contains(name.as_str())
                 || ignored.contains(&name)
@@ -311,12 +443,37 @@ fn in_the_way<'a>(
                     .match_indices('/')
                     .any(|(end, _)| ignored.contains(name.split_at(end).0))
                 || meets_accented(repo, file, &accented);
-            meets
-                && !hash::left_by_programs(file)
-                && would_replace(&worktree.join(file), &repo.join(file))
+            if !meets {
+                return None;
+            }
+            // Before what programs left: even such a file takes the link away.
+            link_above(repo, file).or_else(|| {
+                (!hash::left_by_programs(file)
+                    && would_replace(&worktree.join(file), &repo.join(file)))
+                .then_some(file.as_path())
+            })
         })
-        .map(Utf8PathBuf::as_path)
+        .filter(|path| named.insert(*path))
+        .map(Utf8Path::to_owned)
         .collect()
+}
+
+/// The first link, from the top of `repo`, among the folders that lead to
+/// `file`. A checkout puts a folder in its place, and `lstat` of `file` looks
+/// through it. A folder that cannot be read is left to [`would_replace`], which
+/// gets the same error.
+fn link_above<'a>(repo: &Utf8Path, file: &'a Utf8Path) -> Option<&'a Utf8Path> {
+    let folders = file
+        .ancestors()
+        .skip(1)
+        .filter(|folder| !folder.as_str().is_empty())
+        .collect::<Vec<_>>();
+    folders.into_iter().rev().find(|folder| {
+        matches!(
+            fs::read_symlink(&repo.join(folder)),
+            Ok(fs::SymlinkTarget::Target(_))
+        )
+    })
 }
 
 /// Whether `file` meets one of `ignored` on a disk that takes the two ways to
@@ -326,13 +483,9 @@ fn meets_accented(repo: &Utf8Path, file: &Utf8Path, ignored: &[&Utf8Path]) -> bo
     if file.as_str().is_ascii() {
         return false;
     }
-    ignored.iter().any(|path| {
-        let parts = file.components().count().min(path.components().count());
-        let cut =
-            |path: &Utf8Path| repo.join(path.components().take(parts).collect::<Utf8PathBuf>());
-        // A file where a folder of the path would be: nothing is there.
-        matches!(fs::is_same_entry(&cut(file), &cut(path)), Ok(true))
-    })
+    ignored
+        .iter()
+        .any(|path| clash::meet_on_disk(repo, file, path))
 }
 
 /// Whether writing `incoming` at `mine` loses something. An error counts as

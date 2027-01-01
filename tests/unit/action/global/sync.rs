@@ -25,6 +25,14 @@ fn commits(remote: &Utf8Path) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+fn status(machine: &Machine) -> String {
+    let out = std::process::Command::new("git")
+        .args(["-C", machine.layout().repo().as_str(), "status", "--short"])
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
 fn set_notes(machine: &Machine, first: &str, last: &str) {
     machine.write("notes", &format!("{first}\n\nb\n\nc\n\n{last}"));
 }
@@ -61,6 +69,39 @@ fn two_machines_share_a_skill_through_a_repository() {
     assert_eq!(sent.sent.get("notes"), Some(&Change::Added));
     assert_eq!(received.received.get("notes"), Some(&Change::Added));
     assert_eq!(p.b.keeps("notes"), p.a.keeps("notes"));
+}
+
+#[test]
+fn a_new_skill_staged_and_then_deleted_does_not_stop_the_one_that_arrives() {
+    let p = pair();
+    p.a.write("notes", "one");
+    run(&p.a);
+    run(&p.b);
+    p.a.write("fresh", "from a");
+    run(&p.a);
+    p.b.write("fresh", "from b");
+    p.b.repo_git(&["add", "skills/fresh"]);
+    fs::remove_path(&p.b.layout().skill("fresh")).unwrap();
+
+    let result = run(&p.b);
+
+    assert_eq!(result.received, moves(&[("fresh", Change::Added)]));
+    assert_eq!(p.b.keeps("fresh"), p.a.keeps("fresh"));
+    assert_eq!(status(&p.b), "");
+}
+
+#[test]
+fn a_new_skill_staged_and_still_on_disk_is_sent() {
+    let p = pair();
+    p.a.write("fresh", "one");
+    p.a.repo_git(&["add", "skills/fresh"]);
+
+    let sent = run(&p.a);
+    run(&p.b);
+
+    assert_eq!(sent.sent.get("fresh"), Some(&Change::Added));
+    assert_eq!(p.b.keeps("fresh"), p.a.keeps("fresh"));
+    assert_eq!(status(&p.a), "");
 }
 
 #[test]

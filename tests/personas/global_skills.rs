@@ -1,8 +1,8 @@
-//! Global skills survive an interrupted command.
+//! Global skills survive an interrupted command and a sync between machines.
 
 use std::os::unix::fs::PermissionsExt;
 
-use super::support::{home, run_ok};
+use super::support::{home, isolated_ivar, run_ok};
 use crate::common::{git, hall_root};
 
 #[test]
@@ -24,6 +24,31 @@ fn global_skill_made_again_after_an_interrupted_removal_is_removed() {
 
     assert!(!global.join("repo/skills/notes").exists());
     assert!(!left.exists());
+}
+
+#[test]
+fn an_empty_folder_left_by_a_removed_global_skill_goes_on_the_next_sync() {
+    let (_guard, root) = hall_root();
+    let home = home(&root);
+    std::fs::create_dir_all(&home).unwrap();
+    let origin = root.parent().unwrap().join("skills.git");
+    std::fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "--quiet", "--bare"]);
+    run_ok(&root, &["init", "-g", "--origin", origin.as_str()]);
+    run_ok(
+        &root,
+        &["skill", "create", "old", "-g", "--description", "Old"],
+    );
+    run_ok(&root, &["skill", "sync", "-g"]);
+    run_ok(&root, &["skill", "remove", "old", "-g"]);
+    run_ok(&root, &["skill", "sync", "-g"]);
+    // What a removal leaves when the disk refuses to delete the folder.
+    let folder = home.join(".ivar/global/repo/skills/old");
+    std::fs::create_dir_all(&folder).unwrap();
+
+    run_ok(&root, &["skill", "sync", "-g"]);
+
+    assert!(!folder.exists());
 }
 
 #[test]
@@ -82,26 +107,43 @@ fn an_unreadable_download_leaves_the_other_skills_and_its_agent_link_alone() {
 }
 
 #[test]
-fn an_empty_folder_left_by_a_removed_global_skill_goes_on_the_next_sync() {
-    let (_guard, root) = hall_root();
-    let home = home(&root);
-    std::fs::create_dir_all(&home).unwrap();
-    let origin = root.parent().unwrap().join("skills.git");
+fn global_sync_does_not_replace_an_ignored_link_with_a_folder_from_another_machine() {
+    let (_first_guard, first) = hall_root();
+    let (_second_guard, second) = hall_root();
+    let origin = first.parent().unwrap().join("skills.git");
     std::fs::create_dir_all(&origin).unwrap();
-    git(&origin, &["init", "--quiet", "--bare"]);
-    run_ok(&root, &["init", "-g", "--origin", origin.as_str()]);
+    git(&origin, &["init", "--bare", "--initial-branch=main"]);
+    for root in [&first, &second] {
+        std::fs::create_dir_all(home(root)).unwrap();
+        run_ok(root, &["init", "-g", "--origin", origin.as_str()]);
+    }
     run_ok(
-        &root,
-        &["skill", "create", "old", "-g", "--description", "Old"],
+        &first,
+        &["skill", "create", "notes", "-g", "--description", "Notes"],
     );
-    run_ok(&root, &["skill", "sync", "-g"]);
-    run_ok(&root, &["skill", "remove", "old", "-g"]);
-    run_ok(&root, &["skill", "sync", "-g"]);
-    // What a removal leaves when the disk refuses to delete the folder.
-    let folder = home.join(".ivar/global/repo/skills/old");
-    std::fs::create_dir_all(&folder).unwrap();
+    run_ok(&first, &["skill", "sync", "-g"]);
+    run_ok(&second, &["skill", "sync", "-g"]);
+    // The second machine keeps `data` elsewhere and tells git to ignore it.
+    let repo = home(&second).join(".ivar/global/repo");
+    let elsewhere = home(&second).join("data");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let link = repo.join("skills/notes/data");
+    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+    std::fs::write(repo.join(".git/info/exclude"), "skills/notes/data\n").unwrap();
+    let data = home(&first).join(".ivar/global/repo/skills/notes/data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("x.md"), "theirs").unwrap();
+    run_ok(&first, &["skill", "sync", "-g"]);
 
-    run_ok(&root, &["skill", "sync", "-g"]);
+    let output = isolated_ivar(&home(&second))
+        .current_dir(&second)
+        .args(["skill", "sync", "-g", "--json"])
+        .output()
+        .unwrap();
 
-    assert!(!folder.exists());
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{said}");
+    assert!(said.contains("skill.global.ignored_file"), "{said}");
+    assert_eq!(std::fs::read_link(&link).unwrap(), elsewhere);
+    assert!(!elsewhere.join("x.md").exists());
 }

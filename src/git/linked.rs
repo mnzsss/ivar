@@ -48,10 +48,7 @@ pub fn origin(dir: &Utf8Path) -> Result<Option<String>, Error> {
     match output.code {
         Some(0) => Ok(Some(output.stdout.trim().to_owned())),
         Some(1) => Ok(None),
-        _ => Err(Error::Refused {
-            command: command.display(),
-            detail: output.diagnostic(),
-        }),
+        _ => Err(Error::refused(&command, output.diagnostic())),
     }
 }
 
@@ -76,10 +73,7 @@ pub fn origin_urls(dir: &Utf8Path) -> Result<Vec<String>, Error> {
             .map(|url| url.trim().to_owned())
             .collect()),
         Some(1) => Ok(Vec::new()),
-        _ => Err(Error::Refused {
-            command: command.display(),
-            detail: output.diagnostic(),
-        }),
+        _ => Err(Error::refused(&command, output.diagnostic())),
     }
 }
 
@@ -103,10 +97,7 @@ pub fn link(dir: &Utf8Path, url: &str) -> Result<(), Error> {
                 "!ivar git-credential",
             ]))?;
         } else if !output.success() {
-            return Err(Error::Refused {
-                command: check.display(),
-                detail: output.diagnostic(),
-            });
+            return Err(Error::refused(&check, output.diagnostic()));
         }
     }
     if origin(dir)?.is_none() {
@@ -220,10 +211,7 @@ pub fn check_rules(worktree: &Utf8Path, paths: &[String]) -> Result<Verdicts, Er
         .stdin(input);
     let output = proc::capture(&command)?;
     if !matches!(output.code, Some(0 | 1)) {
-        return Err(Error::Refused {
-            command: command.display(),
-            detail: output.diagnostic(),
-        });
+        return Err(Error::refused(&command, output.diagnostic()));
     }
     let mut verdicts = Verdicts::default();
     // Source, line number, pattern and path of each path a rule matches.
@@ -310,10 +298,10 @@ pub fn fetch(dir: &Utf8Path) -> Result<(), Error> {
         .or_else(|| branches.first().copied().filter(|_| branches.len() == 1))
         .or_else(|| branches.iter().copied().find(|name| *name == "main"));
     let Some(branch) = selected else {
-        return Err(Error::Refused {
-            command: command.display(),
-            detail: format!("it has no default branch, only {}", branches.join(", ")),
-        });
+        return Err(Error::refused(
+            &command,
+            format!("it has no default branch, only {}", branches.join(", ")),
+        ));
     };
     exec::run(&git_in(dir).args([
         "symbolic-ref",
@@ -340,10 +328,7 @@ pub fn push(dir: &Utf8Path) -> Result<PushOutcome, Error> {
             .to_owned(),
         Some(1) => "main".to_owned(),
         _ => {
-            return Err(Error::Refused {
-                command: command.display(),
-                detail: output.diagnostic(),
-            });
+            return Err(Error::refused(&command, output.diagnostic()));
         }
     };
     let upstream = Upstream {
@@ -367,10 +352,7 @@ fn query(command: &proc::Command) -> Result<Option<String>, Error> {
     match output.code {
         Some(0) => Ok(Some(output.stdout.trim().to_owned())),
         Some(1) => Ok(None),
-        _ => Err(Error::Refused {
-            command: command.display(),
-            detail: output.diagnostic(),
-        }),
+        _ => Err(Error::refused(command, output.diagnostic())),
     }
 }
 
@@ -575,6 +557,21 @@ pub fn unlike_index(dir: &Utf8Path, revision: &str) -> Result<HashSet<Utf8PathBu
         .filter(|path| !path.is_empty())
         .map(Utf8PathBuf::from)
         .collect())
+}
+
+/// Check out `path` as `HEAD` has it. It goes on the input: on a Mac git
+/// rewrites the accents of its arguments, which then name no file of `HEAD`.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot write the file.
+pub fn restore(dir: &Utf8Path, path: &Utf8Path) -> Result<(), Error> {
+    let command = git_in(dir)
+        .args(["--literal-pathspecs", "checkout", "--quiet", "HEAD"])
+        .args(["--pathspec-from-file=-", "--pathspec-file-nul"])
+        .stdin(format!("{path}\0"));
+    exec::run(&command)?;
+    Ok(())
 }
 
 /// Commit in `worktree` the `paths` as `revision` has them. Nothing is done

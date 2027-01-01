@@ -73,10 +73,11 @@ macro_rules! git_remote_methods {
         ///
         /// Returns [`Error`] if the remote cannot be reached or does not serve `oid`.
         fn fetch_commit(&self, git_dir: &Utf8Path, oid: &str) -> Result<(), Error> {
-            Err(Error::Refused {
-                command: format!("git --git-dir {git_dir} fetch origin {oid}"),
-                detail: "fetching a single commit is not supported".to_owned(),
-            })
+            Err(Error::refused_without_command(
+                Some(git_dir),
+                format!("git fetch origin {oid}"),
+                "fetching a single commit is not supported",
+            ))
         }
 
         /// Fetch `branch` from the remote into the worktree at `path` — the fetch
@@ -123,10 +124,11 @@ macro_rules! git_remote_methods {
             &self,
             git_dir: &Utf8Path,
         ) -> Result<Option<std::collections::BTreeMap<String, String>>, Error> {
-            Err(Error::Refused {
-                command: format!("inspect origin in {git_dir}"),
-                detail: "origin inspection is unavailable".to_owned(),
-            })
+            Err(Error::refused_without_command(
+                Some(git_dir),
+                "inspect origin",
+                "origin inspection is unavailable",
+            ))
         }
 
         /// Push `from` to `to` on `remote`, from the repository at `git_dir`.
