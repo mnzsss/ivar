@@ -107,8 +107,9 @@ runs out) and these limits:
 - A Codex writer is refused until the user trusts the hall in Codex. The hall
   must be a git repo, and they run `codex` in it once and accept both prompts,
   the project and the hook. Only they can do it: put it in the proposal, and
-  again in your last message. The run also refuses a Codex version other than
-  the one tested as a writer, codex-cli 0.179.0: check `codex --version`.
+  again in your last message. The run also refuses a Codex version that was
+  not tested as a writer. Tested: codex-cli 0.179.0 and 0.180.0. Check
+  `codex --version`.
 - A reviewer from another provider than the writer gives a second opinion.
 - A spent quota takes out every model of that provider instance. A useful
   fallback is on another provider.
