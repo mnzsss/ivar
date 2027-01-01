@@ -2,8 +2,11 @@
 
 use std::os::unix::fs::PermissionsExt;
 
+use camino::Utf8Path;
+use predicates::prelude::*;
+
 use super::support::{home, isolated_ivar, run_ok};
-use crate::common::{git, hall_root};
+use crate::common::{git, hall_root, temp_ceilings};
 
 #[test]
 fn global_skill_made_again_after_an_interrupted_removal_is_removed() {
@@ -146,4 +149,64 @@ fn global_sync_does_not_replace_an_ignored_link_with_a_folder_from_another_machi
     assert!(said.contains("skill.global.ignored_file"), "{said}");
     assert_eq!(std::fs::read_link(&link).unwrap(), elsewhere);
     assert!(!elsewhere.join("x.md").exists());
+}
+
+/// `git <args>` with the config of `home` only, and its output.
+fn git_output(home: &Utf8Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .envs(temp_ceilings())
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?} failed");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn a_file_replaced_by_a_folder_of_an_env_file_is_removed_on_the_other_machine() {
+    let ((_one, first), (_two, second)) = (hall_root(), hall_root());
+    let remote = first.parent().unwrap().join("remote.git");
+    let remote = remote.as_str();
+    std::fs::create_dir_all(home(&first)).unwrap();
+    std::fs::create_dir_all(home(&second)).unwrap();
+    git_output(
+        &home(&first),
+        &["init", "--quiet", "--bare", "--initial-branch=main", remote],
+    );
+    for machine in [&first, &second] {
+        run_ok(machine, &["init", "-g", "--origin", remote]);
+    }
+    let data = |machine: &Utf8Path| home(machine).join(".ivar/global/repo/skills/notes/data");
+    let sync = |machine: &Utf8Path| run_ok(machine, &["skill", "sync", "-g"]);
+    run_ok(
+        &first,
+        &["skill", "create", "notes", "-g", "--description", "Notes"],
+    );
+    std::fs::write(data(&first), "data\n").unwrap();
+    sync(&first);
+    sync(&second);
+    assert!(data(&second).is_file());
+
+    std::fs::remove_file(data(&second)).unwrap();
+    std::fs::create_dir(data(&second)).unwrap();
+    std::fs::write(data(&second).join(".env"), "SECRET=1\n").unwrap();
+    sync(&second);
+    sync(&first);
+
+    assert!(!data(&first).exists());
+    assert!(data(&second).join(".env").is_file());
+    let sent = git_output(
+        &home(&first),
+        &["-C", remote, "ls-tree", "-r", "--name-only", "main"],
+    );
+    assert!(!sent.contains("skills/notes/data"), "{sent}");
+    isolated_ivar(&home(&second))
+        .current_dir(&second)
+        .args(["skill", "status", "-g"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Not sent yet").not());
 }
