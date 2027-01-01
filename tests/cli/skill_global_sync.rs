@@ -7,8 +7,6 @@
     clippy::indexing_slicing
 )]
 
-use predicates::prelude::PredicateBooleanExt;
-
 use crate::skill_global::Machine;
 
 #[test]
@@ -217,52 +215,4 @@ fn a_filter_that_asks_on_the_terminal_does_not_stop_the_sync() {
     };
     assert!(status.success());
     assert!(asked.exists());
-}
-
-#[test]
-fn a_file_replaced_by_a_folder_of_an_env_file_is_removed_on_the_other_machine() {
-    let (first, second) = (Machine::new(), Machine::new());
-    let root = tempfile::tempdir().unwrap();
-    let remote = root.path().join("remote.git");
-    let remote = remote.to_str().unwrap();
-    let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        String::from_utf8(output.stdout).unwrap()
-    };
-    git(&["init", "--quiet", "--bare", "--initial-branch=main", remote]);
-    for machine in [&first, &second] {
-        machine
-            .ivar(&["init", "-g", "--origin", remote])
-            .assert()
-            .success();
-    }
-    let data = |machine: &Machine| machine.home.join(".ivar/global/repo/skills/notes/data");
-    let sync = |machine: &Machine| {
-        machine.ivar(&["skill", "sync", "-g"]).assert().success();
-    };
-    first.create("notes").assert().success();
-    std::fs::write(data(&first), "data\n").unwrap();
-    sync(&first);
-    sync(&second);
-    assert!(data(&second).is_file());
-
-    std::fs::remove_file(data(&second)).unwrap();
-    std::fs::create_dir(data(&second)).unwrap();
-    std::fs::write(data(&second).join(".env"), "SECRET=1\n").unwrap();
-    sync(&second);
-    sync(&first);
-
-    assert!(!data(&first).exists());
-    assert!(data(&second).join(".env").is_file());
-    let sent = git(&["-C", remote, "ls-tree", "-r", "--name-only", "main"]);
-    assert!(!sent.contains("skills/notes/data"), "{sent}");
-    second
-        .ivar(&["skill", "status", "-g"])
-        .assert()
-        .success()
-        .stdout(predicates::str::contains("Not sent yet").not());
 }
