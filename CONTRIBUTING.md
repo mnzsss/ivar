@@ -193,13 +193,13 @@ so `scripts/check-pr.sh` refuses a title that does not parse, and a
 
 Nothing is published by hand, and no one pushes a tag.
 
-Every merge to `main` runs CI; when CI passes, `release-plz` opens or updates a
-single pull request labelled `release`, titled `chore: release vX.Y.Z`. That PR
-holds the version bump and the generated changelog, and it is force-pushed in
-place as more commits land — one PR per release cycle, not one per merge.
+Every merge to `main` runs CI. When CI passes, `release-plz` opens a draft pull
+request labelled `release` and titled `chore: release vX.Y.Z`. The PR holds the
+version bump and the generated changelog. As more commits land, `release-plz`
+force-pushes updates to the same PR throughout the release cycle.
 
-**Merging that PR is the act of publishing.** It tags the commit, creates the
-GitHub Release, and publishes to crates.io. Do not merge it to "keep it tidy".
+**To publish, mark the release PR as ready for review and merge it.** Merging
+it tags the commit, creates the GitHub Release, and publishes to crates.io.
 
 Merging it runs the whole `ci` gate on `main` before anything is published.
 release-plz opens the release PR with the workflow's own token, and GitHub
