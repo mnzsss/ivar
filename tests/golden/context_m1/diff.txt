@@ -1,5 +1,5 @@
-From before (<time>, model claude): 9 sources, 4886 bytes
-To after (<time>, model claude): 11 sources, 4983 bytes
+From before (<time>, model claude): 9 sources, 5125 bytes
+To after (<time>, model claude): 11 sources, 5222 bytes
 Added: instruction:HALL.md#L72-75 [whole] 43 bytes, 11-15 tokens (estimate:o200k_base:anthropic:v1), scope hall
 Added: instruction:HALL.md#L78-80 [whole] 45 bytes, 11-15 tokens (estimate:o200k_base:anthropic:v1), scope hall
 Changed: instruction:AGENTS.md [whole] 3300 -> 3372 bytes, 801-1042 -> 819-1065 tokens

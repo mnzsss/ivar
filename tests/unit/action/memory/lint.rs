@@ -290,3 +290,31 @@ fn an_accepted_number_is_not_reported_but_a_new_one_is() {
     assert_eq!(issues.len(), 1);
     assert!(issues.first().unwrap().message.contains("002"));
 }
+
+#[test]
+fn a_hand_edited_preference_gets_warnings_and_no_error() {
+    let (_guard, root) = seeded_hall();
+    let layout = Layout::at(root);
+    page(
+        &layout,
+        "docs/memory/preference/a.md",
+        "---\ntitle: A\nrepos: [gone]\n---\nRule.\n",
+    );
+    page(
+        &layout,
+        ".ivar/memory-local/preference/b.md",
+        "---\ntitle: B\nrequired: true\n---\nRule.\n",
+    );
+
+    let issues = lint_in(&layout);
+
+    let mut found: Vec<_> = issues.iter().map(|i| (i.code, i.severity)).collect();
+    found.sort_by_key(|(code, _)| *code);
+    assert_eq!(
+        found,
+        [
+            ("lint.repo_unknown", Severity::Warning),
+            ("lint.required_personal", Severity::Warning),
+        ]
+    );
+}

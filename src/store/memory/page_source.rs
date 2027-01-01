@@ -1,17 +1,57 @@
 use std::collections::BTreeMap;
 
-use crate::domain::memory_page::{Page, PageIssue, PageMeta, ParsedFrontmatter, build_page};
+use serde::{Deserialize, Deserializer, de};
+
+use crate::domain::memory_page::{
+    Page, PageIssue, PageMeta, ParsedFrontmatter, build_page, is_preference_path,
+};
 use crate::infra::frontmatter;
 
 const MAX_SHARED_PAGE_BYTES: u64 = 1024 * 1024;
 
 const KNOWN_KEYS: [&str; 6] = ["title", "kind", "tags", "pinned", "relations", "expires_at"];
 
-fn unknown_keys(source: &str) -> Vec<String> {
+const PREFERENCE_KEYS: [&str; 2] = ["repos", "required"];
+
+#[derive(Deserialize)]
+struct PreferenceFields {
+    #[serde(default)]
+    repos: Vec<String>,
+    #[serde(default, deserialize_with = "literal_bool")]
+    required: bool,
+}
+
+fn literal_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    serde_json::Value::deserialize(deserializer)?
+        .as_bool()
+        .ok_or_else(|| de::Error::custom("`required` must be true or false"))
+}
+
+fn parse_meta(rel_path: &str, source: &str, block: &str) -> Result<PageMeta, String> {
+    let mut meta = frontmatter::parse::<PageMeta>(source).map_err(|error| error.to_string())?;
+    if is_preference_path(rel_path) {
+        // Disable YAML 1.1 boolean aliases and scalar-to-string coercion for
+        // preference fields. Other page metadata keeps its existing parser.
+        let mut options = serde_saphyr::Options::default();
+        options.strict_booleans = true;
+        options.no_schema = true;
+        let fields: PreferenceFields = serde_saphyr::from_str_with_options(block, options)
+            .map_err(|error| error.to_string())?;
+        meta.repos = fields.repos;
+        meta.required = fields.required;
+    }
+    Ok(meta)
+}
+
+fn unknown_keys(rel_path: &str, source: &str) -> Vec<String> {
+    let preference = is_preference_path(rel_path);
     frontmatter::parse::<BTreeMap<String, serde::de::IgnoredAny>>(source)
         .map(|keys| {
             keys.into_keys()
-                .filter(|key| !KNOWN_KEYS.contains(&key.as_str()))
+                .filter(|key| {
+                    let key = key.as_str();
+                    !(KNOWN_KEYS.contains(&key) || preference && PREFERENCE_KEYS.contains(&key))
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -25,12 +65,12 @@ pub fn parse_page(rel_path: &str, source: &str) -> Result<Page, Vec<PageIssue>> 
     let (body, front_res) = match split_res {
         Ok(split) => {
             let body = split.body;
-            let front = match frontmatter::parse::<PageMeta>(source) {
+            let front = match parse_meta(rel_path, source, split.frontmatter.unwrap_or_default()) {
                 Ok(meta) => Ok(ParsedFrontmatter {
                     meta,
-                    unknown_fields: unknown_keys(source),
+                    unknown_fields: unknown_keys(rel_path, source),
                 }),
-                Err(err) => Err(err.to_string()),
+                Err(err) => Err(err),
             };
             (body, front)
         }

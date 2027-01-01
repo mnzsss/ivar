@@ -120,3 +120,44 @@ fn shared_page_read_enforces_size_limit() {
     std::fs::write(&path, contents).unwrap();
     assert!(read_shared(&root, rel).is_none());
 }
+
+#[test]
+fn repos_and_required_are_fields_of_a_preference_only() {
+    let source = "---\ntitle: T\nrepos: [api]\nrequired: true\n---\nBody.\n";
+
+    let preference = parse_page("docs/memory/preference/t.md", source).unwrap();
+    assert_eq!(preference.meta.repos, ["api"]);
+    assert!(preference.meta.required);
+    assert!(preference.warnings().is_empty());
+
+    // Another kind keeps the page valid, whatever the type of the value.
+    let text = "---\ntitle: T\nrepos: api\n---\nBody.\n";
+    let decision = parse_page("docs/memory/decision/t.md", text).unwrap();
+    assert!(decision.meta.repos.is_empty());
+    assert_eq!(
+        codes("docs/memory/decision/t.md", text),
+        [PageIssueCode::FieldUnknown]
+    );
+    assert_eq!(
+        codes("docs/memory/preference/t.md", text),
+        [PageIssueCode::FrontmatterInvalid]
+    );
+    let text = "---\ntitle: T\nrequired: yes\n---\nBody.\n";
+    assert_eq!(
+        codes("docs/memory/decision/t.md", text),
+        [PageIssueCode::FieldUnknown]
+    );
+    assert_eq!(
+        codes("docs/memory/preference/t.md", text),
+        [PageIssueCode::FrontmatterInvalid]
+    );
+    for text in [
+        "---\ntitle: T\nrequired: \"true\"\n---\nBody.\n",
+        "---\ntitle: T\nrepos: [123]\n---\nBody.\n",
+    ] {
+        assert_eq!(
+            codes("docs/memory/preference/t.md", text),
+            [PageIssueCode::FrontmatterInvalid]
+        );
+    }
+}

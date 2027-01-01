@@ -15,6 +15,7 @@ pub(crate) mod legacy;
 pub mod lint;
 pub mod mcp;
 pub mod page_file;
+pub(crate) mod preferences;
 pub mod query;
 pub mod reindex;
 pub mod repair;

@@ -1,7 +1,10 @@
 use camino::Utf8Path;
 use serde_json::{Value, json};
 
-use super::page_args::{apply_metadata, body_arg, patched_fields, render, replace_once};
+use super::page_args::{
+    apply_metadata, apply_preference, body_arg, patched_fields, render, replace_once,
+    set_preference_fields,
+};
 use super::page_number::numbered_matches;
 use super::page_similarity::{overlap, words};
 use super::page_slug::{kebab, validate_slug};
@@ -69,7 +72,9 @@ pub(super) fn write(
         title,
         replace.then_some(rel.as_str()),
     );
-    let content = render(title, args, &body_arg(args))?;
+    let mut meta = PageMeta::default();
+    apply_preference(layout, &mut meta, args, kind, personal)?;
+    let content = render(title, meta, args, &body_arg(args))?;
     parse_page(&rel, &content).map_err(|issues| {
         let messages: Vec<&str> = issues.iter().map(|issue| issue.message.as_str()).collect();
         format!("the page would be invalid: {}", messages.join("; "))
@@ -115,15 +120,22 @@ pub(super) fn patch(
         let new = args.get("new").and_then(Value::as_str).unwrap_or("");
         body = replace_once(&body, old, new)?;
     }
-    // A null `relations` changes nothing; a null `expires_at` removes the expiry.
+    // Null leaves relations and preference fields alone, but clears expiry.
     let metadata_changed = ["tags", "pinned", "expires_at"]
         .iter()
         .any(|key| args.get(key).is_some())
-        || args.get("relations").is_some_and(|value| !value.is_null());
+        || ["relations", "repos", "required"]
+            .iter()
+            .any(|key| args.get(key).is_some_and(|value| !value.is_null()));
     let head = if metadata_changed {
         let mut meta = page.meta.clone();
         apply_metadata(&mut meta, args)?;
-        let rewritten = frontmatter::replace(&source, &patched_fields(&source, &meta)?)
+        apply_preference(layout, &mut meta, args, target.kind, target.personal)?;
+        let mut fields = patched_fields(&source, &meta)?;
+        if target.kind == PageKind::Preference {
+            set_preference_fields(&mut fields, &meta);
+        }
+        let rewritten = frontmatter::replace(&source, &fields)
             .map_err(|error| format!("could not rewrite the frontmatter of `{rel}`: {error}"))?;
         rewritten
             .strip_suffix(&page.body)
@@ -157,7 +169,7 @@ pub(super) fn patch(
 
 fn patch_session(layout: &Layout, rel: &str, args: &Value) -> Result<String, String> {
     let path = confine::resolve_session(layout, rel)?;
-    if ["old", "new", "tags", "relations"]
+    if ["old", "new", "tags", "relations", "repos", "required"]
         .iter()
         .any(|key| args.get(key).is_some())
     {

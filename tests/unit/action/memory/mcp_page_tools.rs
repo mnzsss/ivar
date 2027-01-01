@@ -39,6 +39,15 @@ fn the_write_tool_describes_every_durable_kind_and_forbids_session() {
 }
 
 #[test]
+fn the_write_tool_takes_null_preference_fields() {
+    let tool = tool("memory_write_page");
+    let properties = &tool["inputSchema"]["properties"];
+
+    assert_eq!(properties["repos"]["type"], json!(["array", "null"]));
+    assert_eq!(properties["required"]["type"], json!(["boolean", "null"]));
+}
+
+#[test]
 fn the_patch_tool_takes_a_null_expiry() {
     assert_eq!(
         tool("memory_patch_page")["inputSchema"]["properties"]["expires_at"]["type"],
