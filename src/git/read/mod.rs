@@ -45,9 +45,12 @@ fn resolve(
         .revparse_single(rev)
         .and_then(|object| object.peel_to_commit())
         .map(|commit| commit.id())
-        .map_err(|source| Error::Refused {
-            command: format!("git -C {git_dir} rev-parse {rev}"),
-            detail: source.message().to_owned(),
+        .map_err(|source| {
+            Error::refused_without_command(
+                Some(git_dir),
+                format!("git -C {git_dir} rev-parse {rev}"),
+                source.message(),
+            )
         })
 }
 

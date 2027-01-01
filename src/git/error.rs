@@ -6,10 +6,13 @@
 //! fix action. The `Git` trait and its [`System`](super::System)
 //! implementation stay in `mod.rs` — this file owns only the errors.
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::error::{Failure, FixAction};
+use crate::infra::git_url::hide_credentials;
 use crate::infra::{fs, proc};
+
+use super::protect::shell_single_quoted;
 
 /// Everything that can go wrong talking to git.
 ///
@@ -29,12 +32,25 @@ pub enum Error {
     Fs(#[from] fs::Error),
 
     /// git ran and exited non-zero. `detail` is its own stderr.
-    #[error("`{command}` failed: {detail}")]
+    ///
+    /// Built by [`Self::refused`], or by [`Self::refused_without_command`]
+    /// when no invocation stands behind it.
+    #[error("{}", refusal(command, detail, folder.as_deref(), *replayable))]
     Refused {
-        /// The invocation, as `proc::Command::display` renders it.
+        /// The invocation as a shell line, `git -C '<folder>' ...`. Only worth
+        /// showing to a person when `replayable`.
         command: String,
         /// git's own diagnostic — the sentence a user can search for.
         detail: String,
+        /// The folder of the repository git refused in.
+        folder: Option<Utf8PathBuf>,
+        /// Whether a person can run `command` by hand and get the same
+        /// invocation: `ivar` fed it no input and no index of its own.
+        replayable: bool,
+        /// The executable hook the refused `commit` or `merge` runs.
+        hook: Option<String>,
+        /// The folder that holds `hook`.
+        hooks_dir: Option<Box<Utf8Path>>,
     },
 
     /// A path was expected to be a git repository and was not, or could not be
@@ -57,6 +73,92 @@ pub enum Error {
         /// Lossy rendering, for the human message only.
         display: String,
     },
+}
+
+impl Error {
+    /// git's refusal of `command`. `detail` is often git's own words, which may
+    /// repeat the credential of an address, so it is hidden here.
+    pub(crate) fn refused(command: &proc::Command, detail: impl AsRef<str>) -> Self {
+        Self::Refused {
+            command: shell_line(command),
+            detail: hide_credentials(detail.as_ref()),
+            folder: command
+                .working_dir()
+                .map(Utf8Path::to_path_buf)
+                .or_else(|| git_dir_of(command)),
+            replayable: command.stdin_text().is_none()
+                && command
+                    .envs()
+                    .iter()
+                    .all(|(key, _)| key != "GIT_INDEX_FILE"),
+            hook: None,
+            hooks_dir: None,
+        }
+    }
+
+    /// A refusal with no invocation behind it, such as one of libgit2. `what`
+    /// names what was asked; it is never offered as a line to run.
+    pub(crate) fn refused_without_command(
+        folder: Option<&Utf8Path>,
+        what: impl Into<String>,
+        detail: impl AsRef<str>,
+    ) -> Self {
+        Self::Refused {
+            command: what.into(),
+            detail: hide_credentials(detail.as_ref()),
+            folder: folder.map(Utf8Path::to_path_buf),
+            replayable: false,
+            hook: None,
+            hooks_dir: None,
+        }
+    }
+}
+
+/// The sentence of a refusal. A line that cannot be run by hand is left out.
+fn refusal(command: &str, detail: &str, folder: Option<&Utf8Path>, replayable: bool) -> String {
+    match folder {
+        Some(folder) if !replayable => format!("git refused in `{folder}`: {detail}"),
+        _ => format!("`{command}` failed: {detail}"),
+    }
+}
+
+/// `command` as a line a POSIX shell runs from any folder.
+///
+/// Not [`proc::Command::display`], which quotes nothing on purpose and serves
+/// programs that have no `-C`.
+fn shell_line(command: &proc::Command) -> String {
+    let mut line = command.program().to_owned();
+    if let Some(folder) = command.working_dir() {
+        line.push_str(" -C ");
+        line.push_str(&shell_single_quoted(folder.as_str()));
+    }
+    for argument in command.arguments() {
+        line.push(' ');
+        // Hidden before quoting too: a quote inside a credential is escaped,
+        // which would keep the address from being recognised.
+        line.push_str(&quoted_if_needed(&hide_credentials(argument)));
+    }
+    hide_credentials(&line)
+}
+
+/// `argument` as it is when a shell reads it literally, single-quoted otherwise.
+fn quoted_if_needed(argument: &str) -> String {
+    let literal = !argument.is_empty()
+        && argument
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%".contains(c));
+    if literal {
+        argument.to_owned()
+    } else {
+        shell_single_quoted(argument)
+    }
+}
+
+/// The repository named by `--git-dir`, for a command that sets no folder.
+fn git_dir_of(command: &proc::Command) -> Option<Utf8PathBuf> {
+    let mut arguments = command.arguments().iter();
+    arguments.find(|argument| *argument == "--git-dir")?;
+    arguments.next().map(Utf8PathBuf::from)
 }
 
 impl From<Error> for Failure {
@@ -93,13 +195,46 @@ impl From<Error> for Failure {
             // Failed, not Blocked: git got as far as trying. A clone that dies
             // halfway leaves a partial directory behind, and telling the caller
             // "nothing happened" would be a lie they would act on.
-            Error::Refused { detail, .. } => Failure::failed("git.command_failed", what)
-                .expected("git to complete the operation")
-                .actual(detail)
-                .fix(FixAction::safe(
-                    "git.read_the_error",
-                    "Run the command shown above by hand — git's own message names what it needs.",
-                )),
+            Error::Refused {
+                command,
+                detail,
+                folder,
+                replayable,
+                hook,
+                hooks_dir,
+            } => {
+                let mut failure = Failure::failed("git.command_failed", what)
+                    .expected("git to complete the operation")
+                    .actual(detail);
+                // First: a hook says why in its own words, if at all, and git
+                // does not mark them as the hook's.
+                if let Some((hook, dir)) = hook.zip(hooks_dir) {
+                    failure = failure.fix(FixAction::safe(
+                        "git.satisfy_hook",
+                        format!(
+                            "The `{hook}` hook in `{dir}` runs before git records the commit, \
+                             and may be what refused it. Satisfy the hook, then run the same \
+                             `ivar` command again."
+                        ),
+                    ));
+                }
+                failure.fix(if replayable {
+                    FixAction::safe(
+                        "git.read_the_error",
+                        "Run this line in a terminal — git's own message names what it needs.",
+                    )
+                    .command(command)
+                } else {
+                    let place = folder.map_or_else(String::new, |folder| format!(" in `{folder}`"));
+                    FixAction::safe(
+                        "git.read_the_error",
+                        format!(
+                            "git's own message names what it needs. Fix that{place}, then run \
+                             the same `ivar` command again."
+                        ),
+                    )
+                })
+            }
 
             Error::NotARepository { path, detail } => {
                 Failure::blocked("git.not_a_repository", what)

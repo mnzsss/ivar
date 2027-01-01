@@ -17,15 +17,19 @@ pub(crate) fn diff_worktree_files(
 
     let base_tree = if let Some(commit_ref) = since_commit {
         let oid = resolve(&repository, worktree, commit_ref)?;
-        let commit = repository
-            .find_commit(oid)
-            .map_err(|source| Error::Refused {
-                command: format!("git -C {worktree} cat-file commit {oid}"),
-                detail: source.message().to_owned(),
-            })?;
-        Some(commit.tree().map_err(|source| Error::Refused {
-            command: format!("git -C {worktree} rev-parse {oid}^{{tree}}"),
-            detail: source.message().to_owned(),
+        let commit = repository.find_commit(oid).map_err(|source| {
+            Error::refused_without_command(
+                Some(worktree),
+                format!("git -C {worktree} cat-file commit {oid}"),
+                source.message(),
+            )
+        })?;
+        Some(commit.tree().map_err(|source| {
+            Error::refused_without_command(
+                Some(worktree),
+                format!("git -C {worktree} rev-parse {oid}^{{tree}}"),
+                source.message(),
+            )
         })?)
     } else {
         None
@@ -37,9 +41,12 @@ pub(crate) fn diff_worktree_files(
 
     let diff = repository
         .diff_tree_to_workdir_with_index(base_tree.as_ref(), Some(&mut diff_opts))
-        .map_err(|source| Error::Refused {
-            command: format!("git -C {worktree} diff"),
-            detail: source.message().to_owned(),
+        .map_err(|source| {
+            Error::refused_without_command(
+                Some(worktree),
+                format!("git -C {worktree} diff"),
+                source.message(),
+            )
         })?;
 
     let mut modified_or_added = Vec::new();
@@ -100,9 +107,12 @@ pub(crate) fn diff_worktree_files(
 /// Every file currently tracked in the repository index, sorted.
 pub(crate) fn tracked_files(worktree: &Utf8Path) -> Result<Vec<Utf8PathBuf>, Error> {
     let repository = open(worktree)?;
-    let index = repository.index().map_err(|source| Error::Refused {
-        command: format!("git -C {worktree} status"),
-        detail: source.message().to_owned(),
+    let index = repository.index().map_err(|source| {
+        Error::refused_without_command(
+            Some(worktree),
+            format!("git -C {worktree} status"),
+            source.message(),
+        )
     })?;
 
     let mut paths = Vec::with_capacity(index.len());

@@ -66,8 +66,9 @@ pub(crate) use self::worktree::{
 #[cfg(test)]
 pub(crate) use self::{clone::REF_PREFIX_KEY, worktree::parse_worktree_list};
 
-use crate::infra::git_url::hide_credentials;
-use crate::infra::proc;
+use camino::{Utf8Path, Utf8PathBuf};
+
+use crate::infra::{fs, proc};
 
 use super::Error;
 
@@ -99,10 +100,7 @@ pub(super) fn run(command: &proc::Command) -> Result<String, Error> {
     if output.success() {
         return Ok(output.stdout);
     }
-    Err(Error::Refused {
-        command: command.display(),
-        detail: output.diagnostic(),
-    })
+    Err(refused(command, &output.diagnostic()))
 }
 
 /// [`run`] with a deadline, for the calls that reach a remote.
@@ -201,13 +199,54 @@ fn decode_refs<'a>(command: &proc::Command, bytes: &'a [u8]) -> Result<&'a str, 
     std::str::from_utf8(bytes).map_err(|_| refused(command, "ref listing is not valid UTF-8"))
 }
 
-/// The refusal of `command`. `detail` is often git's own words, which may repeat
-/// the credential of an address, so it is hidden here, for every caller.
+/// The refusal of `command`, naming the hook a `commit` or `merge` runs.
 fn refused(command: &proc::Command, detail: &str) -> Error {
-    Error::Refused {
-        command: command.display(),
-        detail: hide_credentials(detail),
+    let mut error = Error::refused(command, detail);
+    if let Error::Refused {
+        hook, hooks_dir, ..
+    } = &mut error
+        && let Some((name, dir)) = hook_of(command)
+    {
+        *hook = Some(name.to_owned());
+        *hooks_dir = Some(dir.into_boxed_path());
     }
+    error
+}
+
+/// The first executable hook `command` runs, and the folder that holds it.
+/// `None` for anything but a `commit` or `merge`, and when git cannot say where
+/// the hooks are: the refusal then reads as any other.
+fn hook_of(command: &proc::Command) -> Option<(&'static str, Utf8PathBuf)> {
+    let arguments = command.arguments();
+    let mut at = 0;
+    while let Some(argument) = arguments.get(at).filter(|a| a.starts_with('-')) {
+        let takes_a_value = matches!(argument.as_str(), "-c" | "-C" | "--git-dir" | "--work-tree");
+        at += if takes_a_value { 2 } else { 1 };
+    }
+    let hooks = match arguments.get(at)?.as_str() {
+        "commit" => ["pre-commit", "prepare-commit-msg", "commit-msg"],
+        "merge" => ["pre-merge-commit", "prepare-commit-msg", "commit-msg"],
+        _ => return None,
+    };
+    let folder = command.working_dir()?;
+    // The global options stay, so that `--git-dir` and `-c core.hooksPath`
+    // answer here as they did for the refused command.
+    let probe = git().cwd(folder).args(arguments.iter().take(at)).args([
+        "rev-parse",
+        "--git-path",
+        "hooks",
+    ]);
+    let output = proc::capture(&probe).ok().filter(proc::Output::success)?;
+    let dir = folder.join(output.stdout.trim_end_matches('\n'));
+    let name = hooks
+        .into_iter()
+        .find(|name| is_executable(&dir.join(name)))?;
+    Some((name, dir))
+}
+
+fn is_executable(path: &Utf8Path) -> bool {
+    fs::is_file(path).unwrap_or(false)
+        && fs::unix_mode(path).is_ok_and(|mode| mode.is_none_or(|mode| mode & 0o111 != 0))
 }
 
 #[cfg(test)]

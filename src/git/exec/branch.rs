@@ -139,9 +139,8 @@ pub(crate) fn commits_ahead(git_dir: &Utf8Path, base: &str, branch: &str) -> Res
         .arg("--count")
         .arg(format!("{base}..{branch}"));
     let stdout = run(&command)?;
-    let count = stdout.trim().parse::<u64>().map_err(|_| Error::Refused {
-        command: format!("git rev-list --count {base}..{branch}"),
-        detail: format!("expected a commit count, got `{stdout}`"),
+    let count = stdout.trim().parse::<u64>().map_err(|_| {
+        Error::refused(&command, format!("expected a commit count, got `{stdout}`"))
     })?;
     Ok(count)
 }

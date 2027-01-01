@@ -75,10 +75,11 @@ macro_rules! git_status_methods {
         ///
         /// Returns [`Error`] if the clone’s refs cannot be inspected.
         fn has_stash(&self, git_dir: &Utf8Path) -> Result<bool, Error> {
-            Err(Error::Refused {
-                command: format!("inspect stash in {git_dir}"),
-                detail: "stash inspection is unavailable".to_owned(),
-            })
+            Err(Error::refused_without_command(
+                Some(git_dir),
+                format!("inspect stash in {git_dir}"),
+                "stash inspection is unavailable",
+            ))
         }
 
         /// Local tag ref names and their raw object IDs.
@@ -87,10 +88,11 @@ macro_rules! git_status_methods {
         ///
         /// Returns [`Error`] if the clone’s tags cannot be inspected.
         fn local_tags(&self, git_dir: &Utf8Path) -> Result<Vec<(String, String)>, Error> {
-            Err(Error::Refused {
-                command: format!("inspect tags in {git_dir}"),
-                detail: "tag inspection is unavailable".to_owned(),
-            })
+            Err(Error::refused_without_command(
+                Some(git_dir),
+                format!("inspect tags in {git_dir}"),
+                "tag inspection is unavailable",
+            ))
         }
 
         /// Every remote-tracking branch of `origin` in `git_dir`, without the

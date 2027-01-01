@@ -113,10 +113,11 @@ pub(crate) fn fetch(git_dir: &Utf8Path) -> Result<(), Error> {
 /// else is refused before git runs, and `--` keeps it from reading as an option.
 pub(crate) fn fetch_commit(git_dir: &Utf8Path, oid: &str) -> Result<(), Error> {
     if oid.is_empty() || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(Error::Refused {
-            command: format!("git -C {git_dir} fetch origin {oid}"),
-            detail: "not a hexadecimal commit id".to_owned(),
-        });
+        return Err(Error::refused_without_command(
+            Some(git_dir),
+            format!("fetch origin {oid}"),
+            "not a hexadecimal commit id",
+        ));
     }
     run(&git()
         .arg("--git-dir")
@@ -185,9 +186,8 @@ pub(crate) fn origin_refs(
                         && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
                         && (name.starts_with("refs/heads/") || name.starts_with("refs/tags/"))
                 })
-                .ok_or_else(|| Error::Refused {
-                    command: command.display(),
-                    detail: format!("invalid remote ref record: {line}"),
+                .ok_or_else(|| {
+                    Error::refused(&command, format!("invalid remote ref record: {line}"))
                 })?;
             Ok((name.to_owned(), oid.to_owned()))
         })

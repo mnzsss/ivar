@@ -34,7 +34,9 @@ fn a_failing_clone_is_refused_with_the_invocation_and_gits_diagnostic() {
         clone_bare(dir.join("nowhere").as_str(), &dir.join("dest")).expect_err("nothing to clone");
 
     match error {
-        Error::Refused { command, detail } => {
+        Error::Refused {
+            command, detail, ..
+        } => {
             assert!(command.starts_with("git clone --bare"), "was: {command}");
             assert!(!detail.is_empty(), "git said nothing about why");
         }
@@ -868,5 +870,35 @@ fn a_group_deadline_stops_fetch_descendants() {
     assert!(
         crate::test_support::process_is_gone(pid.trim()),
         "child {pid} survived"
+    );
+}
+
+#[test]
+fn a_commit_a_hook_refuses_names_the_hook_and_says_to_satisfy_it() {
+    let (_guard, dir) = utf8_temp_dir();
+    let repo = seeded_repo(&dir.join("repo"), "main");
+    // git looks for an identity before it runs a hook.
+    crate::test_support::git(&repo, &["config", "user.name", "Test"]);
+    crate::test_support::git(&repo, &["config", "user.email", "test@example.invalid"]);
+    crate::test_support::write_executable(
+        &repo.join(".git/hooks/pre-commit"),
+        "#!/bin/sh\nexit 1\n",
+    );
+    std::fs::write(repo.join("new.txt"), "new\n").unwrap();
+
+    let error = commit_paths(&repo, &[Utf8PathBuf::from("new.txt")], "Add a file")
+        .expect_err("the hook says no");
+
+    match &error {
+        Error::Refused { hook, .. } => assert_eq!(hook.as_deref(), Some("pre-commit")),
+        other => panic!("expected Refused, got {other:?}"),
+    }
+    let failure = crate::error::Failure::from(error);
+    let fix = &failure.fix_actions[0];
+    assert_eq!(fix.code, "git.satisfy_hook");
+    assert!(
+        fix.what.contains(repo.join(".git/hooks").as_str()),
+        "{}",
+        fix.what
     );
 }
