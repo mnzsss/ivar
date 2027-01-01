@@ -202,7 +202,11 @@ fn keep_ignored(repo: &Utf8Path, worktree: &Utf8Path, commit: &str) -> Result<()
     let files = linked::files(repo, commit)?;
     let in_the_way = in_the_way(repo, worktree, &files, &ignored);
     if !in_the_way.is_empty() {
-        return Err(conflict::ignored_file(&in_the_way, repo.as_str()));
+        let paths = in_the_way
+            .iter()
+            .map(Utf8PathBuf::as_path)
+            .collect::<Vec<_>>();
+        return Err(conflict::ignored_file(&paths, repo.as_str()));
     }
     // After the look above, which compares what the commit itself has.
     bring_local_rules(repo, worktree)?;
@@ -280,13 +284,14 @@ fn has_room(root: &Utf8Path, path: &Utf8Path) -> bool {
             .all(|parent| absent(parent) || fs::is_real_dir(&root.join(parent)).unwrap_or(false))
 }
 
-/// The files of a commit that would replace something git ignores in `repo`.
-fn in_the_way<'a>(
+/// What a commit would replace of what git ignores in `repo`: its files, or the
+/// link one of them would go through, each once.
+fn in_the_way(
     repo: &Utf8Path,
     worktree: &Utf8Path,
-    files: &'a [Utf8PathBuf],
+    files: &[Utf8PathBuf],
     ignored: &[String],
-) -> Vec<&'a Utf8Path> {
+) -> Vec<Utf8PathBuf> {
     let accented = ignored
         .iter()
         .map(|path| Utf8Path::new(path.trim_end_matches('/')))
@@ -301,9 +306,10 @@ fn in_the_way<'a>(
         .iter()
         .flat_map(|path| path.match_indices('/').map(|(end, _)| path.split_at(end).0))
         .collect::<HashSet<_>>();
+    let mut named = HashSet::new();
     files
         .iter()
-        .filter(|file| {
+        .filter_map(|file| {
             let name = file.as_str().to_lowercase();
             let meets = holding.contains(name.as_str())
                 || ignored.contains(&name)
@@ -311,12 +317,37 @@ fn in_the_way<'a>(
                     .match_indices('/')
                     .any(|(end, _)| ignored.contains(name.split_at(end).0))
                 || meets_accented(repo, file, &accented);
-            meets
-                && !hash::left_by_programs(file)
-                && would_replace(&worktree.join(file), &repo.join(file))
+            if !meets {
+                return None;
+            }
+            // Before what programs left: even such a file takes the link away.
+            link_above(repo, file).or_else(|| {
+                (!hash::left_by_programs(file)
+                    && would_replace(&worktree.join(file), &repo.join(file)))
+                .then_some(file.as_path())
+            })
         })
-        .map(Utf8PathBuf::as_path)
+        .filter(|path| named.insert(*path))
+        .map(Utf8Path::to_owned)
         .collect()
+}
+
+/// The first link, from the top of `repo`, among the folders that lead to
+/// `file`. A checkout puts a folder in its place, and `lstat` of `file` looks
+/// through it. A folder that cannot be read is left to [`would_replace`], which
+/// gets the same error.
+fn link_above<'a>(repo: &Utf8Path, file: &'a Utf8Path) -> Option<&'a Utf8Path> {
+    let folders = file
+        .ancestors()
+        .skip(1)
+        .filter(|folder| !folder.as_str().is_empty())
+        .collect::<Vec<_>>();
+    folders.into_iter().rev().find(|folder| {
+        matches!(
+            fs::read_symlink(&repo.join(folder)),
+            Ok(fs::SymlinkTarget::Target(_))
+        )
+    })
 }
 
 /// Whether `file` meets one of `ignored` on a disk that takes the two ways to
