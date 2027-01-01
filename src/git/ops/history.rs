@@ -205,6 +205,16 @@ macro_rules! git_history_methods {
         /// Returns [`Error::Refused`] if `revision` does not exist in `git_dir`.
         fn revision_commit(&self, git_dir: &Utf8Path, revision: &str) -> Result<String, Error>;
 
+        /// Resolve a fully qualified reference to a commit ID by its exact name.
+        ///
+        /// # Errors
+        ///
+        /// Returns an error if the repository or reference cannot be read or
+        /// the reference does not point to a commit.
+        fn ref_commit(&self, git_dir: &Utf8Path, reference: &str) -> Result<String, Error> {
+            read::ref_commit(git_dir, reference)
+        }
+
         /// The text of the blob `blob` — one side of a conflict, as listed by
         /// [`Self::conflicts`].
         ///

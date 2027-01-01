@@ -308,7 +308,7 @@ Rebase promoted repos' worktrees onto the remote tip of their base (`--offline`:
 
 | flag | value | default | description |
 | --- | --- | --- | --- |
-| `--onto` | `<ONTO>` |  | Collapse the base: rebase every selected repo onto this branch, and record it as the declared base for each repo that lands there. The verb for once a feature's own base has landed |
+| `--onto` | `<ONTO>` |  | Move the feature onto this branch, replaying only commits beyond the old base when it can be resolved. Record the new base for each repo that lands there |
 | `--repo` | `<REPO>` |  | Rebase only this promoted repo; repeat to select several. Without it every promoted repo is rebased |
 | `--offline` |  |  | Make no network call: rebase onto the local base ref instead of the remote tip `deliver` checks |
 | `--keep-conflicts` |  |  | On a conflict, leave the rebase in progress instead of aborting it, so it can be resolved in the worktree and finished with `--continue` (or given up with `--abort`) |

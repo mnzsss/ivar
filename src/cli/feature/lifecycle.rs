@@ -171,9 +171,9 @@ pub struct FeatureDeleteArgs {
 pub struct FeatureRebaseArgs {
     /// The feature to rebase.
     pub name: Option<String>,
-    /// Collapse the base: rebase every selected repo onto this branch, and
-    /// record it as the declared base for each repo that lands there. The
-    /// verb for once a feature's own base has landed.
+    /// Move the feature onto this branch, replaying only commits beyond
+    /// the old base when it can be resolved. Record the new base for each
+    /// repo that lands there.
     #[arg(long)]
     pub onto: Option<String>,
     /// Rebase only this promoted repo; repeat to select several. Without

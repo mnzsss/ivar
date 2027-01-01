@@ -34,10 +34,13 @@
 //!
 //! # `--onto`: collapsing the base
 //!
-//! `--onto <branch>` is the verb to use once a feature's own base (typically
-//! another feature, now delivered) has landed. Every selected repo rebases
-//! onto `<branch>` instead of its own resolved base. `Promotion::base` is
-//! rewritten to `<branch>` only for the repos that actually land there.
+//! `--onto <branch>` moves a feature to another base, for example after a
+//! parent feature was squash-merged. When the old base differs from the
+//! target and its ref resolves, only the commits beyond that ref are
+//! replayed onto `<branch>`. If the old base is missing or matches the
+//! target, a plain rebase onto the target is used. If the old base was
+//! rewritten, commits from its former history may also be replayed.
+//! `Promotion::base` is rewritten only for repos that land on the target.
 //!
 //! # Per-repo, never a batch abort
 //!
