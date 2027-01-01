@@ -14,6 +14,10 @@ The instructions a person wants in every project had no place in ivar. Each agen
 - Replace and remove by different rules. With instructions to link, any link into `~/.ivar/global/` is replaced. Only a link to exactly this file is removed: people linked their agents by hand to other files of the repository, and removing such a link would leave the agent with no instructions.
 - Keep anything else the person put there, and say which agent went without and how to adopt the file.
 - A file an active harness profile installed belongs to the profile until it is rolled back.
+- `ivar skill sync -g` exchanges that file with the global skills, and no other file outside `skills/`.
+- Answer for the instructions in a field of their own. Whoever reads `received`, `sent` and `pending` expects ids of skills there.
+- Settle a conflict by choosing a side, with the two commands a skill gets: it is one file, so either version is whole.
+- Accept that whoever can push to the linked repository changes what the agents read on every machine, as with the global skills.
 
 ## Amends
 

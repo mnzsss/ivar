@@ -15,8 +15,9 @@ use crate::infra::fs;
 use crate::store::global::GlobalSkills;
 
 use super::downloads::Scan;
-use super::sync::{Moved, described};
-use super::{Global, Issue, command};
+use super::instructions::PATH;
+use super::sync::{Moved, said};
+use super::{Change, Global, Issue, command};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GlobalView {
@@ -58,11 +59,16 @@ pub struct GlobalStatus {
     /// git could not say.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending: Option<Moved>,
+    /// What a sync would send of the global instructions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_instructions: Option<Change>,
 }
 
 impl GlobalStatus {
     pub fn is_empty(&self) -> bool {
-        self.view.skills.is_empty() && self.pending.as_ref().is_none_or(Moved::is_empty)
+        self.view.skills.is_empty()
+            && self.pending.as_ref().is_none_or(Moved::is_empty)
+            && self.pending_instructions.is_none()
     }
 }
 
@@ -212,7 +218,7 @@ impl Global {
     /// The skills and what is not sent yet. A git failure costs only the
     /// second, so it comes back as a warning beside the status.
     fn with_pending(&self, view: GlobalView) -> (GlobalStatus, Option<Warning>) {
-        let (pending, warning) = match self.pending() {
+        let (mut pending, warning) = match self.pending() {
             Ok(pending) => (pending, None),
             Err(failure) => (
                 None,
@@ -226,7 +232,13 @@ impl Global {
                 ),
             ),
         };
-        (GlobalStatus { view, pending }, warning)
+        let pending_instructions = pending.as_mut().and_then(|pending| pending.remove(PATH));
+        let status = GlobalStatus {
+            view,
+            pending,
+            pending_instructions,
+        };
+        (status, warning)
     }
 }
 
@@ -326,18 +338,15 @@ fn write_list(view: &GlobalView, w: &mut impl io::Write) -> io::Result<()> {
 }
 fn write_status(status: &GlobalStatus, w: &mut impl io::Write) -> io::Result<()> {
     write_skills(&status.view, w)?;
-    match status
-        .pending
-        .as_ref()
-        .filter(|pending| !pending.is_empty())
-    {
-        Some(pending) => writeln!(
-            w,
-            "Not sent yet: {}. `ivar skill sync -g` sends it.",
-            described(pending)
-        ),
-        None => Ok(()),
+    let none = Moved::new();
+    let waiting = said(
+        status.pending.as_ref().unwrap_or(&none),
+        status.pending_instructions,
+    );
+    if waiting.is_empty() {
+        return Ok(());
     }
+    writeln!(w, "Not sent yet: {waiting}. `ivar skill sync -g` sends it.")
 }
 fn write_skills(view: &GlobalView, w: &mut impl io::Write) -> io::Result<()> {
     if view.skills.is_empty() {

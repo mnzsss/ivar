@@ -8,12 +8,30 @@ use camino::{Utf8Path, Utf8PathBuf};
 use crate::domain::global::{Found, LinkPlan, Wanted, plan_links};
 use crate::domain::provider::Provider;
 use crate::error::Failure;
+use crate::git::linked;
 use crate::infra::fs;
 use crate::store::harness_profile::receipt::{self, Kind};
 
 use super::agents::apply;
 use super::commit::has_git;
+use super::sync::{Skills, skills_at};
 use super::{Global, Issue};
+
+/// The instructions in the repository, and their key beside the skills in
+/// what a sync compares: no id of a skill has a `/`.
+pub(super) const PATH: &str = "instructions/AGENTS.md";
+
+/// Everything a sync exchanges as of `commit`: the skills, and the
+/// instructions under [`PATH`].
+pub(super) fn shared_at(repo: &Utf8Path, commit: Option<&str>) -> Result<Skills, Failure> {
+    let mut shared = skills_at(repo, commit)?;
+    if let Some(commit) = commit
+        && let Some(blob) = linked::blob(repo, commit, PATH)?
+    {
+        shared.insert(PATH.to_owned(), blob);
+    }
+    Ok(shared)
+}
 
 /// Whether the global instructions can be linked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +92,17 @@ impl Global {
             fs::SymlinkTarget::NotASymlink => return Ok(Source::Plain),
         };
         Ok(Source::Unsafe(why.to_owned()))
+    }
+
+    /// The path a sync commits for the instructions: there to send, or gone
+    /// and still in git.
+    pub(super) fn instructions_to_commit(&self, tracked: &[Utf8PathBuf]) -> Option<Utf8PathBuf> {
+        let path = Utf8PathBuf::from(PATH);
+        match self.instructions_source() {
+            Source::Plain => Some(path),
+            Source::Absent => tracked.contains(&path).then_some(path),
+            Source::Unsafe(_) | Source::Unreadable(_) => None,
+        }
     }
 
     /// What each place needs, without changing anything on disk.

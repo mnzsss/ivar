@@ -38,6 +38,8 @@ When `CLAUDE_CONFIG_DIR` or `CODEX_HOME` holds an absolute path, ivar also puts 
 
 Codex reads `AGENTS.override.md` instead of `AGENTS.md` when both are in its folder. ivar still links `AGENTS.md`, warns and exits with 1 until you move or remove the override.
 
+Once a repository is linked ([sharing](#sharing-them-between-your-machines)), `ivar skill sync -g` sends and receives the file with your skills, its deletion included, with no commit of yours. Nothing else in `instructions/` travels. A `.gitignore` that names the file, before it was ever sent, keeps it on this machine.
+
 Without the file nothing happens. An `AGENTS.md` at the root of `~/.ivar/global/repo/` documents that repository and does not count.
 
 A file of your own already at one of these places stays, as does a link of yours to somewhere outside `~/.ivar/global/`: the command links the other agents, warns and exits with 1. To adopt the file, copy its text into `instructions/AGENTS.md`, move or remove it, then run `ivar skill sync -g`. A link into `~/.ivar/global/` is replaced by the link to the instructions. Without the instructions it stays as it is. A file installed by an active [harness profile](global-harness-profile.md) also stays. If the instructions or the active profile cannot be read, every link stays as it is and the command says why. `ivar skill doctor -g` names what is missing or in the way.
@@ -76,7 +78,7 @@ ivar init -g --origin git@github.com:me/skills.git
 ivar skill sync -g
 ```
 
-`init` only connects it. `sync` is the only command that exchanges skills with the repository: it receives what other machines sent, downloads missing content, updates agents, and sends your changes. Use the same two commands on each machine. `ivar skill status -g` shows what still needs sending. ivar only reads and writes `skills/` in this repository.
+`init` only connects it. `sync` is the only command that exchanges skills with the repository: it receives what other machines sent, downloads missing content, updates agents, and sends your changes. Use the same two commands on each machine. `ivar skill status -g` shows what still needs sending. ivar only reads and writes `skills/` and `instructions/AGENTS.md` in this repository.
 
 A skill removed on one machine leaves the others at their next sync. A downloaded skill edited on another machine stays until you decide. Chosen agents and disabled skills belong only to this machine.
 
@@ -91,6 +93,8 @@ Git uses access you already have. For GitHub over HTTPS, ivar supplies the `gh` 
 ### The same skill changed on two machines
 
 Git combines changes to different parts of a skill. If it cannot, sync stops: nothing is received or sent, and agents keep what they have. The message names the skills and gives two commands. Run the first, then sync again, to keep the repository version. To keep yours, do that first, then run the second, which brings yours back, and sync once more. The other version remains in git history. Both commands write over the files of these skills, but for a `.env` that is on this machine: if you changed them after the message, sync again first and use the new commands. The second also leaves a `.env` that came with the repository version, unless you had removed the skill. Sync also stops when two machines that have never synced have different skills with the same name. It also stops when one machine removes or renames a skill that another one changed, or makes it a GitHub skill; deleting files from a skill does not count as a change here, so the removal or the GitHub skill wins without a message.
+
+The same goes for the global instructions, with the same two commands: changes to different parts of the text are combined, and a conflict names `instructions/AGENTS.md`. Two machines that have never synced stop only when their texts differ.
 
 ### When the repository refuses what you send
 
