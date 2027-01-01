@@ -98,7 +98,7 @@ pub(super) fn rebase_one_repo(
     }
     let upstream = onto
         .filter(|&target| *target != old)
-        .and_then(|_| old_base_ref(git, &layout.repo_bare(repo_name), &old));
+        .and_then(|_| old_base_commit(git, &layout.repo_bare(repo_name), &old));
     let (from, source, fallback) = rebase_from(
         git,
         layout,
@@ -367,14 +367,18 @@ pub(super) fn abort_one_repo(
     }
 }
 
-/// Resolve the old base from the refs we already have, before fetching the target.
-fn old_base_ref(git: &impl Git, bare: &Utf8Path, old: &BranchName) -> Option<String> {
-    let fresh = base::fresh_base_ref(git, bare, old.as_str());
-    if git.revision_commit(bare, &fresh).is_ok() {
-        return Some(fresh);
+/// Capture the old base's commit from the branch refs before fetching the target.
+fn old_base_commit(git: &impl Git, bare: &Utf8Path, old: &BranchName) -> Option<String> {
+    let local = git.ref_commit(bare, &format!("refs/heads/{old}")).ok();
+    let remote = git
+        .ref_commit(bare, &format!("refs/remotes/origin/{old}"))
+        .ok();
+    match (local, remote) {
+        (Some(local), Some(remote)) if git.is_ancestor(bare, &local, &remote).unwrap_or(false) => {
+            Some(remote)
+        }
+        (local, remote) => local.or(remote),
     }
-    let remote = format!("refs/remotes/origin/{old}");
-    git.revision_commit(bare, &remote).ok().map(|_| remote)
 }
 
 /// The revision to rebase onto, where it came from, and the warning a

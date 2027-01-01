@@ -43,6 +43,9 @@ mod opencode;
 #[path = "personas/promote.rs"]
 mod promote;
 
+#[path = "personas/rebase.rs"]
+mod rebase;
+
 #[path = "personas/integrate.rs"]
 mod integrate;
 

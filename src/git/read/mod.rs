@@ -23,7 +23,7 @@ use super::Error;
 
 pub(crate) use history::{
     divergence, is_ancestor, list_branches, list_branches_strict, list_origin_branches, merge_base,
-    path_at_commit, revision_commit,
+    path_at_commit, ref_commit, revision_commit,
 };
 pub(crate) use state::{
     head_branch, is_rebase_in_progress, repo_state, target_state, worktree_git_dir,
