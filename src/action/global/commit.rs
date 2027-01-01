@@ -37,8 +37,12 @@ fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
             }
         }
     }
-    for path in tracked.iter().filter(|path| path.starts_with("skills/")) {
-        if let Some(name) = skill_of(path) {
+    // Also a skill that only the index has: left there, it stops what arrives.
+    let pending = git::System.changed_paths(&repo)?;
+    for path in tracked.iter().chain(&pending) {
+        if let Some(name) = skill_of(path)
+            && !kept.contains_key(name)
+        {
             let relative = Utf8PathBuf::from("skills").join(name);
             if !paths.contains(&relative) {
                 paths.push(relative);
