@@ -5,6 +5,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::action::Ctx;
 use crate::error::Failure;
+use crate::store::layout::GlobalLayout;
 
 mod apply;
 mod import;
@@ -24,6 +25,15 @@ fn home(ctx: &Ctx) -> Result<Utf8PathBuf, Failure> {
         .home()
         .ok_or_else(|| Failure::blocked("profile.no_home", "cannot resolve the user's home"))?;
     Ok(crate::infra::fs::canonicalize(home)?)
+}
+
+/// Whether `path` is the link ivar made to the global instructions. The
+/// profile neither writes through it nor reads it as the person's own file.
+fn links_global_instructions(layout: &GlobalLayout, path: &Utf8Path) -> bool {
+    matches!(
+        crate::infra::fs::read_symlink(path),
+        Ok(crate::infra::fs::SymlinkTarget::Target(target)) if target == layout.instructions()
+    )
 }
 
 /// The folder a harness reads its own settings from, native override included.

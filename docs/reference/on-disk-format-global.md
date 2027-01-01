@@ -24,7 +24,9 @@ Each chosen agent reads the global instructions through a link to `repo/instruct
 - While the instructions can be linked, ivar replaces any link there that points inside `~/.ivar/global/`.
 - ivar removes only a link whose target is exactly `repo/instructions/AGENTS.md`, so a link you made by hand to another file of the repository never leaves an agent without instructions.
 
-The instructions can be linked when they are a plain file, empty or not, in a plain folder that has no `.git` of its own.
+The instructions can be linked when they are a plain file, empty or not, in a plain folder that has no `.git` of its own. While they, or the active harness profile, cannot be read, ivar leaves every link as it is.
+
+An absolute `CLAUDE_CONFIG_DIR` or `CODEX_HOME` adds `CLAUDE.md` or `AGENTS.md` in that folder to the places above, under the same rules.
 
 ## `settings/config.json`
 

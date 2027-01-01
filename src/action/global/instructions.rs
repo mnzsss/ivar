@@ -23,6 +23,8 @@ pub(super) enum Source {
     Plain,
     /// There, but not safe to link, and why.
     Unsafe(String),
+    /// Nobody can tell what is there, and why.
+    Unreadable(String),
 }
 
 /// The instructions file of an agent.
@@ -31,6 +33,8 @@ pub(super) struct Place {
     dir: Utf8PathBuf,
     name: String,
     chosen: bool,
+    /// The file Codex reads instead of this one, when it is there.
+    hidden_by: Option<Utf8PathBuf>,
 }
 
 impl Place {
@@ -45,7 +49,7 @@ type PlacePlan = (Place, Result<LinkPlan, fs::Error>);
 impl Global {
     pub(super) fn instructions_source(&self) -> Source {
         self.read_source()
-            .unwrap_or_else(|failure| Source::Unsafe(failure.what))
+            .unwrap_or_else(|failure| Source::Unreadable(failure.what))
     }
 
     fn read_source(&self) -> Result<Source, Failure> {
@@ -77,13 +81,22 @@ impl Global {
         let source = self.instructions_source();
         let file = self.layout.instructions();
         let mut issues = Vec::new();
-        if let Source::Unsafe(why) = &source {
-            issues.push(Issue::instructions_unsafe(&file, why));
+        match &source {
+            Source::Unsafe(why) => issues.push(Issue::instructions_unsafe(&file, why)),
+            // No ground to move or remove a link.
+            Source::Unreadable(why) => {
+                issues.push(Issue::instructions_unchecked(&file, why));
+                return (Vec::new(), issues);
+            }
+            Source::Absent | Source::Plain => {}
         }
-        // A profile that cannot be verified already stops every command that
-        // writes, and says so.
-        let Ok(held) = self.held_by_profile() else {
-            return (Vec::new(), issues);
+        let held = match self.held_by_profile() {
+            Ok(held) => held,
+            Err(failure) => {
+                let profile = self.layout.root().join("profile");
+                issues.push(Issue::instructions_unchecked(&profile, &failure.what));
+                return (Vec::new(), issues);
+            }
         };
         let mut plans = Vec::new();
         for place in self.instruction_places() {
@@ -94,6 +107,12 @@ impl Global {
                     issues.push(Issue::instructions_profile(&path));
                 }
                 continue;
+            }
+            if wanted
+                && let Some(other) = &place.hidden_by
+                && other.symlink_metadata().is_ok()
+            {
+                issues.push(Issue::instructions_hidden(&path, other));
             }
             let plan = match look(&path) {
                 Ok(found) => Ok(plan_place(
@@ -127,27 +146,43 @@ impl Global {
         issues
     }
 
-    /// The file of each agent. Two agents that lead to the same one are one
-    /// place, chosen if either is.
+    /// The files of each agent: the one in the home folder, and the one in
+    /// the folder its settings variable names. The variable can differ from
+    /// one terminal to the next, so both are linked. Two agents that lead to
+    /// the same file are one place, chosen if either is.
     fn instruction_places(&self) -> Vec<Place> {
         let mut places: Vec<(Utf8PathBuf, Place)> = Vec::new();
         for provider in Provider::SELECTABLE {
-            let path = self.home.join(provider.user_instructions_file());
-            let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
-                continue;
-            };
-            let real = real_path(&path);
+            let default = self.home.join(provider.user_instructions_file());
+            let configured = self
+                .config_roots
+                .get(&provider)
+                .zip(default.file_name())
+                .map(|(root, name)| root.join(name));
+            let read = configured.as_ref().unwrap_or(&default).clone();
             let chosen = self.config.providers.contains(&provider);
-            match places.iter_mut().find(|(known, _)| *known == real) {
-                Some((_, place)) => place.chosen |= chosen,
-                None => places.push((
-                    real,
-                    Place {
-                        dir: dir.to_owned(),
-                        name: name.to_owned(),
-                        chosen,
-                    },
-                )),
+            for path in std::iter::once(default).chain(configured) {
+                let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+                    continue;
+                };
+                let hidden_by = (provider == Provider::Codex && path == read)
+                    .then(|| dir.join("AGENTS.override.md"));
+                let real = real_path(&path);
+                match places.iter_mut().find(|(known, _)| *known == real) {
+                    Some((_, place)) => {
+                        place.chosen |= chosen;
+                        place.hidden_by = place.hidden_by.take().or(hidden_by);
+                    }
+                    None => places.push((
+                        real,
+                        Place {
+                            dir: dir.to_owned(),
+                            name: name.to_owned(),
+                            chosen,
+                            hidden_by,
+                        },
+                    )),
+                }
             }
         }
         places.into_iter().map(|(_, place)| place).collect()

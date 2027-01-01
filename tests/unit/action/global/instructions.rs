@@ -329,3 +329,85 @@ fn the_doctor_names_a_missing_a_broken_and_a_taken_place() {
         ]
     );
 }
+
+#[test]
+fn a_source_that_cannot_be_read_leaves_every_link() {
+    let (_guard, home) = canonical_temp_dir();
+    let global = open(&home, &[Provider::ClaudeCode]);
+    let source = global.layout.instructions();
+    put(&source, "rules\n");
+    global.link().unwrap();
+    // A folder that links to itself cannot be looked into.
+    let folder = source.parent().unwrap();
+    fs_err::remove_dir_all(folder).unwrap();
+    symlink(folder, folder).unwrap();
+
+    let issues = global.link().unwrap();
+
+    assert_eq!(codes(&issues), ["skill.global.instructions_unchecked"]);
+    assert_eq!(issues.first().unwrap().subject, source.as_str());
+    assert_eq!(target(&home.join(CLAUDE)), Some(source));
+}
+
+#[test]
+fn the_doctor_says_when_a_profile_keeps_the_links_from_being_checked() {
+    let (_guard, home) = canonical_temp_dir();
+    let global = open(&home, &[Provider::ClaudeCode]);
+    put(&global.layout.instructions(), "rules\n");
+    put(&global.layout.root().join("profile/active.json"), "broken");
+    drop(global);
+
+    let problems = crate::action::global::doctor(&ctx(&home))
+        .unwrap()
+        .value
+        .problems;
+
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.code == "skill.global.instructions_unchecked"),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_configured_folder_gets_the_link_beside_the_usual_one() {
+    let (_guard, home) = canonical_temp_dir();
+    drop(open(&home, &[Provider::ClaudeCode, Provider::Codex]));
+    let (claude, codex) = (home.join("work/claude"), home.join("work/codex"));
+    let ctx = ctx(&home).with_config_roots(BTreeMap::from([
+        (Provider::ClaudeCode, claude.clone()),
+        (Provider::Codex, codex.clone()),
+    ]));
+    let mut global = Global::write(&ctx).unwrap();
+    let source = global.layout.instructions();
+    put(&source, "rules\n");
+    let places = [
+        home.join(CLAUDE),
+        home.join(CODEX),
+        claude.join("CLAUDE.md"),
+        codex.join("AGENTS.md"),
+    ];
+
+    assert_eq!(global.link().unwrap(), []);
+    for place in &places {
+        assert_eq!(target(place), Some(source.clone()), "{place}");
+    }
+
+    // Only the override in the folder Codex reads hides the instructions.
+    put(&home.join(".codex/AGENTS.override.md"), "unread\n");
+    assert_eq!(global.link().unwrap(), []);
+    put(&codex.join("AGENTS.override.md"), "override\n");
+    let issues = global.link().unwrap();
+    assert_eq!(codes(&issues), ["skill.global.instructions_hidden"]);
+    assert_eq!(
+        issues.first().unwrap().subject,
+        codex.join("AGENTS.md").as_str()
+    );
+
+    global.config.providers.clear();
+    assert_eq!(global.link().unwrap(), []);
+    for place in &places {
+        assert!(gone(place), "{place}");
+    }
+}

@@ -1681,3 +1681,56 @@ fn profile_import_refuses_instructions_that_hold_the_installed_block() {
     assert_eq!(f.committed("profile/claude.md"), b"New rule\nFirst rule\n");
     f.activate();
 }
+
+#[test]
+fn profile_preview_and_import_explain_the_link_to_the_global_instructions() {
+    let f = Fixture::new();
+    for path in PROMPTS {
+        f.native(path, "Profile rule\n");
+    }
+    f.export("instructions");
+    for path in PROMPTS {
+        fs::remove_file(f.machine.home.join(path)).unwrap();
+    }
+    super::skill_global_instructions::write_source(&f.machine, "Global rule\n");
+    f.machine
+        .ivar(&[
+            "init",
+            "-g",
+            "--provider",
+            "claude-code",
+            "--provider",
+            "codex",
+        ])
+        .assert()
+        .success();
+    let source = f
+        .machine
+        .home
+        .join(".ivar/global/repo/instructions/AGENTS.md");
+
+    let plan = f.profile(&["preview", "HEAD"], 1);
+    assert_eq!(plan["fingerprint"], Value::Null);
+    assert_eq!(plan["conflicts"].as_array().unwrap().len(), 2);
+    f.machine
+        .ivar(&["profile", "preview", "HEAD"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(
+            "ivar's link to the global instructions",
+        ));
+
+    let refused = f.import(&["--include", "instructions"], 2);
+    assert_eq!(refused["code"], "profile.instructions_linked");
+    for path in PROMPTS {
+        assert_eq!(fs::read_link(f.machine.home.join(path)).unwrap(), source);
+    }
+    assert_eq!(fs::read_to_string(&source).unwrap(), "Global rule\n");
+
+    // The way out both name. `init -g` links as a sync does, and this origin
+    // cannot be fetched.
+    fs::remove_file(&source).unwrap();
+    f.machine.ivar(&["init", "-g"]).assert().success();
+    f.activate();
+    assert_eq!(f.prompts(), [0, 1].map(|_| block_of("Profile rule")));
+}

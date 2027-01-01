@@ -276,6 +276,7 @@ const NON_ERROR_CODES: &[(&str, Severity)] = &[
     ("skill.global.name_taken", Severity::Warning),
     ("skill.global.instructions_taken", Severity::Warning),
     ("skill.global.instructions_profile", Severity::Warning),
+    ("skill.global.instructions_hidden", Severity::Warning),
     ("skill.global.link_stale", Severity::Warning),
     ("skill.global.nested_repository", Severity::Warning),
     ("skill.global.repository_busy", Severity::Warning),

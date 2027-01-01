@@ -21,9 +21,12 @@ mod sync;
 mod update;
 mod view;
 
+use std::collections::BTreeMap;
+
 use camino::Utf8PathBuf;
 
 use crate::domain::global::GlobalConfig;
+use crate::domain::provider::Provider;
 use crate::error::{Failure, FixAction};
 use crate::infra::fs;
 use crate::store::global::{self as store, GlobalSkills};
@@ -118,6 +121,8 @@ pub struct Global {
     /// The real path of the home directory, so a link made yesterday is
     /// recognised today even if the home has another name now.
     home: Utf8PathBuf,
+    /// The settings folders the environment names instead of the usual ones.
+    config_roots: BTreeMap<Provider, Utf8PathBuf>,
     /// Held by a command that changes the skills; released on drop.
     _lock: Option<fs::Lock>,
 }
@@ -168,6 +173,7 @@ impl Global {
             layout,
             config,
             home,
+            config_roots: ctx.config_roots().clone(),
             _lock: None,
         })
     }
@@ -228,6 +234,7 @@ impl Global {
             layout,
             config,
             home,
+            config_roots: ctx.config_roots().clone(),
             _lock: Some(lock),
         })
     }

@@ -45,10 +45,32 @@ Activating again does not duplicate the instructions. When the whole file is
 what the profile installs, as on the machine it was imported from, the block
 takes the place of the text and rollback brings the text back.
 
+## Global instructions and profiles
+
+An agent's instruction file takes either the
+[global instructions](global-skills.md#global-instructions) or the
+instructions of a profile, not both.
+
 While an active profile has installed instructions in an agent's file, that
-file belongs to the profile until `ivar profile rollback`. The
-[global instructions](global-skills.md#global-instructions) are not linked
-there, and `ivar skill sync -g` says so.
+file belongs to the profile until `ivar profile rollback`. The global
+instructions are not linked there, and `ivar skill sync -g` says so.
+
+When the global instructions were linked first, the file is ivar's link to
+`~/.ivar/global/repo/instructions/AGENTS.md`. `ivar profile preview` reports a
+conflict for a profile with instructions, and
+`ivar profile import --include instructions` refuses, so that neither writes
+through the link or takes it for a file of yours. This applies to
+`~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, or the same files in
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME`. To use the profile there, do one of
+these:
+
+* Delete or rename `instructions/AGENTS.md` and run `ivar skill sync -g`. This
+  removes the link from every agent, and the change reaches your other
+  machines with the next sync of the global repository.
+* Leave the agent out on this machine with `ivar init -g --provider <id>`, naming
+  every agent you keep. The agent also loses its global skill links.
+
+Then preview or import again.
 
 ## Interrupted operations
 

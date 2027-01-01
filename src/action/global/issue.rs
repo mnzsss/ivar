@@ -121,6 +121,26 @@ impl Issue {
             fix: "Make `instructions/` a plain folder with a plain file `AGENTS.md` in it, then run `ivar skill sync -g`".into(),
         }
     }
+    pub(super) fn instructions_unchecked(subject: &Utf8Path, why: &str) -> Self {
+        Self {
+            code: "skill.global.instructions_unchecked",
+            subject: subject.to_string(),
+            what: format!(
+                "the links to the global instructions were not checked and stay as they are, because `{subject}` could not be read: {why}"
+            ),
+            fix: "Fix what the message names, then run `ivar skill sync -g`".into(),
+        }
+    }
+    pub(super) fn instructions_hidden(path: &Utf8Path, other: &Utf8Path) -> Self {
+        Self {
+            code: "skill.global.instructions_hidden",
+            subject: path.to_string(),
+            what: format!(
+                "Codex reads `{other}` instead of `{path}`, so it does not get the global instructions"
+            ),
+            fix: format!("Move or remove `{other}`"),
+        }
+    }
     pub(super) fn instructions_profile(path: &Utf8Path) -> Self {
         Self {
             code: "skill.global.instructions_profile",
