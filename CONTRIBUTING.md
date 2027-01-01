@@ -201,11 +201,11 @@ force-pushes updates to the same PR throughout the release cycle.
 **To publish, mark the release PR as ready for review and merge it.** Merging
 it tags the commit, creates the GitHub Release, and publishes to crates.io.
 
-Merging it runs the whole `ci` gate on `main` before anything is published.
-release-plz opens the release PR with the workflow's own token, and GitHub
-starts no workflow for that, so the version bump is first tested on `main`.
-`release` waits for that `ci` run and publishes only when it succeeds. A newer
-commit on `main` cancels the run of an older one, but never this run.
+Marking the release PR as ready for review triggers `ci` through the
+`ready_for_review` event, so CI can test the version bump before merging.
+Merging runs the whole `ci` gate on `main`. `release` waits for that run and
+publishes only when it succeeds. A newer commit on `main` cancels the run of
+an older one, but never this run.
 
 A red run publishes nothing. Fix it in a pull request from a branch named
 `release-plz-<what>`: release-plz publishes only a commit that comes from such
