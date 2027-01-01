@@ -35,17 +35,20 @@ pub enum Error {
     ///
     /// Built by [`Self::refused`], or by [`Self::refused_without_command`]
     /// when no invocation stands behind it.
-    #[error("{}", refusal(command, detail, folder.as_deref(), *replayable))]
+    #[error("{}", refusal(command, operation, detail, folder.as_deref(), *replayable))]
     Refused {
         /// The invocation as a shell line, `git -C '<folder>' ...`. Only worth
         /// showing to a person when `replayable`.
         command: String,
+        /// What was asked, without folder or arguments, such as `git commit`.
+        operation: String,
         /// git's own diagnostic — the sentence a user can search for.
         detail: String,
         /// The folder of the repository git refused in.
         folder: Option<Utf8PathBuf>,
         /// Whether a person can run `command` by hand and get the same
-        /// invocation: `ivar` fed it no input and no index of its own.
+        /// invocation: `ivar` fed it no input and no index of its own, and no
+        /// credential had to be hidden from its arguments.
         replayable: bool,
         /// The executable hook the refused `commit` or `merge` runs.
         hook: Option<String>,
@@ -81,6 +84,7 @@ impl Error {
     pub(crate) fn refused(command: &proc::Command, detail: impl AsRef<str>) -> Self {
         Self::Refused {
             command: shell_line(command),
+            operation: operation_of(command),
             detail: hide_credentials(detail.as_ref()),
             folder: command
                 .working_dir()
@@ -90,7 +94,11 @@ impl Error {
                 && command
                     .envs()
                     .iter()
-                    .all(|(key, _)| key != "GIT_INDEX_FILE"),
+                    .all(|(key, _)| key != "GIT_INDEX_FILE")
+                && command
+                    .arguments()
+                    .iter()
+                    .all(|argument| hide_credentials(argument) == *argument),
             hook: None,
             hooks_dir: None,
         }
@@ -103,8 +111,10 @@ impl Error {
         what: impl Into<String>,
         detail: impl AsRef<str>,
     ) -> Self {
+        let what = what.into();
         Self::Refused {
-            command: what.into(),
+            command: what.clone(),
+            operation: what,
             detail: hide_credentials(detail.as_ref()),
             folder: folder.map(Utf8Path::to_path_buf),
             replayable: false,
@@ -115,11 +125,36 @@ impl Error {
 }
 
 /// The sentence of a refusal. A line that cannot be run by hand is left out.
-fn refusal(command: &str, detail: &str, folder: Option<&Utf8Path>, replayable: bool) -> String {
+fn refusal(
+    command: &str,
+    operation: &str,
+    detail: &str,
+    folder: Option<&Utf8Path>,
+    replayable: bool,
+) -> String {
     match folder {
-        Some(folder) if !replayable => format!("git refused in `{folder}`: {detail}"),
+        Some(folder) if !replayable => format!("{operation} refused in `{folder}`: {detail}"),
         _ => format!("`{command}` failed: {detail}"),
     }
+}
+
+/// The program and subcommand of `command`, past git's global options.
+fn operation_of(command: &proc::Command) -> String {
+    match command.arguments().get(subcommand_at(command)) {
+        Some(subcommand) => format!("{} {subcommand}", command.program()),
+        None => command.program().to_owned(),
+    }
+}
+
+/// Where the subcommand of `command` is among its arguments.
+pub(super) fn subcommand_at(command: &proc::Command) -> usize {
+    let arguments = command.arguments();
+    let mut at = 0;
+    while let Some(argument) = arguments.get(at).filter(|a| a.starts_with('-')) {
+        let takes_a_value = matches!(argument.as_str(), "-c" | "-C" | "--git-dir" | "--work-tree");
+        at += if takes_a_value { 2 } else { 1 };
+    }
+    at
 }
 
 /// `command` as a line a POSIX shell runs from any folder.
@@ -197,6 +232,7 @@ impl From<Error> for Failure {
             // "nothing happened" would be a lie they would act on.
             Error::Refused {
                 command,
+                operation: _,
                 detail,
                 folder,
                 replayable,

@@ -71,6 +71,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use crate::infra::{fs, proc};
 
 use super::Error;
+use super::error::subcommand_at;
 
 /// A `git` invocation with this module's fail-fast environment already applied.
 ///
@@ -214,32 +215,42 @@ fn refused(command: &proc::Command, detail: &str) -> Error {
 }
 
 /// The first executable hook `command` runs, and the folder that holds it.
-/// `None` for anything but a `commit` or `merge`, and when git cannot say where
-/// the hooks are: the refusal then reads as any other.
+/// `None` for anything but a `commit` or a `merge` that commits, for one that
+/// stopped on conflicts, and when git cannot say where the hooks are: the
+/// refusal then reads as any other.
 fn hook_of(command: &proc::Command) -> Option<(&'static str, Utf8PathBuf)> {
     let arguments = command.arguments();
-    let mut at = 0;
-    while let Some(argument) = arguments.get(at).filter(|a| a.starts_with('-')) {
-        let takes_a_value = matches!(argument.as_str(), "-c" | "-C" | "--git-dir" | "--work-tree");
-        at += if takes_a_value { 2 } else { 1 };
-    }
-    let hooks = match arguments.get(at)?.as_str() {
-        "commit" => ["pre-commit", "prepare-commit-msg", "commit-msg"],
-        "merge" => ["pre-merge-commit", "prepare-commit-msg", "commit-msg"],
+    let at = subcommand_at(command);
+    let (global, rest) = arguments.split_at_checked(at)?;
+    let (operation, options) = rest.split_first()?;
+    let has = |flag: &str| options.iter().any(|option| option == flag);
+    // `--no-verify` leaves only `prepare-commit-msg` running. `-n` means the
+    // same to `commit`, but `--no-stat` to `merge`.
+    let hooks: &[&'static str] = match operation.as_str() {
+        "commit" if has("--no-verify") || has("-n") => &["prepare-commit-msg"],
+        "commit" => &["pre-commit", "prepare-commit-msg", "commit-msg"],
+        // Neither creates a commit.
+        "merge" if has("--ff-only") || has("--squash") => return None,
+        "merge" if has("--no-verify") => &["prepare-commit-msg"],
+        "merge" => &["pre-merge-commit", "prepare-commit-msg", "commit-msg"],
         _ => return None,
     };
     let folder = command.working_dir()?;
     // The global options stay, so that `--git-dir` and `-c core.hooksPath`
     // answer here as they did for the refused command.
-    let probe = git().cwd(folder).args(arguments.iter().take(at)).args([
-        "rev-parse",
-        "--git-path",
-        "hooks",
-    ]);
-    let output = proc::capture(&probe).ok().filter(proc::Output::success)?;
+    let probe = |args: &[&str]| {
+        let command = git().cwd(folder).args(global).args(args.iter().copied());
+        proc::capture(&command).ok().filter(proc::Output::success)
+    };
+    // git stops on a conflict before it runs any hook.
+    if !probe(&["ls-files", "--unmerged"])?.stdout.is_empty() {
+        return None;
+    }
+    let output = probe(&["rev-parse", "--git-path", "hooks"])?;
     let dir = folder.join(output.stdout.trim_end_matches('\n'));
     let name = hooks
-        .into_iter()
+        .iter()
+        .copied()
         .find(|name| is_executable(&dir.join(name)))?;
     Some((name, dir))
 }

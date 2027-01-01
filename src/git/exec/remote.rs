@@ -115,7 +115,7 @@ pub(crate) fn fetch_commit(git_dir: &Utf8Path, oid: &str) -> Result<(), Error> {
     if oid.is_empty() || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::refused_without_command(
             Some(git_dir),
-            format!("fetch origin {oid}"),
+            format!("git fetch origin {oid}"),
             "not a hexadecimal commit id",
         ));
     }

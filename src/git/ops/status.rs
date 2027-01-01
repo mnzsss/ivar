@@ -77,7 +77,7 @@ macro_rules! git_status_methods {
         fn has_stash(&self, git_dir: &Utf8Path) -> Result<bool, Error> {
             Err(Error::refused_without_command(
                 Some(git_dir),
-                format!("inspect stash in {git_dir}"),
+                "inspect stash",
                 "stash inspection is unavailable",
             ))
         }
@@ -90,7 +90,7 @@ macro_rules! git_status_methods {
         fn local_tags(&self, git_dir: &Utf8Path) -> Result<Vec<(String, String)>, Error> {
             Err(Error::refused_without_command(
                 Some(git_dir),
-                format!("inspect tags in {git_dir}"),
+                "inspect tags",
                 "tag inspection is unavailable",
             ))
         }

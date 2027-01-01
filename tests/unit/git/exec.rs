@@ -902,3 +902,60 @@ fn a_commit_a_hook_refuses_names_the_hook_and_says_to_satisfy_it() {
         fix.what
     );
 }
+
+/// A repository with an identity and an executable `hook` that always refuses.
+fn repo_with_a_refusing_hook(dir: &Utf8Path, hook: &str) -> Utf8PathBuf {
+    let repo = seeded_repo(&dir.join("repo"), "main");
+    crate::test_support::git(&repo, &["config", "user.name", "Test"]);
+    crate::test_support::git(&repo, &["config", "user.email", "test@example.invalid"]);
+    crate::test_support::write_executable(
+        &repo.join(".git/hooks").join(hook),
+        "#!/bin/sh\nexit 1\n",
+    );
+    repo
+}
+
+fn hook_named_by(error: &Error) -> Option<&str> {
+    match error {
+        Error::Refused { hook, .. } => hook.as_deref(),
+        other => panic!("expected Refused, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_commit_that_skips_verification_does_not_name_a_skipped_hook() {
+    let (_guard, dir) = utf8_temp_dir();
+    let repo = repo_with_a_refusing_hook(&dir, "pre-commit");
+    crate::test_support::git(&repo, &["branch", "child"]);
+
+    // The child has nothing new, so the squash has nothing to commit.
+    let error = squash_merge(&repo, "child", "Squash").expect_err("nothing to commit");
+
+    assert_eq!(hook_named_by(&error), None);
+}
+
+/// `main` and `child` each add `path`, with different content.
+fn diverge(repo: &Utf8Path, path: &str) {
+    crate::test_support::git(repo, &["switch", "-c", "child"]);
+    std::fs::write(repo.join(path), "child\n").unwrap();
+    crate::test_support::git(repo, &["add", path]);
+    crate::test_support::git(repo, &["commit", "--no-verify", "-m", "child"]);
+    crate::test_support::git(repo, &["switch", "main"]);
+    std::fs::write(repo.join(path), "main\n").unwrap();
+    crate::test_support::git(repo, &["add", path]);
+    crate::test_support::git(repo, &["commit", "--no-verify", "-m", "main"]);
+}
+
+#[rstest::rstest]
+#[case::fast_forward(|repo: &Utf8Path| fast_forward_to(repo, "child"))]
+#[case::squash(|repo: &Utf8Path| squash_merge(repo, "child", "Squash"))]
+#[case::conflict(|repo: &Utf8Path| merge_no_ff(repo, "child", "Merge"))]
+fn a_merge_that_reaches_no_hook_names_none(#[case] merge: fn(&Utf8Path) -> Result<(), Error>) {
+    let (_guard, dir) = utf8_temp_dir();
+    let repo = repo_with_a_refusing_hook(&dir, "commit-msg");
+    diverge(&repo, "both.txt");
+
+    let error = merge(&repo).expect_err("the branches conflict");
+
+    assert_eq!(hook_named_by(&error), None);
+}

@@ -1170,18 +1170,32 @@ fn a_refusal_is_a_shell_line_that_names_its_folder() {
 }
 
 #[rstest]
-#[case::input(proc::Command::new("git").cwd("/hall/repo").arg("add").stdin("a.md\0"))]
+#[case::input(proc::Command::new("git").cwd("/hall/repo").arg("add").stdin("a.md\0"), "git add")]
 #[case::index(
-    proc::Command::new("git").cwd("/hall/repo").arg("commit").env("GIT_INDEX_FILE", "/tmp/index")
+    proc::Command::new("git").cwd("/hall/repo").arg("commit").env("GIT_INDEX_FILE", "/tmp/index"),
+    "git commit"
 )]
 #[case::no_folder_set(
-    proc::Command::new("git").args(["--git-dir", "/hall/repo", "update-index"]).stdin("a.md\0")
+    proc::Command::new("git").args(["--git-dir", "/hall/repo", "update-index"]).stdin("a.md\0"),
+    "git update-index"
 )]
-fn a_command_that_cannot_be_replayed_is_not_offered_to_run(#[case] command: proc::Command) {
+#[case::hidden_credential(
+    proc::Command::new("git")
+        .cwd("/hall/repo")
+        .args(["remote", "add", "origin", "https://me:s3cr3t@example.invalid/a.git"]),
+    "git remote"
+)]
+fn a_command_that_cannot_be_replayed_is_not_offered_to_run(
+    #[case] command: proc::Command,
+    #[case] operation: &str,
+) {
     let failure = Failure::from(Error::refused(&command, "no"));
 
     assert_eq!(failure.code, "git.command_failed");
-    assert_eq!(failure.what, "git refused in `/hall/repo`: no");
+    assert_eq!(
+        failure.what,
+        format!("{operation} refused in `/hall/repo`: no")
+    );
     let fix = &failure.fix_actions[0];
     assert_eq!(fix.command, None);
     assert!(fix.what.contains("`/hall/repo`"), "{}", fix.what);

@@ -46,11 +46,7 @@ fn resolve(
         .and_then(|object| object.peel_to_commit())
         .map(|commit| commit.id())
         .map_err(|source| {
-            Error::refused_without_command(
-                Some(git_dir),
-                format!("git -C {git_dir} rev-parse {rev}"),
-                source.message(),
-            )
+            Error::refused_without_command(Some(git_dir), "git rev-parse", source.message())
         })
 }
 

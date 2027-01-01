@@ -52,11 +52,7 @@ fn branch_names(
 ) -> Result<Vec<String>, Error> {
     let repository = open(git_dir)?;
     let refused = |source: git2::Error| {
-        Error::refused_without_command(
-            Some(git_dir),
-            format!("list branches in {git_dir}"),
-            source.message(),
-        )
+        Error::refused_without_command(Some(git_dir), "list branches", source.message())
     };
 
     let mut names = Vec::new();
@@ -108,11 +104,7 @@ pub(crate) fn is_ancestor(
     repository
         .graph_descendant_of(descendant_id, ancestor_id)
         .map_err(|source| {
-            Error::refused_without_command(
-                Some(git_dir),
-                format!("git -C {git_dir} merge-base --is-ancestor {ancestor} {descendant}"),
-                source.message(),
-            )
+            Error::refused_without_command(Some(git_dir), "git merge-base", source.message())
         })
 }
 
@@ -136,11 +128,7 @@ pub(crate) fn ref_commit(git_dir: &Utf8Path, reference: &str) -> Result<String, 
         .and_then(|reference| reference.peel_to_commit())
         .map(|commit| commit.id().to_string())
         .map_err(|source| {
-            Error::refused_without_command(
-                Some(git_dir),
-                format!("git -C {git_dir} show-ref --verify {reference}"),
-                source.message(),
-            )
+            Error::refused_without_command(Some(git_dir), "git show-ref", source.message())
         })
 }
 
@@ -155,11 +143,7 @@ pub(crate) fn merge_base(git_dir: &Utf8Path, a: &str, b: &str) -> Result<String,
     let b_id = resolve(&repository, git_dir, b)?;
 
     let base = repository.merge_base(a_id, b_id).map_err(|source| {
-        Error::refused_without_command(
-            Some(git_dir),
-            format!("git -C {git_dir} merge-base {a} {b}"),
-            source.message(),
-        )
+        Error::refused_without_command(Some(git_dir), "git merge-base", source.message())
     })?;
     Ok(base.to_string())
 }
@@ -201,28 +185,16 @@ fn commits_in(
             detail: source.message().to_owned(),
         })?;
     walk.push(tip).map_err(|source| {
-        Error::refused_without_command(
-            Some(git_dir),
-            format!("git -C {git_dir} rev-list --oneline {tip}.."),
-            source.message(),
-        )
+        Error::refused_without_command(Some(git_dir), "git rev-list", source.message())
     })?;
     walk.hide(base).map_err(|source| {
-        Error::refused_without_command(
-            Some(git_dir),
-            format!("git -C {git_dir} rev-list --oneline ..{base}"),
-            source.message(),
-        )
+        Error::refused_without_command(Some(git_dir), "git rev-list", source.message())
     })?;
 
     let mut commits = Vec::new();
     for id in walk {
         let id = id.map_err(|source| {
-            Error::refused_without_command(
-                Some(git_dir),
-                format!("git -C {git_dir} rev-list --oneline {tip}..{base}"),
-                source.message(),
-            )
+            Error::refused_without_command(Some(git_dir), "git rev-list", source.message())
         })?;
         let commit = repository
             .find_commit(id)
@@ -233,11 +205,7 @@ fn commits_in(
         let subject = commit
             .summary()
             .map_err(|source| {
-                Error::refused_without_command(
-                    Some(git_dir),
-                    format!("git -C {git_dir} log --format=%s {id}"),
-                    source.message(),
-                )
+                Error::refused_without_command(Some(git_dir), "git log", source.message())
             })?
             .unwrap_or("")
             .to_owned();
@@ -277,11 +245,7 @@ pub(crate) fn path_at_commit(
         .find_commit(id)
         .and_then(|commit| commit.tree())
         .map_err(|source| {
-            Error::refused_without_command(
-                Some(worktree),
-                format!("git -C {worktree} cat-file -p {commit}^{{tree}}"),
-                source.message(),
-            )
+            Error::refused_without_command(Some(worktree), "git cat-file", source.message())
         })?;
 
     let entry = match tree.get_path(path.as_std_path()) {
@@ -293,7 +257,7 @@ pub(crate) fn path_at_commit(
         Err(source) => {
             return Err(Error::refused_without_command(
                 Some(worktree),
-                format!("git -C {worktree} cat-file -p {commit}:{path}"),
+                "git cat-file",
                 source.message(),
             ));
         }
@@ -304,11 +268,7 @@ pub(crate) fn path_at_commit(
     }
 
     let blob = repository.find_blob(entry.id()).map_err(|source| {
-        Error::refused_without_command(
-            Some(worktree),
-            format!("git -C {worktree} cat-file blob {}", entry.id()),
-            source.message(),
-        )
+        Error::refused_without_command(Some(worktree), "git cat-file", source.message())
     })?;
 
     Ok(Some(BlobEvidence {

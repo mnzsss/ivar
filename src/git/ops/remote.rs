@@ -75,7 +75,7 @@ macro_rules! git_remote_methods {
         fn fetch_commit(&self, git_dir: &Utf8Path, oid: &str) -> Result<(), Error> {
             Err(Error::refused_without_command(
                 Some(git_dir),
-                format!("git --git-dir {git_dir} fetch origin {oid}"),
+                format!("git fetch origin {oid}"),
                 "fetching a single commit is not supported",
             ))
         }
@@ -126,7 +126,7 @@ macro_rules! git_remote_methods {
         ) -> Result<Option<std::collections::BTreeMap<String, String>>, Error> {
             Err(Error::refused_without_command(
                 Some(git_dir),
-                format!("inspect origin in {git_dir}"),
+                "inspect origin",
                 "origin inspection is unavailable",
             ))
         }
