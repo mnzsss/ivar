@@ -250,14 +250,17 @@ fn open_t3_thread(ctx: &Ctx, layout: &Layout, session: &SessionRef) -> Option<Wa
         super::t3_thread::thread_spec(&session.id, session.feature.as_ref(), &session.view_dir);
     if ctx.t3_thread().is_some() {
         let hint = super::t3_thread::detached_hint(&start::t3_program(), layout.root(), &spec);
-        return Some(Warning::new(
-            "session.t3_open_skipped",
-            session.id.as_str(),
-            format!(
-                "this ran inside a T3 Code thread, so no thread was opened and the work \
-                 continues in the current one; to open another on purpose, run: {hint}"
-            ),
-        ));
+        return Some(
+            Warning::new(
+                "session.t3_open_skipped",
+                session.id.as_str(),
+                format!(
+                    "this ran inside a T3 Code thread, so no thread was opened and the work \
+                     continues in the current one; to open another on purpose, run: {hint}"
+                ),
+            )
+            .advisory(),
+        );
     }
     let reason =
         providers::t3::host::open_thread(layout.root(), &spec.title, &spec.message).err()?;

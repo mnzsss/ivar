@@ -116,6 +116,7 @@ fn t3_connect_from_inside_a_thread_prints_the_binding_and_opens_none() {
         stdout.contains(&format!("export IVAR_SESSION_ID={id}")),
         "{stdout}{stderr}"
     );
+    assert!(output.status.success(), "{stdout}{stderr}");
     assert!(stderr.contains("no thread was opened"), "{stderr}");
     assert!(!stderr.contains("ThreadStartFailedError"), "{stderr}");
 }
