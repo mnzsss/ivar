@@ -71,6 +71,97 @@ fn a_file_tool_writes_the_user_s_skills_and_nothing_else() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_file_tool_writes_the_instructions_and_nothing_around_them() {
+    let (_guard, hall, home) = setup();
+    let (session, _) = crate::test_support::open_session(&hall, None);
+    let source = home.join(".ivar/global/repo/instructions/AGENTS.md");
+    fs::ensure_dir(source.parent().unwrap()).unwrap();
+    fs::write_text(&source, "instructions").unwrap();
+    std::os::unix::fs::symlink(&source, home.join(".claude/CLAUDE.md")).unwrap();
+
+    for cwd in [&hall, &session] {
+        for (path, expected) in [
+            (".ivar/global/repo/instructions/AGENTS.md", true),
+            (".claude/CLAUDE.md", true),
+            (".ivar/global/repo/instructions/other.md", false),
+            (".ivar/global/repo/AGENTS.md", false),
+            (".codex/AGENTS.md", false),
+            (".ivar/global/repo/instructions/AGENTS.md/child.md", false),
+        ] {
+            assert_eq!(
+                allowed_at(cwd, &home, &home.join(path)),
+                expected,
+                "{path} from {cwd}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_first_instructions_can_be_written_before_the_folder_exists() {
+    let (_guard, hall, home) = setup();
+    let (session, _) = crate::test_support::open_session(&hall, None);
+    let source = home.join(".ivar/global/repo/instructions/AGENTS.md");
+    let personal = home.join(".claude/CLAUDE.md");
+    fs::write_text(&personal, "personal instructions").unwrap();
+
+    for cwd in [&hall, &session] {
+        assert!(allowed_at(cwd, &home, &source));
+        assert!(!allowed_at(cwd, &home, &personal));
+        assert!(!allowed_at(cwd, &home, &source.join("child.md")));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_place_of_the_instructions_opens_nothing() {
+    let (_guard, hall, home) = setup();
+    let (session, _) = crate::test_support::open_session(&hall, None);
+    let folder = home.join(".ivar/global/repo/instructions");
+    let source = folder.join("AGENTS.md");
+    let private = home.join("private");
+    let target = private.join("AGENTS.md");
+    fs::ensure_dir(&private).unwrap();
+    fs::write_text(&target, "private instructions").unwrap();
+    let agent_link = home.join(".claude/CLAUDE.md");
+    std::os::unix::fs::symlink(&source, &agent_link).unwrap();
+
+    std::os::unix::fs::symlink(&private, &folder).unwrap();
+    for cwd in [&hall, &session] {
+        assert!(!allowed_at(cwd, &home, &source));
+        assert!(!allowed_at(cwd, &home, &agent_link));
+        assert!(!allowed_at(cwd, &home, &target));
+    }
+
+    fs::remove_file(&folder).unwrap();
+    fs::ensure_dir(&folder).unwrap();
+    std::os::unix::fs::symlink(&target, &source).unwrap();
+    for cwd in [&hall, &session] {
+        assert!(!allowed_at(cwd, &home, &source));
+        assert!(!allowed_at(cwd, &home, &agent_link));
+        assert!(!allowed_at(cwd, &home, &target));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_place_of_the_skills_does_not_close_the_instructions() {
+    let (_guard, hall, home) = setup();
+    let (session, _) = crate::test_support::open_session(&hall, None);
+    let skills = home.join(".ivar/global/repo/skills");
+    let moved = home.join("moved-skills");
+    fs::rename(&skills, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &skills).unwrap();
+    let source = home.join(".ivar/global/repo/instructions/AGENTS.md");
+
+    for cwd in [&hall, &session] {
+        assert!(!allowed_at(cwd, &home, &skills.join("notes/SKILL.md")));
+        assert!(allowed_at(cwd, &home, &source));
+    }
+}
+
 #[test]
 fn a_denied_edit_of_a_downloaded_skill_says_how_to_make_it_the_user_s() {
     let (_guard, hall, home) = setup();
@@ -248,7 +339,7 @@ fn a_session_can_settle_a_conflict_of_the_global_skills() {
     let (_guard, hall, home) = setup();
     let (session, _) = crate::test_support::open_session(&hall, None);
     let command = format!(
-        "git -C {}/.ivar/global/repo restore --source=origin/HEAD --staged --worktree -- ':(literal)skills/notes' ':(exclude,literal)skills/notes/.env' && git -C {home}/.ivar/global/repo ls-files -z --deleted -- ':(literal)skills/notes' ':(exclude,literal)skills/notes/.env' | git -C {home}/.ivar/global/repo checkout-index -z --stdin && ivar skill sync -g",
+        "git -C {}/.ivar/global/repo restore --source=origin/HEAD --staged --worktree -- ':(literal)skills/notes' ':(exclude,literal)skills/notes/.env' ':(literal)instructions/AGENTS.md' && git -C {home}/.ivar/global/repo ls-files -z --deleted -- ':(literal)skills/notes' ':(exclude,literal)skills/notes/.env' ':(literal)instructions/AGENTS.md' | git -C {home}/.ivar/global/repo checkout-index -z --stdin && ivar skill sync -g",
         home
     );
     let payload = serde_json::json!({

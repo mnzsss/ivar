@@ -58,10 +58,11 @@ docs, not as an advisory:
   each chosen agent, such as `~/.claude/skills/`. On Linux with Landlock,
   `ivar session start` creates these folders empty, even if you have not used
   `-g` before. An agent in a session can run these commands and edit skills
-  you wrote ([global skills guide](docs/guides/global-skills.md)); your agents
-  read them in every folder. The sandbox grants the session writes throughout
-  `~/.ivar/global/`, including its git files, and throughout each chosen
-  agent's skills folder, including files you put there by hand. A git hook left
+  you wrote and the global instructions. Your chosen agents read both in every
+  folder. See the [global skills guide](docs/guides/global-skills.md). The sandbox
+  grants the session writes throughout `~/.ivar/global/`, including its git
+  files, and throughout each chosen agent's skills folder, including files
+  you put there by hand. A git hook left
   in `~/.ivar/global/repo/.git/hooks/` runs outside the sandbox on your next
   `ivar skill sync -g`; a command left in `.git/config`, such as
   `core.fsmonitor`, can run on your next `ivar skill status` in any hall.
