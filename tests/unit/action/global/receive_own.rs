@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use super::fast_forward;
 use super::tests::{put, refusal, sent, text};
 use crate::action::global::Change;
 use crate::action::global::conflict::UNTOUCHED;
@@ -9,6 +10,7 @@ use crate::action::global::fixture::{
     Machine, Pair, commit_to, external, moves, pair, paste, run, separates_case, skill_text,
 };
 use crate::action::global::sync::sync;
+use crate::git::linked::REMOTE_HEAD;
 use crate::infra::fs;
 use crate::store::global as store;
 use crate::test_support::git;
@@ -670,4 +672,91 @@ fn a_respelled_file_changed_here_that_no_sync_commits_is_refused() {
     assert_eq!(failure.code, UNSENT, "{}", failure.what);
     assert_eq!(p.b.head(), head);
     assert_eq!(text(&p.b, &old).as_deref(), Some("mine"));
+}
+
+#[test]
+fn a_respelled_file_taken_away_is_put_back_when_git_does_not_move() {
+    let p = pair();
+    // Outside `skills/`: no sync commits the names added here.
+    let (old, new, other) = ("Todo.txt", "todo.txt", "other.txt");
+    commit_to(&p.remote, &[("100644", old, "one")]);
+    run(&p.b);
+    let repo = p.b.layout().repo();
+    // One entry under both names, as on a disk that takes the two for one.
+    if separates_case(&repo) {
+        std::fs::hard_link(repo.join(old), repo.join(new)).unwrap();
+    }
+    commit_to(
+        &p.remote,
+        &[("100644", new, "two"), ("100644", other, "two")],
+    );
+    put(&p.b, other, "mine");
+    crate::git::linked::fetch(&repo).unwrap();
+    let head = p.b.head().unwrap();
+    let next = crate::git::linked::commit(&repo, REMOTE_HEAD)
+        .unwrap()
+        .unwrap();
+
+    // One call, as a sync restores again before its next commit.
+    let forwarded = fast_forward(&repo, Some(&head), &next).unwrap();
+
+    assert!(forwarded.is_err(), "{forwarded:?}");
+    assert_eq!(p.b.head(), Some(head));
+    let names = fs::read_dir(&repo).unwrap();
+    assert!(
+        names.iter().any(|path| path.file_name() == Some(old)),
+        "{names:?}"
+    );
+    assert_eq!(text(&p.b, old).as_deref(), Some("one"));
+    assert_eq!(text(&p.b, other).as_deref(), Some("mine"));
+}
+
+/// Leave `files` as a sync that stopped after it took them away.
+fn taken_away(machine: &Machine, files: &[&str]) {
+    let repo = machine.layout().repo();
+    let list = files
+        .iter()
+        .map(|file| format!("{file}\0"))
+        .collect::<String>();
+    fs::write_text(&repo.join(".git/ivar-taken"), &list).unwrap();
+    for file in files {
+        fs::remove_file(&repo.join(file)).unwrap();
+    }
+}
+
+#[test]
+fn a_file_a_stopped_sync_took_away_is_restored_before_the_next_commit() {
+    let p = shared("notes", &["todo.txt"]);
+    let file = "skills/notes/todo.txt";
+    taken_away(&p.b, &[file]);
+
+    run(&p.b);
+
+    assert_eq!(text(&p.b, file).as_deref(), Some("todo.txt"));
+    assert!(sent(&p.remote).contains(&file.to_owned()));
+    assert!(!fs::exists(&p.b.layout().repo().join(".git/ivar-taken")).unwrap());
+}
+
+#[test]
+fn files_that_cannot_be_restored_are_all_named_and_wait_for_the_next_sync() {
+    let p = shared("notes", &["a.txt", "b.txt"]);
+    let files = ["skills/notes/a.txt", "skills/notes/b.txt"];
+    taken_away(&p.b, &files);
+    let lock = p.b.layout().repo().join(".git/index.lock");
+    fs::write_text(&lock, "").unwrap();
+    let head = p.b.head();
+
+    let failure = refusal(&p.b);
+
+    assert_eq!(failure.code, "skill.global.not_restored");
+    for file in files {
+        assert!(failure.what.contains(file), "{}", failure.what);
+    }
+    assert_eq!(p.b.head(), head);
+
+    fs::remove_file(&lock).unwrap();
+    run(&p.b);
+
+    assert_eq!(text(&p.b, files[0]).as_deref(), Some("a.txt"));
+    assert_eq!(text(&p.b, files[1]).as_deref(), Some("b.txt"));
 }

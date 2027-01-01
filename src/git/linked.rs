@@ -558,6 +558,23 @@ pub fn unlike_index(dir: &Utf8Path, revision: &str) -> Result<HashSet<Utf8PathBu
         .collect())
 }
 
+/// Check out `path` as `HEAD` has it.
+///
+/// # Errors
+///
+/// Returns [`Error`] if git cannot write the file.
+pub fn restore(dir: &Utf8Path, path: &Utf8Path) -> Result<(), Error> {
+    exec::run(&git_in(dir).args([
+        "--literal-pathspecs",
+        "checkout",
+        "--quiet",
+        "HEAD",
+        "--",
+        path.as_str(),
+    ]))?;
+    Ok(())
+}
+
 /// Commit in `worktree` the `paths` as `revision` has them. Nothing is done
 /// without paths.
 ///

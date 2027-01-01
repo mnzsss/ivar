@@ -6,11 +6,12 @@ use std::collections::{HashMap, HashSet};
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::domain::global::same_names;
-use crate::error::Failure;
+use crate::error::{Failure, FixAction};
 use crate::git::linked;
 use crate::git::{self, Git};
 use crate::infra::{fs, hash};
 
+use super::commit::tracked_at_head;
 use super::instructions::shared_at;
 use super::sync::{ATTEMPTS, Skills};
 use super::{Global, clash, conflict};
@@ -67,7 +68,7 @@ pub(super) fn receive(
         }
         _ => assemble(global, repo, stage.path(), diverged, theirs, halved, &env),
     }
-    .map(|next| (fast_forward(repo, head, &next, stage.path()), next));
+    .map(|next| (fast_forward(repo, head, &next), next));
     // Whatever happened, git must not go on listing this folder.
     let _ = fs::remove_path(stage.path());
     let _ = system.prune_worktrees(&git_dir);
@@ -83,37 +84,87 @@ pub(super) fn receive(
     Ok(Some((old, new)))
 }
 
-/// Move `repo` forward to `next`. Each file of [`only_respelled`] waits in
-/// `aside` meanwhile, and is put back if git does not move. The inner result is
-/// what git answered; the outer one fails when a file could not be moved.
+/// The paths, each ended by a NUL, that [`fast_forward`] took away and may
+/// still owe. It is in `.git`, where it outlives the process and no commit
+/// takes it.
+const TAKEN: &str = ".git/ivar-taken";
+
+/// Move `repo` forward to `next`. Each file of [`only_respelled`] is taken away
+/// first, and [`put_back`] if git does not move. The inner result is what git
+/// answered; the outer one fails when a file could not be taken or put back.
 fn fast_forward(
     repo: &Utf8Path,
     head: Option<&str>,
     next: &str,
-    aside: &Utf8Path,
 ) -> Result<Result<(), git::Error>, Failure> {
     let respelled = match head {
         Some(head) => only_respelled(repo, head, next)?,
         None => Vec::new(),
     };
-    let mut moved = Vec::new();
+    if !respelled.is_empty() {
+        let list = respelled
+            .iter()
+            .map(|path| format!("{path}\0"))
+            .collect::<String>();
+        // Before the first file goes, for a process that stops halfway.
+        fs::write_atomic(&repo.join(TAKEN), list.as_bytes())?;
+    }
     let forwarded = respelled
         .iter()
-        .enumerate()
-        .try_for_each(|(index, path)| {
-            let (from, to) = (repo.join(path), aside.join(format!("aside-{index}")));
-            fs::rename(&from, &to)?;
-            moved.push((from, to));
-            Ok::<_, fs::Error>(())
-        })
+        .try_for_each(|path| fs::remove_file(&repo.join(path)))
         .map_err(Failure::from)
         .map(|()| git::System.fast_forward_to(repo, next));
-    if !matches!(forwarded, Ok(Ok(()))) {
-        for (from, to) in &moved {
-            fs::rename(to, from)?;
+    put_back(repo)?;
+    forwarded
+}
+
+/// Restore from `HEAD` each file of [`TAKEN`] that `HEAD` still has and nothing
+/// stands in place of. Every one is tried, and the list stays until none is
+/// missing, so that no commit records such a file as removed.
+pub(super) fn put_back(repo: &Utf8Path) -> Result<(), Failure> {
+    let list = repo.join(TAKEN);
+    let Some(taken) = fs::read_text(&list)? else {
+        return Ok(());
+    };
+    let tracked = tracked_at_head(repo)?.into_iter().collect::<HashSet<_>>();
+    let mut missing = Vec::new();
+    let mut detail = String::new();
+    for path in taken.split_terminator('\0').map(Utf8Path::new) {
+        if !tracked.contains(path) {
+            continue;
+        }
+        let restored = match fs::read_symlink(&repo.join(path)) {
+            Ok(fs::SymlinkTarget::Absent) => {
+                linked::restore(repo, path).map_err(|error| error.to_string())
+            }
+            Ok(_) => Ok(()),
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = restored {
+            missing.push(format!("`{path}`"));
+            detail = error;
         }
     }
-    forwarded
+    if missing.is_empty() {
+        fs::remove_file(&list)?;
+        return Ok(());
+    }
+    Err(Failure::failed(
+        "skill.global.not_restored",
+        format!(
+            "could not restore in `{repo}`: {}",
+            missing.join(", ")
+        ),
+    )
+    .expected("the files as the last commit has them")
+    .actual(detail)
+    .fix(
+        FixAction::safe(
+            "skill.global.restore_again",
+            "Their content is in the last commit. Correct what stopped git, then sync again, which restores them first.",
+        )
+        .command("ivar skill sync -g"),
+    ))
 }
 
 /// The files of `head`, clean in `repo`, that `next` has under a name that
