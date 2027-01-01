@@ -37,10 +37,9 @@ env:
 
 jobs:
   # Every push to main runs the whole gate, the commit that merging the
-  # release PR creates included. release-plz opens that PR with
-  # GITHUB_TOKEN, which starts no workflow, so this run is the only one that
-  # tests the version bump, and release-plz.yml publishes only after it
-  # succeeds.
+  # release PR creates included. release-plz opens that PR as a draft with
+  # GITHUB_TOKEN, which starts no workflow; marking it ready for review does.
+  # release-plz.yml publishes only after the run on main succeeds.
   scope:
     name: change scope
     runs-on: ubuntu-latest
