@@ -291,3 +291,24 @@ fn add_t3_requires_claude_code_to_be_listed() {
     assert_eq!(failure.code, "manifest.hosted_provider_needs_host");
     assert_eq!(persisted_available(&root), vec![Provider::OpenCode]);
 }
+
+#[test]
+fn add_keeps_the_root_link_of_a_hall_skill_named_ivar() {
+    let (_guard, root) = seeded_hall();
+    let manifest = Layout::at(root.clone()).manifest();
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&fs::read_text(&manifest).unwrap().unwrap()).unwrap();
+    raw["skills"] = serde_json::json!({ "expose_at_root": true });
+    fs::write_text(&manifest, &raw.to_string()).unwrap();
+    let dir = Layout::at(root.clone()).hall_skills().join("ivar-foo");
+    fs::ensure_dir(&dir).unwrap();
+    fs::write_text(
+        &dir.join("SKILL.md"),
+        "---\nname: ivar-foo\ndescription: d\n---\n\nBody.\n",
+    )
+    .unwrap();
+
+    add(&Ctx::new(root.clone()), &add_input("codex")).unwrap();
+
+    assert!(root.join(".agents/skills/ivar-foo/SKILL.md").exists());
+}

@@ -354,8 +354,12 @@ They are a separate surface with a separate lifecycle:
 
 Shipped skills and workflow commands are embedded in the binary and materialised by
 `ivar init`, `ivar provider add`, and `ivar sync`; they are local derived
-state, not team-shared files you edit. The `ivar-*` prefix is reserved for
-them — do not name a custom command `/ivar-<something>` or custom skill `ivar-<something>`, because `ivar sync`
-treats anything in that namespace as its own and removes files it did not
-ship. A custom command or skill lives happily next to them and is
-never touched.
+state, not team-shared files you edit. Do not name a custom command
+`/ivar-<something>`: that namespace is reserved for the shipped commands.
+
+A hall skill may be named `ivar-<something>`. In a provider's root skill
+directory, ivar removes an `ivar-*` entry only when it neither ships it nor
+recorded it as a hall skill link. If a release ships a skill with the same name
+as yours, the shipped one wins at the root and `ivar sync` warns with
+`skill.sync.root_conflict`: rename yours. A custom command or skill lives
+happily next to the shipped ones and is never touched.

@@ -8,6 +8,7 @@
 //! loop: the entry becomes a `Failed` line and an adoption warning, and the
 //! rest of the provider work still lands.
 
+use crate::action::skill::root_links::hall_links;
 use crate::domain::provider::Provider;
 use crate::error::Warning;
 use crate::harness::config::instructions;
@@ -427,10 +428,11 @@ pub(crate) fn sync_shipped_skills(
 ) {
     let path = layout.skills_dir(&provider);
     let enabled = manifest.providers().available().contains(&provider);
+    let hall_links = hall_links(layout, provider);
     let result = if enabled {
-        skills::materialise(&path)
+        skills::materialise(&path, &hall_links)
     } else {
-        skills::remove(&path)
+        skills::remove(&path, &hall_links)
     };
     match result {
         Ok(changes) => {
@@ -456,7 +458,7 @@ pub(crate) fn sync_shipped_skills(
 
 pub(crate) fn materialise_shipped_skills(layout: &Layout, provider: Provider) -> Option<Warning> {
     let path = layout.skills_dir(&provider);
-    if let Err(error) = skills::materialise(&path) {
+    if let Err(error) = skills::materialise(&path, &hall_links(layout, provider)) {
         Some(Warning::new(
             "provider.skills_not_materialised",
             provider.id(),

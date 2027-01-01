@@ -3,11 +3,13 @@
 //! `ivar skill sync` acts on the answer and `ivar skill doctor` reports it, so
 //! both read it from here.
 
+use std::collections::BTreeSet;
 use std::time::UNIX_EPOCH;
 
 use camino::Utf8Path;
 
-use crate::domain::skill::{RenderMode, Skill};
+use crate::domain::provider::Provider;
+use crate::domain::skill::{RenderMode, Skill, SkillRoot};
 use crate::domain::skill_sync::{Action, MaterialStatus, State, Step, Target, TargetId};
 use crate::error::Warning;
 use crate::infra::{fs, hash};
@@ -104,6 +106,53 @@ fn same_contents(a: &Utf8Path, b: &Utf8Path) -> bool {
 pub(crate) fn recorded(state: &State, id: &str, target: TargetId) -> Option<RenderMode> {
     let provider = state.installations.get(id)?.providers.get(&target)?;
     Some(provider.mode.unwrap_or_default())
+}
+
+/// The entries of `provider`'s root skill dir that are hall skills, by
+/// directory name, so the shipped-skill reconciliation leaves them alone even
+/// when they are named `ivar-*`. Reads the state files on every call, and an
+/// unreadable one counts as empty.
+pub(crate) fn hall_links(layout: &Layout, provider: Provider) -> BTreeSet<String> {
+    let Ok(entries) = fs::read_dir(&layout.skills_dir(&provider)) else {
+        return BTreeSet::new();
+    };
+    let roots = [
+        (SkillRoot::Hall, layout.hall_skills()),
+        (SkillRoot::Local, layout.hall_skills_local()),
+    ]
+    .map(|(root, dir)| {
+        let state = skill::read(layout.root(), root)
+            .unwrap_or_default()
+            .unwrap_or_default();
+        (state, dir)
+    });
+    let target = TargetId::from(provider);
+    entries
+        .iter()
+        .filter_map(|path| {
+            let name = path.file_name()?;
+            let hall_link = roots.iter().any(|(state, dir)| {
+                let here = dir.join(name);
+                // With the skill dir itself linked into `.ivar/`, the entry is
+                // the skill's own folder: never something to delete.
+                if is_the_skill(path, &here) {
+                    return true;
+                }
+                let Some(mode) = recorded(state, name, target) else {
+                    return false;
+                };
+                // `state.json` is committed and `source_path` is absolute, so
+                // in another clone it names somebody else's machine: the
+                // skill's folder in this clone counts too.
+                state
+                    .installations
+                    .get(name)
+                    .is_some_and(|entry| is_ours(path, &entry.source_path, mode))
+                    || is_ours(path, &here, mode)
+            });
+            hall_link.then(|| name.to_owned())
+        })
+        .collect()
 }
 
 /// Whether `a` and `b` resolve to the same directory, whatever the spelling of
