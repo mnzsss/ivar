@@ -505,3 +505,59 @@ fn a_rename_does_not_pass_changes_to_a_similar_file() {
         Some("same pointer\nsource: lint\nsha: local\n")
     );
 }
+
+#[test]
+fn a_path_git_had_is_found_after_it_is_gone() {
+    let (_guard, repo) = canonical_temp_dir();
+    let commit = |message: &str| {
+        git(&repo, &["add", "--all"]);
+        git(
+            &repo,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                message,
+            ],
+        );
+    };
+    git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    commit("start");
+    git(&repo, &["branch", "side"]);
+    fs::ensure_dir(&repo.join("skills/old")).unwrap();
+    fs::write_text(&repo.join("skills/old/SKILL.md"), "x").unwrap();
+    commit("add");
+    fs::remove_path(&repo.join("skills/old")).unwrap();
+    commit("remove");
+
+    let had = |path: &str| ever_tracked(&repo, "HEAD", path).unwrap();
+    assert!(had("skills/old"));
+    assert!(!had("skills/never"));
+    assert!(!had("skills/o*"));
+
+    // The same after a merge that takes nothing from the side that had it.
+    git(&repo, &["checkout", "--quiet", "side"]);
+    commit("other");
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "-m",
+            "merge",
+            "main",
+        ],
+    );
+    assert!(had("skills/old"));
+    assert!(ever_tracked(&repo, "missing", "skills/old").is_err());
+}

@@ -86,11 +86,14 @@ fn commit_pending(
     removal: &mut Option<Removal>,
 ) -> Result<CommitOutcome, Error> {
     let mut found = pending(worktree, inside)?;
-    if found.iter().any(|entry| entry.only_staged) {
-        settle_staged(worktree, inside, message, &mut found, removal)?;
-    }
+    let replaced = if found.iter().any(|entry| entry.only_staged) {
+        settle_staged(worktree, inside, message, &mut found, removal)?
+    } else {
+        Vec::new()
+    };
     let pending = settle_kinds(worktree, &found)?;
     if pending.is_empty() {
+        unindex(worktree, &replaced)?;
         return Ok(if removal.is_some() {
             CommitOutcome::Committed
         } else {
@@ -123,7 +126,33 @@ fn commit_pending(
         ));
     }
     committed?;
+    // Last, so that a refused commit leaves the index as it was.
+    unindex(worktree, &replaced)?;
     Ok(CommitOutcome::Committed)
+}
+
+/// Takes `paths` out of the index, which `git status` would otherwise go on
+/// listing as added once the last commit no longer has them.
+fn unindex(worktree: &Utf8Path, paths: &[Utf8PathBuf]) -> Result<(), Error> {
+    if !paths.is_empty() {
+        run(&force_remove(
+            git().cwd(worktree),
+            paths.iter().map(Utf8PathBuf::as_path),
+        ))?;
+    }
+    Ok(())
+}
+
+/// `command` as `git update-index --force-remove` of `paths`, read from its
+/// input.
+fn force_remove<'a>(
+    command: proc::Command,
+    paths: impl Iterator<Item = &'a Utf8Path>,
+) -> proc::Command {
+    let input = paths.map(|path| format!("{path}\0")).collect::<String>();
+    command
+        .args(["update-index", "--force-remove", "-z", "--stdin"])
+        .stdin(input)
 }
 
 /// `git add -A` then `git commit -m <message>` — everything pending, staged or
@@ -222,6 +251,9 @@ fn on_paths<'a>(
 ///
 /// 1. What was taken out of git and is still on disk, ignored, is committed as
 ///    removed, from that index: `--only` would read the file back in.
+///    So is a file that became a folder with nothing listed in it, such as one
+///    that holds only ignored files: no other path would remove the old name,
+///    and `--only` refuses it.
 /// 2. What on disk equals the last commit has nothing to record, so the index
 ///    goes back to it. A new file staged with its content stays: somebody put
 ///    it there on purpose, and `git status` does not list it when ignored.
@@ -230,14 +262,27 @@ fn on_paths<'a>(
 /// `notes.md` as new only once the last commit no longer has `Notes.md`.
 ///
 /// Leaves in `found` what is still to be committed, and in `removal` the commit
-/// it made, if any.
+/// it made, if any: none when the last commit has nothing of what is to be
+/// removed. Returns the files that became folders, which the caller has to take
+/// out of the index too.
 fn settle_staged(
     worktree: &Utf8Path,
     paths: &[&Utf8PathBuf],
     message: &str,
     found: &mut Vec<Pending>,
     removal: &mut Option<Removal>,
-) -> Result<(), Error> {
+) -> Result<Vec<Utf8PathBuf>, Error> {
+    let folders = listed_folders(found);
+    let mut replaced = Vec::new();
+    for entry in found.iter() {
+        if entry.gone
+            && !folders.contains(entry.path.as_path())
+            && fs::is_real_dir(&worktree.join(&entry.path))?
+        {
+            replaced.push(entry.path.clone());
+        }
+    }
+
     let stage = fs::TempDir::new()?;
     let index = stage.path().join("index");
     let apart = |command: proc::Command| command.env("GIT_INDEX_FILE", index.as_str());
@@ -252,25 +297,31 @@ fn settle_staged(
     let on_disk = |path: &Utf8Path| matches!(fs::entry_id(&worktree.join(path)), Ok(Some(_)));
     let (left, rest): (Vec<Pending>, Vec<Pending>) =
         std::mem::take(found).into_iter().partition(|entry| {
-            entry.removed_from_index && !entry.also_untracked && on_disk(&entry.path)
+            replaced.contains(&entry.path)
+                || entry.removed_from_index && !entry.also_untracked && on_disk(&entry.path)
         });
     if !left.is_empty() {
-        let input = left
-            .iter()
-            .map(|entry| format!("{}\0", entry.path))
-            .collect::<String>();
-        run(&apart(git().cwd(worktree))
-            .args(["update-index", "--force-remove", "-z", "--stdin"])
-            .stdin(input))?;
-        run(&apart(git().cwd(worktree))
-            .arg("commit")
-            .arg("-m")
-            .arg(message))?;
-        let made = run(&git().cwd(worktree).args(["rev-parse", "HEAD"]))?;
-        *removal = Some(Removal {
-            before: head.stdout.trim().to_owned(),
-            made: made.trim().to_owned(),
-        });
+        run(&force_remove(
+            apart(git().cwd(worktree)),
+            left.iter().map(|entry| entry.path.as_path()),
+        ))?;
+        // A file that was only ever in the index leaves no change to commit.
+        let changed = head.success() && {
+            let after = run(&apart(git().cwd(worktree).arg("write-tree")))?;
+            let before = run(&git().cwd(worktree).args(["rev-parse", "HEAD^{tree}"]))?;
+            after.trim() != before.trim()
+        };
+        if changed {
+            run(&apart(git().cwd(worktree))
+                .arg("commit")
+                .arg("-m")
+                .arg(message))?;
+            let made = run(&git().cwd(worktree).args(["rev-parse", "HEAD"]))?;
+            *removal = Some(Removal {
+                before: head.stdout.trim().to_owned(),
+                made: made.trim().to_owned(),
+            });
+        }
     }
 
     let differs = records(&run(&apart(status(worktree, paths)))?)
@@ -287,7 +338,7 @@ fn settle_staged(
         ))?;
     }
     *found = kept;
-    Ok(())
+    Ok(replaced)
 }
 
 /// One path with something pending.
@@ -314,9 +365,10 @@ struct Pending {
 /// `git commit --only`, which would refuse them (`does not have a commit
 /// checked out`) and go on refusing every later commit with that path.
 ///
-/// 1. A path git sees as deleted that is a real folder on disk: the files in
-///    that folder are in the list on their own, and committing them is what
-///    removes the old name. A submodule that moved shows as `M`, so it stays.
+/// 1. A path git sees as deleted that is a real folder on disk with other
+///    listed paths in it: committing those is what removes the old name. One
+///    with none is for [`settle_staged`]. A submodule that moved shows as `M`,
+///    so it stays.
 /// 2. A path inside another listed path that is a file or a link on disk:
 ///    committing the outer one removes the ones inside. A folder that became
 ///    a link is how this happens, as git still lists the files it held.
@@ -325,11 +377,15 @@ struct Pending {
 fn settle_kinds(worktree: &Utf8Path, found: &[Pending]) -> Result<Vec<Pending>, Error> {
     let listed: std::collections::HashSet<&Utf8Path> =
         found.iter().map(|entry| entry.path.as_path()).collect();
+    let folders = listed_folders(found);
     let mut real_dirs: std::collections::HashMap<&Utf8Path, bool> =
         std::collections::HashMap::new();
     let mut kept = Vec::with_capacity(found.len());
     for entry in found {
-        if entry.gone && fs::is_real_dir(&worktree.join(&entry.path))? {
+        if entry.gone
+            && folders.contains(entry.path.as_path())
+            && fs::is_real_dir(&worktree.join(&entry.path))?
+        {
             continue;
         }
         let mut inside_a_leaf = false;
@@ -355,6 +411,19 @@ fn settle_kinds(worktree: &Utf8Path, found: &[Pending]) -> Result<Vec<Pending>, 
         }
     }
     Ok(kept)
+}
+
+/// The folders that have a path of `found` in them. A repository inside the
+/// worktree is listed as its folder with a `/` at the end, which counts as in
+/// that folder.
+fn listed_folders(found: &[Pending]) -> HashSet<&Utf8Path> {
+    found
+        .iter()
+        .flat_map(|entry| {
+            let itself = usize::from(!entry.path.as_str().ends_with('/'));
+            entry.path.ancestors().skip(itself)
+        })
+        .collect()
 }
 
 /// The paths among `paths` that have something to commit. A new file that is
