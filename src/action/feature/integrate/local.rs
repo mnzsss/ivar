@@ -5,7 +5,7 @@ use crate::domain::feature::{
 use crate::domain::name::RepoName;
 use crate::domain::session::rfc3339_now;
 use crate::error::{Failure, FixAction};
-use crate::git::Git;
+use crate::git::{self, Git};
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
 
@@ -175,7 +175,8 @@ fn stage_candidate(
         git.create_branch(&bare, &temp_branch, source_sha)?;
         let source_wt = layout.integration_source(&child.name, repo);
         git.add_worktree(&bare, &source_wt, &temp_branch)?;
-        git.rebase_branch(&source_wt, parent.branch.as_str())?;
+        git.rebase_branch(&source_wt, parent.branch.as_str())
+            .map_err(git::Error::without_replay)?;
         let checks_passed = parent_checks_pass(&source_wt, checks)?;
         Ok(StagedCandidate {
             temp_branch: Some(temp_branch),
@@ -186,10 +187,12 @@ fn stage_candidate(
         git.add_detached_worktree(&bare, &candidate, &parent_sha)?;
         match strategy {
             IntegrationStrategy::Squash => {
-                git.squash_merge(&candidate, child.branch.as_str(), title)?;
+                git.squash_merge(&candidate, child.branch.as_str(), title)
+                    .map_err(git::Error::without_replay)?;
             }
             IntegrationStrategy::Merge => {
-                git.merge_no_ff(&candidate, child.branch.as_str(), title)?;
+                git.merge_no_ff(&candidate, child.branch.as_str(), title)
+                    .map_err(git::Error::without_replay)?;
             }
             IntegrationStrategy::Rebase => unreachable!("handled above"),
         }

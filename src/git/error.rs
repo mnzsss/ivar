@@ -104,6 +104,24 @@ impl Error {
         }
     }
 
+    /// This refusal, for a command run in something `ivar` removes before a
+    /// person could run it again: neither its line nor its folder is shown.
+    pub(crate) fn without_replay(mut self) -> Self {
+        if let Self::Refused {
+            command,
+            operation,
+            folder,
+            replayable,
+            ..
+        } = &mut self
+        {
+            command.clone_from(operation);
+            *folder = None;
+            *replayable = false;
+        }
+        self
+    }
+
     /// A refusal with no invocation behind it, such as one of libgit2. `what`
     /// names what was asked; it is never offered as a line to run.
     pub(crate) fn refused_without_command(

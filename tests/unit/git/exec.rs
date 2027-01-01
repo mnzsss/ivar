@@ -746,6 +746,9 @@ fn clone_bare_prefixed_cleans_up_destination_on_failure() {
     assert!(!fs::exists(&bare).unwrap());
     let err = clone_bare_prefixed(invalid_url.as_str(), &bare, "repos/notes/").unwrap_err();
     assert!(matches!(err, Error::Refused { .. }));
+    let failure = crate::error::Failure::from(err);
+    assert_eq!(failure.fix_actions[0].command, None, "its folder is gone");
+    assert!(!failure.what.contains(bare.as_str()), "{}", failure.what);
     assert!(
         !fs::exists(&bare).unwrap(),
         "partial bare repository was cleaned up"
