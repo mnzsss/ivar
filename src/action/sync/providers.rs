@@ -8,6 +8,7 @@
 //! loop: the entry becomes a `Failed` line and an adoption warning, and the
 //! rest of the provider work still lands.
 
+use crate::action::skill::root_links::hall_entries;
 use crate::domain::provider::Provider;
 use crate::error::Warning;
 use crate::harness::config::instructions;
@@ -427,14 +428,18 @@ pub(crate) fn sync_shipped_skills(
 ) {
     let path = layout.skills_dir(&provider);
     let enabled = manifest.providers().available().contains(&provider);
+    let hall = hall_entries(layout, provider);
     let result = if enabled {
-        skills::materialise(&path)
+        skills::materialise(&path, &hall)
     } else {
-        skills::remove(&path)
+        skills::remove(&path, &hall)
     };
     match result {
         Ok(changes) => {
             for change in changes {
+                if change.change == skills::Change::Kept {
+                    warnings.push(kept_warning(&path, provider, &change.dir_name));
+                }
                 entries.push(Entry::new(
                     provider.id(),
                     format!("skill {}", change.dir_name),
@@ -454,15 +459,31 @@ pub(crate) fn sync_shipped_skills(
     }
 }
 
-pub(crate) fn materialise_shipped_skills(layout: &Layout, provider: Provider) -> Option<Warning> {
+pub(crate) fn materialise_shipped_skills(layout: &Layout, provider: Provider) -> Vec<Warning> {
     let path = layout.skills_dir(&provider);
-    if let Err(error) = skills::materialise(&path) {
-        Some(Warning::new(
+    match skills::materialise(&path, &hall_entries(layout, provider)) {
+        Ok(changes) => changes
+            .iter()
+            .filter(|change| change.change == skills::Change::Kept)
+            .map(|change| kept_warning(&path, provider, &change.dir_name))
+            .collect(),
+        Err(error) => vec![Warning::new(
             "provider.skills_not_materialised",
             provider.id(),
             format!("shipped skills could not be written: {error}; run `ivar sync` to repair"),
-        ))
-    } else {
-        None
+        )],
     }
+}
+
+/// A shipped skill that was not written because a hall skill's own folder is
+/// at its path.
+fn kept_warning(skills_dir: &camino::Utf8Path, provider: Provider, dir_name: &str) -> Warning {
+    let path = skills_dir.join(dir_name);
+    Warning::new(
+        "skill.sync.root_conflict",
+        format!("{dir_name}@{}", provider.id()),
+        format!(
+            "`{path}` is a hall skill's own folder, so the shipped `{dir_name}` was not written there; rename your skill, or delete the folder if it is an older shipped copy, then run `ivar sync`"
+        ),
+    )
 }

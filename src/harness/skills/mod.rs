@@ -1,6 +1,8 @@
 //! The shipped workflow skills: provider-neutral skills materialised into each
 //! harness's skill target directory.
 
+use std::collections::BTreeSet;
+
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::error::Failure;
@@ -21,6 +23,20 @@ pub enum Change {
     Removed,
     /// The skill was already in its target state.
     Unchanged,
+    /// The path is a hall skill's own folder and differs from the shipped
+    /// skill, so nothing was written there.
+    Kept,
+}
+
+/// The entries of a provider's skill dir that belong to hall skills, by
+/// directory name.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct HallEntries {
+    /// Every hall skill entry: links, copies and own folders.
+    pub links: BTreeSet<String>,
+    /// Those that are the hall skill's own folder, reached because the skill
+    /// dir is a link into `.ivar/`. Also in `links`.
+    pub own: BTreeSet<String>,
 }
 
 /// The result of reconciling one skill.
@@ -45,7 +61,7 @@ pub enum Integrity {
     Missing,
     /// Present in a disabled provider's directory.
     Stale,
-    /// An unknown skill in the `ivar-*` reserved namespace.
+    /// An `ivar-*` entry that is neither shipped nor a hall skill link.
     Obsolete,
 }
 
@@ -87,18 +103,27 @@ impl From<Error> for Failure {
 }
 
 /// Bring `skills_dir` in line with the shipped catalog.
+///
+/// An `ivar-*` entry outside the catalog is removed unless `hall` names it:
+/// those are hall skills. A hall skill's own folder under a shipped name is
+/// [`Change::Kept`] unless it already holds the shipped skill.
 /// # Errors
 ///
 /// Returns [`Error`] if the directory cannot be created, a skill file
 /// cannot be read or written, or a stale directory cannot be removed.
-pub fn materialise(skills_dir: &Utf8Path) -> Result<Vec<SkillChange>, Error> {
+pub fn materialise(skills_dir: &Utf8Path, hall: &HallEntries) -> Result<Vec<SkillChange>, Error> {
     fs::ensure_dir(skills_dir).map_err(fs_error(skills_dir))?;
 
     let mut changes = Vec::new();
 
     for skill in catalog() {
         let dir_name = skill.skill_dir_name();
-        let change = materialise_skill(&skills_dir.join(&dir_name), *skill)?;
+        let target_dir = skills_dir.join(&dir_name);
+        let change = if is_users_folder(&target_dir, *skill, hall)? {
+            Change::Kept
+        } else {
+            materialise_skill(&target_dir, *skill)?
+        };
 
         changes.push(SkillChange {
             id: skill.id.to_owned(),
@@ -107,12 +132,12 @@ pub fn materialise(skills_dir: &Utf8Path) -> Result<Vec<SkillChange>, Error> {
         });
     }
 
-    // Clean up unrecognised `ivar-*` directories in the reserved namespace
+    // Clean up `ivar-*` entries that are neither shipped nor hall skill links
     if let Ok(entries) = directory_entries(skills_dir) {
         for entry in entries {
             let name = entry.file_name().unwrap_or("dir").to_owned();
             if let Some(id) = ivar_id(&name) {
-                if catalog().iter().any(|s| s.id == id) {
+                if hall.links.contains(&name) || catalog().iter().any(|s| s.id == id) {
                     continue;
                 }
                 fs::remove_path(&entry).map_err(fs_error(&entry))?;
@@ -128,12 +153,14 @@ pub fn materialise(skills_dir: &Utf8Path) -> Result<Vec<SkillChange>, Error> {
     Ok(changes)
 }
 
-/// Remove all shipped skills from `skills_dir`.
+/// Remove all shipped skills from `skills_dir`, and every other `ivar-*`
+/// entry that `hall` does not name. A hall skill's own folder goes only when it
+/// holds exactly the shipped skill.
 /// # Errors
 ///
 /// Returns [`Error`] if the directory cannot be read or a directory
 /// cannot be removed.
-pub fn remove(skills_dir: &Utf8Path) -> Result<Vec<SkillChange>, Error> {
+pub fn remove(skills_dir: &Utf8Path, hall: &HallEntries) -> Result<Vec<SkillChange>, Error> {
     if !fs::is_dir(skills_dir).map_err(fs_error(skills_dir))? {
         return Ok(Vec::new());
     }
@@ -144,6 +171,18 @@ pub fn remove(skills_dir: &Utf8Path) -> Result<Vec<SkillChange>, Error> {
         let Some(id) = ivar_id(&dir_name) else {
             continue;
         };
+        // A real directory under a shipped name is the shipped copy, whatever
+        // the hall records there, unless it is a hall skill's own folder.
+        if hall.links.contains(&dir_name) {
+            let Some(skill) = catalog().iter().find(|s| s.id == id) else {
+                continue;
+            };
+            if !fs::is_real_dir(&entry).map_err(fs_error(&entry))?
+                || is_users_folder(&entry, *skill, hall)?
+            {
+                continue;
+            }
+        }
         fs::remove_path(&entry).map_err(fs_error(&entry))?;
         changes.push(SkillChange {
             id: id.to_owned(),
@@ -156,11 +195,18 @@ pub fn remove(skills_dir: &Utf8Path) -> Result<Vec<SkillChange>, Error> {
 }
 
 /// Inspect the state of shipped skills in `skills_dir`.
+///
+/// An `ivar-*` entry outside the catalog is [`Integrity::Obsolete`] unless
+/// `hall` names it.
 /// # Errors
 ///
 /// Returns [`Error`] if the skills directory cannot be read or a skill
 /// cannot be fingerprinted.
-pub fn inspect(skills_dir: &Utf8Path, enabled: bool) -> Result<Vec<Inspection>, Error> {
+pub fn inspect(
+    skills_dir: &Utf8Path,
+    enabled: bool,
+    hall: &HallEntries,
+) -> Result<Vec<Inspection>, Error> {
     let mut inspections = Vec::new();
 
     let present_entries = if fs::is_dir(skills_dir).map_err(fs_error(skills_dir))? {
@@ -174,6 +220,8 @@ pub fn inspect(skills_dir: &Utf8Path, enabled: bool) -> Result<Vec<Inspection>, 
         let present = fs::is_dir(&target_dir).map_err(fs_error(&target_dir))?;
         let real_dir = fs::is_real_dir(&target_dir).map_err(fs_error(&target_dir))?;
         let integrity = match (present, enabled) {
+            // Not the shipped copy, so there is nothing stale to remove.
+            (true, false) if is_users_folder(&target_dir, *skill, hall)? => continue,
             (true, false) => Integrity::Stale,
             (false, true) => Integrity::Missing,
             (false, false) => continue,
@@ -190,6 +238,7 @@ pub fn inspect(skills_dir: &Utf8Path, enabled: bool) -> Result<Vec<Inspection>, 
     for path in &present_entries {
         let name = path.file_name().unwrap_or("");
         if let Some(id) = ivar_id(name)
+            && !hall.links.contains(name)
             && catalog().iter().all(|s| s.id != id)
         {
             inspections.push(Inspection {
@@ -212,6 +261,20 @@ fn skill_is_intact(target_dir: &Utf8Path, skill: ShippedSkill) -> Result<bool, E
         }
     }
     Ok(undeclared_files(target_dir, target_dir, skill)?.is_empty())
+}
+
+/// Whether `target_dir` is a hall skill's own folder holding something other
+/// than the shipped `skill`: ivar must neither write nor delete there.
+fn is_users_folder(
+    target_dir: &Utf8Path,
+    skill: ShippedSkill,
+    hall: &HallEntries,
+) -> Result<bool, Error> {
+    if !hall.own.contains(&skill.skill_dir_name()) {
+        return Ok(false);
+    }
+    Ok(!fs::is_real_dir(target_dir).map_err(fs_error(target_dir))?
+        || !skill_is_intact(target_dir, skill)?)
 }
 
 fn materialise_skill(target_dir: &Utf8Path, skill: ShippedSkill) -> Result<Change, Error> {
@@ -337,6 +400,10 @@ fn ivar_id(name: &str) -> Option<&str> {
 #[cfg(test)]
 #[path = "../../../tests/unit/harness/skills.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/harness/skills_hall_links.rs"]
+mod hall_link_tests;
 
 #[cfg(test)]
 #[path = "../../../tests/unit/harness/skills_plan.rs"]

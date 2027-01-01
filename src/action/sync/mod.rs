@@ -193,7 +193,7 @@ impl From<skills::Change> for Change {
             skills::Change::Created => Self::Created,
             skills::Change::Updated => Self::Updated,
             skills::Change::Removed => Self::Removed,
-            skills::Change::Unchanged => Self::Unchanged,
+            skills::Change::Unchanged | skills::Change::Kept => Self::Unchanged,
         }
     }
 }

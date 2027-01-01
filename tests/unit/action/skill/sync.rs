@@ -855,3 +855,64 @@ fn create_links_the_skill_at_the_root_and_remove_takes_the_links_away() {
     assert!(!fs::exists(&root.join(".claude/skills/skill-a")).unwrap());
     assert!(!fs::exists(&root.join(".agents/skills/skill-a")).unwrap());
 }
+
+#[rstest::rstest]
+#[case::the_option_off(true)]
+#[case::the_skill_disabled(false)]
+fn an_ivar_named_hall_link_goes_in_one_sync_when_no_longer_wanted(#[case] option_off: bool) {
+    let (_guard, root) = seeded_hall();
+    expose_at_root(&root, true);
+    write_skill(&root, "ivar-foo", "d");
+    let ctx = Ctx::new(root.clone());
+    crate::action::sync::sync(&ctx, &Default::default()).unwrap();
+    let link = root.join(".claude/skills/ivar-foo");
+    assert!(symlink_target(&link).is_some());
+
+    if option_off {
+        expose_at_root(&root, false);
+    } else {
+        // Recorded by hand: `skill disable` would reconcile by itself.
+        fs::ensure_dir(&root.join(".ivar/skills-local")).unwrap();
+        fs::write_text(
+            &root.join(".ivar/skills-local/disabled.json"),
+            "{\"disabled\":[\"ivar-foo\"]}\n",
+        )
+        .unwrap();
+    }
+    crate::action::sync::sync(&ctx, &Default::default()).unwrap();
+
+    assert!(!link_exists(&link));
+    assert!(skill::read(&root, SkillRoot::Hall).unwrap().is_none());
+}
+
+#[test]
+fn a_shipped_skill_wins_the_root_over_a_hall_skill_of_the_same_name() {
+    let (_guard, root) = seeded_hall();
+    expose_at_root(&root, true);
+    let name = "ivar-execute-approved-plan";
+    write_skill(&root, name, "mine");
+    let source = root.join(".ivar/skills").join(name).join("SKILL.md");
+    let mine = fs::read_text(&source).unwrap();
+    let ctx = Ctx::new(root.clone());
+    let conflicts = || {
+        crate::action::sync::sync(&ctx, &Default::default())
+            .unwrap()
+            .warnings
+            .iter()
+            .filter(|w| w.code == "skill.sync.root_conflict")
+            .count()
+    };
+
+    assert_eq!(conflicts(), 1);
+    let state = fs::read_text(&root.join(".ivar/skills/state.json")).unwrap();
+    assert_eq!(conflicts(), 1);
+
+    assert_eq!(
+        fs::read_text(&root.join(".ivar/skills/state.json")).unwrap(),
+        state
+    );
+    assert_eq!(fs::read_text(&source).unwrap(), mine);
+    let at_root = root.join(".claude/skills").join(name);
+    assert!(fs::is_real_dir(&at_root).unwrap());
+    assert_ne!(fs::read_text(&at_root.join("SKILL.md")).unwrap(), mine);
+}

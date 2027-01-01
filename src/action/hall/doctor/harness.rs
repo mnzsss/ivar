@@ -1,5 +1,6 @@
 use super::*;
 use crate::action::mcp::auth_commands;
+use crate::action::skill::root_links::hall_entries;
 use crate::domain::context::root_file::{self, RootFile};
 
 // Shipped workflow commands: a missing or modified official command is a
@@ -38,7 +39,7 @@ pub(super) fn diagnose_provider_skills(manifest: &Manifest, layout: &Layout) -> 
     for provider in Provider::ALL {
         let enabled = manifest.providers().available().contains(&provider);
         let dir = layout.skills_dir(&provider);
-        match skills::inspect(&dir, enabled) {
+        match skills::inspect(&dir, enabled, &hall_entries(layout, provider)) {
             Ok(inspections) => {
                 for inspection in inspections {
                     if let Some(diagnosis) = skill_diagnosis(provider, &inspection, enabled) {
