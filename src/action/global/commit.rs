@@ -9,6 +9,7 @@ use crate::git::linked;
 use crate::git::{self, CommitOutcome, Git};
 use crate::infra::fs;
 
+use super::receive::put_back;
 use super::sync::skill_of;
 use super::{Global, conflict};
 
@@ -20,6 +21,8 @@ pub(super) fn require_commit(global: &Global) -> Result<(), Failure> {
 }
 fn commit_here(global: &Global) -> Result<CommitOutcome, Failure> {
     let repo = global.layout.repo();
+    // A sync that stopped halfway must not have its files taken for removed.
+    put_back(&repo)?;
     let tracked = tracked_at_head(&repo)?;
     let kept = global.kept_here(&tracked)?;
     refuse_nested(&repo, &kept)?;

@@ -171,7 +171,7 @@ pub(crate) fn respelled<'a>(
 }
 
 /// `path` with its accents and its case written one way.
-fn folded(path: &str) -> String {
+pub(crate) fn folded(path: &str) -> String {
     path.nfc().collect::<String>().to_lowercase()
 }
 
