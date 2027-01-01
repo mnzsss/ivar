@@ -128,8 +128,8 @@ fn write_page() -> Value {
                         "required": ["type", "target"]
                     }
                 },
-                "repos": { "type": "array", "items": { "type": "string" }, "description": "Only for `preference`: the hall repos it applies to, as named in ivar.json. Omit it for every repo; [] removes it" },
-                "required": { "type": "boolean", "description": "Only for a shared `preference`: it beats a personal page on the same point. false removes it" },
+                "repos": { "type": ["array", "null"], "items": { "type": "string" }, "description": "Only for `preference`: the hall repos it applies to, as named in ivar.json. Omit or pass null for every repo; [] also clears the scope" },
+                "required": { "type": ["boolean", "null"], "description": "Only for a shared `preference`: it beats a personal page on the same point. Omit or pass null to use the default (false)" },
                 "expires_at": { "type": "string", "description": "RFC 3339 expiry" },
                 "visibility": { "type": "string", "enum": ["personal", "shared"], "description": "Only for `preference`: `personal` (default) writes .ivar/memory-local/preference/<slug>.md outside git, `shared` writes docs/memory/preference/<slug>.md" },
                 "replace": { "type": "boolean", "description": "Overwrite an existing page of the same path (default false). For product and update pages it overwrites the page with the same slug, whatever its number. An `update` is replaceable only by the feature that wrote it, before that feature is delivered" },

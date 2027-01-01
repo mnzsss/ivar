@@ -96,6 +96,25 @@ fn a_repo_name_cannot_start_a_line() {
 }
 
 #[test]
+fn the_brief_preserves_the_full_repo_scope() {
+    let (_guard, layout) = hall();
+    let repos = (0..15)
+        .map(|n| format!("service-{n:02}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    page(
+        &layout,
+        "docs/memory/preference/team.md",
+        &format!("title: Team\nrequired: true\nrepos: [{repos}]"),
+        "Rule.",
+    );
+
+    let out = preferences_section(&layout);
+
+    assert!(out.contains(&format!("Team (shared, required, repos: {repos}): Rule.")));
+}
+
+#[test]
 fn a_page_is_live_until_the_second_it_expires() {
     let (_guard, layout) = hall();
     page(
