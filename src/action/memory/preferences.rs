@@ -72,7 +72,7 @@ pub(super) fn preferences_section(layout: &Layout) -> String {
     out
 }
 
-/// `Title (shared, required, repos: api, web): summary`, on one line.
+/// `Title (shared, required, repos: ["api", "web"]): summary`, on one line.
 pub(crate) fn preference_line(page: &Page) -> String {
     let summary = page
         .body
@@ -86,9 +86,7 @@ pub(crate) fn preference_line(page: &Page) -> String {
         _ => "shared".to_owned(),
     };
     if !page.meta.repos.is_empty() {
-        let repos = page.meta.repos.join(", ");
-        let repos = repos.split_whitespace().collect::<Vec<_>>().join(" ");
-        let _ = write!(label, ", repos: {repos}");
+        let _ = write!(label, ", repos: {:?}", page.meta.repos);
     }
     format!("{} ({label}): {}", flatten(&page.title), flatten(summary))
 }
