@@ -331,9 +331,25 @@ fn a_link_recorded_on_another_machine_is_still_a_hall_link() {
     // Not recorded by ivar, so not protected.
     fs::ensure_dir(&root.join(".claude/skills/ivar-bar")).unwrap();
 
-    let found = hall_links(&Layout::at(root), Provider::ClaudeCode);
+    let found = hall_entries(&Layout::at(root), Provider::ClaudeCode);
 
-    assert_eq!(found, BTreeSet::from(["ivar-foo".to_owned()]));
+    assert_eq!(found.links, BTreeSet::from(["ivar-foo".to_owned()]));
+    assert!(found.own.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hand_made_link_to_a_hall_skill_is_a_hall_entry_without_a_record() {
+    let (_guard, root) = seeded_hall();
+    let skill = root.join(".ivar/skills/ivar-foo");
+    fs::ensure_dir(&skill).unwrap();
+    fs::ensure_dir(&root.join(".claude/skills")).unwrap();
+    fs::create_symlink(&skill, &root.join(".claude/skills/ivar-foo")).unwrap();
+
+    let found = hall_entries(&Layout::at(root), Provider::ClaudeCode);
+
+    assert_eq!(found.links, BTreeSet::from(["ivar-foo".to_owned()]));
+    assert!(found.own.is_empty());
 }
 
 #[test]
@@ -342,7 +358,8 @@ fn a_skill_seen_through_a_linked_skill_dir_is_protected_before_any_record() {
     fs::ensure_dir(&root.join(".ivar/skills/ivar-foo")).unwrap();
     link_the_skill_dir(&root);
 
-    let found = hall_links(&Layout::at(root), Provider::ClaudeCode);
+    let found = hall_entries(&Layout::at(root), Provider::ClaudeCode);
 
-    assert_eq!(found, BTreeSet::from(["ivar-foo".to_owned()]));
+    assert_eq!(found.links, BTreeSet::from(["ivar-foo".to_owned()]));
+    assert_eq!(found.own, found.links);
 }

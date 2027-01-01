@@ -359,7 +359,15 @@ state, not team-shared files you edit. Do not name a custom command
 
 A hall skill may be named `ivar-<something>`. In a provider's root skill
 directory, ivar removes an `ivar-*` entry only when it neither ships it nor
-recorded it as a hall skill link. If a release ships a skill with the same name
-as yours, the shipped one wins at the root and `ivar sync` warns with
+recorded it as a hall skill link, and it is not a link to that hall skill. If a
+release ships a skill with the same name as yours, the shipped one wins at the
+root; with `expose_at_root` on, `ivar sync` warns with
 `skill.sync.root_conflict`: rename yours. A custom command or skill lives
 happily next to the shipped ones and is never touched.
+
+The exception is a provider's skill dir that is itself a link to `.ivar/skills`
+or `.ivar/skills-local`. There your skill's folder and the shipped target are the
+same path, so ivar neither overwrites nor deletes it: `ivar sync` warns with
+`skill.sync.root_conflict` and the shipped skill is not written. This also covers
+a shipped copy an earlier version wrote there: delete it and run `ivar sync` to
+get the current one.

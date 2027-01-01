@@ -3,7 +3,6 @@
 //! `ivar skill sync` acts on the answer and `ivar skill doctor` reports it, so
 //! both read it from here.
 
-use std::collections::BTreeSet;
 use std::time::UNIX_EPOCH;
 
 use camino::Utf8Path;
@@ -12,6 +11,7 @@ use crate::domain::provider::Provider;
 use crate::domain::skill::{RenderMode, Skill, SkillRoot};
 use crate::domain::skill_sync::{Action, MaterialStatus, State, Step, Target, TargetId};
 use crate::error::Warning;
+use crate::harness::skills::HallEntries;
 use crate::infra::{fs, hash};
 use crate::store::layout::Layout;
 use crate::store::{render, skill};
@@ -110,11 +110,12 @@ pub(crate) fn recorded(state: &State, id: &str, target: TargetId) -> Option<Rend
 
 /// The entries of `provider`'s root skill dir that are hall skills, by
 /// directory name, so the shipped-skill reconciliation leaves them alone even
-/// when they are named `ivar-*`. Reads the state files on every call, and an
+/// when they are named `ivar-*`. A link to a hall skill counts whether or not
+/// ivar recorded it: one made by hand is not ivar's to delete. Reads the state files on every call, and an
 /// unreadable one counts as empty.
-pub(crate) fn hall_links(layout: &Layout, provider: Provider) -> BTreeSet<String> {
+pub(crate) fn hall_entries(layout: &Layout, provider: Provider) -> HallEntries {
     let Ok(entries) = fs::read_dir(&layout.skills_dir(&provider)) else {
-        return BTreeSet::new();
+        return HallEntries::default();
     };
     let roots = [
         (SkillRoot::Hall, layout.hall_skills()),
@@ -127,32 +128,44 @@ pub(crate) fn hall_links(layout: &Layout, provider: Provider) -> BTreeSet<String
         (state, dir)
     });
     let target = TargetId::from(provider);
-    entries
-        .iter()
-        .filter_map(|path| {
-            let name = path.file_name()?;
-            let hall_link = roots.iter().any(|(state, dir)| {
-                let here = dir.join(name);
-                // With the skill dir itself linked into `.ivar/`, the entry is
-                // the skill's own folder: never something to delete.
-                if is_the_skill(path, &here) {
-                    return true;
-                }
-                let Some(mode) = recorded(state, name, target) else {
-                    return false;
-                };
-                // `state.json` is committed and `source_path` is absolute, so
-                // in another clone it names somebody else's machine: the
-                // skill's folder in this clone counts too.
-                state
-                    .installations
-                    .get(name)
-                    .is_some_and(|entry| is_ours(path, &entry.source_path, mode))
-                    || is_ours(path, &here, mode)
-            });
-            hall_link.then(|| name.to_owned())
-        })
-        .collect()
+    let mut hall = HallEntries::default();
+    for path in &entries {
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        // With the skill dir itself linked into `.ivar/`, the entry is the
+        // skill's own folder.
+        if roots
+            .iter()
+            .any(|(_, dir)| is_the_skill(path, &dir.join(name)))
+        {
+            hall.own.insert(name.to_owned());
+            hall.links.insert(name.to_owned());
+            continue;
+        }
+        let is_link = matches!(fs::read_symlink(path), Ok(fs::SymlinkTarget::Target(_)));
+        let hall_link = roots.iter().any(|(state, dir)| {
+            let here = dir.join(name);
+            if is_link && same_dir(path, &here) {
+                return true;
+            }
+            let Some(mode) = recorded(state, name, target) else {
+                return false;
+            };
+            // `state.json` is committed and `source_path` is absolute, so in
+            // another clone it names somebody else's machine: the skill's
+            // folder in this clone counts too.
+            state
+                .installations
+                .get(name)
+                .is_some_and(|entry| is_ours(path, &entry.source_path, mode))
+                || is_ours(path, &here, mode)
+        });
+        if hall_link {
+            hall.links.insert(name.to_owned());
+        }
+    }
+    hall
 }
 
 /// Whether `a` and `b` resolve to the same directory, whatever the spelling of
