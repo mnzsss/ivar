@@ -76,6 +76,10 @@ pub(super) fn is_env(path: &Utf8Path) -> bool {
 /// What the commands of a conflict have to know of the `.env` files.
 #[derive(Debug, Default)]
 pub(super) struct Env {
+    /// Those in the commit of this machine that are on this disk. Their entry
+    /// in git stays with the repository's version, so that the sync after it
+    /// still updates or deletes one that nobody changed.
+    pub(super) here: Vec<Utf8PathBuf>,
     /// The skills this machine still has. Bringing one back leaves every `.env`
     /// in it: what arrived since is not in the commit of this machine, and
     /// would be removed from the repository by the next sync.
@@ -113,7 +117,12 @@ pub(super) fn env_of(
             .map(|id| (*id).to_owned())
             .collect())
     };
+    let (here, gone): (Vec<_>, Vec<_>) = linked::files(repo, ours)?
+        .into_iter()
+        .filter(of_these)
+        .partition(on_disk);
     Ok(Env {
+        here,
         removed_here: removed(ours)?,
         removed_there: removed(theirs)?,
         kept: ids
@@ -121,13 +130,9 @@ pub(super) fn env_of(
             .filter(|id| our_skills.contains_key(**id))
             .map(|id| (*id).to_owned())
             .collect(),
-        missing: linked::files(repo, ours)?
+        missing: gone
             .into_iter()
-            .filter(|file| {
-                of_these(file)
-                    && skill_of(file).is_some_and(|id| our_skills.contains_key(id))
-                    && !on_disk(file)
-            })
+            .filter(|file| skill_of(file).is_some_and(|id| our_skills.contains_key(id)))
             .collect(),
     })
 }

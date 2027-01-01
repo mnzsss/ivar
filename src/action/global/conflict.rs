@@ -70,6 +70,11 @@ impl Global {
                 let paths = env_of_skills("glob", &env.removed_here);
                 format!("git -C {repo} rm -q --ignore-unmatch --{paths} && ")
             };
+            let here = env
+                .here
+                .iter()
+                .map(|path| format!(" {}", word(&format!(":(exclude,literal){path}"))))
+                .collect::<String>();
             let missing = env
                 .missing
                 .iter()
@@ -82,7 +87,7 @@ impl Global {
             // writes the new one and then deletes it as the old one: that
             // one is missing too.
             let any_env = word(":(exclude,glob)**/.env");
-            let restore = |commit: &str, left: &str, by_name: &str| {
+            let restore = |commit: &str, left: &str, unstaged: &str, by_name: &str| {
                 let git = format!("git -C {repo}");
                 let from = format!("{git} restore --source={commit}");
                 let list = format!("{git} ls-files -z --deleted --");
@@ -97,7 +102,7 @@ impl Global {
                     )
                 };
                 format!(
-                    "{from} --worktree -- {folders}{left} {any_env} && {from} --staged -- {folders}{left}{staged} && {listed} | {git} checkout-index -z --stdin"
+                    "{from} --worktree -- {folders}{left} {any_env} && {from} --staged -- {folders}{left}{unstaged}{staged} && {listed} | {git} checkout-index -z --stdin"
                 )
             };
             let again = "If you changed any of these after this message, sync again first and use the new commands.";
@@ -107,8 +112,8 @@ impl Global {
                 " It deletes the repository's `.env` of each skill this machine removed. If git refuses to, move your `.env` somewhere else and run the command again: do not force it."
             };
             failure = failure
-                .fix(FixAction::unsafe_("skill.global.keep_theirs", format!("To keep the repository's version, run this and sync again. Yours stays in git's history. {again}")).command(restore("origin/HEAD", &removed_there, "")))
-                .fix(FixAction::unsafe_("skill.global.keep_ours", format!("To keep yours, do that first, then bring it back with this and sync once more.{deletes} {again}")).command(format!("{removed_here}{}", restore(ours, &kept, &missing))));
+                .fix(FixAction::unsafe_("skill.global.keep_theirs", format!("To keep the repository's version, run this and sync again. Yours stays in git's history. {again}")).command(restore("origin/HEAD", &removed_there, &here, "")))
+                .fix(FixAction::unsafe_("skill.global.keep_ours", format!("To keep yours, do that first, then bring it back with this and sync once more.{deletes} {again}")).command(format!("{removed_here}{}", restore(ours, &kept, "", &missing))));
         } else {
             failure = failure.fix(FixAction::unsafe_("skill.global.merge_by_hand", format!("Merge `origin/HEAD` with git in `{}`, with `--allow-unrelated-histories` if git asks for it: ivar does not choose for a `.env`, or for a file outside `skills/`. Then sync again.", self.layout.repo())));
         }

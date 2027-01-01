@@ -609,6 +609,33 @@ fn bringing_back_a_removal_deletes_no_env_whose_text_git_does_not_have() {
     assert_eq!(envs(&p.b), [None, None]);
 }
 
+#[test]
+fn an_unchanged_env_follows_the_repository_after_keeping_theirs() {
+    for removed in [false, true] {
+        let p = pair();
+        p.a.write("notes", "one");
+        commit_envs(&p.a, "A=1");
+        run(&p.a);
+        run(&p.b);
+        p.a.write("notes", "there");
+        if removed {
+            p.a.repo_git(&["rm", "-rq", "--cached", "skills/notes/.env"]);
+            p.a.repo_git(&["rm", "-rq", "--cached", "skills/notes/deep/.env"]);
+            p.a.repo_git(&["commit", "-qm", "by hand"]);
+        } else {
+            commit_envs(&p.a, "A=2");
+        }
+        run(&p.a);
+        p.b.write("notes", "here");
+
+        paste(&command_of(&refused(&p.b), 0));
+        run(&p.b);
+
+        let text = (!removed).then(|| "A=2".to_owned());
+        assert_eq!(envs(&p.b), [text.clone(), text], "{removed}");
+    }
+}
+
 /// Change only the case of a name, on any disk: through a name of its own.
 fn recase(machine: &Machine, from: &str, to: &str) {
     let from = format!("skills/notes/{from}");
