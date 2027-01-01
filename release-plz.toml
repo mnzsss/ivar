@@ -19,6 +19,9 @@ semver_check = true
 # pinned to a fixed value.
 pr_labels = ["release"]
 
+# Merging this PR publishes a release. A draft prevents accidental or automated merges.
+pr_draft = true
+
 [[package]]
 name = "ivar"
 # crates.io, so `cargo install ivar` works. The name is held as of 0.0.0.

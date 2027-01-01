@@ -208,10 +208,11 @@ impl git::Git for FailingGit {
         branch: &str,
     ) -> Result<Option<String>, git::Error> {
         if self.should_fail(FailOp::RemoteBranchTip) {
-            return Err(git::Error::Refused {
-                command: "remote_branch_tip".to_owned(),
-                detail: "injected failure".to_owned(),
-            });
+            return Err(git::Error::refused_without_command(
+                None,
+                "remote_branch_tip",
+                "injected failure",
+            ));
         }
         self.dummy.remote_branch_tip(git_dir, remote, branch)
     }
@@ -223,10 +224,11 @@ impl git::Git for FailingGit {
         to: &str,
     ) -> Result<(), git::Error> {
         if self.should_fail(FailOp::Push) {
-            return Err(git::Error::Refused {
-                command: "push".to_owned(),
-                detail: "injected failure".to_owned(),
-            });
+            return Err(git::Error::refused_without_command(
+                None,
+                "push",
+                "injected failure",
+            ));
         }
         self.dummy.push(git_dir, remote, from, to)
     }
@@ -238,10 +240,11 @@ impl git::Git for FailingGit {
     }
     fn rename_branch(&self, git_dir: &Utf8Path, from: &str, to: &str) -> Result<(), git::Error> {
         if self.should_fail(FailOp::RenameBranch) {
-            return Err(git::Error::Refused {
-                command: "rename_branch".to_owned(),
-                detail: "injected failure".to_owned(),
-            });
+            return Err(git::Error::refused_without_command(
+                None,
+                "rename_branch",
+                "injected failure",
+            ));
         }
         self.dummy.rename_branch(git_dir, from, to)
     }
@@ -252,10 +255,11 @@ impl git::Git for FailingGit {
         to: &Utf8Path,
     ) -> Result<(), git::Error> {
         if self.should_fail(FailOp::MoveWorktree) {
-            return Err(git::Error::Refused {
-                command: "move_worktree".to_owned(),
-                detail: "injected failure".to_owned(),
-            });
+            return Err(git::Error::refused_without_command(
+                None,
+                "move_worktree",
+                "injected failure",
+            ));
         }
         self.dummy.move_worktree(git_dir, from, to)
     }
@@ -267,10 +271,11 @@ impl git::Git for FailingGit {
         expected_tip: &str,
     ) -> Result<(), git::Error> {
         if self.should_fail(FailOp::DeleteRemoteBranch) {
-            return Err(git::Error::Refused {
-                command: "delete_remote_branch".to_owned(),
-                detail: "injected failure".to_owned(),
-            });
+            return Err(git::Error::refused_without_command(
+                None,
+                "delete_remote_branch",
+                "injected failure",
+            ));
         }
         self.dummy
             .delete_remote_branch(git_dir, remote, branch, expected_tip)

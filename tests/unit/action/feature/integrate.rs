@@ -465,6 +465,37 @@ fn a_check_failure_before_the_candidate_leaves_the_parent_untouched_and_records_
     );
 }
 
+#[rstest::rstest]
+#[case::squash("squash")]
+#[case::merge("merge")]
+#[case::rebase("rebase")]
+fn a_conflict_in_staging_names_no_line_of_the_removed_worktree(#[case] strategy: &str) {
+    let (_guard, root) = seeded_child_hall(&["true"]);
+    let ctx = Ctx::new(root.clone());
+    let layout = Layout::at(&root);
+    let parent_wt = layout.repo_worktree(&api(), &BranchName::new("parent").unwrap());
+    std::fs::write(parent_wt.join("work.md"), "other\n").unwrap();
+    git(&parent_wt, &["add", "work.md"]);
+    git(&parent_wt, &["commit", "-m", "parent work"]);
+    // The squash and merge candidates commit with the bare's own identity.
+    let bare = layout.repo_bare(&api());
+    git(&bare, &["config", "user.name", "Test"]);
+    git(&bare, &["config", "user.email", "test@example.invalid"]);
+    let mut input = integrate_input("child");
+    input.strategy = Some(strategy.to_owned());
+
+    let failure = match integrate(&ctx, input) {
+        Err(failure) => failure,
+        Ok(report) => panic!("expected a conflict, got {:?}", report.value.repos[0]),
+    };
+
+    // Only the sentence of the refusal is carried into the repo's failure.
+    assert_eq!(failure.code, "integration.repo_failed");
+    let said = failure.actual.unwrap();
+    assert!(said.starts_with("api: `git "), "{said}");
+    assert!(!said.contains("git -C"), "{said}");
+}
+
 // -- staleness orientation ---------------------------------------------------
 
 #[test]

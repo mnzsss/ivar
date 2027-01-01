@@ -269,8 +269,29 @@ pub(super) fn files_of(
         .collect())
 }
 
+/// Whether `a` and `b`, cut to as many parts, are one entry of `root`: one is
+/// the other, or a folder of it, on a disk that takes their spellings for one.
+pub(super) fn meet_on_disk(root: &Utf8Path, a: &Utf8Path, b: &Utf8Path) -> bool {
+    let parts = a.components().count().min(b.components().count());
+    let cut = |path: &Utf8Path| root.join(path.components().take(parts).collect::<Utf8PathBuf>());
+    // A file where a folder of the path would be: nothing is there.
+    matches!(fs::is_same_entry(&cut(a), &cut(b)), Ok(true))
+}
+
+/// Whether `a` and `b` may be two spellings of one name, or of a folder of it.
+/// Only the disk can tell for accents, so any name beyond ASCII may.
+fn may_meet(a: &Utf8Path, b: &Utf8Path) -> bool {
+    if !a.as_str().is_ascii() || !b.as_str().is_ascii() {
+        return true;
+    }
+    let lower = |path: &Utf8Path| Utf8PathBuf::from(path.as_str().to_ascii_lowercase());
+    let (a, b) = (lower(a), lower(b));
+    a.starts_with(&b) || b.starts_with(&a)
+}
+
 /// Refuse when a file that was never sent is where a change writes or deletes
-/// `files`: one of them, inside one, or a folder of one.
+/// `files`: one of them, inside one, or a folder of one, however the disk lets
+/// its name be spelled.
 pub(super) fn unsent_in_the_way(repo: &Utf8Path, files: &[Utf8PathBuf]) -> Result<(), Failure> {
     let unsent = git::System
         .changed_paths(repo)?
@@ -282,9 +303,11 @@ pub(super) fn unsent_in_the_way(repo: &Utf8Path, files: &[Utf8PathBuf]) -> Resul
             )
         })
         .filter(|path| {
-            files
-                .iter()
-                .any(|file| file.starts_with(path) || path.starts_with(file))
+            files.iter().any(|file| {
+                file.starts_with(path)
+                    || path.starts_with(file)
+                    || may_meet(file, path) && meet_on_disk(repo, file, path)
+            })
         })
         .collect::<Vec<_>>();
     if unsent.is_empty() {

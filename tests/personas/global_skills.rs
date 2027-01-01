@@ -1,9 +1,6 @@
-//! Global skills survive an interrupted command, and a conflict between two
-//! machines.
+//! Global skills survive an interrupted command and a sync between machines.
 
 use std::os::unix::fs::PermissionsExt;
-
-use camino::Utf8Path;
 
 use super::support::{home, isolated_ivar, run_ok};
 use crate::common::{git, hall_root};
@@ -86,6 +83,8 @@ fn an_unreadable_download_leaves_the_other_skills_and_its_agent_link_alone() {
 
 #[test]
 fn an_unchanged_env_follows_the_repository_after_a_conflict() {
+    use camino::Utf8Path;
+
     let (_guard, root) = hall_root();
     let remote = root.join("remote.git");
     std::fs::create_dir_all(&remote).unwrap();
@@ -166,4 +165,46 @@ fn an_unchanged_env_follows_the_repository_after_a_conflict() {
         std::fs::read_to_string(skill(&b).join(".env")).unwrap(),
         "A=2"
     );
+}
+
+#[test]
+fn global_sync_does_not_replace_an_ignored_link_with_a_folder_from_another_machine() {
+    let (_first_guard, first) = hall_root();
+    let (_second_guard, second) = hall_root();
+    let origin = first.parent().unwrap().join("skills.git");
+    std::fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "--bare", "--initial-branch=main"]);
+    for root in [&first, &second] {
+        std::fs::create_dir_all(home(root)).unwrap();
+        run_ok(root, &["init", "-g", "--origin", origin.as_str()]);
+    }
+    run_ok(
+        &first,
+        &["skill", "create", "notes", "-g", "--description", "Notes"],
+    );
+    run_ok(&first, &["skill", "sync", "-g"]);
+    run_ok(&second, &["skill", "sync", "-g"]);
+    // The second machine keeps `data` elsewhere and tells git to ignore it.
+    let repo = home(&second).join(".ivar/global/repo");
+    let elsewhere = home(&second).join("data");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let link = repo.join("skills/notes/data");
+    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+    std::fs::write(repo.join(".git/info/exclude"), "skills/notes/data\n").unwrap();
+    let data = home(&first).join(".ivar/global/repo/skills/notes/data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("x.md"), "theirs").unwrap();
+    run_ok(&first, &["skill", "sync", "-g"]);
+
+    let output = isolated_ivar(&home(&second))
+        .current_dir(&second)
+        .args(["skill", "sync", "-g", "--json"])
+        .output()
+        .unwrap();
+
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{said}");
+    assert!(said.contains("skill.global.ignored_file"), "{said}");
+    assert_eq!(std::fs::read_link(&link).unwrap(), elsewhere);
+    assert!(!elsewhere.join("x.md").exists());
 }

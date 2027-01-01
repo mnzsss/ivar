@@ -53,6 +53,7 @@ pub use self::types::{
     BlobEvidence, CommitInfo, CommitOutcome, Conflict, Divergence, Operation, PushOutcome,
     RepoState, Side, SkipReason, TargetState, Upstream, WorktreeDiff, WorktreeEntry,
 };
+pub(crate) use exec::folded;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
