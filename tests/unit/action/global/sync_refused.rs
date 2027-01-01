@@ -10,6 +10,39 @@ use crate::action::skill::toggle::ToggleInput;
 use crate::infra::fs;
 use crate::test_support::write_executable;
 
+/// fish is not at hand in the tests, so this holds the command to what it reads
+/// as `sh` does: no `\` inside single quotes, and outside them only `\'` and `\\`.
+#[test]
+fn the_way_out_is_one_script_for_sh_in_any_shell() {
+    for empty in [false, true] {
+        let path = Utf8Path::new("/tmp/a b'c\\d");
+
+        let failure = push_refused(path, empty, String::new());
+
+        let command = failure.fix_actions[0].command.as_deref().unwrap();
+        let words = shlex::split(command).unwrap();
+        assert_eq!(words.len(), 3, "{command}");
+        assert_eq!(words[..2], ["sh", "-c"], "{command}");
+        let start = if empty { "if base=$(" } else { "base=$(" };
+        assert!(words[2].starts_with(start), "{command}");
+        assert!(words[2].contains(&word(path.as_str())), "{command}");
+
+        let mut chars = command.strip_prefix("sh -c ").unwrap().chars();
+        let mut quoted = false;
+        while let Some(c) = chars.next() {
+            match c {
+                '\'' => quoted = !quoted,
+                '\\' => {
+                    assert!(!quoted, "{command}");
+                    assert!(matches!(chars.next(), Some('\'' | '\\')), "{command}");
+                }
+                _ => assert!(quoted, "{command}"),
+            }
+        }
+        assert!(!quoted, "{command}");
+    }
+}
+
 /// `mail` is on both machines; then `a` removes it, or renames it to `gmail`,
 /// and `b` adds a file to it.
 fn parted(rename: bool) -> Pair {
