@@ -594,8 +594,8 @@ fn text_of(path: &camino::Utf8Path) -> String {
 #[test]
 fn a_file_never_sent_with_another_case_than_one_that_arrives_is_not_replaced() {
     let p = shared("notes", &[]);
-    let mine = "skills/notes/Todo.txt";
-    let arrives = "skills/notes/todo.txt";
+    // Outside `skills/`: no sync commits what is added there.
+    let (mine, arrives) = ("Todo.txt", "todo.txt");
     commit_by_hand(&p.a, arrives, "theirs");
     run(&p.a);
     put(&p.b, mine, "mine");
