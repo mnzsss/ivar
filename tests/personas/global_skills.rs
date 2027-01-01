@@ -30,6 +30,31 @@ fn global_skill_made_again_after_an_interrupted_removal_is_removed() {
 }
 
 #[test]
+fn an_empty_folder_left_by_a_removed_global_skill_goes_on_the_next_sync() {
+    let (_guard, root) = hall_root();
+    let home = home(&root);
+    std::fs::create_dir_all(&home).unwrap();
+    let origin = root.parent().unwrap().join("skills.git");
+    std::fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "--quiet", "--bare"]);
+    run_ok(&root, &["init", "-g", "--origin", origin.as_str()]);
+    run_ok(
+        &root,
+        &["skill", "create", "old", "-g", "--description", "Old"],
+    );
+    run_ok(&root, &["skill", "sync", "-g"]);
+    run_ok(&root, &["skill", "remove", "old", "-g"]);
+    run_ok(&root, &["skill", "sync", "-g"]);
+    // What a removal leaves when the disk refuses to delete the folder.
+    let folder = home.join(".ivar/global/repo/skills/old");
+    std::fs::create_dir_all(&folder).unwrap();
+
+    run_ok(&root, &["skill", "sync", "-g"]);
+
+    assert!(!folder.exists());
+}
+
+#[test]
 fn an_unreadable_download_leaves_the_other_skills_and_its_agent_link_alone() {
     let (_guard, root) = hall_root();
     let home = home(&root);
