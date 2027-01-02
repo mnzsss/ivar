@@ -15,6 +15,15 @@ Show the hall memory database: path, schema version, application id, size, obser
 | `--read-only` |  |  | Only read: take no lock, drain nothing, migrate, consolidate and reindex nothing, so it works where `.ivar/` is not writable. The spool is reported as pending (`drained: false`) and `pages.invalid` as not verified |
 
 
+## `ivar memory evidence`
+
+Read committed evidence from up to 12 ended or idle conversations. Read-only
+
+| flag | value | default | description |
+| --- | --- | --- | --- |
+| `--session` | `<ID>` |  | Read one conversation by its exact native or ivar session ID, even if it is still open |
+
+
 ## `ivar memory clean`
 
 Delete the hall memory database after confirmation. Nothing else deletes it
