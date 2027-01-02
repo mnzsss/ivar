@@ -33,6 +33,14 @@ pub fn require_project_trusted(hall_root: &camino::Utf8Path) -> Result<(), crate
     codex::trust::require_project_trusted(hall_root, codex::trust::Then::StartSession)
 }
 
+/// Distinguish OMP conversations whose main agents all use the same id.
+pub(crate) fn conversation_agent(session: Option<&str>, agent: Option<String>) -> Option<String> {
+    match session.filter(|session| !session.is_empty()) {
+        Some(session) => Some(format!("{session}-{}", agent.as_deref().unwrap_or("main"))),
+        None => agent,
+    }
+}
+
 /// A managed standalone file artifact owned by a provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedArtifact {

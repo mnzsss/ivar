@@ -66,3 +66,6 @@ mod t3_open;
 
 #[path = "personas/memory_upgrade.rs"]
 mod memory_upgrade;
+
+#[path = "personas/preference_notice.rs"]
+mod preference_notice;

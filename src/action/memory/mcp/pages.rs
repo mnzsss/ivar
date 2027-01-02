@@ -35,11 +35,7 @@ pub(super) fn write(
         );
     }
     let title = str_arg(args, "title")?;
-    let slug = args
-        .get("slug")
-        .and_then(Value::as_str)
-        .map_or_else(|| kebab(title), str::to_owned);
-    validate_slug(&slug, kind)?;
+    let slug = write_slug(args, title, kind)?;
     let replace = args
         .get("replace")
         .and_then(Value::as_bool)
@@ -79,18 +75,30 @@ pub(super) fn write(
         let messages: Vec<&str> = issues.iter().map(|issue| issue.message.as_str()).collect();
         format!("the page would be invalid: {}", messages.join("; "))
     })?;
+    let changed = kind == PageKind::Preference
+        && (!replace
+            || match std::fs::read(&target.path) {
+                Ok(previous) => previous != content.as_bytes(),
+                Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+            });
     publish(&target.path, &rel, &content, replace)?;
     drop(lock);
     page_written(layout, caller, &rel, kind, "written", &hash::text(&content));
     sync_unattended(layout, caller, personal);
 
     let indexed = reindex::refresh(layout).is_ok();
-    to_text(&json!({
+    let mut result = json!({
         "path": rel,
         "hash": hash::text(&content),
         "indexed": indexed,
         "similar": similar,
-    }))
+    });
+    if kind == PageKind::Preference
+        && let Some(fields) = result.as_object_mut()
+    {
+        fields.insert("changed".to_owned(), json!(changed));
+    }
+    to_text(&result)
 }
 
 pub(super) fn patch(
@@ -164,7 +172,13 @@ pub(super) fn patch(
     sync_unattended(layout, caller, target.personal);
 
     let indexed = reindex::refresh(layout).is_ok();
-    to_text(&json!({ "path": rel, "hash": hash::text(&content), "indexed": indexed }))
+    let mut result = json!({ "path": rel, "hash": hash::text(&content), "indexed": indexed });
+    if target.kind == PageKind::Preference
+        && let Some(fields) = result.as_object_mut()
+    {
+        fields.insert("changed".to_owned(), json!(source != content));
+    }
+    to_text(&result)
 }
 
 fn patch_session(layout: &Layout, rel: &str, args: &Value) -> Result<String, String> {
@@ -240,6 +254,31 @@ fn page_written(
         SourceEvent::MemoryPageWritten,
         &json!({"path": rel, "kind": kind.as_str(), "action": action, "sha256": sha256}),
     );
+}
+
+/// The preference path targeted by this write, if its naming arguments are valid.
+pub(crate) fn written_preference_path(args: &Value) -> Option<String> {
+    let kind = PageKind::parse(args.get("kind")?.as_str()?)?;
+    if kind != PageKind::Preference {
+        return None;
+    }
+    let title = str_arg(args, "title").ok()?;
+    let slug = write_slug(args, title, kind).ok()?;
+    let root = if personal_visibility(args, kind).ok()? {
+        PERSONAL_ROOT
+    } else {
+        DURABLE_ROOT
+    };
+    Some(format!("{root}preference/{slug}.md"))
+}
+
+fn write_slug(args: &Value, title: &str, kind: PageKind) -> Result<String, String> {
+    let slug = args
+        .get("slug")
+        .and_then(Value::as_str)
+        .map_or_else(|| kebab(title), str::to_owned);
+    validate_slug(&slug, kind)?;
+    Ok(slug)
 }
 
 /// Whether `memory_write_page` files the page in `.ivar/memory-local/`:

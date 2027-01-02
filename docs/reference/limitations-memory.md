@@ -103,6 +103,15 @@ The tools are in [MCP tools](mcp-tools-memory.md).
 - Two writers numbering `product` or `update` pages at once are serialised by
   `memory.lock`. A filesystem without hard links cannot publish a page without `replace`.
 
+## Preference change notices
+
+Claude Code, Codex, OpenCode and OMP receive preference changes on the next
+allowed tool call with room for the notice. A shell edit the guard did not
+recognize can produce a notice for the agent that made it. Switching sessions
+starts from the pages live in the new session. In Codex, trust the hook as
+you would for repository instructions. In OMP, run `ivar sync` to install the
+updated hooks.
+
 ## The memory review
 
 - A captured write counts as a written page only when the provider's hook exposes its

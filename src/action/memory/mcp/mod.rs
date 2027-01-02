@@ -7,6 +7,7 @@ mod page_number;
 mod page_similarity;
 mod page_slug;
 mod pages;
+pub(crate) use pages::written_preference_path;
 mod tools;
 
 use std::sync::OnceLock;

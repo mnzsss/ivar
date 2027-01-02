@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
-use super::Evaluation;
 use super::set::{canonicalize_lenient, within};
 use super::usage::{is_graph_explore_tool, memory_access};
+use super::{Evaluation, hall_of};
 use crate::action::session::instructions::{file_key, older_than, state_dir, touched_paths};
 use crate::domain::guard::{GuardDecision, ToolRequest};
 use crate::domain::provider::Provider;
@@ -42,12 +42,8 @@ pub(super) fn claim(provider: Provider, evaluation: &Evaluation) -> bool {
     {
         return false;
     }
-    let layout = match &evaluation.session_env {
-        Some(env) => Layout::at(env.hall.clone()),
-        None => match Layout::discover(cwd) {
-            Ok(Some(layout)) => layout,
-            _ => return false,
-        },
+    let Some(layout) = hall_of(evaluation) else {
+        return false;
     };
     if !layout.graph_db().exists() || !(asks_graph || reaches_a_repo(request, cwd, &layout)) {
         return false;

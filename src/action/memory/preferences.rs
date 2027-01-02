@@ -21,10 +21,6 @@ pub(crate) const PREFERENCES_RULE: &str = "When two pages disagree on the same p
 /// A valid preference and the hash of its source file.
 pub(crate) struct Preference {
     pub(crate) page: Page,
-    #[expect(
-        dead_code,
-        reason = "part of the live preference interface for change notices"
-    )]
     pub(crate) sha256: String,
 }
 
