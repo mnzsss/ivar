@@ -23,7 +23,7 @@ substantive_body() {
 }
 
 directory_or_missing() {
-    [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -d "$1" ]; }
+    [ ! -L "$1" ] && { [ ! -e "$1" ] || { [ -d "$1" ] && [ -x "$1" ]; }; }
 }
 
 case "${1-}:$#" in
@@ -67,7 +67,7 @@ read_header() {
     while IFS= read -r line; do
         case "$line" in
             ---) return 0 ;;
-            'event '*) printf '%s\n' "${line#event }" ;;
+            'event '*) valid_id "${line#event }" || return 1; printf '%s\n' "${line#event }" ;;
             *) return 1 ;;
         esac
     done
@@ -103,6 +103,8 @@ inspect() {
         dir=$base/$provider/meditate-memory
         directory_or_missing "$base/$provider" && directory_or_missing "$dir" ||
             fail 'Invalid report directory'
+        # An unreadable directory otherwise looks like an empty glob.
+        [ ! -d "$dir" ] || [ -r "$dir" ] || fail 'Unreadable report directory'
         for report in "$dir"/*.md; do
             [ -e "$report" ] || [ -L "$report" ] || continue
             header=$(validated_header "$report") || fail 'Invalid or incomplete report'

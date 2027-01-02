@@ -20,7 +20,7 @@ absolute installed path to [the bundled helper](references/report-state.sh),
 and chosen tool in the prompt. Keep the prompt's tool equal to the frontmatter
 tool. Inline [the curation reference](references/curation.md) in the installed
 prompt so it works from scratch without skill discovery. Keep host runtime,
-read access and `sync_hall: false`. The owner can select a supported tool
+read access, `sync_hall: false` and the `IVAR_MEDITATE_RECEIPT: status` setting. The owner can select a supported tool
 (`codex`, `claude`, or `opencode`) and change cadence.
 
 Verify the hall and helper paths, provider login, and installed configuration.

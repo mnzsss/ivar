@@ -41,6 +41,7 @@ fn memory_learning_ships_two_skills_and_a_local_weekly_agent() {
     assert_eq!(spec.access, Access::Read);
     assert_eq!(spec.schedule().unwrap().on_calendar(), "Sun *-*-* 00:00:00");
     assert!(spec.write.is_empty() && spec.secrets.is_empty() && spec.notify.is_none());
+    assert_eq!(spec.env.get("IVAR_MEDITATE_RECEIPT").unwrap(), "status");
     assert!(spec.catchup && !spec.sync_hall);
 }
 
@@ -92,24 +93,12 @@ fn shipped_report_state_reuses_evidence_after_expiry_retry_and_tool_change() {
     }
     std::fs::write(&draft, format!("event {}\n", id("3"))).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
-    let incomplete = dir.join(format!("{}.md", id("a")));
-    for body in ["", " \n\t\n"] {
-        std::fs::write(
-            &incomplete,
-            format!(
-                "# Meditate {}\nevent {}\nevent {}\n---\n{body}",
-                id("a"),
-                id("1"),
-                id("2")
-            ),
-        )
-        .unwrap();
-        assert!(!command("check", "a", "").output().unwrap().status.success());
-        std::fs::write(&ids, format!("{}\n", id("1"))).unwrap();
-        assert!(!command("check", "b", "").output().unwrap().status.success());
-        std::fs::write(&ids, format!("{}\n{}\n", id("2"), id("1"))).unwrap();
-    }
-    std::fs::remove_file(&incomplete).unwrap();
+    assert_invalid_reports(
+        &dir,
+        &ids,
+        || command("check", "a", "").output().unwrap(),
+        || command("check", "b", "").output().unwrap(),
+    );
     std::fs::write(dir.join(".report.interrupted"), "partial").unwrap();
     assert_eq!(
         status(command("publish", "a", "codex").output().unwrap()),
@@ -134,6 +123,16 @@ fn shipped_report_state_reuses_evidence_after_expiry_retry_and_tool_change() {
     });
     outcomes.sort();
     assert_eq!(outcomes, ["existing", "published"]);
+    // Root can still read mode 100, so exercise the refusal when enforced.
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let original = std::fs::metadata(&dir).unwrap().permissions();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o100)).unwrap();
+        if std::fs::read_dir(&dir).is_err() {
+            assert!(!command("check", "c", "").output().unwrap().status.success());
+        }
+        std::fs::set_permissions(&dir, original).unwrap();
+    }
     let corrupt = dir.join(format!("{}.md", id("c")));
     std::fs::write(&corrupt, "incomplete").unwrap();
     assert!(!command("check", "c", "").output().unwrap().status.success());
@@ -150,4 +149,43 @@ fn shipped_report_state_reuses_evidence_after_expiry_retry_and_tool_change() {
     }
     std::fs::write(&ids, "invalid\n").unwrap();
     assert!(!command("check", "c", "").output().unwrap().status.success());
+}
+
+#[cfg(target_os = "linux")]
+fn assert_invalid_reports(
+    dir: &std::path::Path,
+    ids: &std::path::Path,
+    same: impl Fn() -> Output,
+    other: impl Fn() -> Output,
+) {
+    let id = |c: &str| c.repeat(64);
+    let incomplete = dir.join(format!("{}.md", id("a")));
+    for body in ["", " \n\t\n"] {
+        std::fs::write(
+            &incomplete,
+            format!(
+                "# Meditate {}\nevent {}\nevent {}\n---\n{body}",
+                id("a"),
+                id("1"),
+                id("2")
+            ),
+        )
+        .unwrap();
+        assert!(!same().status.success());
+        std::fs::write(ids, format!("{}\n", id("1"))).unwrap();
+        assert!(!other().status.success());
+        std::fs::write(ids, format!("{}\n{}\n", id("2"), id("1"))).unwrap();
+    }
+    std::fs::write(
+        &incomplete,
+        format!(
+            "# Meditate {}\nevent {}\nevent {}\nevent \n---\nbody",
+            id("a"),
+            id("1"),
+            id("2")
+        ),
+    )
+    .unwrap();
+    assert!(!same().status.success());
+    std::fs::remove_file(&incomplete).unwrap();
 }

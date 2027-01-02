@@ -324,8 +324,10 @@ for scratch runs.
 Manual and timer runs use the same agent lock. Complete reports live in
 `.ivar/agents/state/meditate-memory/<tool>/meditate-memory/<snapshot_id>.md`
 in the hall. The helper reuses reports across provider changes and skips
-snapshots whose events all appeared in earlier reports. Receipts carry a
-generic status and counts or a local path.
+snapshots whose events all appeared in earlier reports. Keep the template's `IVAR_MEDITATE_RECEIPT: status`
+environment setting. It makes the host runner save only a generic status from
+`$IVAR_MEDITATE_STATUS_FILE` in the receipt. A missing or invalid status fails
+the run without copying the tool transcript into the receipt.
 
 Open a report interactively to review individual recommendations. The
 snapshot, scope and target identify each draft and verdict through

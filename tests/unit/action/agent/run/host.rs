@@ -148,6 +148,24 @@ fn a_host_run_launches_the_tool_in_the_sandbox_without_git_credentials() {
     assert!(!root.join(".ivar/agents/tmp").join(&receipt.run_id).exists());
 }
 
+#[test]
+fn a_name_alone_does_not_change_host_receipts() {
+    let (_guard, root) = hall_with_agent("runtime: host\ntool: codex\n");
+    std::fs::rename(
+        root.join("agents/nightly.md"),
+        root.join("agents/meditate-memory.md"),
+    )
+    .unwrap();
+    let fake = HostFake::new(&root);
+    let _r = redirect_on_this_thread(
+        LAUNCHER,
+        fake.command().env("HOST_FAKE_OUTPUT", "normal output"),
+    );
+    let receipt = run_named(&root, "meditate-memory", host_deps(&fake.home, true));
+    assert_eq!(receipt.outcome, AgentRunOutcome::Succeeded);
+    assert!(receipt.output.contains("normal output"));
+}
+
 #[rstest]
 #[case::codex(
     "codex",
@@ -179,7 +197,9 @@ fn meditate_receipts_only_store_the_final_status(
     #[case] expected: &str,
     #[case] outcome: AgentRunOutcome,
 ) {
-    let (_guard, root) = hall_with_agent(&format!("runtime: host\ntool: {tool}\ntimeout: 5s\n"));
+    let (_guard, root) = hall_with_agent(&format!(
+        "runtime: host\ntool: {tool}\ntimeout: 5s\nenv:\n  IVAR_MEDITATE_RECEIPT: status\n"
+    ));
     std::fs::rename(
         root.join("agents/nightly.md"),
         root.join("agents/meditate-memory.md"),

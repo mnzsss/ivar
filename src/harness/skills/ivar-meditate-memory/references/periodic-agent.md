@@ -6,6 +6,8 @@ access: read
 timeout: 15m
 catchup: true
 sync_hall: false
+env:
+  IVAR_MEDITATE_RECEIPT: status
 ---
 
 Review bounded memory evidence across sessions. Installed settings for this

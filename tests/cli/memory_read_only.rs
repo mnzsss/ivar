@@ -259,26 +259,27 @@ fn evidence_reads_only_committed_observations() {
 #[cfg(target_os = "linux")]
 #[expect(clippy::print_stderr, reason = "a Landlock-less kernel skips visibly")]
 fn evidence_reads_a_closed_wal_database_inside_the_host_sandbox() {
-    use ivar::domain::session::{epoch_secs_from_rfc3339, rfc3339_from_epoch_secs, rfc3339_now};
-
-    let (_guard, root) = hall_root();
-    run(&root, &["init"]);
+    let (_guard, root) = hall_with_a_pending_spool();
+    run(&root, &["memory", "status"]);
     let layout = ivar::store::layout::Layout::at(root.clone());
     let path = layout.memory_db();
     let db = ivar::store::memory::db::MemoryDb::open(path.as_std_path()).unwrap();
-    let hour_ago =
-        rfc3339_from_epoch_secs((epoch_secs_from_rfc3339(&rfc3339_now()).unwrap() - 3600) as f64);
-    for native in ["first", "second"] {
-        db.conn()
-            .execute(
-                "INSERT INTO observations
-                 (event_id, source_event, occurred_at, native_session_id, provider,
-                  ivar_version, origin, importance, body)
-                 VALUES (?1, 'session.prompted', ?2, ?1, 'codex', 'test', 'user', 1, 'evidence')",
-                [native, hour_ago.as_str()],
-            )
-            .unwrap();
-    }
+    // Use the captured prompt's timestamp and explicit closure, so the
+    // fixture needs neither a wall clock nor a wait for the idle cutoff.
+    db.conn().execute_batch(
+        "INSERT INTO observations
+         (event_id, source_event, occurred_at, native_session_id, provider,
+          ivar_version, origin, importance, body)
+         SELECT 'second', source_event, occurred_at, 'second', provider,
+                ivar_version, origin, importance, body
+           FROM observations WHERE native_session_id = 'native-1' AND source_event = 'session.prompted';
+         INSERT INTO observations
+         (event_id, source_event, occurred_at, native_session_id, provider,
+          ivar_version, origin, importance, body)
+         SELECT event_id || '-end', 'session.ended', occurred_at, native_session_id,
+                provider, ivar_version, '', 1, '{}'
+           FROM observations WHERE source_event = 'session.prompted';",
+    ).unwrap();
     let journal_mode: String = db
         .conn()
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
@@ -333,8 +334,8 @@ fn evidence_without_a_database_reports_unavailable() {
 
 #[test]
 fn evidence_reads_a_live_wal_without_checkpointing() {
-    let (_guard, root) = hall_root();
-    run(&root, &["init"]);
+    let (_guard, root) = hall_with_a_pending_spool();
+    run(&root, &["memory", "status"]);
     let path = root.join(".ivar/memory.db");
     drop(ivar::store::memory::db::MemoryDb::open(path.as_std_path()).unwrap());
     let writer = rusqlite::Connection::open(&path).unwrap();
@@ -344,23 +345,20 @@ fn evidence_reads_a_live_wal_without_checkpointing() {
     let insert = "INSERT INTO observations
         (event_id, source_event, occurred_at, native_session_id, provider,
          ivar_version, origin, importance, body)
-        VALUES (?1, 'session.prompted', ?3,
-                'native-1', ?2, 'test', 'user', 1, 'captured evidence')";
-    let now = ivar::domain::session::rfc3339_now();
+        SELECT ?1, 'session.prompted', occurred_at, 'wal-native', ?2, 'test', 'user', 1, 'captured evidence'
+          FROM observations WHERE native_session_id = 'native-1' AND source_event = 'session.prompted'";
     let main_before = std::fs::read(&path).unwrap();
-    writer
-        .execute(insert, ["wal-event", "codex", &now])
-        .unwrap();
+    writer.execute(insert, ["wal-event", "codex"]).unwrap();
     let wal = root.join(".ivar/memory.db-wal");
     assert!(std::fs::metadata(&wal).unwrap().len() > 32);
 
     // A live read may update SQLite's read marks in the shared-memory index.
     writer.execute_batch("BEGIN;").unwrap();
     writer
-        .execute(insert, ["uncommitted-event", "claude-code", &now])
+        .execute(insert, ["uncommitted-event", "claude-code"])
         .unwrap();
     let mut before = snapshot(&root);
-    let report = read_only_json(&root, &["evidence", "--session", "native-1"]);
+    let report = read_only_json(&root, &["evidence", "--session", "wal-native"]);
     assert_eq!(report["status"], "ok");
     assert_eq!(report["sessions"][0]["events"][0]["event_id"], "wal-event");
     assert_eq!(std::fs::read(&path).unwrap(), main_before);
@@ -372,7 +370,7 @@ fn evidence_reads_a_live_wal_without_checkpointing() {
     writer.execute_batch("ROLLBACK;").unwrap();
     ivar()
         .current_dir(&root)
-        .args(["memory", "evidence", "--session", "native-1"])
+        .args(["memory", "evidence", "--session", "wal-native"])
         .assert()
         .success()
         .stdout(predicates::str::contains("Memory evidence"))
@@ -380,11 +378,11 @@ fn evidence_reads_a_live_wal_without_checkpointing() {
         .stdout(predicates::str::contains("captured evidence"));
 
     writer
-        .execute(insert, ["collision", "claude-code", &now])
+        .execute(insert, ["collision", "claude-code"])
         .unwrap();
     ivar()
         .current_dir(&root)
-        .args(["memory", "evidence", "--session", "native-1", "--json"])
+        .args(["memory", "evidence", "--session", "wal-native", "--json"])
         .assert()
         .code(2)
         .stdout(predicates::str::contains("memory.evidence_ambiguous"));

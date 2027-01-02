@@ -320,7 +320,12 @@ pub(super) fn execute_host(
         command = command.env(key, value);
     }
     let status_path = scratch.join("meditate-status");
-    let status_only = spec.name == "meditate-memory";
+    // The shipped template opts in explicitly. Existing agents can have
+    // the same name without implementing the status file protocol.
+    let status_only = spec
+        .env
+        .get("IVAR_MEDITATE_RECEIPT")
+        .is_some_and(|v| v == "status");
     if status_only {
         command = command.env("IVAR_MEDITATE_STATUS_FILE", status_path.as_str());
     }
