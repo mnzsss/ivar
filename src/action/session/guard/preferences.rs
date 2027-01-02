@@ -1,11 +1,12 @@
 //! Connect allowed tool calls to preference notices.
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Evaluation, hall_of};
+use super::{Evaluation, hall_of, resolve_target};
 use crate::action::memory::mcp::written_preference_path;
+use crate::action::memory::preference_fetch::start_if_due;
 use crate::action::memory::preference_state::{
     CompletedWrite, NoticeMode, NoticeSnapshot, preference_notice, preference_state_dir,
     take_notice,
@@ -23,13 +24,58 @@ const PAGE_TOOLS: [&str; 3] = [
     "memory_delete_page",
 ];
 
-pub(super) fn claim(evaluation: &Evaluation, deliver: bool) -> Option<String> {
+pub(super) fn claim(provider: Provider, evaluation: &Evaluation, deliver: bool) -> Option<String> {
     if !matches!(evaluation.decision, GuardDecision::Allow) {
         return None;
     }
     let (layout, dir, key) = location(evaluation)?;
     let now = epoch_secs_from_rfc3339(&rfc3339_now())?;
-    take_notice(&layout, &dir, &key, deliver, now)
+    let own = if provider == Provider::OpenCode {
+        Vec::new()
+    } else {
+        own_pages(&evaluation.request, evaluation.cwd.as_deref(), &layout)
+    };
+    let notice = take_notice(&layout, &dir, &key, &own, deliver, now);
+    // The child resolves the same state directory from its working directory.
+    let from = evaluation
+        .session_env
+        .as_ref()
+        .map_or_else(|| layout.root(), |env| env.view_dir.as_path());
+    start_if_due(&layout, &dir, from, now);
+    notice
+}
+
+fn own_pages(request: &ToolRequest, cwd: Option<&Utf8Path>, layout: &Layout) -> Vec<String> {
+    if let Some(tool) = page_tool(&request.tool) {
+        let path = if tool == "memory_write_page" {
+            written_preference_path(&request.input)
+        } else {
+            request
+                .input
+                .get("path")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        return path
+            .into_iter()
+            .filter(|path| is_preference_path(path))
+            .collect();
+    }
+    if !request.writes {
+        return Vec::new();
+    }
+    request
+        .targets
+        .iter()
+        .filter_map(|target| resolve_target(cwd, target))
+        .filter_map(|target| {
+            target
+                .strip_prefix(layout.root())
+                .ok()
+                .map(ToString::to_string)
+        })
+        .filter(|path| is_preference_path(path))
+        .collect()
 }
 
 #[derive(Deserialize)]

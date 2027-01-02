@@ -4,7 +4,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::{Value, json};
 
 use super::support::{home, isolated_ivar, run_ok};
-use crate::common::hall_root;
+use crate::common::{git, hall_root};
 
 const PAGE: &str = "docs/memory/preference/plan.md";
 
@@ -94,7 +94,7 @@ fn every_harness_is_told_once_of_a_change_made_after_the_start() {
 }
 
 #[test]
-fn claude_code_reports_external_edits_and_defers_notices_for_denied_calls() {
+fn the_agent_that_edits_a_page_is_not_told_and_a_denied_call_says_nothing() {
     let (_guard, root) = hall_root();
     run_ok(&root, &["init"]);
     write(&root, "Plan first.");
@@ -105,30 +105,23 @@ fn claude_code_reports_external_edits_and_defers_notices_for_denied_calls() {
             &json!({"session_id": "s1", "tool_name": tool, "tool_input": input, "cwd": root}),
         )
     };
-    call("Bash", json!({"command": "ls"}));
+    let check = || call("Bash", json!({"command": "ls"}));
+    check();
     call(
         "mcp__acme-ivar__memory_write_page",
         json!({"kind": "preference", "title": "Plan", "visibility": "shared", "replace": true}),
     );
     write(&root, "Plan in issues.");
-    assert!(
-        call("Bash", json!({"command": "ls"})).contains("changed: Plan (shared): Plan in issues.")
-    );
+    assert!(!check().contains("Plan"));
     call("Edit", json!({"file_path": root.join(PAGE)}));
     write(&root, "Plan in documents.");
-    assert!(
-        call("Bash", json!({"command": "ls"}))
-            .contains("changed: Plan (shared): Plan in documents.")
-    );
+    assert!(!check().contains("Plan"));
     call("mcp__acme-ivar__memory_patch_page", json!({"path": PAGE}));
     write(&root, "Plan in the brief.");
-    assert!(
-        call("Bash", json!({"command": "ls"}))
-            .contains("changed: Plan (shared): Plan in the brief.")
-    );
+    assert!(!check().contains("Plan"));
     call("mcp__acme-ivar__memory_delete_page", json!({"path": PAGE}));
     std::fs::remove_file(root.join(PAGE)).unwrap();
-    assert!(call("Bash", json!({"command": "ls"})).contains(&format!("removed: {PAGE}")));
+    assert!(!check().contains("removed:"));
 
     write(&root, "Changed by someone else.");
     let denied = call(
@@ -138,6 +131,90 @@ fn claude_code_reports_external_edits_and_defers_notices_for_denied_calls() {
     assert!(denied.contains("deny"), "{denied}");
     assert!(!denied.contains("Changed by"), "{denied}");
     assert!(call("Bash", json!({"command": "ls"})).contains("Changed by someone else."));
+}
+
+const REMOTE_NOTICE: &str =
+    "on the remote, not on this machine yet: changed: Plan (shared): Plan in issues.";
+
+fn remote_hall(root: &Utf8Path) {
+    let parent = root.parent().unwrap();
+    let remote = parent.join("remote.git");
+    git(
+        parent,
+        &[
+            "init",
+            "--bare",
+            "--initial-branch",
+            "main",
+            remote.as_str(),
+        ],
+    );
+    run_ok(root, &["init", ".", "--git"]);
+    write(root, "Plan first.");
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "first"]);
+    git(root, &["remote", "add", "origin", remote.as_str()]);
+    git(root, &["push", "-u", "origin", "HEAD:main"]);
+    let other = parent.join("other");
+    git(parent, &["clone", "-q", remote.as_str(), other.as_str()]);
+    write(&other, "Plan in issues.");
+    git(&other, &["commit", "-am", "change"]);
+    git(&other, &["push", "origin", "main"]);
+}
+
+fn wait_for_remote_cache(root: &Utf8Path) {
+    let state = root.join(".ivar/context/preferences");
+    for _ in 0..200 {
+        if state.join("incoming.json").exists() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!(
+        "no remote cache: {}",
+        std::fs::read_to_string(state.join("fetch.log")).unwrap_or_default()
+    );
+}
+
+#[test]
+fn a_colleagues_push_reaches_an_open_chat_before_any_pull() {
+    let (_guard, root) = hall_root();
+    remote_hall(&root);
+    let (_, call) = payloads("claude-code", &root);
+    let guard = || run(&root, &["guard", "--provider", "claude-code"], &call);
+    assert!(
+        !guard().contains("Plan"),
+        "the first call only starts the look"
+    );
+    wait_for_remote_cache(&root);
+
+    assert!(guard().contains(REMOTE_NOTICE));
+    assert!(!guard().contains("Plan"), "told twice");
+    assert!(
+        std::fs::read_to_string(root.join(PAGE))
+            .unwrap()
+            .contains("Plan first.")
+    );
+}
+
+#[test]
+fn opencode_repeats_remote_previews_until_acknowledged_and_stays_quiet_after_pull() {
+    let (_guard, root) = hall_root();
+    remote_hall(&root);
+    let (_, call) = payloads("opencode", &root);
+    assert!(!run(&root, &["guard", "--provider", "opencode"], &call).contains("Plan"));
+    wait_for_remote_cache(&root);
+
+    let preview = opencode_notice(&root, &call);
+    assert!(preview["text"].as_str().unwrap().contains(REMOTE_NOTICE));
+    assert_eq!(opencode_notice(&root, &call), preview);
+    let mut ack = call.clone();
+    ack["ack"] = preview["snapshot"].clone();
+    assert!(run(&root, OPENCODE_NOTICE, &ack).trim().is_empty());
+    assert!(run(&root, OPENCODE_NOTICE, &call).trim().is_empty());
+
+    git(&root, &["pull", "-q", "--rebase"]);
+    assert!(run(&root, OPENCODE_NOTICE, &call).trim().is_empty());
 }
 
 const OPENCODE_NOTICE: &[&str] = &["guard", "--provider", "opencode", "--preference-notice"];

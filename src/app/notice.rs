@@ -1,9 +1,9 @@
 //! Which runs may print the update notice. The decision itself is
 //! `domain::upgrade::notice_enabled`; this reads the process state it needs.
 
-use crate::cli::GraphCommand;
 use crate::cli::context::ContextCommand;
 use crate::cli::root::{Command, McpCommand, SessionCommand};
+use crate::cli::{GraphCommand, MemoryCommand};
 use crate::domain::upgrade::NoticeContext;
 use crate::infra::term;
 
@@ -31,6 +31,7 @@ fn is_machine_verb(command: &Command) -> bool {
             Command::Upgrade(_)
                 | Command::UpgradeNotice(_)
                 | Command::Profile(_)
+                | Command::Memory(MemoryCommand::FetchPreferences)
                 | Command::Context(
                     ContextCommand::Inspect(_)
                         | ContextCommand::Suggest { .. }

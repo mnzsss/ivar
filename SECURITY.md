@@ -28,13 +28,15 @@ nothing is backported.
 
 `ivar` is a local CLI. There is **no ivar server, no account, and no telemetry
 in the binary**; the installer sends one opt-in event only when
-`IVAR_INSTALL_ANALYTICS=1` is set. The binary's network calls go to GitHub (the
-update check, `git`/`gh` with your credentials, external skills) and to the MCP
-servers a hall declares and their authorization servers: the login, the calls
-`ivar mcp proxy` forwards, and reading the Linear issue of a feature created
-with `--issue`. So there is no hosted surface to
-attack, and no infrastructure disclosure to coordinate with. Everything below is
-on the machine that runs the binary.
+`IVAR_INSTALL_ANALYTICS=1` is set. The binary's network calls include the GitHub
+update check, `git` and `gh` with your credentials (including a read of the
+hall's upstream branch at most every ten minutes per agent session), and
+external skills. Either `"auto_push": false` or `"auto_commit": false` in
+`ivar.json` disables that background read. Calls also go to the MCP servers a
+hall declares and their authorization servers for login, forwarding through
+`ivar mcp proxy`, and reading the Linear issue of a feature created with `--issue`.
+So there is no hosted surface to attack, and no infrastructure disclosure to
+coordinate with. Everything below is on the machine that runs the binary.
 
 `ivar` does hold real power on that machine: it writes to your git repos, runs
 subprocesses, creates symlinks, and acts as you against GitHub.

@@ -33,18 +33,19 @@ pub(crate) fn live_preferences(layout: &Layout, now: Option<i64>) -> Vec<Prefere
         &layout.docs_memory_dir(),
         "docs/memory",
     ));
-    // Same rule as consolidation: a page expires at the instant named by expires_at.
-    found.retain(|preference| {
-        let at = preference
-            .page
-            .meta
-            .expires_at
-            .as_deref()
-            .and_then(epoch_secs_from_rfc3339);
-        !matches!((at, now), (Some(at), Some(now)) if at <= now)
-    });
+    found.retain(|preference| !is_expired(&preference.page, now));
     found.sort_by_key(|preference| preference_rank(&preference.page));
     found
+}
+
+/// A page expires at the instant named by expires_at, as in consolidation.
+pub(crate) fn is_expired(page: &Page, now: Option<i64>) -> bool {
+    let at = page
+        .meta
+        .expires_at
+        .as_deref()
+        .and_then(epoch_secs_from_rfc3339);
+    matches!((at, now), (Some(at), Some(now)) if at <= now)
 }
 
 /// 0 for a required shared page, 1 for a personal one, 2 for a shared one.

@@ -85,6 +85,13 @@ impl Divergence {
         self.remote_only.len()
     }
 }
+/// One remote file change. A deletion carries no content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncomingFile {
+    pub path: Utf8PathBuf,
+    pub content: Option<Vec<u8>>,
+}
+
 /// Files modified/added/untracked and files deleted between a base commit and
 /// the working tree.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -34,6 +34,9 @@ with Landlock, creating an instructions link fails with
 sandbox does not grant to the session's own provider, such as another chosen
 agent's folder. Run `ivar skill sync -g` outside the session to create the link.
 
+Remote preference checks write their downloaded objects and notice state inside
+the session view. The checks run under Landlock with the existing permissions.
+
 These cases also need a command outside the session:
 
 - An agent chosen with `ivar init -g` after the session opened: its links are

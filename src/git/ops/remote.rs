@@ -191,6 +191,21 @@ macro_rules! git_remote_methods {
             expected_tip: &str,
         ) -> Result<(), Error>;
 
+        /// Read remote changes under `under`, using a disposable object cache.
+        ///
+        /// # Errors
+        ///
+        /// Returns an error if git, the remote, or the object cache is unavailable.
+        fn incoming_files(
+            &self,
+            worktree: &Utf8Path,
+            upstream: &Upstream,
+            objects: &Utf8Path,
+            under: &Utf8Path,
+        ) -> Result<Vec<IncomingFile>, Error> {
+            exec::incoming_files(worktree, upstream, objects, under)
+        }
+
         /// Push `HEAD` to `upstream`, never forced and never prompting, giving up
         /// after a deadline.
         ///

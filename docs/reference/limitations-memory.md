@@ -112,6 +112,16 @@ starts from the pages live in the new session. In Codex, trust the hook as
 you would for repository instructions. In OMP, run `ivar sync` to install the
 updated hooks.
 
+Claude Code, Codex and OMP remember a proposed page write for ten minutes.
+During that interval a colleague's edit to the same page can be mistaken for
+the agent's own change and go unreported.
+
+Remote notices require `auto_commit`, `auto_push`, an upstream branch and Git
+2.31 or newer. An unreachable remote yields no new notices. An SSH key that
+requires a touch or approval can ask for it at each check. Run `ivar hall sync`
+to bring the pages into the hall. Until then each new subagent gets the notice
+once.
+
 ## The memory review
 
 - A captured write counts as a written page only when the provider's hook exposes its

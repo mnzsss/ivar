@@ -1,0 +1,139 @@
+//! Read remote changes without writing objects or refs into the hall.
+
+use camino::Utf8Path;
+
+use super::remote::NETWORK_DEADLINE;
+use super::{git, refused, run, run_with_deadline_group};
+use crate::git::{Error, IncomingFile, Upstream};
+use crate::infra::{fs, proc};
+
+/// Compare the remote tip with its fork point from HEAD, omitting local work.
+/// Download into a disposable cache so the fetch can coexist with hall sync.
+pub(crate) fn incoming_files(
+    worktree: &Utf8Path,
+    upstream: &Upstream,
+    objects: &Utf8Path,
+    under: &Utf8Path,
+) -> Result<Vec<IncomingFile>, Error> {
+    let command = || git().cwd(worktree).env("GIT_NO_LAZY_FETCH", "1");
+    let own = run(&command().args([
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "objects",
+    ]))?;
+    let listed = run_with_deadline_group(
+        &command().args(["ls-remote", "--", &upstream.remote, &upstream.branch_ref]),
+        NETWORK_DEADLINE,
+    )?;
+    // The deadline runner merges stderr into stdout. Only an exact ref line counts.
+    let Some(tip) = listed.lines().find_map(|line| {
+        let (oid, name) = line.split_once('\t')?;
+        (name == upstream.branch_ref
+            && matches!(oid.len(), 40 | 64)
+            && oid.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then_some(oid)
+    }) else {
+        return Ok(Vec::new());
+    };
+    let known = command().args(["merge-base", "--is-ancestor", tip, "HEAD"]);
+    if proc::capture(&known)?.success() {
+        return Ok(Vec::new());
+    }
+
+    fs::remove_path(objects)?;
+    fs::ensure_dir(objects)?;
+    let borrowing = || {
+        command().env("GIT_OBJECT_DIRECTORY", objects.as_str()).env(
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            own.trim_end_matches('\n'),
+        )
+    };
+    // An empty refmap and a refspec without a destination leave refs alone.
+    // A configured bundle URI can write its own refs independently of that refmap.
+    run_with_deadline_group(
+        &borrowing()
+            .args([
+                "-c",
+                "fetch.writeCommitGraph=false",
+                "-c",
+                "fetch.bundleURI=",
+            ])
+            .args([
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-prune",
+                "--no-prune-tags",
+                "--no-write-fetch-head",
+                "--no-auto-maintenance",
+                "--no-recurse-submodules",
+                "--no-update-shallow",
+                "--refmap=",
+                "--",
+            ])
+            .args([&upstream.remote, &upstream.branch_ref]),
+        NETWORK_DEADLINE,
+    )?;
+    let base = run(&borrowing().args(["merge-base", "HEAD", tip]))?;
+    let raw = stdout(
+        &borrowing()
+            .args([
+                "--literal-pathspecs",
+                "diff",
+                "--raw",
+                "-z",
+                "--no-renames",
+                "--no-abbrev",
+                base.trim(),
+                tip,
+                "--",
+            ])
+            .arg(under.as_str()),
+    )?;
+    changed_blobs(&raw)
+        .map(|(path, blob)| {
+            let content = blob
+                .map(|blob| stdout(&borrowing().args(["cat-file", "blob", blob])))
+                .transpose()?;
+            Ok(IncomingFile {
+                path: path.into(),
+                content,
+            })
+        })
+        .collect()
+}
+
+/// Local object reads keep stderr separate and preserve the exact bytes.
+fn stdout(command: &proc::Command) -> Result<Vec<u8>, Error> {
+    let output = proc::capture_raw(command)?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(refused(command, &String::from_utf8_lossy(&output.stderr)))
+    }
+}
+
+/// Links and submodules are left out. Paths that cannot be represented as UTF-8
+/// cannot name a preference page.
+fn changed_blobs(raw: &[u8]) -> impl Iterator<Item = (&str, Option<&str>)> {
+    let mut fields = raw.split(|byte| *byte == 0);
+    std::iter::from_fn(move || Some((fields.next()?, fields.next()?))).filter_map(|(head, path)| {
+        let path = std::str::from_utf8(path).ok()?;
+        let mut parts = std::str::from_utf8(head)
+            .ok()?
+            .strip_prefix(':')?
+            .split(' ');
+        let (old, mode) = (parts.next()?, parts.next()?);
+        let (_, blob) = (parts.next()?, parts.next()?);
+        match mode {
+            "000000" if matches!(old, "100644" | "100755") => Some((path, None)),
+            "100644" | "100755" => Some((path, Some(blob))),
+            _ => None,
+        }
+    })
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/git/incoming.rs"]
+mod tests;
