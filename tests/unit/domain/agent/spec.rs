@@ -87,6 +87,7 @@ fn image_and_command_override_the_tool() {
 #[case::telegram_channel_starting_with_a_digit("a", AgentFrontmatter { notify: Some("telegram:@12345".into()), ..base() }, "notify")]
 #[case::bad_timeout("a", AgentFrontmatter { timeout: Some("forever".into()), ..base() }, "timeout")]
 #[case::escaping_workdir("a", AgentFrontmatter { workdir: Some("../etc".into()), ..base() }, "workdir")]
+#[case::feature_without_hall_sync("a", AgentFrontmatter { access: Access::Feature, sync_hall: Some(false), workdir: Some("api".into()), ..base() }, "sync_hall")]
 #[case::feature_without_workdir("a", AgentFrontmatter { access: Access::Feature, ..base() }, "workdir")]
 #[case::write_on_docker("a", AgentFrontmatter { write: vec!["brand".into()], ..base() }, "write")]
 #[case::write_escaping("a", AgentFrontmatter { runtime: Runtime::Host, write: vec!["brand/../..".into()], ..base() }, "write")]

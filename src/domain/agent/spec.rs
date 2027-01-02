@@ -21,6 +21,7 @@ pub struct AgentFrontmatter {
     pub at: Option<String>,
     #[serde(default)]
     pub access: Access,
+    pub sync_hall: Option<bool>,
     #[serde(default)]
     pub runtime: Runtime,
     #[serde(default)]
@@ -177,6 +178,7 @@ pub struct AgentSpec {
     pub name: String,
     pub timing: Timing,
     pub access: Access,
+    pub sync_hall: bool,
     pub runtime: Runtime,
     pub network: Vec<String>,
     pub secrets: Vec<String>,
@@ -332,6 +334,24 @@ fn timing_of(fm: &AgentFrontmatter) -> Result<Timing, SpecError> {
     }
 }
 
+fn validate_workdir(workdir: Option<&str>, access: Access) -> Result<(), SpecError> {
+    if let Some(dir) = workdir
+        && (dir.is_empty() || dir.starts_with('/') || dir.split('/').any(|part| part == ".."))
+    {
+        return Err(err(
+            "workdir",
+            format!("`{dir}` must be a relative path inside the hall's repos, without `..`"),
+        ));
+    }
+    if access == Access::Feature && workdir.is_none() {
+        return Err(err(
+            "workdir",
+            "`access: feature` needs `workdir` naming the repo to change",
+        ));
+    }
+    Ok(())
+}
+
 impl AgentSpec {
     /// # Errors
     ///
@@ -398,20 +418,12 @@ impl AgentSpec {
             return Err(err("scripts", reason));
         }
         let notify = fm.notify.as_deref().map(notify_target).transpose()?;
-        if let Some(dir) = fm.workdir.as_deref()
-            && (dir.is_empty() || dir.starts_with('/') || dir.split('/').any(|part| part == ".."))
-        {
-            return Err(err(
-                "workdir",
-                format!("`{dir}` must be a relative path inside the hall's repos, without `..`"),
-            ));
+        // Existing agent files and callers that build specs keep automatic Git sync.
+        let sync_hall = fm.sync_hall.unwrap_or(true);
+        if !sync_hall && fm.access == Access::Feature {
+            return Err(err("sync_hall", "`false` requires `access: read`"));
         }
-        if fm.access == Access::Feature && fm.workdir.is_none() {
-            return Err(err(
-                "workdir",
-                "`access: feature` needs `workdir` naming the repo to change",
-            ));
-        }
+        validate_workdir(fm.workdir.as_deref(), fm.access)?;
         let timeout = fm
             .timeout
             .as_deref()
@@ -423,6 +435,7 @@ impl AgentSpec {
             name: name.to_owned(),
             timing,
             access: fm.access,
+            sync_hall,
             runtime: fm.runtime,
             network: fm.network,
             secrets: fm.secrets,
