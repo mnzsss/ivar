@@ -8,6 +8,8 @@ read line || echo "stdin:eof"
 [ -n "$HOST_FAKE_GRANDCHILD" ] && { sleep 60 & echo $! > "$HOST_FAKE_GRANDCHILD"; }
 [ -n "$HOST_FAKE_REFRESH" ] && { printf '%s' "$HOST_FAKE_REFRESH" > "$CLAUDE_CONFIG_DIR/.credentials.json"; echo '{"hooks":1}' > "$CLAUDE_CONFIG_DIR/settings.json"; }
 [ -n "$HOST_FAKE_OUTPUT" ] && printf '%s\n' "$HOST_FAKE_OUTPUT"
+[ -n "$HOST_FAKE_STDERR" ] && printf '%s\n' "$HOST_FAKE_STDERR" >&2
+[ -n "$HOST_FAKE_MEDITATE_STATUS" ] && printf '%s\n' "$HOST_FAKE_MEDITATE_STATUS" > "$IVAR_MEDITATE_STATUS_FILE"
 [ -n "$HOST_FAKE_SLEEP" ] && sleep "$HOST_FAKE_SLEEP"
 exit 0
 "#;
@@ -48,6 +50,9 @@ impl HostFake {
         std::fs::write(home.join(".claude.json"), "{\"oauthAccount\":1}").unwrap();
         std::fs::create_dir_all(home.join(".codex")).unwrap();
         std::fs::write(home.join(".codex/auth.json"), "{\"token\":\"codex\"}").unwrap();
+        let opencode = home.join(".local/share/opencode");
+        std::fs::create_dir_all(&opencode).unwrap();
+        std::fs::write(opencode.join("auth.json"), r#"{"token":"opencode"}"#).unwrap();
         Self { dir, home }
     }
 
@@ -141,6 +146,85 @@ fn a_host_run_launches_the_tool_in_the_sandbox_without_git_credentials() {
         assert!(!env.contains(absent), "{absent} reached the host run");
     }
     assert!(!root.join(".ivar/agents/tmp").join(&receipt.run_id).exists());
+}
+
+#[test]
+fn a_name_alone_does_not_change_host_receipts() {
+    let (_guard, root) = hall_with_agent("runtime: host\ntool: codex\n");
+    std::fs::rename(
+        root.join("agents/nightly.md"),
+        root.join("agents/meditate-memory.md"),
+    )
+    .unwrap();
+    let fake = HostFake::new(&root);
+    let _r = redirect_on_this_thread(
+        LAUNCHER,
+        fake.command().env("HOST_FAKE_OUTPUT", "normal output"),
+    );
+    let receipt = run_named(&root, "meditate-memory", host_deps(&fake.home, true));
+    assert_eq!(receipt.outcome, AgentRunOutcome::Succeeded);
+    assert!(receipt.output.contains("normal output"));
+}
+
+#[rstest]
+#[case::codex(
+    "codex",
+    "published",
+    "Memory review report published.",
+    AgentRunOutcome::Succeeded
+)]
+#[case::opencode(
+    "opencode",
+    "report-error",
+    "BLOCKED: Memory report could not be completed.",
+    AgentRunOutcome::Blocked
+)]
+#[case::missing(
+    "codex",
+    "",
+    "FAILED: Memory review did not provide a valid status.",
+    AgentRunOutcome::Failed
+)]
+#[case::invalid(
+    "opencode",
+    "published\nprivate report text",
+    "FAILED: Memory review did not provide a valid status.",
+    AgentRunOutcome::Failed
+)]
+fn meditate_receipts_only_store_the_final_status(
+    #[case] tool: &str,
+    #[case] status: &str,
+    #[case] expected: &str,
+    #[case] outcome: AgentRunOutcome,
+) {
+    let (_guard, root) = hall_with_agent(&format!(
+        "runtime: host\ntool: {tool}\ntimeout: 5s\nenv:\n  IVAR_MEDITATE_RECEIPT: status\n"
+    ));
+    std::fs::rename(
+        root.join("agents/nightly.md"),
+        root.join("agents/meditate-memory.md"),
+    )
+    .unwrap();
+    let fake = HostFake::new(&root);
+    let _r = redirect_on_this_thread(
+        LAUNCHER,
+        fake.command()
+            .env(
+                "HOST_FAKE_OUTPUT",
+                r#"{"observations":["private evidence"]}"#,
+            )
+            .env(
+                "HOST_FAKE_STDERR",
+                "cat > draft <<EOF\nprivate report text\nEOF",
+            )
+            .env("HOST_FAKE_MEDITATE_STATUS", status),
+    );
+
+    let receipt = run_named(&root, "meditate-memory", host_deps(&fake.home, true));
+
+    assert_eq!(receipt.outcome, outcome);
+    assert_eq!(receipt.output, expected);
+    assert_eq!(stored(&root, &receipt), receipt);
 }
 
 /// See the container twin in `run.rs`: a scheduled-agent run must not reach the

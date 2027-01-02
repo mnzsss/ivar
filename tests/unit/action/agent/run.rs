@@ -5,6 +5,8 @@
     clippy::indexing_slicing
 )]
 
+use rstest::rstest;
+
 use super::*;
 use crate::domain::agent::receipt::AgentRunOutcome;
 use crate::infra::proc::Command;
@@ -38,6 +40,17 @@ fn hall_with_agent(frontmatter: &str) -> (tempfile::TempDir, Utf8PathBuf) {
     (guard, root)
 }
 
+#[rstest]
+#[case::omitted("", true)]
+#[case::null("sync_hall: null\n", true)]
+#[case::enabled("sync_hall: true\n", true)]
+#[case::disabled("sync_hall: false\n", false)]
+fn hall_sync_defaults_to_enabled(#[case] field: &str, #[case] enabled: bool) {
+    let (_guard, root) = hall_with_agent(&format!("tool: claude\n{field}"));
+    let spec = crate::store::agent::load(&Layout::at(root), "nightly").unwrap();
+    assert_eq!(spec.sync_hall, enabled);
+}
+
 fn run_manual(root: &Utf8PathBuf) -> AgentRunReceipt {
     run(
         &Ctx::new(root.clone()),
@@ -51,13 +64,23 @@ fn run_manual(root: &Utf8PathBuf) -> AgentRunReceipt {
 }
 
 fn stored(root: &Utf8PathBuf, receipt: &AgentRunReceipt) -> AgentRunReceipt {
-    crate::store::agent::read_receipt(&Layout::at(root.clone()), "nightly", &receipt.run_id)
+    crate::store::agent::read_receipt(&Layout::at(root.clone()), &receipt.agent, &receipt.run_id)
         .unwrap()
         .unwrap()
 }
 
-fn git(cwd: &Utf8Path, args: &[&str]) {
+fn git(cwd: &Utf8Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=ivar tests",
+            "-c",
+            "user.email=tests@ivar.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=",
+        ])
         .args(args)
         .current_dir(cwd)
         .output()
@@ -68,6 +91,7 @@ fn git(cwd: &Utf8Path, args: &[&str]) {
         args.join(" "),
         String::from_utf8_lossy(&output.stderr)
     );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 /// `hall_with_agent` plus one synced repo, `api`, whose origin is returned.
@@ -115,6 +139,58 @@ fn a_run_refreshes_the_default_branches_before_it_starts() {
         "v1\n"
     );
     assert!(receipt.fetch_warnings.is_empty());
+}
+
+// Exercise the shared runner through both triggers with a real hall Git tip.
+#[test]
+fn local_read_agent_skips_git_sync_for_both_triggers() {
+    for trigger in [Trigger::Manual, Trigger::Schedule] {
+        let (_guard, root, origin) =
+            hall_with_agent_and_repo("tool: claude\naccess: read\nsync_hall: false\n");
+        git(&root, &["init", "--initial-branch=main"]);
+        git(&root, &["add", "agents/nightly.md"]);
+        git(&root, &["commit", "-m", "baseline"]);
+        let repo = root.join(".ivar/repos/api/main");
+        let repo_head = git(&repo, &["rev-parse", "HEAD"]);
+        let tracking = git(&repo, &["rev-parse", "refs/remotes/origin/main"]);
+        let pending = root.join("pending.md");
+        std::fs::write(&pending, "keep pending\n").unwrap();
+        std::fs::write(origin.join("CHANGELOG.md"), "v1\n").unwrap();
+        git(&origin, &["add", "CHANGELOG.md"]);
+        git(&origin, &["commit", "-m", "v1"]);
+        let fake = FakeDocker::install(&root);
+        let _redirect = redirect_on_this_thread("docker", fake_docker_command(&fake));
+        let before = git(&root, &["rev-parse", "HEAD"]);
+
+        let receipt = run_with(
+            &Ctx::new(root.clone()),
+            RunInput {
+                name: "nightly".into(),
+                trigger,
+            },
+            &HostDeps::system,
+            &|_| true,
+        )
+        .unwrap()
+        .value;
+
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]), before);
+        assert_eq!(
+            git(&root, &["status", "--porcelain", "--", "pending.md"]),
+            "?? pending.md"
+        );
+        assert_eq!(std::fs::read_to_string(pending).unwrap(), "keep pending\n");
+        assert_eq!(git(&repo, &["rev-parse", "HEAD"]), repo_head);
+        assert_eq!(
+            git(&repo, &["rev-parse", "refs/remotes/origin/main"]),
+            tracking
+        );
+        assert!(!repo.join("CHANGELOG.md").exists());
+        assert_eq!(receipt.outcome, AgentRunOutcome::Succeeded);
+        assert!(receipt.fetch_warnings.is_empty());
+        assert!(receipt.sync_warnings.is_empty());
+        assert_eq!(stored(&root, &receipt), receipt);
+    }
 }
 
 /// Best effort: a repo that cannot refresh is named on the receipt and the run

@@ -165,7 +165,11 @@ pub(crate) fn run_spec(
         );
     }
     // After the DNS wait, so a run scheduled at boot fetches with the network up.
-    let fetch_warnings = smart_fetch(ctx, layout);
+    let fetch_warnings = if spec.sync_hall {
+        smart_fetch(ctx, layout)
+    } else {
+        Vec::new()
+    };
     let mut secret_values: Vec<String> = Vec::new();
     let attempt = (|| -> Result<Attempt, Failure> {
         let secrets = AgentSecrets::read(layout)?.select(&spec.secrets)?;
@@ -370,7 +374,7 @@ pub(crate) fn finish(
     // After the task file has moved, so the move is swept in the same sync.
     // The receipt is already on disk; it is only rewritten to add what the
     // sync could not do, and a failure to do so is not worth failing the run.
-    if record::records(&report.value) {
+    if spec.sync_hall && record::records(&report.value) {
         let warnings = record::record_run(layout, spec, &report.value);
         if !warnings.is_empty() {
             report.value.sync_warnings = warnings;

@@ -10,10 +10,12 @@
 //! `finish`, which is where a run is recorded.
 
 use camino::{Utf8Path, Utf8PathBuf};
+use rstest::rstest;
 
 use super::*;
 use crate::action::Ctx;
-use crate::action::agent::run::{RunInput, finish, run};
+use crate::action::agent::run::HostDeps;
+use crate::action::agent::run::{RunInput, finish, run_with};
 use crate::action::hall::{InitInput, init};
 use crate::domain::agent::receipt::Trigger;
 use crate::infra::proc::redirect_on_this_thread;
@@ -231,6 +233,30 @@ fn a_root_with_nothing_changed_makes_no_operation_commit() {
 }
 
 #[test]
+fn a_read_agent_can_keep_its_output_and_pending_changes_local() {
+    let f = fixture();
+    let path = f.root.join("agents/nightly.md");
+    let agent = std::fs::read_to_string(&path).unwrap();
+    let agent = agent.replacen("---\n", "---\naccess: read\nsync_hall: false\n", 1);
+    std::fs::write(&path, agent).unwrap();
+    f.agent_writes();
+    git(&f.root, &["add", "unrelated.md"]);
+    let head = f.head();
+    let remote_tip = f.remote_tip();
+    let status = git(&f.root, &["status", "--porcelain", "-uall"]);
+
+    let receipt = f.finish(AgentRunOutcome::Succeeded);
+
+    assert_eq!(f.head(), head);
+    assert_eq!(f.remote_tip(), remote_tip);
+    assert_eq!(git(&f.root, &["status", "--porcelain", "-uall"]), status);
+    assert_eq!(receipt.outcome, AgentRunOutcome::Succeeded);
+    assert!(receipt.sync_warnings.is_empty());
+    let stored = store::agent::read_receipt(&f.layout, "nightly", &receipt.run_id).unwrap();
+    assert_eq!(stored, Some(receipt));
+}
+
+#[test]
 fn auto_commit_off_turns_the_run_sync_off() {
     let f = fixture();
     f.set_manifest("auto_commit", false);
@@ -280,12 +306,17 @@ fn a_sync_warning_lands_in_the_stored_receipt_and_leaves_the_outcome_alone() {
     assert_eq!(stored, receipt);
 }
 
-#[test]
-fn a_concluded_task_moves_to_done_in_the_same_sync() {
+#[rstest]
+#[case::default("", true)]
+#[case::local("sync_hall: false\n", false)]
+fn a_successful_task_concludes_with_or_without_hall_sync(
+    #[case] frontmatter: &str,
+    #[case] sync_hall: bool,
+) {
     let f = fixture();
     f.write(
         "agents/recheck.md",
-        "---\nat: 2026-11-08T09:00\ntool: claude\n---\nLook again.\n",
+        &format!("---\nat: 2026-11-08T09:00\ntool: claude\n{frontmatter}---\nLook again.\n"),
     );
     git(&f.root, &["add", "-A"]);
     git(&f.root, &["commit", "-m", "task"]);
@@ -293,18 +324,31 @@ fn a_concluded_task_moves_to_done_in_the_same_sync() {
     let fake = FakeDocker::install(&f.root);
     let _docker = redirect_on_this_thread("docker", fake_docker_command(&fake));
 
-    let receipt = run(
+    let head = f.head();
+    let receipt = run_with(
         &Ctx::new(f.root.clone()),
         RunInput {
             name: "recheck".into(),
             trigger: Trigger::Schedule,
         },
+        &HostDeps::system,
+        &|_| true,
     )
     .unwrap()
     .value;
 
     assert_eq!(receipt.outcome, AgentRunOutcome::Succeeded);
     assert!(!f.root.join("agents/recheck.md").exists());
+    assert!(
+        f.root
+            .join("agents/done/recheck.2026-11-08T0900.md")
+            .exists()
+    );
+    if !sync_hall {
+        assert_eq!(f.head(), head);
+        assert_eq!(f.remote_tip(), head);
+        return;
+    }
     let touched = f.touched("HEAD");
     assert!(
         touched.contains(&"agents/recheck.md".to_owned()),

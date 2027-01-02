@@ -10,9 +10,9 @@ The memory tools, their lint codes and usage counts are in
 The server is `ivar`, so a provider sees it as `<hall>-ivar`. The command is still
 `ivar graph mcp`. `serverInfo.name` is `ivar`.
 
-The default surface lists 22 tools, including `graph_explore`, `graph_feedback`,
-`context_inspect`, `context_suggest` and the eighteen `memory_*` tools.
-`ivar graph mcp --tools all` lists 32 tools.
+The default surface lists 23 tools, including `graph_explore`, `graph_feedback`,
+`context_inspect`, `context_suggest` and the nineteen `memory_*` tools.
+`ivar graph mcp --tools all` lists 33 tools.
 `graph_explore` and `memory_query` carry `anthropic/alwaysLoad`.
 Every answer is bounded and paginated, and tools are enabled by group: see
 [MCP output contract and tool groups](mcp-output-contract.md).

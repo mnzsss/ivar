@@ -30,6 +30,7 @@ ivar runs no process of its own between runs. Linux with systemd only.
 | `model` | tool default | passed to the tool unchanged |
 | `image` + `command` | — | run your own image and argv instead of `tool` |
 | `access` | `read` | `read`: repos mounted read-only, the run produces a report. `feature`: only the `agent-<name>` feature worktree is writable |
+| `sync_hall` | `true` | `false` requires `access: read` and skips the runner's automatic Git synchronization. An omitted or `null` value uses the default |
 | `runtime` | `docker` | `docker`: the container below. `host`: the installed `tool` under your own login, confined by Landlock; needs `tool`, refuses `image`, `command` and `network` |
 | `workdir` | `/workspace` | relative path under the hall's repos, first segment is the repo; required for `access: feature` |
 | `write` | `[]` | `runtime: host` only. Extra writable paths: absolute (`/srv/out`), home-relative (`~/.cache/x`) or hall-relative (`brand/metricas`); no `..`. Each must exist when the run starts |
@@ -191,7 +192,7 @@ run was still going), `timed_out`. Receipts live in
 `succeeded` run concludes it; see
 [Agent Tasks](#agent-tasks).
 
-Before the repos are mounted, every run fetches and fast-forwards each repo's
+By default, before the repos are mounted, the runner fetches and fast-forwards each repo's
 default branch, as `ivar session start` does, so the agent reads what the
 origins have and not what the last sync left. It is best effort: a repo whose
 fetch fails or whose default branch cannot fast-forward is read as it is on
@@ -201,6 +202,12 @@ not change. Every fetch into a repo's bare clone (Smart Fetch, `feature promote`
 session base views) runs under one per-repo lock, so simultaneous runs fetch
 one at a time and none of them fails on git's ref lock. The wait has no
 timeout: a fetch stuck on the network holds the others.
+
+Set `sync_hall: false` in a read agent's frontmatter to use the local default
+branches as they are. The runner skips Smart Fetch before launch and skips
+automatic hall commits and pushes after success. Timer and manual runs still
+write their usual receipts and send configured notifications. A successful
+Agent Task still moves to `agents/done/` locally.
 
 ### Declaring an outcome
 
@@ -305,3 +312,25 @@ An agent file that fails to load when its timer fires writes no receipt;
 its error is only in the systemd journal: `journalctl --user -u <unit>`. An
 Agent Task in that state stays pending, and its timer has already elapsed:
 fix the file and run `ivar agent sync`, which fires it.
+
+## Weekly memory curation
+
+Ask the `ivar-meditate-memory` skill to install its weekly Meditate template
+when the hall owner requests scheduled curation. The template uses a host
+agent with read access and `sync_hall: false`. Setup binds the hall, installed
+helper and chosen provider in the prompt and inlines the curation reference
+for scratch runs.
+
+Manual and timer runs use the same agent lock. Complete reports live in
+`.ivar/agents/state/meditate-memory/<tool>/meditate-memory/<snapshot_id>.md`
+in the hall. The helper reuses reports across provider changes and skips
+snapshots whose events all appeared in earlier reports. Keep the template's `IVAR_MEDITATE_RECEIPT: status`
+environment setting. It makes the host runner save only a generic status from
+`$IVAR_MEDITATE_STATUS_FILE` in the receipt. A missing or invalid status fails
+the run without copying the tool transcript into the receipt.
+
+Open a report interactively to review individual recommendations. The
+snapshot, scope and target identify each draft and verdict through
+`memory_learning_review`. Agent feedback covers the whole run. Applying a
+recommendation requires explicit user approval and revalidation of the
+destination.

@@ -5,7 +5,7 @@ use super::respond::respond;
 use crate::action::Ctx;
 use crate::action::memory::coordination::cli;
 use crate::action::memory::preference_fetch::fetch_preferences;
-use crate::action::memory::{clean, eval, lint, query, reindex, repair, review, status};
+use crate::action::memory::{clean, eval, evidence, lint, query, reindex, repair, review, status};
 use crate::cli::MemoryCommand;
 use crate::cli::memory::{EvalCommand, HandoffCommand};
 
@@ -52,6 +52,9 @@ pub(super) fn dispatch_memory(
         MemoryCommand::Capture { .. } | MemoryCommand::Brief { .. } => ExitCode::SUCCESS,
         MemoryCommand::Status { read_only } => {
             respond(status_outcome(ctx, read_only), json, stdout, stderr)
+        }
+        MemoryCommand::Evidence { session } => {
+            dispatch_evidence(ctx, session.as_deref(), json, stdout, stderr)
         }
         MemoryCommand::Clean => respond(clean::clean(ctx), json, stdout, stderr),
         MemoryCommand::Query {
@@ -143,6 +146,16 @@ pub(super) fn dispatch_memory(
             }
         },
     }
+}
+
+fn dispatch_evidence(
+    ctx: &Ctx,
+    session: Option<&str>,
+    json: bool,
+    stdout: &mut impl io::Write,
+    stderr: &mut impl io::Write,
+) -> ExitCode {
+    respond(evidence::run(ctx, session), json, stdout, stderr)
 }
 
 fn dispatch_eval(

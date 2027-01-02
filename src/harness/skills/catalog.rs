@@ -91,6 +91,21 @@ const SKILLS: &[ShippedSkill] = &[
         legacy_sha256: None,
     },
     ShippedSkill {
+        id: "reflect-memory",
+        files: &[skill_file!("ivar-reflect-memory", "SKILL.md")],
+        legacy_sha256: None,
+    },
+    ShippedSkill {
+        id: "meditate-memory",
+        files: &[
+            skill_file!("ivar-meditate-memory", "SKILL.md"),
+            skill_file!("ivar-meditate-memory", "references/curation.md"),
+            skill_file!("ivar-meditate-memory", "references/periodic-agent.md"),
+            skill_file!("ivar-meditate-memory", "references/report-state.sh"),
+        ],
+        legacy_sha256: None,
+    },
+    ShippedSkill {
         id: "save-feature-progress",
         files: &[skill_file!("ivar-save-feature-progress", "SKILL.md")],
         legacy_sha256: None,

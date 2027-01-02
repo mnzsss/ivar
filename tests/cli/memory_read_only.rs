@@ -234,3 +234,156 @@ fn a_database_of_another_program_is_not_read_as_memory() {
 
     assert_unchanged(&root, &before);
 }
+
+#[test]
+fn evidence_reads_only_committed_observations() {
+    let (_guard, root) = hall_with_a_pending_spool();
+    // A rollback-journal database can take read locks in a directory
+    // where a quiescent WAL database could not initialize its sidecars.
+    let db = rusqlite::Connection::open(root.join(".ivar/memory.db")).unwrap();
+    db.execute_batch("PRAGMA journal_mode = DELETE;").unwrap();
+    drop(db);
+    let before = snapshot(&root);
+
+    // A scheduled host agent cannot modify the hall database.
+    let report = read_only_json(&root, &["evidence"]);
+
+    assert_unchanged(&root, &before);
+    assert_eq!(report["schema"], "ivar.memory.evidence/1");
+    assert_eq!(report["status"], "empty");
+    assert!(report["snapshot_id"].is_null());
+    assert_eq!(report["sessions"], json!([]));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+#[expect(clippy::print_stderr, reason = "a Landlock-less kernel skips visibly")]
+fn evidence_reads_a_closed_wal_database_inside_the_host_sandbox() {
+    let (_guard, root) = hall_with_a_pending_spool();
+    run(&root, &["memory", "status"]);
+    let layout = ivar::store::layout::Layout::at(root.clone());
+    let path = layout.memory_db();
+    let db = ivar::store::memory::db::MemoryDb::open(path.as_std_path()).unwrap();
+    // Use the captured prompt's timestamp and explicit closure, so the
+    // fixture needs neither a wall clock nor a wait for the idle cutoff.
+    db.conn().execute_batch(
+        "INSERT INTO observations
+         (event_id, source_event, occurred_at, native_session_id, provider,
+          ivar_version, origin, importance, body)
+         SELECT 'second', source_event, occurred_at, 'second', provider,
+                ivar_version, origin, importance, body
+           FROM observations WHERE native_session_id = 'native-1' AND source_event = 'session.prompted';
+         INSERT INTO observations
+         (event_id, source_event, occurred_at, native_session_id, provider,
+          ivar_version, origin, importance, body)
+         SELECT event_id || '-end', 'session.ended', occurred_at, native_session_id,
+                provider, ivar_version, '', 1, '{}'
+           FROM observations WHERE source_event = 'session.prompted';",
+    ).unwrap();
+    let journal_mode: String = db
+        .conn()
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(journal_mode, "wal");
+    drop(db);
+    let before = snapshot(&root);
+    assert!(!before.contains_key("memory.db-wal"));
+    assert!(!before.contains_key("memory.db-shm"));
+
+    let scratch = root.join("scratch");
+    std::fs::create_dir(&scratch).unwrap();
+    let output = ivar()
+        .current_dir(&root)
+        .args([
+            "--json",
+            "agent",
+            "sandbox",
+            "--write",
+            scratch.as_str(),
+            "--",
+        ])
+        .arg(env!("CARGO_BIN_EXE_ivar"))
+        .args(["memory", "evidence", "--json"])
+        .output()
+        .unwrap();
+    if String::from_utf8_lossy(&output.stdout).contains("agent.landlock_unavailable") {
+        eprintln!("skipped: this kernel has no Landlock");
+        return;
+    }
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema"], "ivar.memory.evidence/1");
+    assert_eq!(report["status"], "ok", "{report}");
+    assert!(report["snapshot_id"].is_string());
+    assert_eq!(report["sessions"].as_array().unwrap().len(), 2);
+    assert_unchanged(&root, &before);
+}
+
+#[test]
+fn evidence_without_a_database_reports_unavailable() {
+    let (_guard, root) = hall_root();
+    run(&root, &["init"]);
+    let before = snapshot(&root);
+
+    let report = read_only_json(&root, &["evidence", "--session", "native-1"]);
+
+    assert_eq!(report["status"], "unavailable");
+    assert_eq!(report["reason"], "memory.evidence_missing");
+    assert_unchanged(&root, &before);
+}
+
+#[test]
+fn evidence_reads_a_live_wal_without_checkpointing() {
+    let (_guard, root) = hall_with_a_pending_spool();
+    run(&root, &["memory", "status"]);
+    let path = root.join(".ivar/memory.db");
+    drop(ivar::store::memory::db::MemoryDb::open(path.as_std_path()).unwrap());
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    writer
+        .execute_batch("PRAGMA wal_autocheckpoint = 0;")
+        .unwrap();
+    let insert = "INSERT INTO observations
+        (event_id, source_event, occurred_at, native_session_id, provider,
+         ivar_version, origin, importance, body)
+        SELECT ?1, 'session.prompted', occurred_at, 'wal-native', ?2, 'test', 'user', 1, 'captured evidence'
+          FROM observations WHERE native_session_id = 'native-1' AND source_event = 'session.prompted'";
+    let main_before = std::fs::read(&path).unwrap();
+    writer.execute(insert, ["wal-event", "codex"]).unwrap();
+    let wal = root.join(".ivar/memory.db-wal");
+    assert!(std::fs::metadata(&wal).unwrap().len() > 32);
+
+    // A live read may update SQLite's read marks in the shared-memory index.
+    writer.execute_batch("BEGIN;").unwrap();
+    writer
+        .execute(insert, ["uncommitted-event", "claude-code"])
+        .unwrap();
+    let mut before = snapshot(&root);
+    let report = read_only_json(&root, &["evidence", "--session", "wal-native"]);
+    assert_eq!(report["status"], "ok");
+    assert_eq!(report["sessions"][0]["events"][0]["event_id"], "wal-event");
+    assert_eq!(std::fs::read(&path).unwrap(), main_before);
+    let mut after = snapshot(&root);
+    assert!(before.remove("memory.db-shm").is_some());
+    assert!(after.remove("memory.db-shm").is_some());
+    assert_eq!(after, before);
+
+    writer.execute_batch("ROLLBACK;").unwrap();
+    ivar()
+        .current_dir(&root)
+        .args(["memory", "evidence", "--session", "wal-native"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("Memory evidence"))
+        .stdout(predicates::str::contains("wal-event"))
+        .stdout(predicates::str::contains("captured evidence"));
+
+    writer
+        .execute(insert, ["collision", "claude-code"])
+        .unwrap();
+    ivar()
+        .current_dir(&root)
+        .args(["memory", "evidence", "--session", "wal-native", "--json"])
+        .assert()
+        .code(2)
+        .stdout(predicates::str::contains("memory.evidence_ambiguous"));
+}

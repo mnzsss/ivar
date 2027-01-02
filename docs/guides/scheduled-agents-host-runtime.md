@@ -21,6 +21,11 @@ wait does not count against `timeout`, which covers the tool process only.
 Many agents on one tool queue behind each other, and a hall sync that
 resolves conflicts with that tool waits in the same queue.
 
+For a host agent with `access: read`, set `sync_hall: false` to run against
+the local default branches and keep any output pending in the hall. This setting
+controls ivar's automatic fetch, commit and push. The host login and sandbox
+still apply, and the runner writes receipts and sends configured notifications.
+
 Landlock limits its writes to a per-run scratch directory, the agent's
 private state directory, the hall's `.ivar/secrets/mcp-tokens/` and, with
 `access: feature`, the `agent-<name>` worktree. The token directory is there

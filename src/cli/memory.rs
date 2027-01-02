@@ -32,6 +32,12 @@ pub enum MemoryCommand {
         #[arg(long)]
         read_only: bool,
     },
+    /// Read committed evidence from up to 12 ended or idle conversations. Read-only.
+    Evidence {
+        /// Read one conversation by its exact native or ivar session ID, even if it is still open.
+        #[arg(long, value_name = "ID")]
+        session: Option<String>,
+    },
     /// Delete the hall memory database after confirmation. Nothing else deletes it.
     Clean,
     /// Search the pages under docs/memory. When no page matches and no filter is set, retained observations answer instead.
