@@ -18,6 +18,7 @@ pub struct GuardInput {
     /// Claude Code's extra hook entries: return this slice of the repository
     /// instructions and never decide.
     pub slice: Option<usize>,
+    pub(crate) preference_notice: bool,
 }
 
 impl GuardInput {
@@ -34,7 +35,11 @@ impl GuardInput {
                 "`--slice` is only for claude-code",
             ));
         }
-        Ok(Self { provider, slice })
+        Ok(Self {
+            provider,
+            slice,
+            preference_notice: false,
+        })
     }
 }
 
@@ -56,5 +61,8 @@ pub fn run(input: &GuardInput) -> Result<GuardOutcome, Failure> {
         stdin.clear();
     }
 
+    if input.preference_notice && input.provider == Provider::OpenCode {
+        return Ok(super::guard::opencode_notice(&stdin));
+    }
     super::guard::guard(input.provider, &stdin, input.slice)
 }

@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use camino::Utf8Path;
 
+use super::preference_state::{preference_state_dir, record_baseline};
 use super::preferences::preferences_section;
 pub use super::preferences::{BRIEF_MAX_PREFERENCES, PREFERENCES_HEADER};
 
@@ -12,6 +13,7 @@ use crate::action::hall::{SyncHealth, system_sync_health};
 use crate::action::memory::mcp::{CHAT_INSTRUCTION, same_hall};
 use crate::action::script::hall_relative;
 use crate::action::session::env::SessionEnv;
+use crate::action::session::instructions::file_key;
 use crate::domain::coordination::{Handoff, Queue, Viewer};
 use crate::domain::feature::Feature;
 use crate::domain::script::Script;
@@ -97,6 +99,51 @@ pub fn brief_with_chat(
         preferences_section(&layout).into(),
         scripts_section(&layout).into(),
     ])
+}
+
+/// Snapshot the preferences before rendering. A concurrent edit can then
+/// cause one extra notice instead of hiding a change the brief did not show.
+pub fn record_shown_preferences(
+    cwd: &Utf8Path,
+    hall: Option<&str>,
+    ambient_session: Option<&str>,
+    payload: &serde_json::Value,
+    now: i64,
+) {
+    let Some(agent) = agent_of(payload) else {
+        return;
+    };
+    let layout = match hall {
+        Some(hall) => Layout::at(hall),
+        None => match Layout::discover(cwd) {
+            Ok(Some(layout)) => layout,
+            _ => return,
+        },
+    };
+    if !crate::infra::fs::is_file(&layout.manifest()).unwrap_or(false) {
+        return;
+    }
+    let Ok(env) = SessionEnv::resolve_for_agent(cwd, ambient_session) else {
+        return;
+    };
+    let env = env.filter(|env| same_hall(&env.hall, layout.root()));
+    let dir = preference_state_dir(env.as_ref(), &layout);
+    record_baseline(&layout, &dir, &file_key(&agent), now);
+}
+
+/// Match the guard's key for Claude Code, Codex, and OMP session starts.
+fn agent_of(payload: &serde_json::Value) -> Option<String> {
+    let text = |key: &str| {
+        payload
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.is_empty())
+    };
+    if let Some(id) = text("session_id") {
+        return Some(id.to_owned());
+    }
+    let session = text("session")?;
+    crate::providers::conversation_agent(Some(session), text("agent").map(str::to_owned))
 }
 
 /// The whole brief: open handoffs and messages, then the scripts section.
