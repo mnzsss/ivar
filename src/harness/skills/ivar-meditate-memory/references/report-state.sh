@@ -18,6 +18,10 @@ regular() {
     [ ! -L "$1" ] && [ -f "$1" ]
 }
 
+substantive_body() {
+    awk '/[^[:space:][:cntrl:]]/ { found = 1; exit } END { exit !found }'
+}
+
 directory_or_missing() {
     [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -d "$1" ]; }
 }
@@ -49,6 +53,7 @@ if [ "$operation" = publish ]; then
     draft=$6
     case $tool in codex|claude|opencode) ;; *) fail 'Invalid tool' ;; esac
     regular "$draft" || fail 'Invalid draft file'
+    substantive_body < "$draft" || fail 'Empty report draft'
 fi
 
 base=$hall/.ivar/agents/state/meditate-memory
@@ -76,7 +81,13 @@ validated_header() {
     valid_id "$digest" || return 1
     # Linux byte reads through awk preserve NUL bytes. POSIX shell read can
     # discard them, so reject them in the header before interpreting it.
-    awk '/^---$/ { exit } /\x00/ { exit 1 }' < "$1" || return 1
+    awk '
+        body && /[^[:space:][:cntrl:]]/ { found = 1; exit }
+        body { next }
+        /\x00/ { exit 1 }
+        /^---$/ { body = 1 }
+        END { exit !found }
+    ' < "$1" || return 1
     header=$(read_header "$digest" < "$1") || return 1
     [ -n "$header" ] || return 1
     printf '%s\n' "$header" | awk '
@@ -94,7 +105,7 @@ inspect() {
             fail 'Invalid report directory'
         for report in "$dir"/*.md; do
             [ -e "$report" ] || [ -L "$report" ] || continue
-            header=$(validated_header "$report") || fail 'Invalid report header or path'
+            header=$(validated_header "$report") || fail 'Invalid or incomplete report'
             if [ "${report##*/}" = "$snapshot.md" ]; then
                 [ "$header" = "$ids" ] || fail 'Conflicting event IDs for snapshot'
                 if [ -z "$existing" ]; then existing=$report; fi
@@ -130,6 +141,8 @@ trap 'exit 1' HUP INT TERM
         printf '%s\n' '---' &&
         cat -- "$draft"
 } > "$temporary" || fail 'Could not write report'
+# Check the staged body too, in case the draft changed after preflight.
+sed '1,/^---$/d' "$temporary" | substantive_body || fail 'Empty report body'
 if ln -T -- "$temporary" "$final" 2>/dev/null; then
     printf 'published\t%s\n' "$final"
 else

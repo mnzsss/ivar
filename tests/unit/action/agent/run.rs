@@ -64,7 +64,7 @@ fn run_manual(root: &Utf8PathBuf) -> AgentRunReceipt {
 }
 
 fn stored(root: &Utf8PathBuf, receipt: &AgentRunReceipt) -> AgentRunReceipt {
-    crate::store::agent::read_receipt(&Layout::at(root.clone()), "nightly", &receipt.run_id)
+    crate::store::agent::read_receipt(&Layout::at(root.clone()), &receipt.agent, &receipt.run_id)
         .unwrap()
         .unwrap()
 }

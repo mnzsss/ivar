@@ -55,7 +55,6 @@ fn shipped_report_state_reuses_evidence_after_expiry_retry_and_tool_change() {
     let id = |c: &str| c.repeat(64);
     std::fs::write(&helper, reference("references/report-state.sh")).unwrap();
     std::fs::write(&ids, format!("{}\n{}\n", id("2"), id("1"))).unwrap();
-    std::fs::write(&draft, format!("event {}\n", id("3"))).unwrap();
     let command = |op: &str, snapshot: &str, tool: &str| {
         let mut cmd = Command::new("sh");
         cmd.arg(&helper)
@@ -85,7 +84,32 @@ fn shipped_report_state_reuses_evidence_after_expiry_retry_and_tool_change() {
     assert_eq!(check("a"), "new");
     let dir = root.join(".ivar/agents/state/meditate-memory/codex/meditate-memory");
     assert!(!dir.exists());
+    for body in ["", " \n\t\n"] {
+        std::fs::write(&draft, body).unwrap();
+        let result = command("publish", "a", "codex").output().unwrap();
+        assert!(!result.status.success());
+        assert!(!dir.exists());
+    }
+    std::fs::write(&draft, format!("event {}\n", id("3"))).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
+    let incomplete = dir.join(format!("{}.md", id("a")));
+    for body in ["", " \n\t\n"] {
+        std::fs::write(
+            &incomplete,
+            format!(
+                "# Meditate {}\nevent {}\nevent {}\n---\n{body}",
+                id("a"),
+                id("1"),
+                id("2")
+            ),
+        )
+        .unwrap();
+        assert!(!command("check", "a", "").output().unwrap().status.success());
+        std::fs::write(&ids, format!("{}\n", id("1"))).unwrap();
+        assert!(!command("check", "b", "").output().unwrap().status.success());
+        std::fs::write(&ids, format!("{}\n{}\n", id("2"), id("1"))).unwrap();
+    }
+    std::fs::remove_file(&incomplete).unwrap();
     std::fs::write(dir.join(".report.interrupted"), "partial").unwrap();
     assert_eq!(
         status(command("publish", "a", "codex").output().unwrap()),

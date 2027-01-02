@@ -319,6 +319,11 @@ pub(super) fn execute_host(
     ) {
         command = command.env(key, value);
     }
+    let status_path = scratch.join("meditate-status");
+    let status_only = spec.name == "meditate-memory";
+    if status_only {
+        command = command.env("IVAR_MEDITATE_STATUS_FILE", status_path.as_str());
+    }
     let log = scratch.join("output.log");
     let finished =
         proc::to_log_with_deadline(&command, &log, spec.timeout, &|seen| tool.is_blocked(seen));
@@ -328,6 +333,28 @@ pub(super) fn execute_host(
     written_back?;
     Ok(Ran {
         finished,
-        output: fs::read_text(&log)?.unwrap_or_default(),
+        output: if status_only {
+            meditate_status(&status_path).to_owned()
+        } else {
+            fs::read_text(&log)?.unwrap_or_default()
+        },
     })
+}
+
+// Only fixed statuses from the separate scratch file reach the receipt. The
+// transcript can contain raw observations and report drafts in tool results.
+fn meditate_status(path: &Utf8Path) -> &'static str {
+    let status = std::fs::symlink_metadata(path)
+        .ok()
+        .filter(|metadata| metadata.is_file() && metadata.len() <= 32)
+        .and_then(|_| fs::read_text(path).ok().flatten());
+    match status.as_deref().map(str::trim) {
+        Some("published") => "Memory review report published.",
+        Some("existing") => "Memory review report already exists.",
+        Some("seen") => "Memory evidence already reviewed.",
+        Some("insufficient-evidence") => "Insufficient memory evidence.",
+        Some("evidence-unavailable") => "BLOCKED: Memory evidence unavailable.",
+        Some("report-error") => "BLOCKED: Memory report could not be completed.",
+        _ => "FAILED: Memory review did not provide a valid status.",
+    }
 }

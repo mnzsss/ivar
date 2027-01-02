@@ -155,12 +155,7 @@ fn dispatch_evidence(
     stdout: &mut impl io::Write,
     stderr: &mut impl io::Write,
 ) -> ExitCode {
-    let outcome = evidence::run(ctx, session);
-    let ambiguous = outcome
-        .as_ref()
-        .is_err_and(|failure| failure.code == evidence::AMBIGUOUS);
-    let code = respond(outcome, json, stdout, stderr);
-    if ambiguous { ExitCode::FAILURE } else { code }
+    respond(evidence::run(ctx, session), json, stdout, stderr)
 }
 
 fn dispatch_eval(

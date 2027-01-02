@@ -386,6 +386,6 @@ fn evidence_reads_a_live_wal_without_checkpointing() {
         .current_dir(&root)
         .args(["memory", "evidence", "--session", "native-1", "--json"])
         .assert()
-        .code(1)
+        .code(2)
         .stdout(predicates::str::contains("memory.evidence_ambiguous"));
 }
