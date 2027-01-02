@@ -73,6 +73,9 @@ mod linear_skill_text;
 #[path = "static_checks/mcp_proxied.rs"]
 mod mcp_proxied;
 
+#[path = "static_checks/memory_learning_skill_text.rs"]
+mod memory_learning_skill_text;
+
 #[path = "static_checks/memory_mcp_docs.rs"]
 mod memory_mcp_docs;
 

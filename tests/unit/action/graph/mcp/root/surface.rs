@@ -36,7 +36,7 @@ fn test_mcp_initialize_and_tools_list() {
     let tools = list_resp["result"]["tools"]
         .as_array()
         .expect("tools array");
-    assert_eq!(tools.len(), 32);
+    assert_eq!(tools.len(), 33);
     assert!(tools.iter().any(|tool| tool["name"] == "context_inspect"));
     let tool_names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert!(tool_names.contains(&"graph_feedback"));
@@ -59,6 +59,7 @@ fn test_mcp_initialize_and_tools_list() {
     assert!(tool_names.contains(&"memory_delete_page"));
     assert!(tool_names.contains(&"memory_lint"));
     assert!(tool_names.contains(&"memory_review"));
+    assert!(tool_names.contains(&"memory_learning_review"));
     assert!(
         !tool_names.contains(&"get_graph_stats"),
         "get_graph_stats stays out of the tool list"

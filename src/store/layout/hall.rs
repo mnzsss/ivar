@@ -158,6 +158,14 @@ impl Layout {
         self.ivar_dir().join("memory-local")
     }
 
+    /// A local learning-review record under `memory-local/learning-review/`.
+    #[must_use]
+    pub fn memory_learning_review_record(&self, id: &str) -> Utf8PathBuf {
+        self.memory_local_dir()
+            .join("learning-review")
+            .join(format!("{id}.json"))
+    }
+
     /// `<hall>/.ivar/context/proposals/` — the context optimiser's proposals,
     /// one `<id>.json` each, and `backup/<id>/` copies of the files an apply
     /// replaced. Local and gitignored by `.ivar/*`.

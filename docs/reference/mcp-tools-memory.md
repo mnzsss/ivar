@@ -17,6 +17,7 @@ is the scope. The read tools carry `readOnlyHint`. `memory_delete_page` carries
 | `memory_delete_page` | `path`, `feature` | `path`, `indexed`. |
 | `memory_lint` | none | `issues`: a list of findings (`{subject, code, severity, message, evidence, fix, suppressible}`); `subject` is the page path. |
 | `memory_review` | `feature`, `confirm`, `stale[{path, verdict: updated \| still_valid}]`, `not_required` | `feature`, `written`, `gaps`, `stale`, `preexisting_broken`, `warnings` and `last`. Without `confirm` it only reads. With `confirm: true` it records `memory.reviewed`, and refuses while a stale page has no verdict, or when `not_required` is given and the feature wrote a page. Outside a feature session it needs `feature`. |
+| `memory_learning_review` | `operation`, `snapshot_id`, `review_scope`, `target`, operation-specific `draft` or `verdict` | [Local proposal review](#learning-proposal-review) with `proposal_id`, `status`, and `draft`. |
 | `memory_status` | none | The same block as `ivar memory status`, plus `anchors_pending` and 30-day `usage`: `queries_cli`, `queries_mcp`, `empty`, `followup`, `skipped` and `miss_rate_cli` / `miss_rate_mcp` (empty queries over queries, per source). |
 | `memory_recent` | `limit` (default 20, maximum 100), `source_event` (prefix), `feature` | Observations, newest first, each with a one-line summary, and `drain_error` when the spool drain failed. |
 | `memory_read_session_observations` | `session` (required), `limit` (default 50, maximum 100), `cursor` | Observations of one session, oldest first, `next_cursor` while more remain, and `drain_error` when the spool drain failed. |
@@ -229,3 +230,24 @@ session guard sees the call. Three kinds of miss are recorded:
 - `skipped`: a memory read with no `memory_query` in the last 120 s.
 
 `ivar memory status` prints the 30-day counts and the miss rate for the CLI and for MCP.
+
+## Learning proposal review
+
+`memory_learning_review` records interactive Reflect and Meditate drafts
+and verdicts per `snapshot_id`, `review_scope`, and `target`. Supply
+the lowercase 64-character evidence snapshot digest, scope (`hall`,
+`repo:<name>`, or `feature:<name>`), and exact hall-relative destination
+label. The label is limited to 512 UTF-8 bytes.
+
+| Operation | Additional field | Result |
+| --- | --- | --- |
+| `lookup` | None | The existing proposal or `missing` with a null draft |
+| `stage` | `draft`, up to 16 KiB of proposal text without raw transcripts | The original draft and current status, or a new `pending` proposal |
+| `decide` | `verdict` of `accepted` or `rejected` | The original draft and recorded verdict |
+
+Each result includes `proposal_id`, `status`, and `draft`. Repeating a
+verdict is safe. Changing an already recorded verdict returns a conflict.
+Records live under the hall's gitignored `.ivar/memory-local/learning-review/`
+directory and are available across sessions. The operation records review
+state only. Applying an edit requires current user authorization and a check
+of the destination through the applicable write workflow.

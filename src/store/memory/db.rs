@@ -173,6 +173,11 @@ pub(crate) fn open_current_read_only_locked(path: &Path) -> Result<ReadOnlyOpen,
     check_current_read_only(open_read_only(path)?)
 }
 
+/// Opens a current memory database without locking or consulting sidecars.
+pub(crate) fn open_current_immutable(path: &Path) -> Result<ReadOnlyOpen, MemoryDbError> {
+    check_current_read_only(open_immutable(path)?)
+}
+
 fn check_current_read_only(conn: Connection) -> Result<ReadOnlyOpen, MemoryDbError> {
     let application_id = application_id(&conn)?;
     if application_id != APPLICATION_ID {

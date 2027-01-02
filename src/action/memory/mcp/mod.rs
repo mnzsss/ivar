@@ -1,6 +1,7 @@
 mod confine;
 mod coordination;
 mod instructions;
+mod learning_review;
 mod observations;
 mod page_args;
 mod page_number;
@@ -53,6 +54,7 @@ pub fn is_memory_tool(name: &str) -> bool {
 pub fn tool_definitions() -> Vec<Value> {
     let mut tools = tools::definitions();
     tools.extend(coordination::definitions());
+    tools.push(learning_review::definition());
     tools
 }
 
@@ -202,6 +204,7 @@ fn dispatch(
         "memory_delete_page" => pages::delete(layout, args, caller),
         "memory_lint" => to_text(&json!({ "issues": lint_in(layout) })),
         "memory_review" => review(layout, args, caller),
+        "memory_learning_review" => learning_review::call(layout, args),
         other => Err(format!("Unknown tool: {other}")),
     }
 }
@@ -426,3 +429,7 @@ mod preference_tests;
 #[cfg(test)]
 #[path = "../../../../tests/unit/action/memory/mcp_preference_fields.rs"]
 mod preference_field_tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/memory/mcp_learning_review.rs"]
+mod learning_review_tests;

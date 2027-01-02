@@ -207,7 +207,10 @@ fn all_citations() -> Vec<Citation> {
             .filter(|skill| {
                 matches!(
                     skill.id,
-                    "investigate-problems-and-scope-changes" | "review-automations"
+                    "investigate-problems-and-scope-changes"
+                        | "review-automations"
+                        | "reflect-memory"
+                        | "meditate-memory"
                 )
             })
             .flat_map(|skill| {

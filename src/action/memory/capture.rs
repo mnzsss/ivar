@@ -56,6 +56,12 @@ pub fn capture(provider: Provider, stdin: &str, env: &CaptureEnv) {
 
 fn try_capture(provider: Provider, stdin: &str, env: &CaptureEnv) -> Option<()> {
     let event = parse_capture(provider, stdin).ok()?;
+    // The tool's draft and response belong only to the local review store.
+    if let CaptureKind::Tool { name, .. } = &event.kind
+        && name.ends_with("memory_learning_review")
+    {
+        return Some(());
+    }
     let layout = match &env.hall {
         Some(hall) => Layout::at(hall.clone()),
         None => Layout::discover(event.cwd.as_deref()?).ok()??,

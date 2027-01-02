@@ -19,7 +19,7 @@ group.
 - Any other answer is cut at a line break. The cursor is `b<byte offset>`.
 - An error answer (`isError`) is never cut.
 - A tool that changes state (`memory_write_page`, `memory_patch_page`,
-  `memory_delete_page`, `memory_review`, the handoff and message tools that write,
+  `memory_delete_page`, `memory_review`, `memory_learning_review`, the handoff and message tools that write,
   `refresh_index`, `graph_feedback`) reports its size but is never cut and takes no cursor,
   because a cursor repeats the call.
 - `context_inspect` and `memory_read_session_observations` keep their own `cursor` and
@@ -33,7 +33,7 @@ group.
 | --- | --- |
 | `graph` | `graph_explore`, `graph_feedback`, `refresh_index` and the `get_*` tools |
 | `memory.read` | `memory_query`, `memory_status`, `memory_read_page`, `memory_recent`, `memory_read_session_observations`, `memory_lint` |
-| `memory.write` | `memory_write_page`, `memory_patch_page`, `memory_delete_page`, `memory_review` |
+| `memory.write` | `memory_write_page`, `memory_patch_page`, `memory_delete_page`, `memory_review`, `memory_learning_review` |
 | `handoff` | `memory_handoff_*` and `memory_message_*` |
 | `context` | `context_inspect`, `context_suggest` |
 

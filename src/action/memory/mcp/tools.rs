@@ -22,7 +22,7 @@ pub(super) fn definitions() -> Vec<Value> {
             "tag": { "type": "string", "description": "Restrict to pages with this tag" },
             "limit": { "type": "integer", "description": "Maximum pages (default 10, maximum 20)" },
             "include_expired": { "type": "boolean", "description": "Also return expired pages" },
-            "feature": { "type": "string", "description": "The feature this call belongs to. Needed only when the MCP server was started outside a feature session; a bound session keeps its own feature and a different value is an error" }
+            "feature": { "type": "string", "description": "Optional outside a feature session. A bound session rejects a different feature." }
         }),
         &[],
     );
@@ -81,11 +81,11 @@ pub(super) fn definitions() -> Vec<Value> {
 fn review() -> Value {
     json!({
         "name": "memory_review",
-        "description": "Review the memory of this session's feature (or of `feature`, when the server is not bound to one) before delivery. Without arguments it lists the pages written in the feature, the gaps (a failed tool without a gotcha, no update page, an analysis approved without a memory_query) and the durable pages the feature's diff may have made stale (`stale`). `preexisting_broken` lists broken anchors the diff did not cause; it is informational and needs no verdict. Records of a past delivery, the `update` pages and the decisions tagged `follow-ups`, are never listed in `stale` or `preexisting_broken`; if the page tags cannot be read, those decisions are listed, with a warning. With confirm: true it records memory.reviewed, which `ivar feature deliver` requires; every page in `stale` needs a verdict. Gaps never block the confirmation.",
+        "description": "Review feature memory before delivery. Lists written pages, gaps (failed tool without a gotcha, missing update, approved analysis without memory_query), and pages the diff may have made stale. Preexisting broken anchors need no verdict. Both lists exclude past delivery updates and decisions tagged follow-ups. Unreadable decision tags warn and the decision may appear. Set confirm true and give each stale page a verdict to record memory.reviewed for delivery. Gaps do not block confirmation.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "feature": { "type": "string", "description": "The feature to review. Needed when the MCP server was started outside a feature session (a T3 thread, OMP, a converted discovery); a bound session keeps its own feature and a different value is an error" },
+                "feature": { "type": "string", "description": "Required outside a feature session. A bound session rejects a different feature." },
                 "confirm": { "type": "boolean", "description": "Record the review as memory.reviewed" },
                 "stale": {
                     "type": "array",
@@ -133,7 +133,7 @@ fn write_page() -> Value {
                 "expires_at": { "type": "string", "description": "RFC 3339 expiry" },
                 "visibility": { "type": "string", "enum": ["personal", "shared"], "description": "Only for `preference`: `personal` (default) writes .ivar/memory-local/preference/<slug>.md outside git, `shared` writes docs/memory/preference/<slug>.md" },
                 "replace": { "type": "boolean", "description": "Overwrite an existing page of the same path (default false). For product and update pages it overwrites the page with the same slug, whatever its number. An `update` is replaceable only by the feature that wrote it, before that feature is delivered" },
-                "feature": { "type": "string", "description": "The feature this call belongs to. Needed only when the MCP server was started outside a feature session; a bound session keeps its own feature and a different value is an error" }
+                "feature": { "type": "string", "description": "Optional outside a feature session. A bound session rejects a different feature." }
             },
             "required": ["kind", "title"]
         }
@@ -164,7 +164,7 @@ fn patch_page() -> Value {
                 "repos": { "type": ["array", "null"], "items": { "type": "string" }, "description": "Preference only. Repo names from ivar.json. [] clears; null keeps" },
                 "required": { "type": ["boolean", "null"], "description": "Shared preference only. True beats personal on the same point. False clears; null keeps" },
                 "expires_at": { "type": ["string", "null"], "description": "RFC 3339 expiry; null removes it" },
-                "feature": { "type": "string", "description": "The feature this call belongs to. Needed only when the MCP server was started outside a feature session; a bound session keeps its own feature and a different value is an error" }
+                "feature": { "type": "string", "description": "Optional outside a feature session. A bound session rejects a different feature." }
             },
             "required": ["path"]
         }
@@ -180,7 +180,7 @@ fn delete_page() -> Value {
             "type": "object",
             "properties": {
                 "path": { "type": "string", "description": "Page path (docs/memory/<kind>/<slug>.md or .ivar/memory-local/preference/<slug>.md)" },
-                "feature": { "type": "string", "description": "The feature this call belongs to. Needed only when the MCP server was started outside a feature session; a bound session keeps its own feature and a different value is an error" }
+                "feature": { "type": "string", "description": "Optional outside a feature session. A bound session rejects a different feature." }
             },
             "required": ["path"]
         }

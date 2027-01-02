@@ -67,7 +67,7 @@ fn only_the_delete_tool_is_destructive() {
 }
 
 #[test]
-fn the_read_tools_are_read_only_and_review_carries_no_hint() {
+fn the_read_tools_are_read_only_and_review_tools_carry_no_hint() {
     let hints: Vec<(String, Value)> = tool_definitions()
         .into_iter()
         .map(|tool| {
@@ -93,7 +93,11 @@ fn the_read_tools_are_read_only_and_review_carries_no_hint() {
     ]
     .into_iter()
     .map(|name| (name.to_owned(), json!(true)))
-    .chain([("memory_review".to_owned(), Value::Null)])
+    .chain(
+        ["memory_review", "memory_learning_review"]
+            .into_iter()
+            .map(|name| (name.to_owned(), Value::Null)),
+    )
     .collect();
     let mut hints = hints;
     let mut expected = expected;

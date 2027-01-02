@@ -259,6 +259,15 @@ fn memory_calls(root: &camino::Utf8Path) -> Vec<(&'static str, Value)> {
         ("memory_lint", json!({})),
         ("memory_review", json!({})),
         (
+            "memory_learning_review",
+            json!({
+                "operation": "lookup",
+                "snapshot_id": "a".repeat(64),
+                "review_scope": "hall",
+                "target": "docs/memory/gotcha/a.md"
+            }),
+        ),
+        (
             "memory_write_page",
             json!({"kind": "gotcha", "title": "Written", "body": "b"}),
         ),
@@ -458,7 +467,7 @@ fn groups_narrow_the_listed_tools_and_refuse_the_others() {
         ToolGroup::MemoryWrite,
         ToolGroup::Handoff,
     ]);
-    assert_eq!(memory.len(), 18);
+    assert_eq!(memory.len(), 19);
     assert!(memory.iter().all(|name| name.starts_with("memory_")));
     assert_eq!(
         list_tools_in(ToolSurface::All, None),
@@ -508,7 +517,7 @@ fn the_default_surface_stays_within_its_byte_budget() {
     // Measured before the contract: 21 tools, 16974 bytes. After: 17852 bytes, the three
     // short arguments of each read-only tool. Keep the whole surface under 20 KB.
     let tools = list_tools(ToolSurface::Explore);
-    assert_eq!(tools.as_array().unwrap().len(), 22);
+    assert_eq!(tools.as_array().unwrap().len(), 23);
     let bytes = serde_json::to_string(&tools).unwrap().len();
     assert!(bytes < 20_000, "the default tool surface is {bytes} bytes");
 }

@@ -256,6 +256,69 @@ fn evidence_reads_only_committed_observations() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+#[expect(clippy::print_stderr, reason = "a Landlock-less kernel skips visibly")]
+fn evidence_reads_a_closed_wal_database_inside_the_host_sandbox() {
+    use ivar::domain::session::{epoch_secs_from_rfc3339, rfc3339_from_epoch_secs, rfc3339_now};
+
+    let (_guard, root) = hall_root();
+    run(&root, &["init"]);
+    let layout = ivar::store::layout::Layout::at(root.clone());
+    let path = layout.memory_db();
+    let db = ivar::store::memory::db::MemoryDb::open(path.as_std_path()).unwrap();
+    let hour_ago =
+        rfc3339_from_epoch_secs((epoch_secs_from_rfc3339(&rfc3339_now()).unwrap() - 3600) as f64);
+    for native in ["first", "second"] {
+        db.conn()
+            .execute(
+                "INSERT INTO observations
+                 (event_id, source_event, occurred_at, native_session_id, provider,
+                  ivar_version, origin, importance, body)
+                 VALUES (?1, 'session.prompted', ?2, ?1, 'codex', 'test', 'user', 1, 'evidence')",
+                [native, hour_ago.as_str()],
+            )
+            .unwrap();
+    }
+    let journal_mode: String = db
+        .conn()
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(journal_mode, "wal");
+    drop(db);
+    let before = snapshot(&root);
+    assert!(!before.contains_key("memory.db-wal"));
+    assert!(!before.contains_key("memory.db-shm"));
+
+    let scratch = root.join("scratch");
+    std::fs::create_dir(&scratch).unwrap();
+    let output = ivar()
+        .current_dir(&root)
+        .args([
+            "--json",
+            "agent",
+            "sandbox",
+            "--write",
+            scratch.as_str(),
+            "--",
+        ])
+        .arg(env!("CARGO_BIN_EXE_ivar"))
+        .args(["memory", "evidence", "--json"])
+        .output()
+        .unwrap();
+    if String::from_utf8_lossy(&output.stdout).contains("agent.landlock_unavailable") {
+        eprintln!("skipped: this kernel has no Landlock");
+        return;
+    }
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema"], "ivar.memory.evidence/1");
+    assert_eq!(report["status"], "ok", "{report}");
+    assert!(report["snapshot_id"].is_string());
+    assert_eq!(report["sessions"].as_array().unwrap().len(), 2);
+    assert_unchanged(&root, &before);
+}
+
+#[test]
 fn evidence_without_a_database_reports_unavailable() {
     let (_guard, root) = hall_root();
     run(&root, &["init"]);
