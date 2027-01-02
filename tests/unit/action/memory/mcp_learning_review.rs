@@ -76,11 +76,8 @@ fn a_fresh_mcp_caller_reuses_pending_and_rejected_learning_proposals() {
     {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = layout.memory_local_dir().join("learning-review");
-        let path = dir.join(format!(
-            "{}.json",
-            rejected["proposal_id"].as_str().unwrap()
-        ));
+        let path = layout.memory_learning_review_record(rejected["proposal_id"].as_str().unwrap());
+        let dir = path.parent().unwrap();
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
@@ -93,8 +90,8 @@ fn a_fresh_mcp_caller_reuses_pending_and_rejected_learning_proposals() {
         std::os::unix::fs::symlink(layout.root(), &path).unwrap();
         assert!(run(&lookup, "fresh").is_err());
         let moved = layout.root().join("moved-review");
-        std::fs::rename(&dir, &moved).unwrap();
-        std::os::unix::fs::symlink(moved, &dir).unwrap();
+        std::fs::rename(dir, &moved).unwrap();
+        std::os::unix::fs::symlink(moved, dir).unwrap();
         assert!(run(&stage(first, "draft"), "fresh").is_err());
     }
 }

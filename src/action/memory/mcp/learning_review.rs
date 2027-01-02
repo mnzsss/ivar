@@ -196,10 +196,7 @@ pub(super) fn call(layout: &Layout, args: &Value) -> Result<String, String> {
     }
     key.validate(layout)?;
     let id = key.id()?;
-    let path = layout
-        .memory_local_dir()
-        .join("learning-review")
-        .join(format!("{id}.json"));
+    let path = layout.memory_learning_review_record(&id);
     confine::refuse_symlinks(layout.root(), &path)?;
     let _lock = if matches!(operation, Operation::Lookup {}) {
         None
