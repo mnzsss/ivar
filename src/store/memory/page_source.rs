@@ -3,11 +3,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer, de};
 
 use crate::domain::memory_page::{
-    Page, PageIssue, PageMeta, ParsedFrontmatter, build_page, is_preference_path,
+    MAX_SHARED_PAGE_BYTES, Page, PageIssue, PageMeta, ParsedFrontmatter, build_page,
+    is_preference_path,
 };
 use crate::infra::frontmatter;
-
-const MAX_SHARED_PAGE_BYTES: u64 = 1024 * 1024;
 
 const KNOWN_KEYS: [&str; 6] = ["title", "kind", "tags", "pinned", "relations", "expires_at"];
 
@@ -93,6 +92,18 @@ mod tests;
 
 /// Read a shared page without following links in any path component.
 pub(crate) fn read_shared(root: &camino::Utf8Path, rel: &str) -> Option<String> {
+    let text = String::from_utf8(read_shared_bytes(root, rel)?).ok()?;
+    let page = parse_page(rel, &text).ok()?;
+    if let Some(expiry) = page.meta.expires_at {
+        let now = crate::domain::session::rfc3339_now();
+        if expiry.get(..19)? <= now.get(..19)? {
+            return None;
+        }
+    }
+    Some(text)
+}
+
+pub(crate) fn read_shared_bytes(root: &camino::Utf8Path, rel: &str) -> Option<Vec<u8>> {
     use rustix::fs::{self as at, FileType, Mode, OFlags};
     use std::io::Read;
     use std::path::Component;
@@ -132,20 +143,10 @@ pub(crate) fn read_shared(root: &camino::Utf8Path, rel: &str) -> Option<String> 
     {
         return None;
     }
-    let mut text = String::new();
+    let mut bytes = Vec::new();
     std::fs::File::from(fd)
         .take(MAX_SHARED_PAGE_BYTES + 1)
-        .read_to_string(&mut text)
+        .read_to_end(&mut bytes)
         .ok()?;
-    if text.len() as u64 > MAX_SHARED_PAGE_BYTES {
-        return None;
-    }
-    let page = parse_page(rel, &text).ok()?;
-    if let Some(expiry) = page.meta.expires_at {
-        let now = crate::domain::session::rfc3339_now();
-        if expiry.get(..19)? <= now.get(..19)? {
-            return None;
-        }
-    }
-    Some(text)
+    (bytes.len() as u64 <= MAX_SHARED_PAGE_BYTES).then_some(bytes)
 }

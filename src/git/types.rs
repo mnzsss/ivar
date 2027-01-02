@@ -158,7 +158,7 @@ pub enum CommitOutcome {
 }
 
 /// The branch a local branch pushes to and pulls from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Upstream {
     /// The remote's name (`origin`).
     pub remote: String,

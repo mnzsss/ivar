@@ -101,10 +101,10 @@ fn a_remote_change_is_told_once_and_not_again_after_the_pull() {
     );
 
     write(f.layout.root(), "Plan first.");
-    assert!(
-        call(&f, "a")
-            .unwrap()
-            .contains("changed: Plan (shared): Plan first.")
+    let notice = call(&f, "a").unwrap();
+    assert_eq!(
+        notice.lines().skip(1).collect::<Vec<_>>(),
+        ["changed: Plan (shared): Plan first."]
     );
 }
 
@@ -166,6 +166,29 @@ fn a_branch_without_an_upstream_asks_no_remote() {
 }
 
 #[test]
+fn cached_notices_apply_only_to_the_branch_and_upstream_that_were_checked() {
+    let f = fixture();
+    push(&f, "Plan in issues.");
+    fetch_into(&f.layout, &f.dir, &System, NOW).unwrap();
+
+    let root = f.layout.root();
+    sh(root, &["switch", "-c", "other"]);
+    assert_eq!(fetch_into(&f.layout, &f.dir, &System, NOW).unwrap(), 0);
+    assert_eq!(call(&f, "a"), None);
+
+    sh(root, &["branch", "--set-upstream-to=origin/main"]);
+    assert_eq!(call(&f, "a"), None);
+
+    sh(root, &["switch", "main"]);
+    sh(root, &["update-ref", "refs/remotes/origin/other", "HEAD"]);
+    sh(root, &["branch", "--set-upstream-to=origin/other"]);
+    assert_eq!(call(&f, "a"), None);
+
+    sh(root, &["branch", "--set-upstream-to=origin/main"]);
+    assert!(call(&f, "a").unwrap().contains("Plan in issues."));
+}
+
+#[test]
 fn a_fetch_starts_at_most_once_every_ten_minutes() {
     let f = fixture();
     let _ivar =
@@ -222,9 +245,12 @@ fn an_agent_writable_cache_cannot_add_lines_or_terminal_controls() {
     let f = fixture();
     fs::ensure_dir(&f.dir).unwrap();
     let incoming = Incoming {
+        source: IncomingSource::read(f.layout.root(), &System)
+            .unwrap()
+            .unwrap(),
         pages: vec![IncomingPage {
             path: PAGE.to_owned(),
-            local_sha256: local_hash(&f.layout, PAGE),
+            local_sha256: local_hash(&f.layout, PAGE).unwrap(),
             sha256: Some(hash::text("different")),
             rank: 0,
             line: format!("changed: \x1b[1mPlan\n\u{2028}{}", "x".repeat(1000)),

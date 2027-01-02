@@ -4,17 +4,19 @@ use camino::Utf8Path;
 
 use super::remote::NETWORK_DEADLINE;
 use super::{git, refused, run, run_with_deadline_group};
+use crate::domain::memory_page::{MAX_SHARED_PAGE_BYTES, is_preference_path};
 use crate::git::{Error, IncomingFile, Upstream};
 use crate::infra::{fs, proc};
 
 /// Compare the remote tip with its fork point from HEAD, omitting local work.
 /// Download into a disposable cache so the fetch can coexist with hall sync.
-pub(crate) fn incoming_files(
+pub(crate) fn visit_incoming_preferences(
     worktree: &Utf8Path,
     upstream: &Upstream,
     objects: &Utf8Path,
-    under: &Utf8Path,
-) -> Result<Vec<IncomingFile>, Error> {
+    head: &str,
+    visit: &mut dyn FnMut(IncomingFile),
+) -> Result<(), Error> {
     let command = || git().cwd(worktree).env("GIT_NO_LAZY_FETCH", "1");
     let own = run(&command().args([
         "rev-parse",
@@ -34,11 +36,11 @@ pub(crate) fn incoming_files(
             && oid.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .then_some(oid)
     }) else {
-        return Ok(Vec::new());
+        return Ok(());
     };
-    let known = command().args(["merge-base", "--is-ancestor", tip, "HEAD"]);
+    let known = command().args(["merge-base", "--is-ancestor", tip, head]);
     if proc::capture(&known)?.success() {
-        return Ok(Vec::new());
+        return Ok(());
     }
 
     fs::remove_path(objects)?;
@@ -75,7 +77,7 @@ pub(crate) fn incoming_files(
             .args([&upstream.remote, &upstream.branch_ref]),
         NETWORK_DEADLINE,
     )?;
-    let base = run(&borrowing().args(["merge-base", "HEAD", tip]))?;
+    let base = run(&borrowing().args(["merge-base", head, tip]))?;
     let raw = stdout(
         &borrowing()
             .args([
@@ -89,19 +91,29 @@ pub(crate) fn incoming_files(
                 tip,
                 "--",
             ])
-            .arg(under.as_str()),
+            .arg("docs/memory/preference"),
     )?;
-    changed_blobs(&raw)
-        .map(|(path, blob)| {
-            let content = blob
-                .map(|blob| stdout(&borrowing().args(["cat-file", "blob", blob])))
-                .transpose()?;
-            Ok(IncomingFile {
-                path: path.into(),
-                content,
-            })
-        })
-        .collect()
+    for (path, blob) in changed_blobs(&raw).filter(|(path, _)| is_preference_path(path)) {
+        let content = if let Some(blob) = blob {
+            let size_command = borrowing().args(["cat-file", "-s", blob]);
+            let size = run(&size_command)?;
+            let size = size
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| refused(&size_command, "expected a blob size"))?;
+            if size > MAX_SHARED_PAGE_BYTES {
+                continue;
+            }
+            Some(stdout(&borrowing().args(["cat-file", "blob", blob]))?)
+        } else {
+            None
+        };
+        visit(IncomingFile {
+            path: path.into(),
+            content,
+        });
+    }
+    Ok(())
 }
 
 /// Local object reads keep stderr separate and preserve the exact bytes.

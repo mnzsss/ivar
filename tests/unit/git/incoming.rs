@@ -57,8 +57,9 @@ fn commit(repo: &Utf8Path, message: &str) {
 }
 
 fn incoming(f: &Fixture) -> Vec<IncomingFile> {
+    let mut files = Vec::new();
     System
-        .incoming_files(
+        .visit_incoming_preferences(
             &f.hall,
             &Upstream {
                 remote: "origin".to_owned(),
@@ -66,9 +67,11 @@ fn incoming(f: &Fixture) -> Vec<IncomingFile> {
                 name: "origin/main".to_owned(),
             },
             &f.objects,
-            Utf8Path::new(DIR),
+            &System.head_commit(&f.hall).unwrap(),
+            &mut |file| files.push(file),
         )
-        .unwrap()
+        .unwrap();
+    files
 }
 
 fn files(dir: &Utf8Path) -> BTreeMap<Utf8PathBuf, Vec<u8>> {
@@ -90,6 +93,15 @@ fn remote_changes_are_read_without_touching_the_repository() {
     write(&f.other, "a.md", "A two\n");
     std::fs::remove_file(f.other.join(DIR).join("b.md")).unwrap();
     write(&f.other, "c.md", "C\n");
+    write(&f.other, "notes.txt", "not a page");
+    write(&f.other, "nested/page.md", "not a preference path");
+    write(
+        &f.other,
+        "oversized.md",
+        &"x".repeat(
+            usize::try_from(crate::domain::memory_page::MAX_SHARED_PAGE_BYTES).unwrap() + 1,
+        ),
+    );
     std::fs::write(f.other.join("elsewhere.txt"), "not a page").unwrap();
     commit(&f.other, "remote work");
     sh(&f.other, &["push", "-q", "origin", "main"]);

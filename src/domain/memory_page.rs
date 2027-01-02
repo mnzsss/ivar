@@ -2,6 +2,8 @@ pub mod links;
 
 use serde::Deserialize;
 
+pub(crate) const MAX_SHARED_PAGE_BYTES: u64 = 1024 * 1024;
+
 pub const DURABLE_ROOT: &str = "docs/memory/";
 pub const EPHEMERAL_ROOT: &str = ".ivar/memory/";
 /// Where personal pages live: gitignored by the hall's `.ivar/*`, never committed.

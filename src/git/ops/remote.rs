@@ -191,19 +191,20 @@ macro_rules! git_remote_methods {
             expected_tip: &str,
         ) -> Result<(), Error>;
 
-        /// Read remote changes under `under`, using a disposable object cache.
+        /// Visit remote preference changes relative to a fixed local commit.
         ///
         /// # Errors
         ///
         /// Returns an error if git, the remote, or the object cache is unavailable.
-        fn incoming_files(
+        fn visit_incoming_preferences(
             &self,
             worktree: &Utf8Path,
             upstream: &Upstream,
             objects: &Utf8Path,
-            under: &Utf8Path,
-        ) -> Result<Vec<IncomingFile>, Error> {
-            exec::incoming_files(worktree, upstream, objects, under)
+            head: &str,
+            visit: &mut dyn FnMut(IncomingFile),
+        ) -> Result<(), Error> {
+            exec::visit_incoming_preferences(worktree, upstream, objects, head, visit)
         }
 
         /// Push `HEAD` to `upstream`, never forced and never prompting, giving up

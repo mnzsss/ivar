@@ -5,24 +5,47 @@ use camino::Utf8Path;
 use serde::{Deserialize, Serialize};
 
 use super::hall_sync::ivar_program;
-use super::preference_state::{REMOVED_RANK, preference_state_dir};
+use super::preference_state::{MAX_LINE_CHARS, REMOVED_RANK, preference_state_dir};
 use super::preferences::{is_expired, preference_line, preference_rank};
 use crate::action::session::env::SessionEnv;
 use crate::action::{Ctx, discover_hall, read_manifest};
-use crate::domain::memory_page::is_preference_path;
 use crate::domain::session::{epoch_secs_from_rfc3339, rfc3339_now};
 use crate::error::{Failure, Outcome, Report, WriteHuman};
-use crate::git::{self, Git, IncomingFile};
+use crate::git::{self, Git, IncomingFile, Upstream};
 use crate::infra::{fs, hash, proc};
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
-use crate::store::memory::page_source::parse_page;
+use crate::store::memory::page_source::{parse_page, read_shared_bytes};
 
 const FETCH_EVERY_SECS: i64 = 10 * 60;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Incoming {
+    pub(super) source: IncomingSource,
     pub(super) pages: Vec<IncomingPage>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct IncomingSource {
+    branch: String,
+    upstream: Upstream,
+    head: String,
+}
+
+impl IncomingSource {
+    pub(super) fn read(root: &Utf8Path, git: &impl Git) -> Result<Option<Self>, git::Error> {
+        let state = git.repo_state(root)?;
+        let (Some(branch), Some(upstream), None) = (state.branch, state.upstream, state.operation)
+        else {
+            return Ok(None);
+        };
+        let head = git.head_commit(root)?;
+        Ok(Some(Self {
+            branch,
+            upstream,
+            head,
+        }))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -107,22 +130,22 @@ fn fetch_into(layout: &Layout, dir: &Utf8Path, git: &impl Git, now: i64) -> Resu
     let Some(_lock) = fs::try_lock_exclusive(&dir.join("fetch.lock"))? else {
         return Ok(0);
     };
-    let state = git.repo_state(layout.root())?;
-    let (Some(_), Some(upstream), None) = (&state.branch, &state.upstream, state.operation) else {
+    let Some(source) = IncomingSource::read(layout.root(), git)? else {
         return Ok(0);
     };
-    let files = git.incoming_files(
+    let mut pages = Vec::new();
+    git.visit_incoming_preferences(
         layout.root(),
-        upstream,
+        &source.upstream,
         &dir.join("objects"),
-        Utf8Path::new("docs/memory/preference"),
+        &source.head,
+        &mut |file| {
+            if let Some(page) = incoming_page(layout, &file, now) {
+                pages.push(page);
+            }
+        },
     )?;
-    let incoming = Incoming {
-        pages: files
-            .iter()
-            .filter_map(|file| incoming_page(layout, file, now))
-            .collect(),
-    };
+    let incoming = Incoming { source, pages };
     let text = serde_json::to_vec(&incoming)
         .map_err(|error| Failure::failed("memory.preference_fetch", error.to_string()))?;
     fs::write_atomic(&dir.join("incoming.json"), &text)?;
@@ -131,10 +154,7 @@ fn fetch_into(layout: &Layout, dir: &Utf8Path, git: &impl Git, now: i64) -> Resu
 
 fn incoming_page(layout: &Layout, file: &IncomingFile, now: i64) -> Option<IncomingPage> {
     let path = file.path.as_str();
-    if !is_preference_path(path) {
-        return None;
-    }
-    let local_sha256 = local_hash(layout, path);
+    let local_sha256 = local_hash(layout, path)?;
     let remote = file.content.as_deref().and_then(|bytes| {
         let page = parse_page(path, std::str::from_utf8(bytes).ok()?).ok()?;
         (!is_expired(&page, Some(now))).then(|| (page, hash::bytes(bytes)))
@@ -154,7 +174,8 @@ fn incoming_page(layout: &Layout, file: &IncomingFile, now: i64) -> Option<Incom
         local_sha256,
         sha256,
         rank,
-        line,
+        // Keep enough text for the notice renderer to detect truncation.
+        line: line.chars().take(MAX_LINE_CHARS + 1).collect(),
     })
 }
 
@@ -167,14 +188,13 @@ pub(super) fn read_regular_text(path: &Utf8Path) -> Option<String> {
     fs::read_text(path).ok().flatten()
 }
 
-pub(super) fn local_hash(layout: &Layout, rel: &str) -> Option<String> {
-    let path = layout.root().join(rel);
-    std::fs::symlink_metadata(&path)
-        .ok()?
-        .is_file()
-        .then_some(())?;
-    let bytes = fs::read_bytes(&path).ok().flatten()?;
-    Some(hash::bytes(&bytes))
+/// The outer option distinguishes an unreadable page from an absent one.
+pub(super) fn local_hash(layout: &Layout, rel: &str) -> Option<Option<String>> {
+    match std::fs::symlink_metadata(layout.root().join(rel)) {
+        Ok(_) => Some(Some(hash::bytes(&read_shared_bytes(layout.root(), rel)?))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+        Err(_) => None,
+    }
 }
 
 #[cfg(test)]
