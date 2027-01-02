@@ -164,7 +164,16 @@ pub enum ReadOnlyOpen {
 /// database, [`MemoryDbError::NewerSchema`] when a newer ivar wrote it, and
 /// [`MemoryDbError::Sqlite`] when the file is missing or `SQLite` fails.
 pub fn open_current_read_only(path: &Path) -> Result<ReadOnlyOpen, MemoryDbError> {
-    let conn = open_for_reading(path)?;
+    check_current_read_only(open_for_reading(path)?)
+}
+
+/// Opens a current memory database with SQLite locking enabled for concurrent writers.
+/// SQLite may need access to create or update WAL sidecars.
+pub(crate) fn open_current_read_only_locked(path: &Path) -> Result<ReadOnlyOpen, MemoryDbError> {
+    check_current_read_only(open_read_only(path)?)
+}
+
+fn check_current_read_only(conn: Connection) -> Result<ReadOnlyOpen, MemoryDbError> {
     let application_id = application_id(&conn)?;
     if application_id != APPLICATION_ID {
         return Err(MemoryDbError::ForeignApplication {

@@ -190,6 +190,17 @@ fn exact_alias_resolves_the_conversation_and_rejects_cross_provider_collisions()
 }
 
 #[test]
+fn empty_selector_matches_no_unbound_conversations() {
+    let (dir, db) = database();
+    for native in ["first", "second"] {
+        observation(&db, native, AT, ("codex", native, ""), PROMPT);
+        let report = read(&dir, Some(""));
+        assert_eq!(report["status"], "empty");
+        assert_eq!(report["sessions"], json!([]));
+    }
+}
+
+#[test]
 fn unreadable_and_incompatible_databases_have_distinct_reasons() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("memory.db");
@@ -201,6 +212,22 @@ fn unreadable_and_incompatible_databases_have_distinct_reasons() {
         .unwrap();
     drop(conn);
     assert_eq!(read(&dir, None)["reason"], INCOMPATIBLE);
+}
+
+#[test]
+fn evidence_respects_an_exclusive_database_lock() {
+    let (dir, db) = database();
+    observation(&db, "event", AT, ("codex", "native", ""), PROMPT);
+    drop(db);
+    let writer = rusqlite::Connection::open(dir.path().join("memory.db")).unwrap();
+    writer
+        .execute_batch("PRAGMA journal_mode = DELETE; BEGIN EXCLUSIVE;")
+        .unwrap();
+
+    assert_eq!(read(&dir, Some("native"))["reason"], UNREADABLE);
+
+    writer.execute_batch("ROLLBACK;").unwrap();
+    assert_eq!(read(&dir, Some("native"))["status"], "ok");
 }
 
 #[test]

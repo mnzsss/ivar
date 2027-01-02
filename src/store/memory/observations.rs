@@ -507,7 +507,8 @@ pub(crate) fn evidence_snapshot(
              GROUP BY provider, native_session_id
             HAVING CASE WHEN :session IS NULL
                     THEN max(source_event = 'session.ended') OR max(occurred_at) < :idle_before
-                    ELSE max(native_session_id = :session OR session_id = :session)
+                    ELSE :session <> ''
+                         AND max(native_session_id = :session OR session_id = :session)
                    END
          ), resolution AS (
             SELECT :session IS NOT NULL AND count(*) > 1 AS ambiguous FROM heads

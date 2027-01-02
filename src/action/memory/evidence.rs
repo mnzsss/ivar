@@ -9,7 +9,7 @@ use crate::action::{Ctx, discover_hall};
 use crate::domain::session::{epoch_secs_from_rfc3339, rfc3339_from_epoch_secs, rfc3339_now};
 use crate::error::{Failure, Outcome, Report, WriteHuman};
 use crate::infra::hash;
-use crate::store::memory::db::{MemoryDbError, ReadOnlyOpen, open_current_read_only};
+use crate::store::memory::db::{MemoryDbError, ReadOnlyOpen, open_current_read_only_locked};
 use crate::store::memory::observations::{EvidenceSelection, EvidenceSession, evidence_snapshot};
 use crate::store::memory::retention::{SESSION_RETENTION_DAYS, cutoff_before};
 
@@ -63,12 +63,12 @@ fn read_at(path: &Path, session: Option<&str>, now: &str) -> Outcome<EvidenceRep
         Ok(metadata) if metadata.is_file() && metadata.len() > 0 => {}
         _ => return unavailable(UNREADABLE),
     }
-    // Opening an orphaned WAL can create a new shared-memory index, even
-    // with a read-only connection. An active WAL must have both sidecars.
+    // Avoid rebuilding the shared-memory index for an orphaned WAL.
+    // SQLite locking protects the snapshot even if a writer starts after this check.
     if !wal_sidecars_ready(path).unwrap_or(false) {
         return unavailable(UNREADABLE);
     }
-    let conn = match open_current_read_only(path) {
+    let conn = match open_current_read_only_locked(path) {
         Ok(ReadOnlyOpen::Current(conn)) => conn,
         Ok(ReadOnlyOpen::Outdated { .. })
         | Err(MemoryDbError::NewerSchema { .. } | MemoryDbError::ForeignApplication { .. }) => {

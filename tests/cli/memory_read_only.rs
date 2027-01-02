@@ -238,6 +238,11 @@ fn a_database_of_another_program_is_not_read_as_memory() {
 #[test]
 fn evidence_reads_only_committed_observations() {
     let (_guard, root) = hall_with_a_pending_spool();
+    // A rollback-journal database can take read locks in a directory
+    // where a quiescent WAL database could not initialize its sidecars.
+    let db = rusqlite::Connection::open(root.join(".ivar/memory.db")).unwrap();
+    db.execute_batch("PRAGMA journal_mode = DELETE;").unwrap();
+    drop(db);
     let before = snapshot(&root);
 
     // A scheduled host agent cannot modify the hall database.
