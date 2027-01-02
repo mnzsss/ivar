@@ -59,9 +59,11 @@ impl ToolGroup {
             | "memory_recent"
             | "memory_read_session_observations"
             | "memory_lint" => Self::MemoryRead,
-            "memory_write_page" | "memory_patch_page" | "memory_delete_page" | "memory_review" => {
-                Self::MemoryWrite
-            }
+            "memory_write_page"
+            | "memory_patch_page"
+            | "memory_delete_page"
+            | "memory_review"
+            | "memory_learning_review" => Self::MemoryWrite,
             _ if tool.starts_with("memory_handoff_") || tool.starts_with("memory_message_") => {
                 Self::Handoff
             }

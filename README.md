@@ -219,7 +219,7 @@ deleted 30 days later.
 error.
 
 The same server that serves the code graph serves the memory to your agent. It lists
-`memory_query` and `memory_write_page` beside sixteen more memory tools, which read, patch,
+`memory_query` and `memory_write_page` beside seventeen more memory tools, which read, patch,
 delete, lint and review pages, read captured observations, and hand work between sessions.
 `ivar feature deliver`
 requires the review (`memory_review`) before it applies. The tools never commit. See the

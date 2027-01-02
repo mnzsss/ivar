@@ -312,3 +312,23 @@ An agent file that fails to load when its timer fires writes no receipt;
 its error is only in the systemd journal: `journalctl --user -u <unit>`. An
 Agent Task in that state stays pending, and its timer has already elapsed:
 fix the file and run `ivar agent sync`, which fires it.
+
+## Weekly memory curation
+
+Ask the `ivar-meditate-memory` skill to install its weekly Meditate template
+when the hall owner requests scheduled curation. The template uses a host
+agent with read access and `sync_hall: false`. Setup binds the hall, installed
+helper and chosen provider in the prompt and inlines the curation reference
+for scratch runs.
+
+Manual and timer runs use the same agent lock. Complete reports live in
+`.ivar/agents/state/meditate-memory/<tool>/meditate-memory/<snapshot_id>.md`
+in the hall. The helper reuses reports across provider changes and skips
+snapshots whose events all appeared in earlier reports. Receipts carry a
+generic status and counts or a local path.
+
+Open a report interactively to review individual recommendations. The
+snapshot, scope and target identify each draft and verdict through
+`memory_learning_review`. Agent feedback covers the whole run. Applying a
+recommendation requires explicit user approval and revalidation of the
+destination.

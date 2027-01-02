@@ -29,7 +29,7 @@ fn doc(rel: &str) -> String {
 fn the_docs_describe_the_memory_review_gate() {
     assert!(doc("docs/reference/mcp-tools-memory.md").contains("| `memory_review` |"));
     let server = doc("docs/reference/mcp-tools.md");
-    assert!(server.contains("The default surface lists 22 tools"));
+    assert!(server.contains("The default surface lists 23 tools"));
     assert!(server.contains("all tools on the server"));
     assert!(doc("docs/reference/limitations-memory.md").contains("## The memory review"));
     assert!(doc("docs/reference/limitations-delivery.md").contains("--skip-memory-review"));
@@ -38,7 +38,7 @@ fn the_docs_describe_the_memory_review_gate() {
         !doc("docs/guides/day-to-day.md")
             .contains("approvals for delivery, documentation, and teardown")
     );
-    assert!(doc("README.md").contains("sixteen more memory tools"));
+    assert!(doc("README.md").contains("seventeen more memory tools"));
 }
 
 #[test]
