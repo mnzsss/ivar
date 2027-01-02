@@ -93,8 +93,10 @@ pub(super) fn write(
         "indexed": indexed,
         "similar": similar,
     });
-    if kind == PageKind::Preference {
-        result["changed"] = json!(changed);
+    if kind == PageKind::Preference
+        && let Some(fields) = result.as_object_mut()
+    {
+        fields.insert("changed".to_owned(), json!(changed));
     }
     to_text(&result)
 }
@@ -171,8 +173,10 @@ pub(super) fn patch(
 
     let indexed = reindex::refresh(layout).is_ok();
     let mut result = json!({ "path": rel, "hash": hash::text(&content), "indexed": indexed });
-    if target.kind == PageKind::Preference {
-        result["changed"] = json!(source != content);
+    if target.kind == PageKind::Preference
+        && let Some(fields) = result.as_object_mut()
+    {
+        fields.insert("changed".to_owned(), json!(source != content));
     }
     to_text(&result)
 }
