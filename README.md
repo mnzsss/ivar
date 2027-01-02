@@ -1,10 +1,14 @@
 # ivar
 
 <p align="center">
-  <img src="docs/assets/readme-banner.webp" alt="A pixel longship, the feature, sailing a dotted amber lane over a dithered sea through three lit ports, with a fourth grey port off the lane" width="1200">
+  <img src="docs/assets/ivar-fjord.png" alt="An engraved fjord with layered cliffs and dark water" width="1200">
 </p>
 
-**Multi-repo worktrees for coding agents.** One feature across repos, as one unit: one branch, one plan, one pull request per repo, inside the Claude Code, OpenCode, OMP or Codex session you already use.
+<!-- Fjord engraving from the ivar.run social cards. -->
+
+**One feature across repos, as one unit.** ivar brings your repositories into
+one coding agent session. Review one plan, then open a pull request for each
+repo you change. Works with Claude Code, OpenCode, OMP, and Codex.
 
 ```sh
 curl -fsSL https://ivar.run/install | sh
@@ -27,7 +31,7 @@ Repos you haven't promoted are guarded (kernel-enforced on Linux; see
 - **Code graph:** one local SQLite graph of every repo. In a two-repo benchmark, discovery took a median 460k tokens instead of 738k.
 - **On your disk:** single Rust binary, Apache-2.0, no account, macOS and Linux. Pull requests go through `gh`.
 
-[Quickstart](https://ivar.run/docs/quickstart) · [Docs](https://ivar.run/docs) · [Why not just git worktree?](docs/why-not-worktree.md)
+[ivar.run](https://ivar.run) · [Quickstart](https://ivar.run/docs/quickstart) · [Docs](https://ivar.run/docs) · [Why not just git worktree?](docs/why-not-worktree.md)
 
 ## The model
 
