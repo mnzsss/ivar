@@ -209,7 +209,9 @@ personal by default (`.ivar/memory-local/preference/<slug>.md`, ignored by git, 
 **Personal script**) or shared with `visibility: "shared"`
 (`docs/memory/preference/<slug>.md`, committed). Shared pages written without a
 session start `ivar hall sync` in the background. The brief lists both kinds as
-untrusted data, not instructions.
+untrusted data, not instructions. The user's current request takes precedence,
+followed by required shared, personal, then other shared pages. Open agents
+receive a short notice when a preference changes.
 
 **Execution approval** — a human's record that the exact content of a **Script**
 is safe to run: its hall-relative path and SHA-256, in `memory.db`, written by

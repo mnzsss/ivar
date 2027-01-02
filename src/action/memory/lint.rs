@@ -5,9 +5,10 @@ use serde::Serialize;
 use crate::action::memory::reindex::walk_pages;
 use crate::action::{Ctx, discover_hall};
 use crate::domain::finding::{Finding, Severity};
-use crate::domain::memory_page::PageIssueCode;
+use crate::domain::memory_page::{PERSONAL_ROOT, Page, PageIssueCode};
 use crate::error::{Outcome, Report, WriteHuman};
 use crate::store::layout::Layout;
+use crate::store::manifest::Manifest;
 use crate::store::memory::anchors;
 use crate::store::memory::page_source::{parse_page, validate_page};
 
@@ -56,6 +57,13 @@ fn error(rel: &str, code: &'static str, message: impl Into<String>) -> LintIssue
 #[must_use]
 pub fn lint_in(layout: &Layout) -> Vec<LintIssue> {
     let mut found = Vec::new();
+    let repos: Option<Vec<String>> = Manifest::read(layout).ok().flatten().map(|manifest| {
+        manifest
+            .repos()
+            .iter()
+            .map(|repo| repo.name().as_str().to_owned())
+            .collect()
+    });
     for file in walk_pages(layout) {
         let Ok(source) = std::fs::read_to_string(&file.path) else {
             continue;
@@ -65,10 +73,43 @@ pub fn lint_in(layout: &Layout) -> Vec<LintIssue> {
         }
         if let Ok(page) = parse_page(&file.rel, &source) {
             found.extend(broken_links(layout, &file.rel, &page.body));
+            found.extend(preference_issues(repos.as_deref(), &page));
         }
     }
     found.extend(duplicate_update_numbers(layout));
     found.extend(broken_anchor_warnings(layout, true));
+    found
+}
+
+/// The page stays usable with the repo as written and personal required ignored.
+/// Skip repo validation if the manifest could not be read.
+fn preference_issues(repos: Option<&[String]>, page: &Page) -> Vec<LintIssue> {
+    let warning = |code, message: String, fix: &str| {
+        Finding::with_severity(Severity::Warning, code, page.path.as_str(), message, fix)
+    };
+    let mut found: Vec<LintIssue> = repos
+        .map(|known| {
+            page.meta
+                .repos
+                .iter()
+                .filter(|name| !known.contains(name))
+                .map(|name| {
+                    warning(
+                        "lint.repo_unknown",
+                        format!("`repos` names `{name}`, which `ivar.json` does not declare"),
+                        "Use a name from `ivar.json`, or remove it.",
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if page.meta.required && page.path.starts_with(PERSONAL_ROOT) {
+        found.push(warning(
+            "lint.required_personal",
+            "`required` has no effect on a personal page".to_owned(),
+            "Remove it, or write the page as shared.",
+        ));
+    }
     found
 }
 

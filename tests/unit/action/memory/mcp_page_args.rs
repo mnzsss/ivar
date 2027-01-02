@@ -211,12 +211,12 @@ mod apply_metadata {
 }
 
 mod render {
-    use super::{json, render};
+    use super::{PageMeta, json, render};
 
     #[test]
     fn a_title_and_a_body() {
         assert_eq!(
-            render("Pick one", &json!({}), "Why.\n").as_deref(),
+            render("Pick one", PageMeta::default(), &json!({}), "Why.\n").as_deref(),
             Ok("---\ntitle: \"Pick one\"\n---\nWhy.\n")
         );
     }
@@ -224,7 +224,7 @@ mod render {
     #[test]
     fn a_title_with_quotes() {
         assert_eq!(
-            render("Pick \"one\"", &json!({}), "").as_deref(),
+            render("Pick \"one\"", PageMeta::default(), &json!({}), "").as_deref(),
             Ok("---\ntitle: \"Pick \\\"one\\\"\"\n---\n")
         );
     }
@@ -237,7 +237,7 @@ mod render {
             "expires_at": "2027-01-01T00:00:00Z"
         });
         assert_eq!(
-            render("Pick one", &args, "Why.\n").as_deref(),
+            render("Pick one", PageMeta::default(), &args, "Why.\n").as_deref(),
             Ok(
                 "---\ntitle: \"Pick one\"\ntags: [\"mcp\"]\npinned: true\nrelations:\n  \
              - type: \"supersedes\"\n    target: \"decision/old-pick\"\n\

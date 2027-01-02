@@ -7,6 +7,7 @@ mod page_number;
 mod page_similarity;
 mod page_slug;
 mod pages;
+pub(crate) use pages::written_preference_path;
 mod tools;
 
 use std::sync::OnceLock;
@@ -379,6 +380,8 @@ fn read_page(layout: &Layout, args: &Value) -> Result<String, String> {
             .iter()
             .map(|relation| json!({"type": relation.kind, "target": relation.target}))
             .collect::<Vec<_>>(),
+        "repos": page.meta.repos,
+        "required": page.meta.required,
         "expires_at": page.meta.expires_at,
         "body": page.body,
     }))
@@ -419,3 +422,7 @@ mod page_tool_tests;
 #[cfg(test)]
 #[path = "../../../../tests/unit/action/memory/mcp_preferences.rs"]
 mod preference_tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/action/memory/mcp_preference_fields.rs"]
+mod preference_field_tests;

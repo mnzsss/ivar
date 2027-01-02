@@ -86,6 +86,8 @@ The tools are in [MCP tools](mcp-tools-memory.md).
 - A `preference` page is memory data like any other, with the same untrusted-content
   warning. Personal ones (`.ivar/memory-local/preference/`) stay on this machine; the
   brief lists them, and OpenCode, which has no brief, is told to `memory_query` for them.
+  When preferences disagree on the same point, the current user request takes
+  precedence, followed by required shared, personal, then other shared pages.
   The sync a shared page starts without a session is best-effort and silent when it
   cannot run.
 - The MCP server runs outside the session write guard. The write tools confine themselves
@@ -100,6 +102,26 @@ The tools are in [MCP tools](mcp-tools-memory.md).
   `relations` target without a page is not an error, so a planned stub stays valid.
 - Two writers numbering `product` or `update` pages at once are serialised by
   `memory.lock`. A filesystem without hard links cannot publish a page without `replace`.
+
+## Preference change notices
+
+Claude Code, Codex, OpenCode and OMP receive preference changes on the next
+allowed tool call with room for the notice. A shell edit the guard did not
+recognize can produce a notice for the agent that made it. Switching sessions
+starts from the pages live in the new session. In Codex, trust the hook as
+you would for repository instructions. In OMP, run `ivar sync` to install the
+updated hooks.
+
+Claude Code, Codex and OMP remember a proposed page write for ten minutes.
+During that interval a colleague's edit to the same page can be mistaken for
+the agent's own change and go unreported.
+
+Set `IVAR_REMOTE_PREFERENCES=1` before starting the agent to enable remote
+checks. Remote notices require `auto_commit`, `auto_push`, an upstream branch and Git
+2.31 or newer. An unreachable remote yields no new notices. An SSH key that
+requires a touch or approval can ask for it at each check. Run `ivar hall sync`
+to bring the pages into the hall. Until then each new subagent gets the notice
+once.
 
 ## The memory review
 

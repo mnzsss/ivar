@@ -91,6 +91,13 @@ pub fn render_meta(title: Option<&str>, meta: &PageMeta, body: &str) -> String {
     if meta.pinned {
         out.push_str("pinned: true\n");
     }
+    if !meta.repos.is_empty() {
+        let repos: Vec<String> = meta.repos.iter().map(|repo| json_scalar(repo)).collect();
+        let _ = writeln!(out, "repos: [{}]", repos.join(", "));
+    }
+    if meta.required {
+        out.push_str("required: true\n");
+    }
     if !meta.relations.is_empty() {
         out.push_str("relations:\n");
         for relation in &meta.relations {

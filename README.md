@@ -79,9 +79,16 @@ curl -fsSL https://ivar.run/install | sh
 ```
 
 The installer defaults to zero telemetry, and the installed `ivar` binary never
-sends analytics. Its only unrequested request is the update check: at most once
-per 20 hours it asks GitHub for the latest release tag, sending nothing but a
-`User-Agent` (turn it off with `IVAR_NO_UPDATE_CHECK=1`). To optionally help
+sends analytics. The update check asks GitHub for the
+latest release tag at most once per 20 hours, sending only a `User-Agent`.
+Set `IVAR_NO_UPDATE_CHECK=1` to turn it off. Set `IVAR_REMOTE_PREFERENCES=1` before
+starting an agent to enable remote preference notices. In a hall whose
+branch has an upstream, Ivar reads that branch on your git remote at most every
+10 minutes per session and tells the agent when a shared preference changed.
+Set `"auto_push": false` in `ivar.json` to turn off the read and automatic pushes.
+Setting `"auto_commit": false` also turns off the read.
+
+To optionally help
 count successful installations:
 
 ```sh
@@ -169,7 +176,7 @@ you define inside Docker containers, or on the host under Landlock with
 The binary makes network requests in these cases, none of them to an ivar server:
 
 - the update check described above;
-- `git` and `gh`, with your own credentials, to clone repositories and open pull requests;
+- `git` and `gh`, with your own credentials, to clone repositories, open pull requests and read the hall's own branch on its remote, as described above;
 - OAuth with the MCP servers your hall declares (`ivar mcp auth`), and the
   calls and token refreshes that `ivar mcp proxy` makes to each HTTP server on
   your harness's behalf;

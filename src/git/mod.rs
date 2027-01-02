@@ -50,8 +50,9 @@ mod types;
 pub use self::error::Error;
 pub use self::protect::Protection;
 pub use self::types::{
-    BlobEvidence, CommitInfo, CommitOutcome, Conflict, Divergence, Operation, PushOutcome,
-    RepoState, Side, SkipReason, TargetState, Upstream, WorktreeDiff, WorktreeEntry,
+    BlobEvidence, CommitInfo, CommitOutcome, Conflict, Divergence, IncomingFile, IncomingFilter,
+    Operation, PushOutcome, RepoState, Side, SkipReason, TargetState, Upstream, WorktreeDiff,
+    WorktreeEntry,
 };
 pub(crate) use exec::folded;
 

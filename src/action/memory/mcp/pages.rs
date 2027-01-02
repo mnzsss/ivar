@@ -1,7 +1,10 @@
 use camino::Utf8Path;
 use serde_json::{Value, json};
 
-use super::page_args::{apply_metadata, body_arg, patched_fields, render, replace_once};
+use super::page_args::{
+    apply_metadata, apply_preference, body_arg, patched_fields, render, replace_once,
+    set_preference_fields,
+};
 use super::page_number::numbered_matches;
 use super::page_similarity::{overlap, words};
 use super::page_slug::{kebab, validate_slug};
@@ -32,11 +35,7 @@ pub(super) fn write(
         );
     }
     let title = str_arg(args, "title")?;
-    let slug = args
-        .get("slug")
-        .and_then(Value::as_str)
-        .map_or_else(|| kebab(title), str::to_owned);
-    validate_slug(&slug, kind)?;
+    let slug = write_slug(args, title, kind)?;
     let replace = args
         .get("replace")
         .and_then(Value::as_bool)
@@ -69,23 +68,42 @@ pub(super) fn write(
         title,
         replace.then_some(rel.as_str()),
     );
-    let content = render(title, args, &body_arg(args))?;
+    let mut meta = PageMeta::default();
+    apply_preference(layout, &mut meta, args, kind, personal)?;
+    let content = render(title, meta, args, &body_arg(args))?;
     parse_page(&rel, &content).map_err(|issues| {
         let messages: Vec<&str> = issues.iter().map(|issue| issue.message.as_str()).collect();
         format!("the page would be invalid: {}", messages.join("; "))
     })?;
+    let changed = kind == PageKind::Preference
+        && (!replace
+            || match std::fs::symlink_metadata(&target.path) {
+                Ok(meta) if !meta.is_file() => {
+                    return Err(format!("cannot replace `{rel}`: expected a regular file"));
+                }
+                Ok(meta) if meta.len() != content.len() as u64 => true,
+                Ok(_) => crate::store::memory::page_source::read_shared_bytes(layout.root(), &rel)
+                    .is_some_and(|previous| previous != content.as_bytes()),
+                Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+            });
     publish(&target.path, &rel, &content, replace)?;
     drop(lock);
     page_written(layout, caller, &rel, kind, "written", &hash::text(&content));
     sync_unattended(layout, caller, personal);
 
     let indexed = reindex::refresh(layout).is_ok();
-    to_text(&json!({
+    let mut result = json!({
         "path": rel,
         "hash": hash::text(&content),
         "indexed": indexed,
         "similar": similar,
-    }))
+    });
+    if kind == PageKind::Preference
+        && let Some(fields) = result.as_object_mut()
+    {
+        fields.insert("changed".to_owned(), json!(changed));
+    }
+    to_text(&result)
 }
 
 pub(super) fn patch(
@@ -115,15 +133,22 @@ pub(super) fn patch(
         let new = args.get("new").and_then(Value::as_str).unwrap_or("");
         body = replace_once(&body, old, new)?;
     }
-    // A null `relations` changes nothing; a null `expires_at` removes the expiry.
+    // Null leaves relations and preference fields alone, but clears expiry.
     let metadata_changed = ["tags", "pinned", "expires_at"]
         .iter()
         .any(|key| args.get(key).is_some())
-        || args.get("relations").is_some_and(|value| !value.is_null());
+        || ["relations", "repos", "required"]
+            .iter()
+            .any(|key| args.get(key).is_some_and(|value| !value.is_null()));
     let head = if metadata_changed {
         let mut meta = page.meta.clone();
         apply_metadata(&mut meta, args)?;
-        let rewritten = frontmatter::replace(&source, &patched_fields(&source, &meta)?)
+        apply_preference(layout, &mut meta, args, target.kind, target.personal)?;
+        let mut fields = patched_fields(&source, &meta)?;
+        if target.kind == PageKind::Preference {
+            set_preference_fields(&mut fields, &meta);
+        }
+        let rewritten = frontmatter::replace(&source, &fields)
             .map_err(|error| format!("could not rewrite the frontmatter of `{rel}`: {error}"))?;
         rewritten
             .strip_suffix(&page.body)
@@ -152,12 +177,18 @@ pub(super) fn patch(
     sync_unattended(layout, caller, target.personal);
 
     let indexed = reindex::refresh(layout).is_ok();
-    to_text(&json!({ "path": rel, "hash": hash::text(&content), "indexed": indexed }))
+    let mut result = json!({ "path": rel, "hash": hash::text(&content), "indexed": indexed });
+    if target.kind == PageKind::Preference
+        && let Some(fields) = result.as_object_mut()
+    {
+        fields.insert("changed".to_owned(), json!(source != content));
+    }
+    to_text(&result)
 }
 
 fn patch_session(layout: &Layout, rel: &str, args: &Value) -> Result<String, String> {
     let path = confine::resolve_session(layout, rel)?;
-    if ["old", "new", "tags", "relations"]
+    if ["old", "new", "tags", "relations", "repos", "required"]
         .iter()
         .any(|key| args.get(key).is_some())
     {
@@ -228,6 +259,31 @@ fn page_written(
         SourceEvent::MemoryPageWritten,
         &json!({"path": rel, "kind": kind.as_str(), "action": action, "sha256": sha256}),
     );
+}
+
+/// The preference path targeted by this write, if its naming arguments are valid.
+pub(crate) fn written_preference_path(args: &Value) -> Option<String> {
+    let kind = PageKind::parse(args.get("kind")?.as_str()?)?;
+    if kind != PageKind::Preference {
+        return None;
+    }
+    let title = str_arg(args, "title").ok()?;
+    let slug = write_slug(args, title, kind).ok()?;
+    let root = if personal_visibility(args, kind).ok()? {
+        PERSONAL_ROOT
+    } else {
+        DURABLE_ROOT
+    };
+    Some(format!("{root}preference/{slug}.md"))
+}
+
+fn write_slug(args: &Value, title: &str, kind: PageKind) -> Result<String, String> {
+    let slug = args
+        .get("slug")
+        .and_then(Value::as_str)
+        .map_or_else(|| kebab(title), str::to_owned);
+    validate_slug(&slug, kind)?;
+    Ok(slug)
 }
 
 /// Whether `memory_write_page` files the page in `.ivar/memory-local/`:

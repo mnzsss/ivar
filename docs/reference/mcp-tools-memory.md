@@ -12,8 +12,8 @@ is the scope. The read tools carry `readOnlyHint`. `memory_delete_page` carries
 | --- | --- | --- |
 | `memory_query` | `query`, `kind[]`, `tier`, `tag`, `limit` (default 10, maximum 20), `include_expired`, `feature` | Pages with title, kind, tier, path, excerpt and `pinned`. Each page lists up to 3 `anchors` `{repo, path, symbol?, broken}`, broken first. Observations appear only as a fallback, in a separate section. Without words in `query` it [lists pages](#listing-pages). |
 | `memory_read_page` | `path` | Frontmatter fields and body. Also reads `.ivar/memory/` pages. Refuses a file that is not a regular file or is larger than 256 KiB. |
-| `memory_write_page` | `kind` and `title` (required), `body`, `slug`, `tags`, `pinned`, `relations[{type,target}]`, `expires_at`, `replace`, `feature` | `path`, `hash`, `indexed`, `similar`. |
-| `memory_patch_page` | `path` (required), `old`, `new`, `tags`, `pinned`, `relations`, `expires_at`, `feature`; only `pinned` and `expires_at` on a `session` page | `path`, `hash`, `indexed`. |
+| `memory_write_page` | `kind` and `title` (required), `body`, `slug`, `tags`, `pinned`, `relations[{type,target}]`, `expires_at`, `repos[]`, `required`, `replace`, `feature` | `path`, `hash`, `indexed`, `similar`. |
+| `memory_patch_page` | `path` (required), `old`, `new`, `tags`, `pinned`, `relations`, `expires_at`, `repos[]`, `required`, `feature`; only `pinned` and `expires_at` on a `session` page | `path`, `hash`, `indexed`. |
 | `memory_delete_page` | `path`, `feature` | `path`, `indexed`. |
 | `memory_lint` | none | `issues`: a list of findings (`{subject, code, severity, message, evidence, fix, suppressible}`); `subject` is the page path. |
 | `memory_review` | `feature`, `confirm`, `stale[{path, verdict: updated \| still_valid}]`, `not_required` | `feature`, `written`, `gaps`, `stale`, `preexisting_broken`, `warnings` and `last`. Without `confirm` it only reads. With `confirm: true` it records `memory.reviewed`, and refuses while a stale page has no verdict, or when `not_required` is given and the feature wrote a page. Outside a feature session it needs `feature`. |
@@ -55,8 +55,15 @@ text is an error: `` `query` must be text ``.
 - A `preference` is personal by default: `.ivar/memory-local/preference/<slug>.md`, outside
   git. `visibility: "shared"` writes `docs/memory/preference/<slug>.md` instead; the argument
   is accepted only for `preference`. `memory_patch_page` and `memory_delete_page` take either
-  path. `ivar memory brief` lists both kinds, cut at 10 lines with `+N` pointing at
-  `memory_query`.
+  path. `ivar memory brief` shows required shared pages first, then personal, then
+  other shared pages. It lists up to 15 pages, always shows every required page and
+  uses `+N` to point to `memory_query` for the rest.
+- A preference's `repos` list limits it to those repos, using names from `ivar.json`.
+  A preference without `repos` applies to every repo in the hall. The brief shows
+  the scope in every session. On a shared preference, `required: true` gives it
+  precedence over personal preferences on the same point. Both fields can be set
+  when writing or patching. To clear them, pass `repos: []` or `required: false`.
+  Passing `null` leaves the field alone.
 - With no `ivar` session (a T3 thread, an unbound server), a write, patch or delete of a
   shared page starts `ivar hall sync` in the background, unless `auto_commit` is off. A
   personal page, and any call with a session, starts none.
@@ -77,7 +84,7 @@ text is an error: `` `query` must be text ``.
   `expires_at`; pass `expires_at: null` to remove the expiry. It never changes `kind` or
   `title`, and a metadata change keeps every other frontmatter field of the page as it is.
   On a `.ivar/memory/session/<id>.md` page it changes only `pinned` and `expires_at`, and
-  refuses `old`, `new`, `tags` and `relations`: the consolidation owns the body, and keeps
+  refuses `old`, `new`, `tags`, `relations`, `repos` and `required`: the consolidation owns the body, and keeps
   both fields when it regenerates the page.
 - Each entry of `relations` needs a `type` and a `target`, both non-empty text. `target` is
   `<kind>/<slug>` or the page's path, `docs/memory/<kind>/<slug>.md`
@@ -186,18 +193,20 @@ see [the brief](limitations-memory.md#handoffs-and-messages).
 ## Lint
 
 `memory_lint` and `ivar memory lint` share one function. It reads the files, not the
-index, so it covers uncommitted pages. The verb exits non-zero when it finds an issue and
-accepts `--json`. Every issue is an `error` except `lint.anchor_broken` and `lint.reindex_failed`, both `warning`s that do not change the exit code.
+index, so it covers uncommitted pages. The verb accepts `--json` and exits non-zero
+when it finds an error. Warning-only results exit successfully.
 
 | Code | When |
 | --- | --- |
 | `lint.kind_unknown` | A directory under `docs/memory/` that is not a durable kind. |
 | `lint.frontmatter_invalid` | Unreadable YAML, a field of the wrong type, a `kind` that differs from the directory, or a malformed `expires_at`. |
-| `lint.field_unknown` | A field outside the six frontmatter fields. |
+| `lint.field_unknown` | A frontmatter field the page kind does not accept. |
+| `lint.repo_unknown` | A preference names a repo absent from `ivar.json` (warning). |
+| `lint.required_personal` | A personal preference sets `required: true` (warning). |
 | `lint.link_broken` | A markdown link that resolves to a missing `.md` under `docs/memory/`. |
 | `lint.misplaced` | A subfolder, a slug that is not kebab-case ASCII, or a `product` or `update` page without `NNN-`. |
-| `lint.anchor_broken` | An anchor whose file or symbol the current graph no longer has. Checked only when `graph.db` exists. |
-| `lint.reindex_failed` | The index refresh that precedes the anchor check failed; the message carries the error. Checked only when `graph.db` and `memory.db` exist. |
+| `lint.anchor_broken` | An anchor whose file or symbol the current graph no longer has (warning). Checked only when `graph.db` exists. |
+| `lint.reindex_failed` | The index refresh that precedes the anchor check failed (warning). Checked only when `graph.db` and `memory.db` exist. |
 
 ## Related memory in `graph_explore`
 

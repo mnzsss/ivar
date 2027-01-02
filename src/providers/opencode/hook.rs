@@ -18,9 +18,9 @@ use crate::providers::ManagedArtifact;
 ///   `cwd` is empty in practice, so the plugin falls back to `process.cwd()`.
 ///   On allow, `ivar guard` prints the repository instructions; they are kept
 ///   per `callID`.
-/// - `tool.execute.after(input, output)` — same `input.callID`;
-///   `output.output` is the tool result text the model sees, so the kept
-///   instructions are appended to it inside `<system-reminder>`.
+/// - `tool.execute.after(input, output)` — same `input.callID`. Append context
+///   to the result text and acknowledge the preference snapshot after it is
+///   forwarded. OpenCode passes a raw content array for MCP results.
 /// - Module shape: opencode 1.18 loads a named export of an async plugin
 ///   function (`export const IvarPlugin = async () => ({ …hooks })`); it
 ///   ignores a default-exported hooks object, which is why the earlier
@@ -28,9 +28,8 @@ use crate::providers::ManagedArtifact;
 pub const OPENCODE_PLUGIN: &str = r#"// ivar session plugin for OpenCode
 // Materialised by `ivar sync`. Do not edit.
 
-// Repository instructions `ivar guard` printed in `tool.execute.before`,
-// kept per call until `tool.execute.after` appends them to the tool output.
-const contexts = new Map();
+// Keep allowed calls until their results can carry context.
+const calls = new Map();
 
 export const IvarPlugin = async () => ({
   "shell.env": async (input, output) => {
@@ -62,31 +61,65 @@ export const IvarPlugin = async () => ({
 
   "tool.execute.before": async (input, output) => {
     const { execSync } = await import("child_process");
-    const payload = JSON.stringify({
+    const payload = {
       tool: input.tool,
       args: output.args,
       cwd: input.cwd || output.cwd || process.cwd(),
       agent: input.sessionID,
-    });
+    };
     const context = execSync("ivar guard --provider opencode", {
-      input: payload,
+      input: JSON.stringify(payload),
       encoding: "utf-8",
       stdio: ["pipe", "pipe", "pipe"],
     });
-    if (input.callID && context && context.trim()) {
-      contexts.set(input.callID, context);
+    if (input.callID) {
+      // Calls that abort may never reach the after hook.
+      if (calls.size >= 1024) calls.delete(calls.keys().next().value);
+      calls.set(input.callID, { payload, context });
     }
   },
 
   "tool.execute.after": async (input, output) => {
-    const context = contexts.get(input.callID);
-    if (context === undefined) {
-      return;
-    }
-    contexts.delete(input.callID);
-    if (typeof output.output === "string") {
-      output.output += `\n\n<system-reminder>\n${context}\n</system-reminder>`;
-    }
+    const call = calls.get(input.callID);
+    calls.delete(input.callID);
+    if (!call) return;
+    const hasOutput = typeof output?.output === "string";
+    // OpenCode's MCP hook receives the raw result before it formats the text.
+    const part = !hasOutput && Array.isArray(output?.content)
+      ? output.content.findLast((item) => item?.type === "text" && typeof item.text === "string"
+        && Object.getOwnPropertyDescriptor(item, "text")?.writable)
+      : undefined;
+    if (!hasOutput && !part) return;
+
+    const { execFileSync } = await import("child_process");
+    const notice = (fields) => execFileSync(
+      "ivar", ["guard", "--provider", "opencode", "--preference-notice"],
+      { input: JSON.stringify({ ...call.payload, ...fields }), encoding: "utf-8",
+        stdio: ["pipe", "pipe", "pipe"] },
+    );
+    let pending;
+    try {
+      const isWrite = /(?:^|ivar__?)memory_(write|patch|delete)_page$/.test(call.payload.tool);
+      // Only a small JSON receipt can describe a completed memory write.
+      const result = isWrite && !output.isError
+        ? (hasOutput ? output.output : output.content.length === 1 ? part.text : undefined)
+        : undefined;
+      const preview = notice({ result: result?.length <= 4096 ? result : undefined });
+      if (preview.trim()) pending = JSON.parse(preview);
+    } catch {}
+
+    const context = [call.context.trim(), pending?.text].filter(Boolean).join("\n\n");
+    try {
+      if (context) {
+        const forwarded = `\n\n<system-reminder>\n${context}\n</system-reminder>`;
+        const target = hasOutput ? output : part;
+        const key = hasOutput ? "output" : "text";
+        const updated = target[key] + forwarded;
+        target[key] = updated;
+        if (target[key] !== updated) return;
+      }
+      if (pending) notice({ ack: pending.snapshot });
+    } catch {}
   },
 });
 "#;

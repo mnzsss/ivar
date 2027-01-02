@@ -45,7 +45,7 @@
       }
     },
     {
-      "bytes": 165,
+      "bytes": 404,
       "class": "memory",
       "on_demand": {
         "bytes": 0,
@@ -61,9 +61,9 @@
       "tokens": {
         "encoder": "o200k_base",
         "factors_version": 1,
-        "max": 47,
+        "max": 115,
         "method": "estimate",
-        "min": 36
+        "min": 88
       }
     },
     {
@@ -273,7 +273,7 @@
       "version": "9d80f5a3594c"
     },
     {
-      "bytes": 165,
+      "bytes": 404,
       "class": "memory",
       "counted": true,
       "derived_from": null,
@@ -285,11 +285,11 @@
       "tokens": {
         "encoder": "o200k_base",
         "factors_version": 1,
-        "max": 47,
+        "max": 115,
         "method": "estimate",
-        "min": 36
+        "min": 88
       },
-      "version": "be71a64810a0"
+      "version": "59bc51275bd5"
     },
     {
       "bytes": 71,
@@ -467,7 +467,7 @@
     "name": null
   },
   "totals": {
-    "bytes": 4847,
+    "bytes": 5086,
     "on_demand": {
       "bytes": 39,
       "tokens": {
@@ -482,9 +482,9 @@
     "tokens": {
       "encoder": "o200k_base",
       "factors_version": 1,
-      "max": 1507,
+      "max": 1575,
       "method": "estimate",
-      "min": 1156
+      "min": 1208
     }
   },
   "unattributed": "unknown"
