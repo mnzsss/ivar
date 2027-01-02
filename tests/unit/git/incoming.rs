@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::git::{Git, IncomingFile, IncomingFilter, System, Upstream};
-use crate::test_support::{git as sh, seeded_repo, utf8_temp_dir};
+use crate::test_support::{empty_repo, git as sh, utf8_temp_dir};
 
 const MAX_BLOB_BYTES: u64 = 1024;
 const DIR: &str = "docs/memory/preference";
@@ -30,7 +30,10 @@ fn fixture() -> Fixture {
             remote.as_str(),
         ],
     );
-    let hall = seeded_repo(&dir.join("hall"), "main");
+    let hall = empty_repo(&dir.join("hall"), "main");
+    // Setup commits can leave a transient objects/maintenance.lock. Run their
+    // maintenance in the foreground so it finishes before the snapshot.
+    sh(&hall, &["config", "maintenance.autoDetach", "false"]);
     write(&hall, "a.md", "A\n");
     write(&hall, "b.md", "B\n");
     commit(&hall, "pages");
@@ -90,7 +93,10 @@ fn files(dir: &Utf8Path) -> BTreeMap<Utf8PathBuf, Vec<u8>> {
         if path.is_dir() {
             found.extend(files(&path));
         } else {
-            found.insert(path.clone(), std::fs::read(&path).unwrap());
+            let bytes = std::fs::read(&path)
+                .map_err(|error| format!("cannot snapshot {path}: {error}"))
+                .unwrap();
+            found.insert(path, bytes);
         }
     }
     found
