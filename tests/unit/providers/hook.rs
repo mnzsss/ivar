@@ -155,7 +155,10 @@ fn opencode_acknowledges_only_after_forwarding_the_notice() {
 payload=$(cat)
 case "$payload" in
   *'"ack"'*) touch "$ACK" ;;
-  *'"result"'*) echo '{"text":"changed preference","snapshot":{}}' ;;
+  *'"tool":"test-ivar_memory_write_page"'*'"result":"{}"'*) echo '{"text":"changed preference","snapshot":{}}' ;;
+  *'"tool":"test-ivar_memory_write_page"'*|*'"result":'*) ;;
+  *) [ "$*" != "guard --provider opencode --preference-notice" ] ||
+       echo '{"text":"changed preference","snapshot":{}}' ;;
 esac
 "#,
     );
@@ -166,7 +169,7 @@ esac
         &driver,
         r#"
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, unlinkSync } from "node:fs";
 import { IvarPlugin } from "./hook.mjs";
 
 const hooks = await IvarPlugin();
@@ -191,6 +194,19 @@ await hooks["tool.execute.before"](
 const result = { content: [{ type: "text", text: "{}" }] };
 await after("mcp", result);
 assert.match(result.content[0].text, /changed preference/);
+
+unlinkSync(process.env.ACK);
+await hooks["tool.execute.before"](
+  { callID: "query", tool: "test-ivar_memory_query" }, { args: {} },
+);
+const query = { content: [
+  { type: "text", text: "{}" },
+  { type: "text", text: "x".repeat(5000) },
+  Object.freeze({ type: "text", text: "read-only" }),
+] };
+await after("query", query);
+assert.match(query.content[1].text, /changed preference/);
+assert.equal(existsSync(process.env.ACK), true);
 "#,
     )
     .unwrap();

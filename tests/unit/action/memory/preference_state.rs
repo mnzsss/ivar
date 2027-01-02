@@ -34,6 +34,22 @@ fn lines(notice: Option<String>) -> Vec<String> {
 }
 
 #[test]
+fn an_oversized_preference_is_ignored_until_it_fits() {
+    let (_guard, layout, dir) = hall();
+    let oversized =
+        "x".repeat(usize::try_from(crate::domain::memory_page::MAX_SHARED_PAGE_BYTES).unwrap());
+    record_baseline(&layout, &dir, "a", NOW);
+    page(&layout, SHARED, "title: Plan", &oversized);
+    assert_eq!(call(&layout, &dir, "a"), None);
+
+    page(&layout, SHARED, "title: Plan", "Plan first.");
+    assert_eq!(
+        lines(call(&layout, &dir, "a")),
+        ["new: Plan (shared): Plan first."]
+    );
+}
+
+#[test]
 fn each_change_is_told_once_to_each_agent() {
     let (_guard, layout, dir) = hall();
     page(&layout, SHARED, "title: Plan", "Plan first.");
@@ -111,12 +127,11 @@ fn only_the_exact_completed_version_is_suppressed() {
         record_baseline(&layout, &dir, agent, NOW);
     }
     page(&layout, SHARED, "title: Plan", "Plan first.");
-    let live = live_preferences(&layout, Some(NOW));
-    let written = live.first().unwrap();
+    let written = local_hash(&layout, SHARED).unwrap().unwrap();
     let version = || {
         NoticeMode::Preview(Some(CompletedWrite {
             path: SHARED,
-            hash: Some(&written.sha256),
+            hash: Some(&written),
         }))
     };
     let pending = preference_notice(&layout, &dir, "writer", version(), NOW).unwrap();

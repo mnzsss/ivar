@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 
-use super::brief::flatten;
+use super::brief::{flatten, one_line};
 use super::preference_fetch::{Incoming, IncomingSource, local_hash, read_regular_text};
-use super::preferences::{Preference, live_preferences, preference_line, preference_rank};
+use super::preferences::{PageCache, cached_pages};
 use crate::action::session::env::SessionEnv;
 use crate::action::session::instructions::state_dir;
 use crate::domain::memory_page::is_preference_path;
@@ -59,7 +59,7 @@ pub(crate) fn record_baseline(layout: &Layout, dir: &Utf8Path, key: &str, now: i
     }
     let file = agents.join(format!("{key}.json"));
     let first = !file.exists();
-    let current = hashes(&live_preferences(layout, Some(now)));
+    let current = hashes(&cached_pages(layout, dir), now);
     let mut state = read_state(&file).unwrap_or_default();
     absorb_known(&mut state, &current, now);
     state.at = now;
@@ -135,8 +135,8 @@ fn update_notice(
         return None;
     }
 
-    let live = live_preferences(layout, Some(now));
-    let current = hashes(&live);
+    let pages = cached_pages(layout, dir);
+    let current = hashes(&pages, now);
     let mut state = stored.clone().unwrap_or_else(|| AgentState {
         at: now,
         pages: current.clone(),
@@ -156,10 +156,10 @@ fn update_notice(
                     None => before.remove(own.path),
                 };
             }
-            pending(layout, dir, &state, &before, &current, &live)
+            pending(layout, dir, &state, &before, &current, &pages, now)
         }
         NoticeMode::Take => {
-            let notice = pending(layout, dir, &state, &state.pages, &current, &live);
+            let notice = pending(layout, dir, &state, &state.pages, &current, &pages, now);
             if let Some(notice) = &notice {
                 state.pages = current;
                 state.told.extend(notice.snapshot.told.clone());
@@ -225,10 +225,11 @@ fn pending(
     state: &AgentState,
     before: &BTreeMap<String, String>,
     current: &BTreeMap<String, String>,
-    live: &[Preference],
+    pages: &PageCache,
+    now: i64,
 ) -> Option<PendingNotice> {
-    let mut changes = local_changes(before, current, live);
-    changes.extend(remote_changes(layout, dir, &state.told));
+    let mut changes = local_changes(before, current, pages);
+    changes.extend(remote_changes(layout, dir, &state.told, pages, now));
     if state.pages == *current && changes.is_empty() {
         return None;
     }
@@ -244,7 +245,13 @@ fn pending(
     })
 }
 
-fn remote_changes(layout: &Layout, dir: &Utf8Path, told: &BTreeMap<String, String>) -> Vec<Change> {
+fn remote_changes(
+    layout: &Layout,
+    dir: &Utf8Path,
+    told: &BTreeMap<String, String>,
+    pages: &PageCache,
+    now: i64,
+) -> Vec<Change> {
     let Some(incoming) = read_regular_text(&dir.join("incoming.json"))
         .and_then(|text| serde_json::from_str::<Incoming>(&text).ok())
     else {
@@ -263,13 +270,22 @@ fn remote_changes(layout: &Layout, dir: &Utf8Path, told: &BTreeMap<String, Strin
         .pages
         .into_iter()
         .filter(|page| is_preference_path(&page.path))
-        .filter(|page| local_hash(layout, &page.path).is_some_and(|hash| hash == page.local_sha256))
+        .filter(|page| page.expires_at.is_none_or(|at| at > now))
+        .filter(|page| {
+            let expected = page.local_sha256.as_deref();
+            match pages.get(&page.path) {
+                Some(cached) => Some(cached.sha256.as_str()) == expected,
+                None => {
+                    local_hash(layout, &page.path).is_some_and(|hash| hash.as_deref() == expected)
+                }
+            }
+        })
         .filter_map(|page| {
             let hash = page.sha256.unwrap_or_else(|| GONE.to_owned());
             if told.get(&page.path) == Some(&hash) {
                 return None;
             }
-            let line = super::brief::one_line(&page.line);
+            let line = one_line(&page.line);
             Some(Change {
                 rank: page.rank,
                 line: format!("on the remote, not on this machine yet: {line}"),
@@ -279,9 +295,15 @@ fn remote_changes(layout: &Layout, dir: &Utf8Path, told: &BTreeMap<String, Strin
         .collect()
 }
 
-fn hashes(live: &[Preference]) -> BTreeMap<String, String> {
-    live.iter()
-        .map(|item| (item.page.path.clone(), item.sha256.clone()))
+fn hashes(pages: &PageCache, now: i64) -> BTreeMap<String, String> {
+    pages
+        .iter()
+        .filter(|(_, page)| {
+            page.preference
+                .as_ref()
+                .is_some_and(|pref| pref.expires_at.is_none_or(|at| at > now))
+        })
+        .map(|(path, page)| (path.clone(), page.sha256.clone()))
         .collect()
 }
 
@@ -330,12 +352,16 @@ struct Change {
 fn local_changes(
     before: &BTreeMap<String, String>,
     after: &BTreeMap<String, String>,
-    live: &[Preference],
+    pages: &PageCache,
 ) -> Vec<Change> {
     moved(before, after)
         .into_iter()
-        .map(
-            |path| match live.iter().find(|found| found.page.path == path) {
+        .map(|path| {
+            match after
+                .get(&path)
+                .and_then(|_| pages.get(&path))
+                .and_then(|page| page.preference.as_ref())
+            {
                 Some(found) => {
                     let action = if before.contains_key(&path) {
                         "changed"
@@ -343,8 +369,8 @@ fn local_changes(
                         "new"
                     };
                     Change {
-                        rank: preference_rank(&found.page),
-                        line: format!("{action}: {}", preference_line(&found.page)),
+                        rank: found.rank,
+                        line: format!("{action}: {}", one_line(&found.line)),
                         receipt: None,
                     }
                 }
@@ -353,8 +379,8 @@ fn local_changes(
                     line: format!("removed: {}", flatten(&path)),
                     receipt: None,
                 },
-            },
-        )
+            }
+        })
         .collect()
 }
 

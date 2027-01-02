@@ -153,6 +153,29 @@ fn a_remote_that_does_not_answer_keeps_what_was_known() {
 }
 
 #[test]
+fn a_cached_remote_change_expires_even_if_a_later_poll_fails() {
+    let f = fixture();
+    let expiry = "2027-02-01T00:00:00Z";
+    let at = epoch_secs_from_rfc3339(expiry).unwrap();
+    std::fs::write(
+        f.other.join(PAGE),
+        format!("---\ntitle: Plan\nexpires_at: {expiry}\n---\nPlan in issues.\n"),
+    )
+    .unwrap();
+    sh(&f.other, &["commit", "-qam", "expiring preference"]);
+    sh(&f.other, &["push", "-q", "origin", "main"]);
+    assert_eq!(fetch_into(&f.layout, &f.dir, &System, at - 1).unwrap(), 1);
+    assert!(take_notice(&f.layout, &f.dir, "early", &[], true, at - 1).is_some());
+
+    sh(
+        f.layout.root(),
+        &["remote", "set-url", "origin", "/nowhere/remote.git"],
+    );
+    assert!(fetch_into(&f.layout, &f.dir, &System, at).is_err());
+    assert_eq!(take_notice(&f.layout, &f.dir, "late", &[], true, at), None);
+}
+
+#[test]
 fn a_branch_without_an_upstream_asks_no_remote() {
     let f = fixture();
     sh(f.layout.root(), &["branch", "--unset-upstream"]);
@@ -252,6 +275,7 @@ fn an_agent_writable_cache_cannot_add_lines_or_terminal_controls() {
             path: PAGE.to_owned(),
             local_sha256: local_hash(&f.layout, PAGE).unwrap(),
             sha256: Some(hash::text("different")),
+            expires_at: None,
             rank: 0,
             line: format!("changed: \x1b[1mPlan\n\u{2028}{}", "x".repeat(1000)),
         }],

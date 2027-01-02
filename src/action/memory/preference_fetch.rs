@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::hall_sync::ivar_program;
 use super::preference_state::{MAX_LINE_CHARS, REMOVED_RANK, preference_state_dir};
-use super::preferences::{is_expired, preference_line, preference_rank};
+use super::preferences::{expiry, is_expired, preference_line, preference_rank};
 use crate::action::session::env::SessionEnv;
 use crate::action::{Ctx, discover_hall, read_manifest};
 use crate::domain::memory_page::{MAX_SHARED_PAGE_BYTES, is_preference_path};
@@ -56,6 +56,9 @@ pub(super) struct IncomingPage {
     pub(super) local_sha256: Option<String>,
     /// None when the remote has no live page.
     pub(super) sha256: Option<String>,
+    // Old entries lack enough information to tell whether they are still live.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub(super) expires_at: Option<i64>,
     pub(super) rank: u8,
     pub(super) line: String,
 }
@@ -165,20 +168,21 @@ fn incoming_page(layout: &Layout, file: &IncomingFile, now: i64) -> Option<Incom
         let page = parse_page(path, std::str::from_utf8(bytes).ok()?).ok()?;
         (!is_expired(&page, Some(now))).then(|| (page, hash::bytes(bytes)))
     });
-    let (rank, line, sha256) = match (remote, &local_sha256) {
+    let (rank, line, sha256, expires_at) = match (remote, &local_sha256) {
         (Some((_, sha256)), Some(local)) if sha256 == *local => return None,
         (Some((page, sha256)), local) => {
             let verb = if local.is_some() { "changed" } else { "new" };
             let line = format!("{verb}: {}", preference_line(&page));
-            (preference_rank(&page), line, Some(sha256))
+            (preference_rank(&page), line, Some(sha256), expiry(&page))
         }
-        (None, Some(_)) => (REMOVED_RANK, format!("removed: {path}"), None),
+        (None, Some(_)) => (REMOVED_RANK, format!("removed: {path}"), None, None),
         (None, None) => return None,
     };
     Some(IncomingPage {
         path: path.to_owned(),
         local_sha256,
         sha256,
+        expires_at,
         rank,
         // Keep enough text for the notice renderer to detect truncation.
         line: line.chars().take(MAX_LINE_CHARS + 1).collect(),

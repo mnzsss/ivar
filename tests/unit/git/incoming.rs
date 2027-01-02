@@ -134,6 +134,13 @@ fn remote_changes_are_read_without_touching_the_repository() {
             file("c.md", Some("C\n")),
         ]
     );
+    let marker = f.objects.join("keep");
+    std::fs::write(&marker, "").unwrap();
+    assert_eq!(incoming(&f).len(), 3);
+    assert!(
+        marker.is_file(),
+        "the same tip should reuse its object cache"
+    );
     assert_eq!(
         files(&f.hall),
         before,

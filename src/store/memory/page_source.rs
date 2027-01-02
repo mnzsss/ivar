@@ -104,8 +104,16 @@ pub(crate) fn read_shared(root: &camino::Utf8Path, rel: &str) -> Option<String> 
 }
 
 pub(crate) fn read_shared_bytes(root: &camino::Utf8Path, rel: &str) -> Option<Vec<u8>> {
-    use rustix::fs::{self as at, FileType, Mode, OFlags};
-    use std::io::Read;
+    let (file, _) = open_page(root, rel)?;
+    read_page_bytes(&file)
+}
+
+/// Open a bounded regular page without following links in its path.
+pub(crate) fn open_page(
+    root: &camino::Utf8Path,
+    rel: &str,
+) -> Option<(std::fs::File, std::fs::Metadata)> {
+    use rustix::fs::{self as at, Mode, OFlags};
     use std::path::Component;
     let parts: Vec<_> = std::path::Path::new(rel).components().collect();
     if parts.is_empty()
@@ -137,15 +145,17 @@ pub(crate) fn read_shared_bytes(root: &camino::Utf8Path, rel: &str) -> Option<Ve
         Mode::empty(),
     )
     .ok()?;
-    let stat = at::fstat(&fd).ok()?;
-    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile
-        || u64::try_from(stat.st_size).map_or(true, |size| size > MAX_SHARED_PAGE_BYTES)
-    {
-        return None;
-    }
+    let file = std::fs::File::from(fd);
+    let meta = file.metadata().ok()?;
+    (meta.is_file() && meta.len() <= MAX_SHARED_PAGE_BYTES).then_some((file, meta))
+}
+
+/// Also bound the read in case the page grows after it is opened.
+pub(crate) fn read_page_bytes(file: &std::fs::File) -> Option<Vec<u8>> {
+    use std::io::Read;
+
     let mut bytes = Vec::new();
-    std::fs::File::from(fd)
-        .take(MAX_SHARED_PAGE_BYTES + 1)
+    file.take(MAX_SHARED_PAGE_BYTES + 1)
         .read_to_end(&mut bytes)
         .ok()?;
     (bytes.len() as u64 <= MAX_SHARED_PAGE_BYTES).then_some(bytes)

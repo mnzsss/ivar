@@ -85,10 +85,11 @@ export const IvarPlugin = async () => ({
     if (!call) return;
     const hasOutput = typeof output?.output === "string";
     // OpenCode's MCP hook receives the raw result before it formats the text.
-    const part = !hasOutput && output?.content?.length === 1 ? output.content[0] : undefined;
-    const hasTextPart = part?.type === "text" && typeof part.text === "string"
-      && part.text.length <= 4096 && /(?:^|[-_])ivar_memory_(write|patch|delete)_page$/.test(call.payload.tool);
-    if (!hasOutput && !hasTextPart) return;
+    const part = !hasOutput && Array.isArray(output?.content)
+      ? output.content.findLast((item) => item?.type === "text" && typeof item.text === "string"
+        && Object.getOwnPropertyDescriptor(item, "text")?.writable)
+      : undefined;
+    if (!hasOutput && !part) return;
 
     const { execFileSync } = await import("child_process");
     const notice = (fields) => execFileSync(
@@ -98,9 +99,12 @@ export const IvarPlugin = async () => ({
     );
     let pending;
     try {
-      const result = hasOutput ? output.output : part.text;
+      const isWrite = /(?:^|ivar__?)memory_(write|patch|delete)_page$/.test(call.payload.tool);
       // Only a small JSON receipt can describe a completed memory write.
-      const preview = notice({ result: !output.isError && result.length <= 4096 ? result : undefined });
+      const result = isWrite && !output.isError
+        ? (hasOutput ? output.output : output.content.length === 1 ? part.text : undefined)
+        : undefined;
+      const preview = notice({ result: result?.length <= 4096 ? result : undefined });
       if (preview.trim()) pending = JSON.parse(preview);
     } catch {}
 
