@@ -234,3 +234,90 @@ fn a_database_of_another_program_is_not_read_as_memory() {
 
     assert_unchanged(&root, &before);
 }
+
+#[test]
+fn evidence_reads_only_committed_observations() {
+    let (_guard, root) = hall_with_a_pending_spool();
+    let before = snapshot(&root);
+
+    // A scheduled host agent cannot modify the hall database.
+    let report = read_only_json(&root, &["evidence"]);
+
+    assert_unchanged(&root, &before);
+    assert_eq!(report["schema"], "ivar.memory.evidence/1");
+    assert_eq!(report["status"], "empty");
+    assert!(report["snapshot_id"].is_null());
+    assert_eq!(report["sessions"], json!([]));
+}
+
+#[test]
+fn evidence_without_a_database_reports_unavailable() {
+    let (_guard, root) = hall_root();
+    run(&root, &["init"]);
+    let before = snapshot(&root);
+
+    let report = read_only_json(&root, &["evidence", "--session", "native-1"]);
+
+    assert_eq!(report["status"], "unavailable");
+    assert_eq!(report["reason"], "memory.evidence_missing");
+    assert_unchanged(&root, &before);
+}
+
+#[test]
+fn evidence_reads_a_live_wal_without_checkpointing() {
+    let (_guard, root) = hall_root();
+    run(&root, &["init"]);
+    let path = root.join(".ivar/memory.db");
+    drop(ivar::store::memory::db::MemoryDb::open(path.as_std_path()).unwrap());
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    writer
+        .execute_batch("PRAGMA wal_autocheckpoint = 0;")
+        .unwrap();
+    let insert = "INSERT INTO observations
+        (event_id, source_event, occurred_at, native_session_id, provider,
+         ivar_version, origin, importance, body)
+        VALUES (?1, 'session.prompted', ?3,
+                'native-1', ?2, 'test', 'user', 1, 'captured evidence')";
+    let now = ivar::domain::session::rfc3339_now();
+    let main_before = std::fs::read(&path).unwrap();
+    writer
+        .execute(insert, ["wal-event", "codex", &now])
+        .unwrap();
+    let wal = root.join(".ivar/memory.db-wal");
+    assert!(std::fs::metadata(&wal).unwrap().len() > 32);
+
+    // A live read may update SQLite's read marks in the shared-memory index.
+    writer.execute_batch("BEGIN;").unwrap();
+    writer
+        .execute(insert, ["uncommitted-event", "claude-code", &now])
+        .unwrap();
+    let mut before = snapshot(&root);
+    let report = read_only_json(&root, &["evidence", "--session", "native-1"]);
+    assert_eq!(report["status"], "ok");
+    assert_eq!(report["sessions"][0]["events"][0]["event_id"], "wal-event");
+    assert_eq!(std::fs::read(&path).unwrap(), main_before);
+    let mut after = snapshot(&root);
+    assert!(before.remove("memory.db-shm").is_some());
+    assert!(after.remove("memory.db-shm").is_some());
+    assert_eq!(after, before);
+
+    writer.execute_batch("ROLLBACK;").unwrap();
+    ivar()
+        .current_dir(&root)
+        .args(["memory", "evidence", "--session", "native-1"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("Memory evidence"))
+        .stdout(predicates::str::contains("wal-event"))
+        .stdout(predicates::str::contains("captured evidence"));
+
+    writer
+        .execute(insert, ["collision", "claude-code", &now])
+        .unwrap();
+    ivar()
+        .current_dir(&root)
+        .args(["memory", "evidence", "--session", "native-1", "--json"])
+        .assert()
+        .code(1)
+        .stdout(predicates::str::contains("memory.evidence_ambiguous"));
+}

@@ -1,4 +1,4 @@
-//! Writing and counting rows of the `observations` table.
+//! Writing and reading rows of the `observations` table.
 
 use rusqlite::Connection;
 
@@ -457,6 +457,124 @@ fn observation_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ObservationRow> 
             .collect(),
         body,
     })
+}
+
+const EVIDENCE_CONVERSATIONS: usize = 12;
+const EVIDENCE_EVENTS: usize = 8;
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct EvidenceEvent {
+    pub event_id: String,
+    pub occurred_at: String,
+    pub source_event: String,
+    pub feature: String,
+    pub repo: String,
+    pub body: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct EvidenceSession {
+    pub provider: String,
+    pub native_session_id: String,
+    pub session_id: String,
+    pub events: Vec<EvidenceEvent>,
+    pub truncated: bool,
+}
+
+pub(crate) enum EvidenceSelection {
+    Ambiguous,
+    Sessions(Vec<EvidenceSession>),
+}
+
+/// Select and resolve session aliases from one SQLite read snapshot.
+/// The unique event_id constraint already deduplicates spool replays.
+pub(crate) fn evidence_snapshot(
+    conn: &Connection,
+    session: Option<&str>,
+    cutoff: &str,
+    now: &str,
+    idle_before: &str,
+) -> rusqlite::Result<EvidenceSelection> {
+    let mut stmt = conn.prepare(
+        "WITH visible AS (
+            SELECT id, provider, native_session_id, session_id, occurred_at, event_id,
+                   source_event, origin, importance
+              FROM observations
+             WHERE source_event LIKE 'session.%'
+               AND occurred_at BETWEEN :cutoff AND :now
+         ), heads AS (
+            SELECT provider, native_session_id FROM visible
+             GROUP BY provider, native_session_id
+            HAVING CASE WHEN :session IS NULL
+                    THEN max(source_event = 'session.ended') OR max(occurred_at) < :idle_before
+                    ELSE max(native_session_id = :session OR session_id = :session)
+                   END
+         ), resolution AS (
+            SELECT :session IS NOT NULL AND count(*) > 1 AS ambiguous FROM heads
+         ), ranked AS (
+            SELECT v.id, v.provider, v.native_session_id, v.occurred_at, v.event_id,
+                   row_number() OVER (conversation ORDER BY v.occurred_at DESC, v.event_id DESC) AS rank,
+                   count(*) OVER conversation AS event_count
+              FROM visible v JOIN heads USING (provider, native_session_id)
+             WHERE NOT (SELECT ambiguous FROM resolution)
+               AND ((v.source_event = 'session.prompted' AND v.origin = 'user')
+                 OR (v.source_event = 'session.tool' AND v.importance >= 6))
+            WINDOW conversation AS (PARTITION BY v.provider, v.native_session_id)
+         ), selected AS (
+            SELECT provider, native_session_id, occurred_at, event_id
+              FROM ranked WHERE rank = 1
+             ORDER BY occurred_at DESC, event_id DESC, provider, native_session_id
+             LIMIT :conversations
+         )
+         SELECT resolution.ambiguous, r.rank, o.provider, o.native_session_id, o.session_id,
+                r.event_count > :events, o.event_id, o.occurred_at, o.source_event,
+                o.feature, o.repo, o.body
+           FROM resolution LEFT JOIN selected ON 1
+           LEFT JOIN ranked r ON r.provider = selected.provider
+                             AND r.native_session_id = selected.native_session_id
+                             AND r.rank <= :events
+           LEFT JOIN observations o ON o.id = r.id
+          ORDER BY selected.occurred_at DESC, selected.event_id DESC,
+                   selected.provider, selected.native_session_id, r.rank",
+    )?;
+    let mut rows = stmt.query(rusqlite::named_params! {
+        ":session": session,
+        ":cutoff": cutoff,
+        ":now": now,
+        ":idle_before": idle_before,
+        ":conversations": EVIDENCE_CONVERSATIONS,
+        ":events": EVIDENCE_EVENTS,
+    })?;
+    let mut sessions: Vec<EvidenceSession> = Vec::new();
+    while let Some(row) = rows.next()? {
+        if row.get::<_, bool>(0)? {
+            return Ok(EvidenceSelection::Ambiguous);
+        }
+        let Some(rank) = row.get::<_, Option<i64>>(1)? else {
+            break;
+        };
+        if rank == 1 {
+            // The latest eligible event supplies the binding, even when empty.
+            sessions.push(EvidenceSession {
+                provider: row.get(2)?,
+                native_session_id: row.get(3)?,
+                session_id: row.get(4)?,
+                truncated: row.get(5)?,
+                events: Vec::new(),
+            });
+        }
+        if let Some(head) = sessions.last_mut() {
+            head.events.push(EvidenceEvent {
+                event_id: row.get(6)?,
+                occurred_at: row.get(7)?,
+                source_event: row.get(8)?,
+                feature: row.get(9)?,
+                repo: row.get(10)?,
+                body: row.get(11)?,
+            });
+        }
+    }
+    Ok(EvidenceSelection::Sessions(sessions))
 }
 
 #[cfg(test)]
