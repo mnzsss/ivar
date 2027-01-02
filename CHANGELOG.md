@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0](https://github.com/mnzsss/ivar/compare/v0.28.0...v0.29.0) - 2027-01-02
+
+### Added
+
+- ship memory reflection and scheduled curation ([#672](https://github.com/mnzsss/ivar/pull/672))
+- preference pages: repos, precedence and change notices ([#668](https://github.com/mnzsss/ivar/pull/668))
+- manage the global instructions of the agents ([#643](https://github.com/mnzsss/ivar/pull/643))
+- stop a second T3 thread from coordinating the same run ([#642](https://github.com/mnzsss/ivar/pull/642))
+
+### Fixed
+
+- keep unsent text of a stopped global sync out of the history ([#665](https://github.com/mnzsss/ivar/pull/665))
+- keep a .env created after a global skill conflict message ([#655](https://github.com/mnzsss/ivar/pull/655))
+- accept codex-cli 0.180.0 as a tested writer ([#662](https://github.com/mnzsss/ivar/pull/662))
+- send removal of a file replaced by a folder of ignored files ([#658](https://github.com/mnzsss/ivar/pull/658))
+- finish the removal of a global skill that left an empty folder
+- only suggest git commands that can be replayed by hand ([#661](https://github.com/mnzsss/ivar/pull/661))
+- sync files that differ only in case or accent spelling ([#659](https://github.com/mnzsss/ivar/pull/659))
+- run the command after a refused skill push in fish too ([#660](https://github.com/mnzsss/ivar/pull/660))
+- sync past a new skill that is staged but deleted from disk ([#656](https://github.com/mnzsss/ivar/pull/656))
+- refuse a global sync that would replace an ignored link ([#653](https://github.com/mnzsss/ivar/pull/653))
+- keep hall skills named ivar-* linked at the root ([#641](https://github.com/mnzsss/ivar/pull/641))
+- replay only feature commits when changing rebase base ([#636](https://github.com/mnzsss/ivar/pull/636))
+
 ## [0.28.0](https://github.com/mnzsss/ivar/compare/v0.27.1...v0.28.0) - 2026-12-31
 
 ### Added
