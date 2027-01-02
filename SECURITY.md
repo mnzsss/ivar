@@ -29,8 +29,9 @@ nothing is backported.
 `ivar` is a local CLI. There is **no ivar server, no account, and no telemetry
 in the binary**; the installer sends one opt-in event only when
 `IVAR_INSTALL_ANALYTICS=1` is set. The binary's network calls include the GitHub
-update check, `git` and `gh` with your credentials (including a read of the
-hall's upstream branch at most every ten minutes per agent session), and
+update check, `git` and `gh` with your credentials (with
+`IVAR_REMOTE_PREFERENCES=1`, this includes reading the hall's upstream branch
+at most every ten minutes per agent session), and
 external skills. Either `"auto_push": false` or `"auto_commit": false` in
 `ivar.json` disables that background read. Calls also go to the MCP servers a
 hall declares and their authorization servers for login, forwarding through

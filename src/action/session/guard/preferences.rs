@@ -41,7 +41,9 @@ pub(super) fn claim(provider: Provider, evaluation: &Evaluation, deliver: bool) 
         .session_env
         .as_ref()
         .map_or_else(|| layout.root(), |env| env.view_dir.as_path());
-    start_if_due(&layout, &dir, from, now);
+    if std::env::var("IVAR_REMOTE_PREFERENCES").as_deref() == Ok("1") {
+        start_if_due(&layout, &dir, from, now);
+    }
     notice
 }
 

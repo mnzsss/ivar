@@ -38,6 +38,25 @@ fn read(layout: &Layout, path: &str) -> Value {
 const PAGE: &str = "docs/memory/preference/plan-first.md";
 
 #[test]
+fn replacing_a_preference_preserves_a_socket_at_the_target() {
+    let (_guard, layout) = hall();
+    let path = layout.root().join(PAGE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // Bind under a short name to fit the Unix socket path limit on macOS.
+    let socket = layout.root().join("s");
+    let _socket = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::fs::rename(socket, &path).unwrap();
+    let error = call(
+        &layout,
+        "memory_write_page",
+        &args(json!({"replace": true})),
+    )
+    .unwrap_err();
+    assert!(error.contains("regular file"), "{error}");
+    assert!(path.exists() && !path.is_file());
+}
+
+#[test]
 fn the_fields_are_written_read_changed_and_removed() {
     let (_guard, layout) = hall();
     call(

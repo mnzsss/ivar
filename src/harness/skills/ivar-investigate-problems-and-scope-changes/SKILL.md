@@ -79,11 +79,14 @@ directly and open no session for it.
        hall, committed).
      - Save the answer, whatever it is, with `memory_write_page`:
        `kind: "preference"`, title "Discovery external search", slug
-       `discovery-external-search`, `replace: true`, and `visibility` as
-       chosen. The body states the allowed sources, the mode, and that it
-       applies to discovery sessions. Without the tool, write a shared answer
-       to `docs/memory/preference/discovery-external-search.md` with `title`
-       and `tags` frontmatter. A personal answer is not written, because the
+       `discovery-external-search`, `replace: false`, and `visibility` as
+       chosen. Set `repos` to the repos the answer covers when known.
+       If the slug is taken, use a fresh slug and preserve the existing page.
+       The body states the allowed sources, the mode, and that it applies to
+       discovery sessions. Without the tool, create a shared answer at
+       `docs/memory/preference/discovery-external-search.md` with `title`,
+       `tags` and the same repo scope in frontmatter. Use exclusive creation
+       and a fresh filename if needed. A personal answer is not written, because the
        guard denies `.ivar/` during discovery: say in one line that it could
        not be saved for later sessions, follow it for this session, and go
        on. A failed save never blocks discovery.

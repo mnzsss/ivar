@@ -48,9 +48,23 @@ pub(crate) fn preference_state_dir(env: Option<&SessionEnv>, layout: &Layout) ->
     }
 }
 
+/// Both layouts put the state three directories below the hall or view root.
+/// A link in that suffix could redirect writes or object cache cleanup.
+pub(super) fn safe_state_dir(dir: &Utf8Path) -> bool {
+    dir.ancestors()
+        .take(3)
+        .all(|part| match std::fs::symlink_metadata(part) {
+            Ok(meta) => meta.is_dir(),
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        })
+}
+
 /// Record the live preferences before the brief renders them.
 pub(crate) fn record_baseline(layout: &Layout, dir: &Utf8Path, key: &str, now: i64) {
     let agents = dir.join("agents");
+    if !safe_state_dir(dir) || !safe_state_dir(&agents) {
+        return;
+    }
     let Ok(Some(_lock)) = fs::try_lock_exclusive(&dir.join("agents.lock")) else {
         return;
     };
@@ -118,6 +132,9 @@ fn update_notice(
     now: i64,
 ) -> Option<PendingNotice> {
     let agents = dir.join("agents");
+    if !safe_state_dir(dir) || !safe_state_dir(&agents) {
+        return None;
+    }
     // A stable lock covers pruning and updates together.
     let _lock = fs::try_lock_exclusive(&dir.join("agents.lock")).ok()??;
     fs::ensure_dir(&agents).ok()?;

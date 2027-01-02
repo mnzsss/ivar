@@ -16,9 +16,9 @@ read; some sit for a while.
 > requires a hosted service is out of scope.
 
 That line is architectural, not commercial, and you can verify it: every
-network call in this repo is one the user asked for, with two named exceptions.
+network call in this repo is one the user asked for, with one exception.
 The update check in `src/infra/release.rs` reads a public GitHub redirect and
-honours `IVAR_NO_UPDATE_CHECK=1`. The preference check in
+honours `IVAR_NO_UPDATE_CHECK=1`. With `IVAR_REMOTE_PREFERENCES=1`, the preference check in
 `src/action/memory/preference_fetch.rs` reads the hall's upstream branch at most
 every ten minutes per session. Either `"auto_push": false` or
 `"auto_commit": false` in `ivar.json` disables it. The binary sends no telemetry;

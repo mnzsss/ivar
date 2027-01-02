@@ -5,7 +5,7 @@ use camino::Utf8Path;
 use serde::{Deserialize, Serialize};
 
 use super::hall_sync::ivar_program;
-use super::preference_state::{MAX_LINE_CHARS, REMOVED_RANK, preference_state_dir};
+use super::preference_state::{MAX_LINE_CHARS, REMOVED_RANK, preference_state_dir, safe_state_dir};
 use super::preferences::{expiry, is_expired, preference_line, preference_rank};
 use crate::action::session::env::SessionEnv;
 use crate::action::{Ctx, discover_hall, read_manifest};
@@ -66,7 +66,9 @@ pub(super) struct IncomingPage {
 /// Claim the interval before spawning. A separate lock keeps concurrent guard
 /// calls from launching two children without holding a lock during networking.
 pub(crate) fn start_if_due(layout: &Layout, dir: &Utf8Path, cwd: &Utf8Path, now: i64) {
-    if !read_manifest(layout).is_ok_and(|manifest| automatic_sync(&manifest)) {
+    if !safe_state_dir(dir)
+        || !read_manifest(layout).is_ok_and(|manifest| automatic_sync(&manifest))
+    {
         return;
     }
     let Some(program) = ivar_program() else {
@@ -128,7 +130,7 @@ pub fn fetch_preferences(ctx: &Ctx) -> Outcome<PreferenceFetch> {
 
 /// A failed read leaves the previous cache intact.
 fn fetch_into(layout: &Layout, dir: &Utf8Path, git: &impl Git, now: i64) -> Result<usize, Failure> {
-    if !automatic_sync(&read_manifest(layout)?) {
+    if !safe_state_dir(dir) || !automatic_sync(&read_manifest(layout)?) {
         return Ok(0);
     }
     let Some(_lock) = fs::try_lock_exclusive(&dir.join("fetch.lock"))? else {

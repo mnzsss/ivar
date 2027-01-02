@@ -79,9 +79,10 @@ curl -fsSL https://ivar.run/install | sh
 ```
 
 The installer defaults to zero telemetry, and the installed `ivar` binary never
-sends analytics. It makes two requests you did not ask for. The update check asks GitHub for the
+sends analytics. The update check asks GitHub for the
 latest release tag at most once per 20 hours, sending only a `User-Agent`.
-Set `IVAR_NO_UPDATE_CHECK=1` to turn it off. While an agent works in a hall whose
+Set `IVAR_NO_UPDATE_CHECK=1` to turn it off. Set `IVAR_REMOTE_PREFERENCES=1` before
+starting an agent to enable remote preference notices. In a hall whose
 branch has an upstream, Ivar reads that branch on your git remote at most every
 10 minutes per session and tells the agent when a shared preference changed.
 Set `"auto_push": false` in `ivar.json` to turn off the read and automatic pushes.

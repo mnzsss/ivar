@@ -15,7 +15,16 @@ fn write(root: &Utf8Path, body: &str) {
 }
 
 fn run(root: &Utf8Path, args: &[&str], payload: &Value) -> String {
-    let output = isolated_ivar(&home(root))
+    run_with_remote(root, args, payload, false)
+}
+
+fn run_with_remote(root: &Utf8Path, args: &[&str], payload: &Value, enabled: bool) -> String {
+    let mut command = isolated_ivar(&home(root));
+    command.env_remove("IVAR_REMOTE_PREFERENCES");
+    if enabled {
+        command.env("IVAR_REMOTE_PREFERENCES", "1");
+    }
+    let output = command
         .current_dir(root)
         .args(args)
         .write_stdin(format!("{payload}\n"))
@@ -181,7 +190,10 @@ fn a_colleagues_push_reaches_an_open_chat_before_any_pull() {
     let (_guard, root) = hall_root();
     remote_hall(&root);
     let (_, call) = payloads("claude-code", &root);
-    let guard = || run(&root, &["guard", "--provider", "claude-code"], &call);
+    let args = &["guard", "--provider", "claude-code"];
+    run(&root, args, &call);
+    assert!(!root.join(".ivar/context/preferences/fetch.stamp").exists());
+    let guard = || run_with_remote(&root, args, &call, true);
     assert!(
         !guard().contains("Plan"),
         "the first call only starts the look"
@@ -202,7 +214,9 @@ fn opencode_repeats_remote_previews_until_acknowledged_and_stays_quiet_after_pul
     let (_guard, root) = hall_root();
     remote_hall(&root);
     let (_, call) = payloads("opencode", &root);
-    assert!(!run(&root, &["guard", "--provider", "opencode"], &call).contains("Plan"));
+    assert!(
+        !run_with_remote(&root, &["guard", "--provider", "opencode"], &call, true).contains("Plan")
+    );
     wait_for_remote_cache(&root);
 
     let preview = opencode_notice(&root, &call);

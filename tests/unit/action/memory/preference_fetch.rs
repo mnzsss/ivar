@@ -75,6 +75,22 @@ fn set_manifest(layout: &Layout, key: &str, value: serde_json::Value) {
 }
 
 #[test]
+fn a_linked_state_directory_cannot_redirect_cache_cleanup() {
+    let f = fixture();
+    push(&f, "Plan in issues.");
+    let target = f.other.join(".git");
+    fs::ensure_dir(f.dir.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&target, &f.dir).unwrap();
+    let marker = target.join("objects/keep");
+    std::fs::write(&marker, "mine").unwrap();
+    record_baseline(&f.layout, &f.dir, "a", NOW);
+    assert_eq!(call(&f, "a"), None);
+    assert!(!target.join("agents.lock").exists());
+    assert_eq!(fetch_into(&f.layout, &f.dir, &System, NOW).unwrap(), 0);
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "mine");
+}
+
+#[test]
 fn a_remote_change_is_told_once_and_not_again_after_the_pull() {
     let f = fixture();
     record_baseline(&f.layout, &f.dir, "a", NOW);

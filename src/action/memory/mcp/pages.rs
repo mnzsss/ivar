@@ -77,8 +77,13 @@ pub(super) fn write(
     })?;
     let changed = kind == PageKind::Preference
         && (!replace
-            || match std::fs::read(&target.path) {
-                Ok(previous) => previous != content.as_bytes(),
+            || match std::fs::symlink_metadata(&target.path) {
+                Ok(meta) if !meta.is_file() => {
+                    return Err(format!("cannot replace `{rel}`: expected a regular file"));
+                }
+                Ok(meta) if meta.len() != content.len() as u64 => true,
+                Ok(_) => crate::store::memory::page_source::read_shared_bytes(layout.root(), &rel)
+                    .is_some_and(|previous| previous != content.as_bytes()),
                 Err(error) => error.kind() == std::io::ErrorKind::NotFound,
             });
     publish(&target.path, &rel, &content, replace)?;
