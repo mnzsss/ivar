@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
-use crate::git::{Git, IncomingFile, System, Upstream};
+use crate::git::{Git, IncomingFile, IncomingFilter, System, Upstream};
 use crate::test_support::{git as sh, seeded_repo, utf8_temp_dir};
 
+const MAX_BLOB_BYTES: u64 = 1024;
 const DIR: &str = "docs/memory/preference";
 
 struct Fixture {
@@ -59,7 +60,7 @@ fn commit(repo: &Utf8Path, message: &str) {
 fn incoming(f: &Fixture) -> Vec<IncomingFile> {
     let mut files = Vec::new();
     System
-        .visit_incoming_preferences(
+        .visit_incoming_files(
             &f.hall,
             &Upstream {
                 remote: "origin".to_owned(),
@@ -68,6 +69,14 @@ fn incoming(f: &Fixture) -> Vec<IncomingFile> {
             },
             &f.objects,
             &System.head_commit(&f.hall).unwrap(),
+            &IncomingFilter {
+                under: Utf8Path::new(DIR),
+                accepts: |path| {
+                    path.strip_prefix("docs/memory/preference/")
+                        .is_some_and(|name| name.ends_with(".md") && !name.contains('/'))
+                },
+                max_blob_bytes: MAX_BLOB_BYTES,
+            },
             &mut |file| files.push(file),
         )
         .unwrap();
@@ -98,9 +107,7 @@ fn remote_changes_are_read_without_touching_the_repository() {
     write(
         &f.other,
         "oversized.md",
-        &"x".repeat(
-            usize::try_from(crate::domain::memory_page::MAX_SHARED_PAGE_BYTES).unwrap() + 1,
-        ),
+        &"x".repeat(usize::try_from(MAX_BLOB_BYTES).unwrap() + 1),
     );
     std::fs::write(f.other.join("elsewhere.txt"), "not a page").unwrap();
     commit(&f.other, "remote work");

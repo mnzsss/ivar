@@ -1,6 +1,6 @@
 //! The values [`Git`](crate::git::Git) takes and returns.
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 
 /// What is at a path, as far as git is concerned.
 ///
@@ -85,6 +85,15 @@ impl Divergence {
         self.remote_only.len()
     }
 }
+
+/// Selects which remote files to read and bounds the size of each blob.
+#[derive(Debug)]
+pub struct IncomingFilter<'a> {
+    pub under: &'a Utf8Path,
+    pub accepts: fn(&str) -> bool,
+    pub max_blob_bytes: u64,
+}
+
 /// One remote file change. A deletion carries no content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncomingFile {

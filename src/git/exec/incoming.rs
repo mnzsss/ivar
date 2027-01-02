@@ -4,17 +4,17 @@ use camino::Utf8Path;
 
 use super::remote::NETWORK_DEADLINE;
 use super::{git, refused, run, run_with_deadline_group};
-use crate::domain::memory_page::{MAX_SHARED_PAGE_BYTES, is_preference_path};
-use crate::git::{Error, IncomingFile, Upstream};
+use crate::git::{Error, IncomingFile, IncomingFilter, Upstream};
 use crate::infra::{fs, proc};
 
 /// Compare the remote tip with its fork point from HEAD, omitting local work.
 /// Download into a disposable cache so the fetch can coexist with hall sync.
-pub(crate) fn visit_incoming_preferences(
+pub(crate) fn visit_incoming_files(
     worktree: &Utf8Path,
     upstream: &Upstream,
     objects: &Utf8Path,
     head: &str,
+    filter: &IncomingFilter<'_>,
     visit: &mut dyn FnMut(IncomingFile),
 ) -> Result<(), Error> {
     let command = || git().cwd(worktree).env("GIT_NO_LAZY_FETCH", "1");
@@ -91,9 +91,9 @@ pub(crate) fn visit_incoming_preferences(
                 tip,
                 "--",
             ])
-            .arg("docs/memory/preference"),
+            .arg(filter.under.as_str()),
     )?;
-    for (path, blob) in changed_blobs(&raw).filter(|(path, _)| is_preference_path(path)) {
+    for (path, blob) in changed_blobs(&raw).filter(|(path, _)| (filter.accepts)(path)) {
         let content = if let Some(blob) = blob {
             let size_command = borrowing().args(["cat-file", "-s", blob]);
             let size = run(&size_command)?;
@@ -101,7 +101,7 @@ pub(crate) fn visit_incoming_preferences(
                 .trim()
                 .parse::<u64>()
                 .map_err(|_| refused(&size_command, "expected a blob size"))?;
-            if size > MAX_SHARED_PAGE_BYTES {
+            if size > filter.max_blob_bytes {
                 continue;
             }
             Some(stdout(&borrowing().args(["cat-file", "blob", blob]))?)

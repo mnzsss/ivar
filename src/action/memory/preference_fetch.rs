@@ -9,9 +9,10 @@ use super::preference_state::{MAX_LINE_CHARS, REMOVED_RANK, preference_state_dir
 use super::preferences::{is_expired, preference_line, preference_rank};
 use crate::action::session::env::SessionEnv;
 use crate::action::{Ctx, discover_hall, read_manifest};
+use crate::domain::memory_page::{MAX_SHARED_PAGE_BYTES, is_preference_path};
 use crate::domain::session::{epoch_secs_from_rfc3339, rfc3339_now};
 use crate::error::{Failure, Outcome, Report, WriteHuman};
-use crate::git::{self, Git, IncomingFile, Upstream};
+use crate::git::{self, Git, IncomingFile, IncomingFilter, Upstream};
 use crate::infra::{fs, hash, proc};
 use crate::store::layout::Layout;
 use crate::store::manifest::Manifest;
@@ -134,11 +135,16 @@ fn fetch_into(layout: &Layout, dir: &Utf8Path, git: &impl Git, now: i64) -> Resu
         return Ok(0);
     };
     let mut pages = Vec::new();
-    git.visit_incoming_preferences(
+    git.visit_incoming_files(
         layout.root(),
         &source.upstream,
         &dir.join("objects"),
         &source.head,
+        &IncomingFilter {
+            under: Utf8Path::new("docs/memory/preference"),
+            accepts: is_preference_path,
+            max_blob_bytes: MAX_SHARED_PAGE_BYTES,
+        },
         &mut |file| {
             if let Some(page) = incoming_page(layout, &file, now) {
                 pages.push(page);
