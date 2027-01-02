@@ -148,6 +148,7 @@ fn guard_with_session(
     // A full instruction slice leaves no room under Claude Code's limit.
     // The next allowed call can still carry the preference notice.
     let notice = preferences::claim(
+        provider,
         &evaluation,
         provider != Provider::OpenCode && context.is_none(),
     );

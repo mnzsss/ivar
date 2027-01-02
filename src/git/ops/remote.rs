@@ -191,6 +191,23 @@ macro_rules! git_remote_methods {
             expected_tip: &str,
         ) -> Result<(), Error>;
 
+        /// Visit matching remote file changes relative to a fixed local commit.
+        ///
+        /// # Errors
+        ///
+        /// Returns an error if git, the remote, or the object cache is unavailable.
+        fn visit_incoming_files(
+            &self,
+            worktree: &Utf8Path,
+            upstream: &Upstream,
+            objects: &Utf8Path,
+            head: &str,
+            filter: &IncomingFilter<'_>,
+            visit: &mut dyn FnMut(IncomingFile),
+        ) -> Result<(), Error> {
+            exec::visit_incoming_files(worktree, upstream, objects, head, filter, visit)
+        }
+
         /// Push `HEAD` to `upstream`, never forced and never prompting, giving up
         /// after a deadline.
         ///

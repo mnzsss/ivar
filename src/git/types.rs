@@ -1,6 +1,6 @@
 //! The values [`Git`](crate::git::Git) takes and returns.
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 
 /// What is at a path, as far as git is concerned.
 ///
@@ -85,6 +85,22 @@ impl Divergence {
         self.remote_only.len()
     }
 }
+
+/// Selects which remote files to read and bounds the size of each blob.
+#[derive(Debug)]
+pub struct IncomingFilter<'a> {
+    pub under: &'a Utf8Path,
+    pub accepts: fn(&str) -> bool,
+    pub max_blob_bytes: u64,
+}
+
+/// One remote file change. A deletion carries no content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncomingFile {
+    pub path: Utf8PathBuf,
+    pub content: Option<Vec<u8>>,
+}
+
 /// Files modified/added/untracked and files deleted between a base commit and
 /// the working tree.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -151,7 +167,7 @@ pub enum CommitOutcome {
 }
 
 /// The branch a local branch pushes to and pulls from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Upstream {
     /// The remote's name (`origin`).
     pub remote: String,

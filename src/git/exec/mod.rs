@@ -30,6 +30,7 @@ mod branch;
 mod clone;
 mod commit;
 mod conflict;
+mod incoming;
 mod remote;
 mod snapshot;
 mod status;
@@ -46,6 +47,7 @@ pub(crate) use self::commit::{
     commit_all, commit_paths, commit_paths_as, stage_paths, staged_changes, tracked_changes,
 };
 pub(crate) use self::conflict::{blob_text, commit_info, conflicts, take_side};
+pub(crate) use self::incoming::visit_incoming_files;
 #[cfg(test)]
 pub(crate) use self::remote::publish_remote_branch;
 pub(crate) use self::remote::{

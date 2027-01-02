@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use super::respond::respond;
 use crate::action::Ctx;
 use crate::action::memory::coordination::cli;
+use crate::action::memory::preference_fetch::fetch_preferences;
 use crate::action::memory::{clean, eval, lint, query, reindex, repair, review, status};
 use crate::cli::MemoryCommand;
 use crate::cli::memory::{EvalCommand, HandoffCommand};
@@ -47,6 +48,7 @@ pub(super) fn dispatch_memory(
     stderr: &mut impl io::Write,
 ) -> ExitCode {
     match cmd {
+        MemoryCommand::FetchPreferences => respond(fetch_preferences(ctx), json, stdout, stderr),
         MemoryCommand::Capture { .. } | MemoryCommand::Brief { .. } => ExitCode::SUCCESS,
         MemoryCommand::Status { read_only } => {
             respond(status_outcome(ctx, read_only), json, stdout, stderr)

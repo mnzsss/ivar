@@ -21,7 +21,7 @@ fn page(layout: &Layout, rel: &str, front: &str, body: &str) {
 }
 
 fn call(layout: &Layout, dir: &Utf8Path, agent: &str) -> Option<String> {
-    take_notice(layout, dir, agent, true, NOW)
+    take_notice(layout, dir, agent, &[], true, NOW)
 }
 
 fn lines(notice: Option<String>) -> Vec<String> {
@@ -70,7 +70,7 @@ fn a_deleted_page_and_an_expired_one_are_both_removed() {
     );
     record_baseline(&layout, &dir, "a", NOW);
     std::fs::remove_file(layout.root().join(SHARED)).unwrap();
-    let later = take_notice(&layout, &dir, "a", true, NOW + 10);
+    let later = take_notice(&layout, &dir, "a", &[], true, NOW + 10);
     assert_eq!(
         lines(later),
         [
@@ -97,7 +97,7 @@ fn a_call_that_carries_something_else_leaves_the_notice_for_the_next() {
     let (_guard, layout, dir) = hall();
     record_baseline(&layout, &dir, "a", NOW);
     page(&layout, SHARED, "title: Plan", "Plan first.");
-    assert_eq!(take_notice(&layout, &dir, "a", false, NOW), None);
+    assert_eq!(take_notice(&layout, &dir, "a", &[], false, NOW), None);
     assert_eq!(
         lines(call(&layout, &dir, "a")),
         ["new: Plan (shared): Plan first."]
@@ -168,22 +168,37 @@ fn a_preview_is_retried_until_acknowledged_and_newer_edits_stay_pending() {
 }
 
 #[test]
-fn legacy_path_only_intents_cannot_hide_an_edit() {
+fn an_agent_is_not_told_of_its_own_change() {
     let (_guard, layout, dir) = hall();
-    record_baseline(&layout, &dir, "a", NOW);
-    std::fs::write(
-        dir.join("agents/a.json"),
-        serde_json::json!({
-            "at": NOW, "pages": {}, "own": { (SHARED): NOW }
-        })
-        .to_string(),
-    )
-    .unwrap();
+    for key in ["writer", "other"] {
+        record_baseline(&layout, &dir, key, NOW);
+    }
+    let own = [SHARED.to_owned()];
+    assert_eq!(take_notice(&layout, &dir, "writer", &own, false, NOW), None);
     page(&layout, SHARED, "title: Plan", "Plan first.");
+    assert_eq!(call(&layout, &dir, "writer"), None);
     assert_eq!(
-        lines(call(&layout, &dir, "a")),
+        lines(call(&layout, &dir, "other")),
         ["new: Plan (shared): Plan first."]
     );
+
+    page(&layout, SHARED, "title: Plan", "Plan in issues.");
+    for key in ["writer", "other"] {
+        assert_eq!(
+            lines(call(&layout, &dir, key)),
+            ["changed: Plan (shared): Plan in issues."]
+        );
+    }
+}
+
+#[test]
+fn a_write_that_never_happened_stops_hiding_changes_after_ten_minutes() {
+    let (_guard, layout, dir) = hall();
+    let own = [SHARED.to_owned()];
+    assert_eq!(take_notice(&layout, &dir, "a", &own, true, NOW), None);
+    page(&layout, SHARED, "title: Plan", "Plan first.");
+    let notice = take_notice(&layout, &dir, "a", &[], true, NOW + 600);
+    assert_eq!(lines(notice), ["new: Plan (shared): Plan first."]);
 }
 
 #[test]
@@ -237,6 +252,6 @@ fn a_quiet_agent_that_still_works_keeps_its_state() {
     let (_guard, layout, dir) = hall();
     record_baseline(&layout, &dir, "quiet", NOW - 6 * DAY);
     assert_eq!(call(&layout, &dir, "quiet"), None);
-    take_notice(&layout, &dir, "new", true, NOW + 2 * DAY);
+    take_notice(&layout, &dir, "new", &[], true, NOW + 2 * DAY);
     assert!(dir.join("agents/quiet.json").exists());
 }

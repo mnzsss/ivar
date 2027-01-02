@@ -383,6 +383,14 @@ pub(super) fn flatten(text: &str) -> String {
     format!("{cut}{ellipsis}")
 }
 
+/// Keep untrusted notice text on one line and remove terminal controls.
+pub(super) fn one_line(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace(char::is_control, "�")
+}
+
 #[cfg(test)]
 #[path = "../../../tests/unit/action/memory/brief.rs"]
 mod tests;
